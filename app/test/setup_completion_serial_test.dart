@@ -87,7 +87,7 @@ void main() {
         ..profile = RecoveryProfile.androidStrongBox.wireId;
       return RecoveryOutcome.completed;
     };
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
     expect(app.stage, AppStage.shell);
     expect(app.recoveryMessage, isNull);
   }
@@ -104,7 +104,7 @@ void main() {
         await restoreThroughPreparation(app);
       } else {
         await prepareSetup();
-        await app.launchRecovery(mode);
+        await launchRecoveryThroughLock(app, mode);
       }
       final origin = mode == RecoveryMode.restore
           ? AppStage.welcome
@@ -149,7 +149,7 @@ void main() {
           await restoreThroughPreparation(app);
         } else {
           await prepareSetup();
-          await app.launchRecovery(mode);
+          await launchRecoveryThroughLock(app, mode);
         }
 
         expect(recovery.calls.single.$1, mode);
@@ -228,7 +228,7 @@ void main() {
     recovery.onLaunch = () async =>
         RecoveryOutcome.cancelledAfterBackupExhaustion;
 
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
 
     expect(app.stage, AppStage.welcome);
     expect(app.recoveryMessage, isNull);
@@ -239,10 +239,10 @@ void main() {
     await prepareSetup();
     recovery.onLaunch = () async => RecoveryOutcome.cancelled;
 
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
 
     expect(app.stage, AppStage.protection);
-    expect(app.recoveryMessage, AppMessage.setupCancelled);
+    expect(app.recoveryMessage, isNull);
   });
 
   for (final outcome in [
@@ -255,7 +255,7 @@ void main() {
         await prepareSetup();
         final closed = Completer<RecoveryOutcome>();
         recovery.onLaunch = () => closed.future;
-        final launch = app.launchRecovery(RecoveryMode.create);
+        final launch = launchRecoveryThroughLock(app, RecoveryMode.create);
         while (recovery.calls.isEmpty) {
           await Future<void>.delayed(Duration.zero);
         }
@@ -273,12 +273,7 @@ void main() {
               ? AppStage.protection
               : AppStage.welcome,
         );
-        expect(
-          app.recoveryMessage,
-          outcome == RecoveryOutcome.cancelled
-              ? AppMessage.setupCancelled
-              : null,
-        );
+        expect(app.recoveryMessage, isNull);
       },
     );
   }
@@ -287,7 +282,7 @@ void main() {
     await prepareSetup();
     final closed = Completer<RecoveryOutcome>();
     recovery.onLaunch = () => closed.future;
-    final launch = app.launchRecovery(RecoveryMode.create);
+    final launch = launchRecoveryThroughLock(app, RecoveryMode.create);
     while (recovery.calls.isEmpty) {
       await Future<void>.delayed(Duration.zero);
     }
@@ -316,7 +311,7 @@ void main() {
         ..profile = RecoveryProfile.androidStrongBox.wireId;
       return RecoveryOutcome.cancelledAfterBackupExhaustion;
     };
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
 
     expect(app.stage, AppStage.storageBlocked);
     expect(app.setupCompletionSerial, 0);
@@ -328,7 +323,7 @@ void main() {
     final interrupted = Completer<RecoveryOutcome>();
     recovery.onLaunch = () => interrupted.future;
 
-    final launch = app.launchRecovery(RecoveryMode.create);
+    final launch = launchRecoveryThroughLock(app, RecoveryMode.create);
     while (recovery.calls.isEmpty) {
       await Future<void>.delayed(Duration.zero);
     }
@@ -381,7 +376,7 @@ void main() {
       recovery.onLaunch = () async =>
           throw const NativeFailure('vault_recovery_interrupted');
 
-      await app.launchRecovery(RecoveryMode.create);
+      await launchRecoveryThroughLock(app, RecoveryMode.create);
 
       expect(app.stage, expectedStage);
       expect(app.stage, isNot(AppStage.welcome));
@@ -424,7 +419,7 @@ void main() {
       await prepareSetup();
       recovery.onLaunch = () async =>
           throw const NativeFailure('vault_inactive');
-      await app.launchRecovery(RecoveryMode.create);
+      await launchRecoveryThroughLock(app, RecoveryMode.create);
       expect(app.recoveryMessage, AppMessage.setupInterrupted);
       expect(app.setupCompletionSerial, 0);
     },
@@ -436,7 +431,7 @@ void main() {
       ..state = VaultState.locked
       ..profile = RecoveryProfile.androidStrongBox.wireId;
 
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
     expect(app.setupCompletionSerial, 0);
   });
 
@@ -468,7 +463,7 @@ void main() {
           return RecoveryOutcome.completed;
         };
 
-        await app.launchRecovery(mode);
+        await launchRecoveryThroughLock(app, mode);
         expect(app.stage, AppStage.shell);
         expect(app.setupCompletionSerial, 1);
         expect(app.stage, AppStage.shell);
@@ -490,7 +485,7 @@ void main() {
         return RecoveryOutcome.completed;
       };
 
-      await app.launchRecovery(RecoveryMode.restore);
+      await launchRecoveryThroughLock(app, RecoveryMode.restore);
       expect(app.setupCompletionSerial, 0);
       expect(app.stage, AppStage.storageBlocked);
       await app.refreshInventory();
@@ -512,7 +507,7 @@ void main() {
       recovery.onLaunch = () async => RecoveryOutcome.completed;
       vault.onInventory = () => delayedInventory.future;
 
-      final launch = app.launchRecovery(RecoveryMode.create);
+      final launch = launchRecoveryThroughLock(app, RecoveryMode.create);
       while (vault.inspections < 2) {
         await Future<void>.delayed(Duration.zero);
       }
@@ -596,7 +591,7 @@ void main() {
   }
 
   for (final message in [
-    AppMessage.setupCancelled,
+    AppMessage.setupInterrupted,
     AppMessage.custodyCleanupUncertain,
     AppMessage.setupUnverified,
   ]) {

@@ -12,13 +12,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
-import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/app/appearance/app_appearance_controller.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -31,13 +29,6 @@ import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/visual_capture_helpers.dart';
-
-class _Appearance implements AppAppearanceClient {
-  @override
-  Future<AppAppearance> read() async => AppAppearance.system;
-  @override
-  Future<void> write(AppAppearance value) async {}
-}
 
 class _Qr implements QrAutoCloseClient {
   Completer<QrAutoCloseResult>? pending;
@@ -72,7 +63,6 @@ class _Rig {
   final qr = _Qr();
   late AppController app;
   late VaultController signer;
-  late AppAppearanceController appearance;
   Future<void>? operation;
   Completer<Object?>? networkAck;
 
@@ -119,11 +109,9 @@ class _Rig {
       accountAvatarStore: avatars,
       qrAutoCloseService: qr,
     );
-    appearance = AppAppearanceController(_Appearance());
     addTearDown(() async {
       app.dispose();
       signer.dispose();
-      appearance.dispose();
     });
     var ready = false;
     unawaited(app.refreshInventory().then((_) => ready = true));
@@ -131,22 +119,18 @@ class _Rig {
       await t.pump(const Duration(milliseconds: 16));
     }
     expect(ready, isTrue);
-    await appearance.load();
     app.selectSection(AppSection.settings);
     await t.pumpWidget(
       RepaintBoundary(
         key: boundary,
-        child: AppAppearanceScope(
-          controller: appearance,
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: buildAppTheme(Brightness.light),
-            darkTheme: buildAppTheme(Brightness.dark),
-            themeMode: appearance.themeMode,
-            home: ListenableBuilder(
-              listenable: app,
-              builder: (c, _) => ProductShell(controller: app),
-            ),
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(Brightness.light),
+          darkTheme: buildAppTheme(Brightness.dark),
+          themeMode: ThemeMode.system,
+          home: ListenableBuilder(
+            listenable: app,
+            builder: (c, _) => ProductShell(controller: app),
           ),
         ),
       ),

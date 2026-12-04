@@ -9,22 +9,26 @@ void main() {
     Future<void> pump(
       WidgetTester t, {
       TargetPlatform platform = TargetPlatform.iOS,
+      TextDirection direction = TextDirection.ltr,
       bool enabled = true,
       required VoidCallback onBack,
       Widget child = const ColoredBox(color: Colors.white),
     }) => t.pumpWidget(
       MaterialApp(
         theme: ThemeData(platform: platform),
-        home: VaultIosEdgeBack(
-          key: ValueKey(platform),
-          enabled: enabled,
-          onBack: onBack,
-          child: child,
+        home: Directionality(
+          textDirection: direction,
+          child: VaultIosEdgeBack(
+            key: ValueKey(platform),
+            enabled: enabled,
+            onBack: onBack,
+            child: child,
+          ),
         ),
       ),
     );
 
-    testWidgets('commits at one third width or sufficient right velocity', (
+    testWidgets('commits at source travel or a shorter forward flick', (
       t,
     ) async {
       var backs = 0;
@@ -41,7 +45,7 @@ void main() {
       expect(backs, 2);
     });
 
-    testWidgets('uses exact release displacement at the slow one-third edge', (
+    testWidgets('uses exact release displacement at the 64 point boundary', (
       t,
     ) async {
       t.view.physicalSize = const Size(390, 844);
@@ -60,18 +64,18 @@ void main() {
         await gesture.up();
       }
 
-      await slowDrag(129);
+      await slowDrag(63);
       expect(backs, 0);
-      await slowDrag(131);
+      await slowDrag(65);
       expect(backs, 1);
 
       final returning = await t.startGesture(const Offset(10, 300));
       await returning.moveBy(const Offset(-8, 0));
       await t.pump(const Duration(milliseconds: 500));
-      await returning.moveBy(const Offset(137, 0));
+      await returning.moveBy(const Offset(71, 0));
       await t.pump(const Duration(milliseconds: 500));
       await returning.up();
-      expect(backs, 1, reason: 'release displacement is 129, not 137');
+      expect(backs, 1, reason: 'release displacement is 63, not 71');
     });
 
     testWidgets('rejects short, outside-edge and vertical drags', (t) async {
@@ -80,7 +84,7 @@ void main() {
       final short = await t.startGesture(const Offset(10, 200));
       await short.moveBy(const Offset(20, 0));
       await t.pump(const Duration(milliseconds: 500));
-      await short.moveBy(const Offset(60, 0));
+      await short.moveBy(const Offset(40, 0));
       await t.pump(const Duration(milliseconds: 500));
       await short.up();
       await t.dragFrom(const Offset(40, 200), const Offset(320, 0));
@@ -93,6 +97,59 @@ void main() {
       );
       await t.dragFrom(const Offset(10, 200), const Offset(20, 300));
       expect(backs, 0);
+    });
+
+    testWidgets('a reversed release cancels after sufficient outward travel', (
+      t,
+    ) async {
+      var backs = 0;
+      await pump(t, onBack: () => backs++);
+      final gesture = await t.startGesture(const Offset(10, 200));
+      await gesture.moveBy(
+        const Offset(160, 0),
+        timeStamp: const Duration(milliseconds: 500),
+      );
+      for (var step = 1; step <= 6; step++) {
+        await gesture.moveBy(
+          const Offset(-12, 0),
+          timeStamp: Duration(milliseconds: 500 + step * 10),
+        );
+      }
+      await gesture.up(timeStamp: const Duration(milliseconds: 565));
+      expect(backs, 0, reason: 'moving back to the edge changes the intent');
+    });
+
+    testWidgets('cancelled and disabled gestures do not invoke Back', (
+      t,
+    ) async {
+      var backs = 0;
+      await pump(t, onBack: () => backs++);
+      final cancelled = await t.startGesture(const Offset(10, 200));
+      await cancelled.moveBy(const Offset(180, 0));
+      await cancelled.cancel();
+      expect(backs, 0);
+      final disabled = await t.startGesture(const Offset(10, 200));
+      await disabled.moveBy(const Offset(180, 0));
+      await pump(t, enabled: false, onBack: () => backs++);
+      await disabled.up();
+      expect(backs, 0);
+    });
+
+    testWidgets('RTL uses the trailing physical edge and outward direction', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      var backs = 0;
+      await pump(t, direction: TextDirection.rtl, onBack: () => backs++);
+      final gesture = await t.startGesture(const Offset(380, 200));
+      await gesture.moveBy(const Offset(-65, 0));
+      await t.pump(const Duration(milliseconds: 500));
+      await gesture.up();
+      expect(backs, 1);
+      await t.dragFrom(const Offset(10, 200), const Offset(100, 0));
+      expect(backs, 1);
     });
 
     testWidgets('does not install edge back behavior on Android', (t) async {

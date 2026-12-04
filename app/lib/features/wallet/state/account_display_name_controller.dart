@@ -65,6 +65,12 @@ abstract interface class SelectedAccountNameClient {
   AccountDisplayNameClient bindSelection();
 }
 
+/// Commits both locally edited fields under one exact native selection.
+abstract interface class AccountProfileClient
+    implements AccountDisplayNameClient {
+  Future<void> saveProfile(AccountDisplayName name, {required String avatarId});
+}
+
 final class AccountNameEdit {
   const AccountNameEdit._(this.generation, this.store);
   final int generation;
@@ -107,7 +113,20 @@ final class AccountDisplayNameController extends ChangeNotifier {
     });
   }
 
-  Future<void> saveLocalInput(String input, {AccountNameEdit? edit}) {
+  Future<void> saveLocalInput(String input, {AccountNameEdit? edit}) =>
+      _saveLocalInput(input, edit: edit);
+
+  Future<void> saveLocalProfile(
+    String input, {
+    required String avatarId,
+    required AccountNameEdit edit,
+  }) => _saveLocalInput(input, edit: edit, avatarId: avatarId);
+
+  Future<void> _saveLocalInput(
+    String input, {
+    AccountNameEdit? edit,
+    String? avatarId,
+  }) {
     final captured = edit ?? beginEdit();
     if (_disposed || captured.generation != _sessionGeneration) {
       return Future.error(StateError('Wallet edit session retired'));
@@ -118,7 +137,13 @@ final class AccountDisplayNameController extends ChangeNotifier {
       if (_disposed || captured.generation != _sessionGeneration) {
         throw StateError('Wallet edit session retired');
       }
-      if (next.isDefault) {
+      if (avatarId != null) {
+        final store = captured.store;
+        if (store is! AccountProfileClient) {
+          throw StateError('The profile edit was not bound');
+        }
+        await store.saveProfile(next, avatarId: avatarId);
+      } else if (next.isDefault) {
         await captured.store.clear();
       } else {
         await captured.store.save(next);

@@ -1,4 +1,6 @@
 import Foundation
+import LocalAuthentication
+import Security
 import XCTest
 import UIKit
 @testable import Runner
@@ -23,8 +25,17 @@ private final class BiometricSettingsHarness {
   var captureState = IOSBiometricSettingsOperation.CaptureState.safe
   var enabled = false
   var providerRead: (() -> Void)?
+  var readFailure: IOSVaultFailure?
+  var releaseFailure: IOSVaultFailure?
   var configureStarted: ((Bool, @escaping () -> Bool) -> Void)?
   var configureCompletion: ((Result<Void, IOSVaultFailure>) -> Void)?
+  var removalAuthorization: IOSVaultBiometrics.RemovalAuthorization = .authorized
+  var removalFailure: IOSVaultFailure?
+  var removalStarted: ((@escaping () -> Bool) -> Void)?
+  var removalRelease: DispatchSemaphore?
+  var fallbackAttempt: IOSWalletPINAttemptFlow.Attempt?
+  var fallbackCalls = 0
+  var retireFailure: IOSVaultFailure?
   var retireStarted: ((IOSWalletCredentialIdentity) -> Void)?
   var retireRelease: DispatchSemaphore?
   var retiredIdentities: [IOSWalletCredentialIdentity] = []
@@ -56,13 +67,26 @@ private final class BiometricSettingsHarness {
         guard let self else { throw IOSVaultFailure.cancelled }
         XCTAssertEqual(identity, self.identity)
         self.providerRead?()
+        if let failure = self.readFailure { throw failure }
         return self.enabled
       },
       configure: { [weak self] identity, enable, current, completion in
         guard let self else { completion(.failure(.cancelled)); return }
         XCTAssertEqual(identity, self.identity)
-        self.configureCompletion = completion
+        self.configureCompletion = { [weak self] result in
+          if case .success = result { self?.enabled = enable }
+          completion(result)
+        }
         self.configureStarted?(enable, current)
+      },
+      authorizeRemoval: { [weak self] identity, current in
+        guard let self else { throw IOSVaultFailure.storage }
+        XCTAssertEqual(identity, self.identity)
+        self.removalStarted?(current)
+        if let release = self.removalRelease,
+           release.wait(timeout: .now() + 8) != .success { throw IOSVaultFailure.storage }
+        if let failure = self.removalFailure { throw failure }
+        return self.removalAuthorization
       },
       retire: { [weak self] identity in
         guard let self else { throw IOSVaultFailure.storage }
@@ -73,6 +97,8 @@ private final class BiometricSettingsHarness {
             throw IOSVaultFailure.storage
           }
         }
+        if let failure = self.retireFailure { throw failure }
+        self.enabled = false
       })
     operation = IOSBiometricSettingsOperation(
       owner: owner, use: use, identity: identity,
@@ -81,9 +107,17 @@ private final class BiometricSettingsHarness {
       selectionIsCurrent: { [weak self] in self?.selectionCurrent == true },
       foregroundAdmission: { [weak self] in self?.foreground == true },
       signingPolicyUpdate: signingPolicyUpdate,
-      authorization: Data(repeating: 0xA5, count: 32),
+      authorization: signingPolicyUpdate == nil ? nil : Data(repeating: 0xA5, count: 32),
       releaseAuthorization: { [weak self] authorization in
         self?.releasedAuthorizations.append(authorization)
+        if let failure = self?.releaseFailure { throw failure }
+      }, fallbackAttempt: { [weak self] pin, current in
+        guard let self else { throw IOSVaultFailure.storage }
+        self.fallbackCalls += 1
+        guard let attempt = self.fallbackAttempt else {
+          XCTFail("No credential fallback was expected"); throw IOSVaultFailure.storage
+        }
+        return try attempt(pin, current)
       })
     operation.testCaptureState = { [weak self] in self?.captureState ?? .unknown }
   }
@@ -96,6 +130,36 @@ private final class BiometricSettingsHarness {
 }
 
 final class BiometricSettingsTests: XCTestCase {
+  func testRemovalFallbackRequiresConfirmedBiometricUnavailability() throws {
+    for code in [LAError.Code.biometryNotAvailable, .biometryNotEnrolled, .biometryLockout, .passcodeNotSet] {
+      let error = NSError(domain: LAError.errorDomain, code: code.rawValue)
+      XCTAssertEqual(try IOSVaultBiometrics.removalAvailability(error, current: true), .credentialRequired)
+      XCTAssertThrowsError(try IOSVaultBiometrics.removalAvailability(error, current: false)) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+      }
+    }
+    for code in [LAError.Code.userCancel, .appCancel, .systemCancel, .authenticationFailed, .userFallback, .notInteractive] {
+      XCTAssertThrowsError(try IOSVaultBiometrics.removalAvailability(
+        NSError(domain: LAError.errorDomain, code: code.rawValue), current: true)) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+      }
+    }
+    XCTAssertThrowsError(try IOSVaultBiometrics.removalAvailability(nil, current: true)) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+    XCTAssertEqual(try IOSVaultBiometrics.removalStatus(errSecItemNotFound, policyError: nil, current: true), .credentialRequired)
+    XCTAssertEqual(try IOSVaultBiometrics.removalStatus(errSecAuthFailed,
+      policyError: NSError(domain: LAError.errorDomain, code: LAError.biometryLockout.rawValue), current: true), .credentialRequired)
+    for status in [errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed] {
+      XCTAssertThrowsError(try IOSVaultBiometrics.removalStatus(status, policyError: nil, current: true)) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+      }
+    }
+    XCTAssertThrowsError(try IOSVaultBiometrics.removalStatus(errSecNotAvailable, policyError: nil, current: true)) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+  }
+
   func testSigningPolicyChannelRequestRejectsSubstitutedFieldsAndTypes() {
     XCTAssertEqual(IOSSigningAuthorizationPolicy.request([
       "version": 1, "policy": "credential"]), .credential)
@@ -154,7 +218,6 @@ final class BiometricSettingsTests: XCTestCase {
     harness.enabled = true
     harness.providerRead = { XCTFail("A policy update must not read or toggle enrollment") }
     harness.configureStarted = { _, _ in XCTFail("A policy update must not configure enrollment") }
-    harness.operation.testConfirmation = { _, _, _ in XCTFail("Save must not open another confirmation") }
     var result: Result<Void, IOSVaultFailure>?
     onMain { harness.operation.start { result = $0; completed.fulfill() } }
     wait(for: [updated, completed], timeout: 8)
@@ -176,7 +239,6 @@ final class BiometricSettingsTests: XCTestCase {
     }) }
     defer { onMain { harness.closeWindow() } }
     harness.foreground = false
-    harness.operation.testConfirmation = { _, _, _ in XCTFail("Unexpected enrollment confirmation") }
     onMain {
       harness.operation.start { result in
         guard case .success = result else { return XCTFail("Expected foreground success") }
@@ -407,12 +469,10 @@ final class BiometricSettingsTests: XCTestCase {
       let harness = try onMain { try BiometricSettingsHarness() }
       defer { onMain { harness.closeWindow() } }
       let suffix = String(describing: interruption)
-      let confirmed = expectation(description: "confirmation shown \(suffix)")
       let configuring = expectation(description: "configure accepted \(suffix)")
       let retireEntered = expectation(description: "retirement entered \(suffix)")
       let completed = expectation(description: "operation completed \(suffix)")
       let retireRelease = DispatchSemaphore(value: 0)
-      var confirm: (() -> Void)?
       var current: (() -> Bool)?
       var result: Result<Void, IOSVaultFailure>?
 
@@ -426,16 +486,9 @@ final class BiometricSettingsTests: XCTestCase {
         current = providerCurrent
         configuring.fulfill()
       }
-      harness.operation.testConfirmation = { enabled, accept, _ in
-        XCTAssertFalse(enabled)
-        confirm = accept
-        confirmed.fulfill()
-      }
       onMain {
         harness.operation.start { value in result = value; completed.fulfill() }
       }
-      wait(for: [confirmed], timeout: 8)
-      onMain { confirm?() }
       wait(for: [configuring], timeout: 8)
       XCTAssertTrue(current?() == true)
 
@@ -468,100 +521,292 @@ final class BiometricSettingsTests: XCTestCase {
 
       assertCancelled(result)
       XCTAssertEqual(harness.retiredIdentities, [harness.identity])
-      XCTAssertEqual(harness.releasedAuthorizations,
-                     [Data(repeating: 0xA5, count: 32)])
+      XCTAssertTrue(harness.releasedAuthorizations.isEmpty)
       let successor = try harness.gate.reserveOwner()
       successor.close()
     }
   }
 
-  func testConfirmationWaitsWhileInactiveAndAppearsOnceAfterForegroundReturn() throws {
+  func testEnableWaitsForForegroundThenStartsOSPromptOnceWithoutAnotherPresentation() throws {
     let harness = try onMain { try BiometricSettingsHarness() }
     defer { onMain { harness.closeWindow() } }
     harness.foreground = false
-    let providerRead = expectation(description: "provider state read")
-    let preparationDrained = expectation(description: "preparation callback drained")
-    let confirmationShown = expectation(description: "confirmation shown after foreground")
-    let completed = expectation(description: "inactive confirmation cancelled")
-    var confirmations = 0
-    var cancel: (() -> Void)?
+    let prepared = expectation(description: "native state preparation")
+    let prompted = expectation(description: "direct OS enrollment")
+    let completed = expectation(description: "enrollment cancellation")
+    var prompts = 0
     var result: Result<Void, IOSVaultFailure>?
-    harness.providerRead = { providerRead.fulfill() }
-    harness.operation.testConfirmation = { _, _, reject in
-      confirmations += 1
-      cancel = reject
-      confirmationShown.fulfill()
+    harness.configureStarted = { enable, _ in
+      XCTAssertTrue(enable)
+      XCTAssertNil(harness.presenter.presentedViewController)
+      prompts += 1
+      prompted.fulfill()
     }
-
     onMain {
-      harness.operation.start { value in result = value; completed.fulfill() }
+      harness.operation.start { result = $0; completed.fulfill() }
+      harness.worker.async { DispatchQueue.main.async { prepared.fulfill() } }
     }
-    harness.worker.async {
-      DispatchQueue.main.async { preparationDrained.fulfill() }
-    }
-    wait(for: [providerRead, preparationDrained], timeout: 8)
-    XCTAssertEqual(confirmations, 0)
-    XCTAssertTrue(harness.operation.isCurrent)
+    wait(for: [prepared], timeout: 8)
+    XCTAssertEqual(prompts, 0)
     assertBusy(harness.gate)
-
     onMain {
       harness.foreground = true
       harness.operation.resume()
       harness.operation.resume()
     }
-    wait(for: [confirmationShown], timeout: 8)
-    XCTAssertEqual(confirmations, 1)
-    onMain { cancel?() }
+    wait(for: [prompted], timeout: 8)
+    XCTAssertEqual(prompts, 1)
+    harness.configureCompletion?(.failure(.cancelled))
     wait(for: [completed], timeout: 8)
     assertCancelled(result)
-    XCTAssertTrue(harness.retiredIdentities.isEmpty)
-    let successor = try harness.gate.reserveOwner()
-    successor.close()
+    XCTAssertEqual(harness.fallbackCalls, 0)
+    XCTAssertTrue(harness.releasedAuthorizations.isEmpty)
   }
 
-  func testInterruptedDisablePublishesSuccessfulProviderTruthWithoutRetirement() throws {
+  func testEnablePublishesOnlyAfterNativeReadbackWithoutPINOrConfirmation() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    let prompted = expectation(description: "enable OS prompt")
+    let completed = expectation(description: "native enabled readback")
+    var reads = 0
+    harness.providerRead = { reads += 1 }
+    harness.configureStarted = { enable, current in
+      XCTAssertTrue(enable)
+      XCTAssertTrue(current())
+      XCTAssertNil(harness.presenter.presentedViewController)
+      prompted.fulfill()
+    }
+    onMain {
+      harness.operation.start { result in
+        guard case .success = result else { return XCTFail("Expected native enable") }
+        completed.fulfill()
+      }
+    }
+    wait(for: [prompted], timeout: 8)
+    harness.configureCompletion?(.success(()))
+    wait(for: [completed], timeout: 8)
+    XCTAssertTrue(harness.enabled)
+    XCTAssertGreaterThanOrEqual(reads, 2)
+    XCTAssertEqual(harness.fallbackCalls, 0)
+    XCTAssertTrue(harness.releasedAuthorizations.isEmpty)
+    XCTAssertNil(harness.presenter.presentedViewController)
+    let next = try harness.gate.reserveOwner(); next.close()
+  }
+
+  func testDisableUsesEnrolledOSFactorAndReadbackWithoutCredentialOrConfirmation() throws {
     let harness = try onMain { try BiometricSettingsHarness() }
     defer { onMain { harness.closeWindow() } }
     harness.enabled = true
-    let confirmed = expectation(description: "disable confirmation shown")
-    let configuring = expectation(description: "disable accepted")
-    let completed = expectation(description: "disable result published")
-    var confirm: (() -> Void)?
-    var current: (() -> Bool)?
+    let prompted = expectation(description: "enrolled factor removal authorization")
+    let completed = expectation(description: "disabled native readback")
+    harness.removalStarted = { current in
+      XCTAssertTrue(current())
+      self.onMain { XCTAssertNil(harness.presenter.presentedViewController) }
+      prompted.fulfill()
+    }
+    harness.configureStarted = { _, _ in XCTFail("Disable must not enroll another factor") }
+    onMain {
+      harness.operation.start { result in
+        guard case .success = result else { return XCTFail("Expected disable") }
+        completed.fulfill()
+      }
+    }
+    wait(for: [prompted, completed], timeout: 8)
+    XCTAssertFalse(harness.enabled)
+    XCTAssertEqual(harness.retiredIdentities, [harness.identity])
+    XCTAssertEqual(harness.fallbackCalls, 0)
+    XCTAssertTrue(harness.releasedAuthorizations.isEmpty)
+    XCTAssertNil(harness.presenter.presentedViewController)
+  }
+
+  func testRemovalCancellationNeverFallsBackToCredentialsOrChangesEnrollment() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    harness.removalFailure = .cancelled
+    let completed = expectation(description: "OS cancellation stays terminal")
     var result: Result<Void, IOSVaultFailure>?
-    harness.configureStarted = { enable, providerCurrent in
-      XCTAssertFalse(enable)
-      current = providerCurrent
-      configuring.fulfill()
-    }
-    harness.operation.testConfirmation = { enabled, accept, _ in
-      XCTAssertTrue(enabled)
-      confirm = accept
-      confirmed.fulfill()
-    }
-
-    onMain {
-      harness.operation.start { value in result = value; completed.fulfill() }
-    }
-    wait(for: [confirmed], timeout: 8)
-    onMain { confirm?() }
-    wait(for: [configuring], timeout: 8)
-    XCTAssertTrue(current?() == true)
-    onMain {
-      harness.foreground = false
-      harness.operation.revoke()
-    }
-    XCTAssertFalse(current?() == true)
-    assertBusy(harness.gate)
-    harness.configureCompletion?(.success(()))
+    onMain { harness.operation.start { result = $0; completed.fulfill() } }
     wait(for: [completed], timeout: 8)
-
-    guard case .success? = result else {
-      XCTFail("A completed disable must report the provider's successful truth")
-      return
-    }
+    assertCancelled(result)
+    XCTAssertTrue(harness.enabled)
+    XCTAssertEqual(harness.fallbackCalls, 0)
     XCTAssertTrue(harness.retiredIdentities.isEmpty)
-    let successor = try harness.gate.reserveOwner()
-    successor.close()
+    XCTAssertNil(harness.presenter.presentedViewController)
+  }
+
+  private func enterFallback(_ harness: BiometricSettingsHarness) throws {
+    let ready = expectation(for: NSPredicate { _, _ in
+      self.onMain {
+        guard let controller = harness.presenter.presentedViewController as? IOSWalletPINViewController else {
+          return false
+        }
+        return !controller.testShieldVisible
+      }
+    }, evaluatedWith: nil)
+    wait(for: [ready], timeout: 8)
+    try onMain {
+      let controller = try XCTUnwrap(harness.presenter.presentedViewController as? IOSWalletPINViewController)
+      for digit in 1...6 {
+        let button = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
+          .first { $0.title(for: .normal) == String(digit) })
+        button.sendActions(for: .touchUpInside)
+      }
+    }
+  }
+
+  func testUnavailableRemovalUsesFreshCredentialWithoutRenewingDeadlineAndReleasesBeforeRetiring() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    harness.removalAuthorization = .credentialRequired
+    let completed = expectation(description: "credential-only fallback completed")
+    let original = harness.deadline
+    let token = Data(repeating: 0xB5, count: 32)
+    harness.fallbackAttempt = { _, current in
+      XCTAssertTrue(current())
+      XCTAssertEqual(harness.lifetime.successfulAttemptDeadline, original)
+      return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: token)
+    }
+    harness.retireStarted = { _ in XCTAssertEqual(harness.releasedAuthorizations, [token]) }
+    onMain {
+      harness.operation.start { result in
+        guard case .success = result else { return XCTFail("Expected authorized fallback disable") }
+        completed.fulfill()
+      }
+      harness.clock.now += 60
+    }
+    try enterFallback(harness)
+    wait(for: [completed], timeout: 8)
+    XCTAssertFalse(harness.enabled)
+    XCTAssertEqual(harness.fallbackCalls, 1)
+    XCTAssertEqual(harness.releasedAuthorizations, [token])
+    XCTAssertEqual(harness.retiredIdentities, [harness.identity])
+  }
+
+  func testExpiredFallbackDrainsItsLateSuccessTokenWithoutRemovingEnrollment() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    harness.removalAuthorization = .credentialRequired
+    let started = expectation(description: "fallback worker held")
+    let completed = expectation(description: "expired worker and token drained")
+    let release = DispatchSemaphore(value: 0)
+    let token = Data(repeating: 0xB6, count: 32)
+    harness.fallbackAttempt = { _, _ in
+      started.fulfill()
+      guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
+      return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: token)
+    }
+    var result: Result<Void, IOSVaultFailure>?
+    onMain { harness.operation.start { result = $0; completed.fulfill() } }
+    try enterFallback(harness)
+    wait(for: [started], timeout: 8)
+    onMain {
+      harness.clock.now = harness.deadline
+      harness.operation.resume()
+    }
+    assertBusy(harness.gate)
+    XCTAssertNil(result)
+    release.signal()
+    wait(for: [completed], timeout: 8)
+    assertCancelled(result)
+    XCTAssertEqual(harness.releasedAuthorizations, [token])
+    XCTAssertTrue(harness.enabled)
+    XCTAssertTrue(harness.retiredIdentities.isEmpty)
+    let next = try harness.gate.reserveOwner(); next.close()
+  }
+
+  func testRemovalTokenReleaseFailureBlocksStorageBeforeFactorRemoval() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    harness.removalAuthorization = .credentialRequired
+    harness.releaseFailure = .cancelled
+    harness.fallbackAttempt = { _, _ in
+      IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0,
+        continuation: Data(repeating: 0xC1, count: 32))
+    }
+    let completed = expectation(description: "uncertain token release blocks storage")
+    onMain {
+      harness.operation.start { result in
+        guard case .failure(.storage) = result else { return XCTFail("Cleanup uncertainty must block storage") }
+        completed.fulfill()
+      }
+    }
+    try enterFallback(harness)
+    wait(for: [completed], timeout: 8)
+    XCTAssertTrue(harness.gate.hasCleanupFault)
+    XCTAssertTrue(harness.retiredIdentities.isEmpty)
+    XCTAssertTrue(harness.enabled)
+  }
+
+  func testRemovalRetireAndReadbackFailuresBlockStorage() throws {
+    for readback in [false, true] {
+      let harness = try onMain { try BiometricSettingsHarness() }
+      defer { onMain { harness.closeWindow() } }
+      harness.enabled = true
+      if readback { harness.retireStarted = { _ in harness.readFailure = .cancelled } }
+      else { harness.retireFailure = .cancelled }
+      let completed = expectation(description: "retirement or readback uncertainty \(readback)")
+      onMain {
+        harness.operation.start { result in
+          guard case .failure(.storage) = result else { return XCTFail("Uncertain deletion/readback must block") }
+          completed.fulfill()
+        }
+      }
+      wait(for: [completed], timeout: 8)
+      XCTAssertTrue(harness.gate.hasCleanupFault)
+      XCTAssertEqual(harness.fallbackCalls, 0)
+    }
+  }
+
+  func testRemovalStorageFailureStillBlocksAfterRevocation() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    harness.removalFailure = .storage
+    let started = expectation(description: "OS authorization held before storage failure")
+    let completed = expectation(description: "late storage uncertainty retained")
+    let release = DispatchSemaphore(value: 0)
+    harness.removalRelease = release
+    harness.removalStarted = { _ in started.fulfill() }
+    onMain {
+      harness.operation.start { result in
+        guard case .failure(.storage) = result else { return XCTFail("Revocation must not hide storage uncertainty") }
+        completed.fulfill()
+      }
+    }
+    wait(for: [started], timeout: 8)
+    onMain { harness.operation.revoke() }
+    assertBusy(harness.gate)
+    release.signal()
+    wait(for: [completed], timeout: 8)
+    XCTAssertTrue(harness.gate.hasCleanupFault)
+    XCTAssertTrue(harness.enabled)
+    XCTAssertTrue(harness.retiredIdentities.isEmpty)
+  }
+
+  func testInterruptedDisableCannotRetireAfterOSAuthorizationReturnsLate() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    let prompted = expectation(description: "OS removal authorization held")
+    let completed = expectation(description: "late removal authorization cancelled")
+    let release = DispatchSemaphore(value: 0)
+    harness.removalRelease = release
+    harness.removalStarted = { _ in prompted.fulfill() }
+    var result: Result<Void, IOSVaultFailure>?
+    onMain { harness.operation.start { result = $0; completed.fulfill() } }
+    wait(for: [prompted], timeout: 8)
+    onMain { harness.foreground = false; harness.operation.revoke() }
+    assertBusy(harness.gate)
+    XCTAssertNil(result)
+    release.signal()
+    wait(for: [completed], timeout: 8)
+    assertCancelled(result)
+    XCTAssertTrue(harness.enabled)
+    XCTAssertTrue(harness.retiredIdentities.isEmpty)
+    XCTAssertEqual(harness.fallbackCalls, 0)
   }
 }

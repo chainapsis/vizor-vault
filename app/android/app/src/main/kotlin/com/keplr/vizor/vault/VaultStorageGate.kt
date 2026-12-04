@@ -13,6 +13,9 @@ internal class AndroidVaultStorageGate {
     val hasCleanupFault: Boolean get() = synchronized(lock) { fault }
     val removalPending: Boolean get() = synchronized(lock) { removal != null }
     fun block() = synchronized(lock) { fault = true }
+    // UI identity only. Unlike an observation ticket, this grants no access and
+    // remains comparable when a real cleanup fault must show a public failure.
+    fun presentationGeneration(): Long = synchronized(lock) { observationGeneration }
     fun observationTicket(): Long? = synchronized(lock) {
         if (fault || removal != null || nativeOwner != null) null else observationGeneration
     }

@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/pressable.dart';
@@ -87,14 +86,12 @@ class DeviceCheckGroups extends StatelessWidget {
       GroupCard(
         children: [
           for (final id in checks.manual)
-            VaultIdentifiedSemantics(
+            ConfirmRow(
               key: ValueKey(id),
               identifier: deviceCheckIdentifier(id, setup: setup),
-              child: ConfirmRow(
-                label: deviceCheckLabel(id, preparing: true),
-                checked: confirmed(id),
-                onChanged: onToggle == null ? null : (_) => onToggle!(id),
-              ),
+              label: deviceCheckLabel(id, preparing: true),
+              checked: confirmed(id),
+              onChanged: onToggle == null ? null : (_) => onToggle!(id),
             ),
         ],
       ),

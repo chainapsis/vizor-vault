@@ -31,59 +31,6 @@ enum LogoSize {
   final double points;
 }
 
-/// The Vizor Vault logo: the padlock mark, in one colour.
-///
-/// The mark is drawn in its own square, as the designer's file has it
-/// (`logo.svg`, 90 units a side), so its margins are part of it. On top of
-/// that it keeps clear space around itself, a quarter of its size on every
-/// side, so nothing a layout puts next to it can crowd it. Turn [clearSpace]
-/// off only where something else keeps that room, as inside the app icon.
-class VaultLogo extends StatelessWidget {
-  const VaultLogo({
-    super.key,
-    this.size = LogoSize.m,
-    this.color,
-    this.gradient = false,
-    this.clearSpace = true,
-  });
-
-  final LogoSize size;
-
-  /// The mark's colour: the ink unless set.
-  final Color? color;
-
-  /// Draw the mark in the app icon's crimson gradient in place of [color]:
-  /// for where the logo is the picture, not a label.
-  final bool gradient;
-
-  final bool clearSpace;
-
-  /// Clear space, as a share of the logo's size.
-  static const double clearSpaceShare = 0.25;
-
-  @override
-  Widget build(BuildContext context) {
-    final points = size.points;
-    final mark = CustomPaint(
-      size: Size.square(points),
-      painter: _MarkPainter(
-        color: color ?? context.colors.ink,
-        gradient: gradient,
-      ),
-    );
-    return Semantics(
-      image: true,
-      label: 'Vizor Vault',
-      child: clearSpace
-          ? Padding(
-              padding: EdgeInsets.all(points * clearSpaceShare),
-              child: mark,
-            )
-          : mark,
-    );
-  }
-}
-
 /// The Vizor Vault mark cast in liquid metal: Welcome's picture.
 ///
 /// The metal is Vizor Wallet's shader ([LiquidMetal]), run over the mark's
@@ -99,8 +46,8 @@ class VaultLogo extends StatelessWidget {
 /// otherwise vanish whenever such a reflection passed over it; this way the
 /// whole mark can be read at every moment.
 ///
-/// The mark keeps its own margins inside the square, as [VaultLogo] does, so
-/// the picture it makes is about three fifths of [size] wide.
+/// The mark keeps its own margins inside the square, so the picture is about
+/// three fifths of [size] wide.
 class VaultLogoMetal extends StatelessWidget {
   const VaultLogoMetal({super.key, this.size = heroSize});
 

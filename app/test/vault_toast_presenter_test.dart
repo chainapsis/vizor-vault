@@ -201,6 +201,42 @@ void main() {
     },
   );
 
+  for (final failure in <String?>[null, 'vault_cancelled', 'vault_denied']) {
+    testWidgets('deliberate hidden-vault cancellation is quiet $failure', (
+      tester,
+    ) async {
+      final rig = await prepare(tester);
+      final timing = _Timing();
+      await tester.pumpWidget(_host(rig, timing));
+      final returned = Completer<PassphraseOutcome>();
+      var contextReads = 0;
+      rig.passphrase.onContext = () async {
+        contextReads++;
+        return rig.passphrase.selected;
+      };
+      rig.passphrase.onLaunch = () => returned.future;
+      final opening = rig.app.openPassphraseWallet();
+      await _paint(tester);
+      expect(rig.app.nativePresentationCovered, isTrue);
+      expect(find.byKey(_toast), findsNothing);
+      if (failure == null) {
+        returned.complete(PassphraseOutcome.cancelled);
+      } else {
+        returned.completeError(NativeFailure(failure));
+      }
+      await opening;
+      await _paint(tester);
+      expect(rig.app.hasPassphraseWallet, isFalse);
+      expect(rig.app.passphraseMessage, isNull);
+      expect(rig.app.nativePresentationCovered, isFalse);
+      expect(find.byKey(_toast), findsNothing);
+      expect(find.text('Opening cancelled.'), findsNothing);
+      expect(timing.calls, 0);
+      if (failure == null) expect(contextReads, greaterThan(0));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('phrase return emits hidden once and unsafe retry stays inline', (
     tester,
   ) async {
@@ -285,10 +321,15 @@ void main() {
       expect(timing.calls, 0);
       await rig.app.closePassphraseWallet();
       await _paint(tester);
-      expect(
-        find.text(AppCopy.message(AppMessage.passphraseClosed)),
-        findsOneWidget,
-      );
+      expect(rig.app.passphraseMessage, isNull);
+      expect(find.text('Hidden vault closed.'), findsNothing);
+      expect(find.byKey(_toast), findsNothing);
+      expect(timing.calls, 0);
+      rig.vault.onConfigureBiometrics = () async =>
+          throw const NativeFailure('vault_expired');
+      await rig.app.configureVaultBiometrics();
+      await _paint(tester);
+      expect(find.byKey(_toast), findsOneWidget);
       expect(timing.calls, 1);
       await rig.app.lockWallet();
       await _paint(tester);

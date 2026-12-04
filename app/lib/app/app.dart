@@ -1,11 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/copy/shell_copy.dart';
 import '../features/account/native/account_client.dart';
-import '../core/design/appearance/app_appearance_client.dart';
 import '../features/wallet/state/account_display_name_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
 import '../features/scanning/native/camera_permission_client.dart';
@@ -20,7 +17,6 @@ import '../features/wallet/native/vault_client.dart';
 import '../core/wallet/signer_network_client.dart';
 import '../core/wallet/setup_metadata_client.dart';
 import 'app_controller.dart';
-import 'appearance/app_appearance_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
 import '../core/design/theme/app_theme.dart';
 import 'product_shell.dart';
@@ -35,7 +31,6 @@ class VaultApp extends StatefulWidget {
     super.key,
     required this.controller,
     this.cameraBuilder,
-    this.appearance,
     this.vaultService,
     this.networkService,
     this.recoveryService,
@@ -56,8 +51,6 @@ class VaultApp extends StatefulWidget {
 
   final VaultController controller;
 
-  /// A supplied controller remains owned by the caller.
-  final AppAppearanceController? appearance;
   final CameraBuilder? cameraBuilder;
   final VaultClient? vaultService;
   final SignerNetworkClient? networkService;
@@ -82,10 +75,7 @@ class VaultApp extends StatefulWidget {
 }
 
 class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
-  late final bool _ownsAppearance;
-  late final _appearance =
-      widget.appearance ??
-      AppAppearanceController(PlatformAppAppearanceClient());
+  bool _holdingInitialFrame = true;
   late final _connectionState = ConnectionStateController(
     widget.connectionStateService ?? const PlatformConnectionStateClient(),
   );
@@ -114,9 +104,9 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.deferFirstFrame();
+    _appController.addListener(_releaseInitialFrameWhenReady);
     if (kDebugMode) bindFixtureNetwork(_appController);
-    _ownsAppearance = widget.appearance == null;
-    if (!_appearance.loaded) unawaited(_appearance.load());
     WidgetsBinding.instance.addObserver(this);
     _connectionState.onLifecycle(
       WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.detached,
@@ -130,6 +120,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     });
   }
 
+  void _releaseInitialFrameWhenReady() {
+    if (_holdingInitialFrame && _appController.initialPresentationReady) {
+      _holdingInitialFrame = false;
+      WidgetsBinding.instance.allowFirstFrame();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _connectionState.onLifecycle(state);
@@ -138,35 +135,32 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _appController.removeListener(_releaseInitialFrameWhenReady);
+    if (_holdingInitialFrame) {
+      _holdingInitialFrame = false;
+      WidgetsBinding.instance.allowFirstFrame();
+    }
     if (kDebugMode) unbindFixtureNetwork();
     WidgetsBinding.instance.removeObserver(this);
     _connectionState.dispose();
-    if (_ownsAppearance) _appearance.dispose();
     _appController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _appearance,
-      builder: (context, _) => AppAppearanceScope(
-        controller: _appearance,
-        child: MaterialApp(
-          title: ShellCopy.vizorVault,
-          debugShowCheckedModeBanner: false,
-          theme: buildAppTheme(Brightness.light),
-          darkTheme: buildAppTheme(Brightness.dark),
-          themeMode: _appearance.themeMode,
-          scrollBehavior: const VaultScrollBehavior(),
-          builder: (context, child) =>
-              PresentationActivityObserver(child: child!),
-          home: ProductShell(
-            controller: _appController,
-            connectionState: _connectionState,
-            cameraBuilder: widget.cameraBuilder,
-          ),
-        ),
+    return MaterialApp(
+      title: ShellCopy.vizorVault,
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(Brightness.light),
+      darkTheme: buildAppTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
+      scrollBehavior: const VaultScrollBehavior(),
+      builder: (context, child) => PresentationActivityObserver(child: child!),
+      home: ProductShell(
+        controller: _appController,
+        connectionState: _connectionState,
+        cameraBuilder: widget.cameraBuilder,
       ),
     );
   }

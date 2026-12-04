@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter/services.dart';
-import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
@@ -317,8 +316,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(retirement.launches, hasLength(1));
       expect(rig.app.retirementBusy, isTrue);
-      expect(find.text('Removing vault…'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.bySemanticsLabel('Removing vault…'), findsOneWidget);
+      expect(find.text('Remove this vault?'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(find.bySemanticsIdentifier(VaultSemanticIds.toast), findsNothing);
       await captureDesignSurface(
@@ -339,11 +339,7 @@ void main() {
       expect(rig.app.retirementBusy, isFalse);
       expect(rig.app.canLaunchRetirement, isTrue);
       final toast = find.bySemanticsIdentifier(VaultSemanticIds.toast);
-      expect(toast, findsOneWidget);
-      expect(
-        tester.getSemantics(toast).label,
-        AppCopy.message(AppMessage.removalCancelled),
-      );
+      expect(toast, findsNothing);
       expect(find.text('Removal cancelled'), findsNothing);
       expect(find.text('Your vault remains on this phone.'), findsNothing);
       expect(find.text('Remove this vault?'), findsOneWidget);
@@ -360,7 +356,7 @@ void main() {
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
-        scenario: 'retirement-cancelled-toast',
+        scenario: 'retirement-cancelled-quiet',
         viewport: viewport,
         primaryControls: const ['Slide to remove', 'Keep vault'],
         evidence: const {'state': 'cancelled', 'scroll': 'initial-page'},

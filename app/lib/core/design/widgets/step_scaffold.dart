@@ -186,41 +186,39 @@ class StepScaffold extends StatelessWidget {
                 child: Stack(
                   children: [
                     Positioned.fill(
+                      // Scrolling pixels stop below the pinned title and controls.
+                      top: under,
                       child: MediaQuery.removePadding(
                         context: context,
                         removeTop: true,
-                        child: body != null
-                            ? Padding(
-                                padding: EdgeInsets.only(top: under),
-                                child: body!,
-                              )
-                            : EdgeFade(
-                                topExtent: under + 12,
-                                bottom: actions.isNotEmpty,
-                                child: SingleChildScrollView(
-                                  padding: EdgeInsets.fromLTRB(
-                                    VaultSpace.page,
-                                    under + 16,
-                                    VaultSpace.page,
-                                    40,
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment: align,
-                                    children: [
-                                      ...header,
-                                      if (header.isNotEmpty &&
-                                          content.isNotEmpty)
-                                        SizedBox(height: headingGap),
-                                      for (final child in content)
-                                        Reveal(
-                                          index: revealIndex++,
-                                          enabled: animateContent,
-                                          child: child,
-                                        ),
-                                    ],
-                                  ),
+                        child:
+                            body ??
+                            EdgeFade(
+                              topExtent: 12,
+                              bottom: actions.isNotEmpty,
+                              child: SingleChildScrollView(
+                                padding: EdgeInsets.fromLTRB(
+                                  VaultSpace.page,
+                                  16,
+                                  VaultSpace.page,
+                                  40,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: align,
+                                  children: [
+                                    ...header,
+                                    if (header.isNotEmpty && content.isNotEmpty)
+                                      SizedBox(height: headingGap),
+                                    for (final child in content)
+                                      Reveal(
+                                        index: revealIndex++,
+                                        enabled: animateContent,
+                                        child: child,
+                                      ),
+                                  ],
                                 ),
                               ),
+                            ),
                       ),
                     ),
                     Positioned(

@@ -2,9 +2,6 @@ import '../native/biometric_policy_change.dart';
 
 /// Presentation codes only; no authentication, custody or route authority.
 enum AppMessage {
-  appearanceLoadFailed,
-  appearanceSaveFailed,
-
   nativeCapabilityInspectionUnavailable,
 
   accountQrExpired,
@@ -13,9 +10,7 @@ enum AppMessage {
   setupUnverified,
   establishedWalletMissing,
   establishedProfileChanged,
-  passphraseClosed,
   passphraseOpened,
-  passphraseCancelled,
   passphraseExpired,
   passphraseUnavailable,
   walletChangeFailed,
@@ -24,7 +19,6 @@ enum AppMessage {
   vaultBiometricsChangeFailed,
   vaultFaceIdChangeFailed,
   vaultTouchIdChangeFailed,
-  setupCancelled,
   setupExpired,
   setupCleanupUncertain,
   setupIncomplete,
@@ -34,7 +28,6 @@ enum AppMessage {
   recoveryScreenshotDiscarded,
   recoveryScreenshotExposure,
   phraseHidden,
-  phraseCancelled,
   phraseInterrupted,
   phraseScreenshotExposure,
   custodyCleanupUncertain,
@@ -42,7 +35,6 @@ enum AppMessage {
   phraseUnavailable,
   phraseIncompleteActive,
   phraseIncompleteStorage,
-  accountQrCancelled,
   accountQrPresentationFailed,
   accountRevealStorage,
   accountRevealActive,

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
-import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
 import 'package:vizor_vault/core/native/app_version_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
@@ -14,7 +12,6 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
-import 'package:vizor_vault/app/appearance/app_appearance_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
@@ -70,55 +67,6 @@ Future<void> _selectCatalogNetwork(int network) async {
   _catalogNetwork = network;
   _catalogNetworkEpoch++;
   await verifyNativeSignerNetwork();
-}
-
-final class _CatalogAppearanceStore implements AppAppearanceClient {
-  _CatalogAppearanceStore(this.value);
-
-  AppAppearance value;
-
-  @override
-  Future<AppAppearance> read() async => value;
-
-  @override
-  Future<void> write(AppAppearance next) async => value = next;
-}
-
-final class _CatalogAppearanceHost extends StatefulWidget {
-  const _CatalogAppearanceHost({required this.brightness, required this.child});
-
-  final Brightness brightness;
-  final Widget child;
-
-  @override
-  State<_CatalogAppearanceHost> createState() => _CatalogAppearanceHostState();
-}
-
-final class _CatalogAppearanceHostState extends State<_CatalogAppearanceHost> {
-  late final AppAppearanceController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AppAppearanceController(
-      _CatalogAppearanceStore(
-        widget.brightness == Brightness.dark
-            ? AppAppearance.dark
-            : AppAppearance.light,
-      ),
-    );
-    unawaited(_controller.load());
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      AppAppearanceScope(controller: _controller, child: widget.child);
 }
 
 Future<Object?> _catalogMetadataCall(MethodCall call) async {
@@ -187,7 +135,7 @@ Widget _frame(
   child: MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: buildAppTheme(viewport.brightness).copyWith(platform: platform),
-    home: _CatalogAppearanceHost(brightness: viewport.brightness, child: child),
+    home: child,
   ),
 );
 

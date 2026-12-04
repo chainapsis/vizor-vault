@@ -1233,7 +1233,7 @@ void main() {
 
   setUpAll(() async {
     await loadCaptureFonts();
-    await loadIosCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
   });
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
@@ -2613,7 +2613,7 @@ void main() {
       final finish = Completer<Map<String, dynamic>>();
       final value = rig(finishReply: finish);
       await _reachReview(tester, value);
-      expectRequestBodyTop(tester, bottom: 0, top: 16);
+      expectRequestBodyTop(tester, bottom: 40, top: 16);
       expect(
         find.byKey(const ValueKey('review-request-context')),
         findsNothing,
@@ -2624,7 +2624,7 @@ void main() {
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
       expect(value.controller.review, same(frozen));
-      expectRequestBodyTop(tester, bottom: 0, top: 16);
+      expectRequestBodyTop(tester, bottom: 40, top: 16);
       finish.complete({
         'version': 1,
         'id': value.id,
@@ -2689,7 +2689,7 @@ void main() {
       await _finishScanCompletion(tester);
       expect(find.text('Sign vote'), findsOneWidget);
       expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
-      expectRequestBodyTop(tester, bottom: 20, top: 16);
+      expectRequestBodyTop(tester, bottom: 40, top: 16);
       await _closeController(tester, controller);
     });
   }
@@ -3930,7 +3930,21 @@ void main() {
     });
   }
 
-  for (final viewport in captureViewports) {
+  for (final (viewport, platform) in [
+    for (final viewport in captureViewports) (viewport, null),
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android])
+      for (final brightness in Brightness.values)
+        (
+          (
+            name: '393-axxxl-${platform.name}-${brightness.name}',
+            size: const Size(393, 852),
+            // Flutter's iOS AXXXL body scale is 53pt over the 17pt default.
+            textScale: 53 / 17,
+            brightness: brightness,
+          ),
+          platform,
+        ),
+  ]) {
     for (final more in [false, true]) {
       for (final timed in [false, true]) {
         testWidgets(
@@ -3970,7 +3984,7 @@ void main() {
                 key: boundary,
                 child: MaterialApp(
                   debugShowCheckedModeBanner: false,
-                  theme: buildAppTheme(viewport.brightness),
+                  theme: buildAppTheme(viewport.brightness, platform: platform),
                   home: SharedRequestScreen(
                     controller: controller,
                     onExit: controller.close,

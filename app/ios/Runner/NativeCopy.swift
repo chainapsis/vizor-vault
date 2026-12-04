@@ -19,15 +19,7 @@ enum IOSNativeCopy {
   static var passphraseSpaceWarning: String { text("native_passphrase_space_warning") }
   static var passphraseTooLongRetry: String { text("native_passphrase_too_long_retry") }
   static var biometricSetupLater: String { text("native_biometric_setup_later") }
-  static func biometricSetupUnavailable(_ name: String) -> String {
-    format("native_biometric_setup_unavailable", name)
-  }
-  static func biometricSetupNotEnrolled(_ name: String) -> String {
-    format("native_biometric_setup_not_enrolled", name)
-  }
-  static func biometricSetupLockedOut(_ name: String) -> String {
-    format("native_biometric_setup_locked_out", name)
-  }
+  static var backupBiometricReminder: String { text("native_recovery_setup_biometric_reminder") }
 
   private static func text(_ key: String) -> String {
     Bundle.main.localizedString(forKey: key, value: nil, table: "Localizable")
@@ -56,7 +48,6 @@ enum IOSNativeCopy {
     format("native_recovery_step_progress", step, count, name)
   }
   static var setupPhrasePaper: String { text("native_recovery_setup_phrase_paper") }
-  static var showSetupWords: String { text("native_recovery_setup_show_words") }
   static var setupPhraseNotice: String { text("native_recovery_setup_phrase_notice") }
   static var restorePhraseTitle: String { text("native_recovery_restore_phrase_title") }
   static var restorePhraseInstruction: String { text("native_recovery_restore_phrase_instruction") }
@@ -149,14 +140,6 @@ enum IOSNativeCopy {
   static func timeRemaining(minutes: Int, seconds: Int) -> String {
     format("native_recovery_time_remaining", minutes, seconds)
   }
-  static var confirmationMismatch: String { text("native_recovery_confirmation_mismatch") }
-  static var confirmationExhausted: String { text("native_recovery_confirmation_exhausted") }
-  static var backupNotConfirmed: String { text("native_recovery_backup_not_confirmed") }
-  static var createNewWallet: String { text("native_recovery_create_new_wallet") }
-  static var backupConfirmed: String { text("native_recovery_backup_confirmed") }
-  static var backupConfirmedDetail: String {
-    text("native_recovery_backup_confirmed_body")
-  }
   static var saveWallet: String { text("native_recovery_save_wallet") }
   static func backupQuizSelectWord(_ index: Int) -> String {
     String.localizedStringWithFormat(text("native_recovery_quiz_select"), index)
@@ -166,9 +149,6 @@ enum IOSNativeCopy {
     remaining == 1 ? text("native_recovery_quiz_one_try")
       : String.localizedStringWithFormat(text("native_recovery_quiz_tries"), remaining)
   }
-  static var backupQuizCheckPaper: String { text("native_recovery_quiz_check_paper") }
-  static var backupQuizCheckPaperBody: String { text("native_recovery_quiz_check_paper_body") }
-  static var backupQuizShowWords: String { text("native_recovery_quiz_show_words") }
   static var confirmBackup: String { text("native_recovery_confirm_title") }
   static var confirmBackupHeading: String { text("native_recovery_confirm_heading") }
   static var confirmBackupSaved: String { text("native_recovery_confirm_saved") }

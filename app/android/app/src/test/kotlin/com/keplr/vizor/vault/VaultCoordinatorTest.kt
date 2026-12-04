@@ -29,15 +29,20 @@ private class ManualVaultScheduler : VaultScheduler {
     val timers = mutableListOf<Timer>()
     var clock = 100L
     var rejectNextWorker = false
+    var inlineWork = false
     override fun now() = clock
     private var isMain = true
 
     override fun requireMain() { check(isMain) }
     override fun worker(body: () -> Unit) {
         if (rejectNextWorker) { rejectNextWorker = false; throw IllegalStateException() }
-        workers.addLast(body)
+        if (inlineWork) {
+            val previous = isMain
+            isMain = false
+            try { body() } finally { isMain = previous }
+        } else workers.addLast(body)
     }
-    override fun main(body: () -> Unit) { mains.addLast(body) }
+    override fun main(body: () -> Unit) { if (inlineWork) mainNow(body) else mains.addLast(body) }
     override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable = Timer(milliseconds, body).also { timers.add(it) }
     fun workerOne() {
         isMain = false
@@ -45,6 +50,15 @@ private class ManualVaultScheduler : VaultScheduler {
     }
     fun takeWorker(): () -> Unit = workers.removeFirst()
     fun mainOne() { mains.removeFirst().invoke() }
+    fun until(predicate: () -> Boolean) {
+        repeat(100) {
+            if (predicate()) return
+            if (workers.isNotEmpty()) workerOne()
+            else if (mains.isNotEmpty()) mainOne()
+            else error("No queued work before expected boundary")
+        }
+        error("Expected coordinator boundary did not arrive")
+    }
     fun mainNow(body: () -> Unit) {
         val previous = isMain
         isMain = true
@@ -392,8 +406,10 @@ class VaultCoordinatorTest {
         val admission = AndroidRustAdmission()
         val cameras = CameraAdmissionRegistry()
         var retryableCreationFailures = 0
+        var reportDurableCreation = false
         var creationPrepareCount = 0
         var setupProbe: ((ByteArray) -> ByteArray)? = null
+        var authorizedCreationOverride: ((ByteArray) -> VaultProtectedCreation)? = null
         val releasedSetupGrants = mutableListOf<ByteArray>()
         val sharedSpendAborts = mutableListOf<ByteArray>()
         val coordinator: AndroidVaultCoordinator = AndroidVaultCoordinator(
@@ -426,12 +442,18 @@ class VaultCoordinatorTest {
                     }
                     override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, onPublished: () -> Unit): VaultProtectedRead =
                         roundAuthorization ?: base.prepareRoundSigning(lease, terminal, onPublished)
+                    override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation =
+                        authorizedCreationOverride?.invoke(authorization) ?: base.prepareAuthorizedCreation(authorization)
+
                     override fun prepareCreation(
                         profile: AndroidVaultProfile,
                         passcode: ByteArray
                     ): VaultProtectedCreation {
                         creationPrepareCount++
-                        val prepared = base.prepareCreation(profile, passcode)
+                        val original = base.prepareCreation(profile, passcode)
+                        val prepared = object : VaultProtectedCreation by original {
+                            override val durableMutation get() = original.durableMutation || reportDurableCreation && blobs.contains()
+                        }
                         setupProbe?.let { probe ->
                             return object : VaultProtectedCreation by prepared {
                                 override fun authorizeSetupPIN(
@@ -579,7 +601,8 @@ class VaultCoordinatorTest {
             override fun close() = Unit
         }
 
-        assertTrue(f.coordinator.walletAction(3, "PublicFixture1!".encodeToByteArray()) {
+        assertTrue(f.coordinator.walletAction(3, "PublicFixture1!".encodeToByteArray(),
+            biometricPresented = { fail("Non-unlock operations cannot change unlock presentation") }) {
             f.results.add(it)
         })
         f.scheduler.drain()
@@ -591,6 +614,40 @@ class VaultCoordinatorTest {
         assertEquals(0, commits)
         assertTrue(f.storageGate.hasCleanupFault)
         assertEquals(VaultFailureCode.STORAGE, f.failure())
+    }
+
+    @Test fun unlockBiometricPresentationObserverCannotAuthorizeOrPreventCommit() {
+        val f = fixture()
+        var presented = 0
+        var commits = 0
+        f.walletCredentialAction = object : VaultCredentialAction {
+            override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt = object : VaultCredentialAttempt {
+                override val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, ByteArray(16) { 3 })
+                override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    commits++
+                    return ByteArray(44)
+                }
+                override fun close() = binding.close()
+            }
+            override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket): ByteArray = error("Prepared action only")
+            override fun close() = Unit
+        }
+        assertTrue(f.coordinator.walletAction(1, "PublicFixture1!".encodeToByteArray(),
+            biometricPresented = { presented++; error("Public fixture observer failure") }) { f.results.add(it) })
+        f.scheduler.drain()
+        assertEquals(1, presented)
+        assertEquals(0, commits)
+        assertTrue(f.biometricPresenter.pending)
+        assertTrue(f.results.isEmpty())
+        f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+        f.scheduler.drain()
+        assertEquals(1, commits)
+        assertTrue(f.results.single().isSuccess)
+        f.coordinator.cancel { }
+        f.scheduler.drain()
     }
 
     @Test fun passcodeChangeExpiryAfterPreparationCancelsExactAuthorizationWithoutCommit() {
@@ -2030,6 +2087,89 @@ class VaultCoordinatorTest {
         }
     }
 
+    @Test fun checkedSetupCommitFailuresTerminateWithoutRetryAndReleaseExactOwners() {
+        for (mode in AndroidRecoverySession.Mode.entries) {
+            for (code in listOf(VaultFailureCode.STORAGE, VaultFailureCode.PASSCODE_UNAVAILABLE,
+                VaultFailureCode.PASSCODE_DELAYED)) {
+                val f = fixture()
+                val grant = ByteArray(32) { 9 }
+                f.setupProbe = { grant }
+                var checked: Result<ByteArray>? = null
+                f.coordinator.checkRecoveryPIN(AndroidVaultProfile.STRONGBOX,
+                    "123456".encodeToByteArray()) { checked = it }
+                f.scheduler.drain()
+                val authorization = checkNotNull(checked).getOrThrow()
+                var preparedClosed = 0
+                var attempts = 0
+                var borrowedAuthorization: ByteArray? = null
+                var borrowedDraft: ByteArray? = null
+                var expectedDraft: ByteArray? = null
+                f.authorizedCreationOverride = { token ->
+                    assertArrayEquals(grant, token)
+                    borrowedAuthorization = token
+                    object : VaultProtectedCreation {
+                        override val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                        override val commitsViewing = false
+                        override val retryableFailure = true
+                        private fun reject(lifetime: AndroidVaultLifetime,
+                            ticket: AndroidVaultLifetime.Ticket, draft: ByteArray): ByteArray {
+                            lifetime.requireActive(ticket)
+                            borrowedDraft = draft
+                            expectedDraft = draft.copyOf()
+                            attempts++
+                            throw VaultFailure(code, waitMs = 5_000)
+                        }
+                        override fun confirmAndPersist(authenticated: Cipher?, token: ByteArray, answers: ByteArray,
+                            lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+                            viewingToken: ByteArray?): ByteArray = reject(lifetime, ticket, token)
+                        override fun completeRestoreAndPersist(authenticated: Cipher?, token: ByteArray,
+                            lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+                            viewingToken: ByteArray?): ByteArray = reject(lifetime, ticket, token)
+                        override fun close() { preparedClosed++ }
+                    }
+                }
+                val native = SyntheticRecoveryNative()
+                val recovery = AndroidRecoverySession(native, { f.scheduler.now() }, mode)
+                if (mode == AndroidRecoverySession.Mode.CREATE) {
+                    recovery.startQuiz()
+                    repeat(24) { recovery.chooseQuiz(recovery.quizGeneration, 0) }
+                } else {
+                    repeat(24) { recovery.replacePrefix(native.dictionaryWords[0]); recovery.select(0) }
+                    recovery.beginConfirmation()
+                }
+                val submission = AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX,
+                    f.coordinator, f::creationRetry)
+                val terminal = mutableListOf<Result<Unit>>()
+                submission.submit(ByteArray(0), authorization) { terminal.add(it) }
+                assertTrue(submission.hasAcceptedWork)
+                f.scheduler.drain()
+                assertEquals(1, attempts)
+                assertEquals(1, preparedClosed)
+                assertEquals(code, (terminal.single().exceptionOrNull() as VaultFailure).code)
+                assertTrue(f.creationRetries.isEmpty())
+                assertFalse(submission.hasAcceptedWork)
+                assertFalse(f.coordinator.isBusy)
+                assertFalse(f.coordinator.hasCleanupFault)
+                assertFalse(f.blobs.contains())
+                assertTrue(checkNotNull(borrowedAuthorization).all { it == 0.toByte() })
+                var cleanup: Result<Unit>? = null
+                submission.cancel { cleanup = it }
+                assertTrue(checkNotNull(cleanup).isSuccess)
+                assertEquals(AndroidRecoverySession.Phase.CLOSED, recovery.phase)
+                assertEquals("The accepted session must not abort its transferred token twice", 0, native.aborts)
+                assertArrayEquals(checkNotNull(expectedDraft), f.sessions.abortedDrafts.single())
+                assertTrue(checkNotNull(borrowedDraft).all { it == 0.toByte() })
+                f.coordinator.releaseRecoveryPIN(authorization) { assertTrue(it.isSuccess) }
+                f.scheduler.drain()
+                assertEquals(1, f.releasedSetupGrants.size)
+                assertArrayEquals(ByteArray(32) { 9 }, f.releasedSetupGrants.single())
+                assertTrue(authorization.all { it == 0.toByte() })
+                f.owner.close()
+                assertNotNull(f.storageGate.observationTicket())
+            }
+        }
+    }
+
     private fun submission(f: Fixture): AndroidRecoverySubmission {
         val native = SyntheticRecoveryNative()
         val recovery = AndroidRecoverySession(native, { f.scheduler.now() }, AndroidRecoverySession.Mode.CREATE)
@@ -2037,6 +2177,72 @@ class VaultCoordinatorTest {
         repeat(24) { recovery.chooseQuiz(recovery.quizGeneration, 0) }
         assertTrue(recovery.quizVerified)
         return AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator, f::creationRetry)
+    }
+
+    @Test fun immediateAcceptedRecoveryRecordsAcceptanceBeforeItsTerminalCallback() {
+        val f = fixture()
+        f.scheduler.inlineWork = true
+        val submission = submission(f)
+        var terminal: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) {
+            assertTrue(submission.wasAccepted)
+            terminal = it
+        }
+        assertTrue(checkNotNull(terminal).isSuccess)
+        assertTrue(submission.wasAccepted)
+        assertFalse(submission.hasAcceptedWork)
+        assertTrue(f.blobs.contains())
+    }
+
+    @Test fun synchronousRecoveryRefusalNeverRecordsAcceptedSaveWork() {
+        val f = fixture()
+        f.coordinator.pause()
+        val submission = submission(f)
+        var terminal: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) {
+            assertFalse(submission.wasAccepted)
+            terminal = it
+        }
+        assertTrue(checkNotNull(terminal).isFailure)
+        assertFalse(submission.wasAccepted)
+        assertFalse(f.blobs.contains())
+    }
+
+    @Test fun lostSavingFrameAfterTenSecondsCannotCancelHeldCommitOrReleaseItsRoot() {
+        val f = fixture()
+        val submission = submission(f)
+        var cancellations = 0
+        lateinit var owner: SetupFlowOwner
+        owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { true }, { _, _ -> }, {
+                cancellations++
+                submission.cancel { cleanup -> owner.finish(if (cleanup.isSuccess)
+                    submission.terminalOutcome ?: Result.failure(VaultFailure(VaultFailureCode.CANCELLED)) else cleanup) }
+            })
+        val lock = SetupFlowRequest(owner.id, owner.generation, 1, method = WalletCredentialMethod.PIN)
+        owner.acknowledge(lock)
+        owner.continueFlow(lock) {}
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { owner.finish(it) }
+        assertTrue(submission.hasAcceptedWork)
+        owner.publishPublic(SetupBackupPhase.SAVING)
+        val saving = SetupFlowRequest(owner.id, owner.generation, 3)
+        var completed: Map<String, Any>? = null
+        owner.awaitCompletion(saving) { completed = it }
+        f.scheduler.clock += SETUP_FRAME_ACK_WAIT_MS + 1
+        owner.revokeSavingFrame()
+        assertEquals(0, cancellations)
+        assertTrue(f.owner.isCurrent)
+        assertNull(f.storageGate.observationTicket())
+        assertTrue(f.coordinator.isBusy)
+        assertFalse(f.blobs.contains())
+        assertNull(completed)
+        f.scheduler.drain()
+        assertTrue(f.blobs.contains())
+        assertEquals("completed", completed!!["phase"])
+        assertEquals(0, cancellations)
+        assertFalse(f.coordinator.hasCleanupFault)
+        try { owner.acknowledge(saving); fail("Old frame cannot uncover terminal") }
+        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.CANCELLED, failure.code) }
     }
 
     @Test fun recoveryCancelWaitsForQueuedPreparationAndRejectsReplacementUntilClean() {
@@ -2078,6 +2284,40 @@ class VaultCoordinatorTest {
         assertTrue(f.coordinator.hasCleanupFault)
         f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
+    }
+
+    @Test fun recoveryCancelJoinsQueuedCompletedPublicationAndRetainsActualSuccess() {
+        val f = fixture()
+        val submission = submission(f)
+        var ordinaryReplies = 0
+        var cleanup: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { ordinaryReplies++ }
+        val operation = AndroidVaultCoordinator::class.java.getDeclaredField("operation").apply { isAccessible = true }
+        f.scheduler.until { operation.get(f.coordinator) == null }
+        assertTrue(f.blobs.contains())
+        assertNull(submission.terminalOutcome)
+        submission.cancel { cleanup = it }
+        assertNull(cleanup)
+        f.scheduler.drain()
+        assertTrue(checkNotNull(cleanup).isSuccess)
+        assertTrue(checkNotNull(submission.terminalOutcome).isSuccess)
+        assertEquals(0, ordinaryReplies)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun recoveryCancelDuringUnsettledDurableMutationRetainsStorageUncertainty() {
+        val f = fixture()
+        f.reportDurableCreation = true
+        val submission = submission(f)
+        var cleanup: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { fail("Cancellation owns delivery") }
+        f.scheduler.until { f.blobs.contains() }
+        submission.cancel { cleanup = it }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, (checkNotNull(cleanup).exceptionOrNull() as VaultFailure).code)
+        assertEquals(VaultFailureCode.STORAGE,
+            (checkNotNull(submission.terminalOutcome).exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasCleanupFault)
     }
 
 }

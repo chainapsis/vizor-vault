@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -102,6 +104,7 @@ void main() {
             findsOneWidget,
           );
           await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
+          await continueSetupLockThroughUi(tester);
           await tester.pumpAndSettle();
           expect(find.text('Two phones,\none wallet'), findsOneWidget);
           await tester.tap(find.text('Continue'));
@@ -118,6 +121,7 @@ void main() {
             await tester.tap(check);
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
+            await continueSetupLockThroughUi(tester);
             await tester.pumpAndSettle();
           }
           if (scenario == 'gallery-restore-selection') {

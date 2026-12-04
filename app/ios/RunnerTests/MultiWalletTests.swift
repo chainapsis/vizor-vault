@@ -1,5 +1,6 @@
 import XCTest
 import LocalAuthentication
+import MetalKit
 import Security
 import UIKit
 import Vision
@@ -598,6 +599,28 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertNil(controller.testFeedbackLabel.text)
   }
 
+  func testColdStandalonePINMarkStartsAfterTheDeferredVisibleBoundaryWithoutKeyboard() {
+    let controller = IOSWalletPINViewController(purpose: .unlock,
+      allowsMethodSelection: true) { _ in }
+    controller.testDisplaySafety = { true }
+    onMain { enter([], in: controller) }
+    defer { onMain { controller.finishPresentation() } }
+    let drawing = expectation(for: NSPredicate { _, _ in
+      self.onMain {
+        let nodes = self.descendants(controller.view)
+        guard let mark = nodes.compactMap({ $0 as? IOSVaultLiquidMetalMarkView }).first,
+              let metal = self.descendants(mark).compactMap({ $0 as? MTKView }).first else { return false }
+        return mark.bounds.size == CGSize(width: 56, height: 56) && !metal.isPaused
+      }
+    }, evaluatedWith: nil)
+    wait(for: [drawing], timeout: 5)
+    onMain {
+      XCTAssertEqual(controller.testPresentedPINCount, 0)
+      XCTAssertFalse(descendants(controller.view).compactMap { $0 as? UITextField }.contains(where: \.isFirstResponder),
+        "The initial PIN mark must wake without a password keyboard relayout")
+    }
+  }
+
   func testColdUnlockFitsAt320PointsAbove130PercentType() {
     onMain {
       let controller = IOSWalletPINViewController(purpose: .unlock,
@@ -633,8 +656,31 @@ final class MultiWalletTests: XCTestCase {
       }
       XCTAssertEqual(controller.testCredentialMethod, .pin)
       XCTAssertEqual(controller.testPresentedPINCount, 2)
-      XCTAssertEqual(toggle.currentTitle, "Use a password")
+      XCTAssertEqual(toggle.configuration?.title ?? toggle.currentTitle, "Use a password")
+      XCTAssertNotNil(toggle.configuration?.image)
+      XCTAssertEqual(toggle.configuration?.image?.size, CGSize(width: 16, height: 16))
+      XCTAssertEqual(toggle.configuration?.imagePlacement, .leading)
+      XCTAssertEqual(toggle.configuration?.imagePadding, 4)
+      XCTAssertEqual(toggle.configuration?.contentInsets,
+        NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 16))
+      XCTAssertEqual(toggle.titleLabel?.numberOfLines, 0)
+      XCTAssertEqual(toggle.titleLabel?.lineBreakMode, .byWordWrapping)
+      XCTAssertEqual(toggle.titleLabel?.font.pointSize,
+        IOSWalletPINViewController.methodSwitchTypography.font(compatibleWith: controller.traitCollection).pointSize)
+      XCTAssertTrue(toggle.constraints.contains {
+        $0.firstAttribute == .height && $0.relation == .greaterThanOrEqual && $0.constant == 44
+      })
       XCTAssertFalse(controller.testKeypadArea.isHidden)
+      controller.view.layoutIfNeeded()
+      XCTAssertGreaterThanOrEqual(toggle.bounds.height, 44)
+      XCTAssertGreaterThanOrEqual(toggle.bounds.width, 96)
+      XCTAssertLessThan(toggle.bounds.width, controller.view.bounds.width - 48)
+      XCTAssertEqual(toggle.convert(toggle.bounds, to: controller.view).midX,
+        controller.view.bounds.midX, accuracy: 0.5)
+      XCTAssertEqual(toggle.configuration?.background.backgroundColor, UIColor.clear)
+      XCTAssertLessThanOrEqual(controller.testKeypadArea.convert(
+        controller.testKeypadArea.bounds, to: controller.view).maxY,
+        toggle.convert(toggle.bounds, to: controller.view).minY)
       let keypadTop = controller.testKeypadArea.convert(
         controller.testKeypadArea.bounds, to: controller.view).minY
       for visible in [controller.testIndicators, controller.testFeedbackLabel] {
@@ -650,7 +696,14 @@ final class MultiWalletTests: XCTestCase {
       toggle.sendActions(for: .touchUpInside)
       XCTAssertEqual(controller.testCredentialMethod, .password)
       XCTAssertEqual(controller.testPresentedPINCount, 0)
-      XCTAssertEqual(toggle.currentTitle, "Use a 6-digit PIN")
+      XCTAssertEqual(toggle.configuration?.title ?? toggle.currentTitle, "Use a 6-digit PIN")
+      XCTAssertNotNil(toggle.configuration?.image)
+      controller.view.layoutIfNeeded()
+      let passwordContinue = self.descendants(controller.view).first {
+        $0.accessibilityIdentifier == "native.wallet.password.continue"
+      }!
+      XCTAssertLessThanOrEqual(passwordContinue.convert(passwordContinue.bounds, to: controller.view).maxY,
+        toggle.convert(toggle.bounds, to: controller.view).minY)
       field.text = "PublicFixture1!"
       field.sendActions(for: .editingChanged)
       toggle.sendActions(for: .touchUpInside)
@@ -668,6 +721,43 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(fresh.testCredentialMethod, .pin)
       XCTAssertFalse(fresh.testKeypadArea.isHidden)
       fresh.finishPresentation()
+    }
+  }
+
+  func testCompactMethodSwitchFitsBothMethodsAtLargeText() {
+    onMain {
+      for category in [UIContentSizeCategory.large, .accessibilityExtraLarge] {
+        let controller = IOSWalletPINViewController(purpose: .unlock,
+          allowsMethodSelection: true) { _ in }
+        if #available(iOS 17.0, *) {
+          controller.traitOverrides.preferredContentSizeCategory = category
+        }
+        enter([], in: controller)
+        defer { controller.finishPresentation() }
+        controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 812)
+        guard let toggle = descendants(controller.view).compactMap({ $0 as? UIButton }).first(where: {
+          $0.accessibilityIdentifier == "native.wallet.unlock.switch_method"
+        }) else { XCTFail("Missing method switch"); return }
+        for _ in 0..<2 {
+          for _ in 0..<3 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+          toggle.layoutIfNeeded()
+          let frame = toggle.convert(toggle.bounds, to: controller.view)
+          XCTAssertGreaterThanOrEqual(frame.width, 96)
+          XCTAssertLessThanOrEqual(frame.width, 272.5)
+          XCTAssertGreaterThanOrEqual(frame.height, 44)
+          XCTAssertEqual(frame.midX, 160, accuracy: 0.5)
+          guard let label = toggle.titleLabel else { XCTFail("Missing switch label"); return }
+          XCTAssertGreaterThanOrEqual(label.bounds.height + 0.5,
+            label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)).height)
+          XCTAssertEqual(toggle.configuration?.background.backgroundColor, UIColor.clear)
+          if category == .accessibilityExtraLarge {
+            XCTAssertGreaterThanOrEqual(label.font.pointSize / 14, 2)
+          } else {
+            XCTAssertLessThan(frame.width, 272)
+          }
+          toggle.sendActions(for: .touchUpInside)
+        }
+      }
     }
   }
 
@@ -689,8 +779,17 @@ final class MultiWalletTests: XCTestCase {
       toggle?.sendActions(for: .touchUpInside)
       XCTAssertEqual(controller.testCredentialMethod, .password)
       XCTAssertEqual(controller.testDetailLabel.text, "Try again in 0:01")
-      XCTAssertFalse(self.descendants(controller.view).compactMap { $0 as? UITextField }
-        .first { $0.accessibilityIdentifier == "native.wallet.password.input" }?.isEnabled ?? true)
+      let field = self.descendants(controller.view).compactMap { $0 as? UITextField }
+        .first { $0.accessibilityIdentifier == "native.wallet.password.input" }
+      let reveal = field.flatMap { field in
+        self.descendants(field).compactMap { $0 as? UIButton }.first
+      }
+      XCTAssertFalse(field?.isEnabled ?? true)
+      XCTAssertTrue(field?.isSecureTextEntry ?? false)
+      XCTAssertFalse(reveal?.isEnabled ?? true)
+      reveal?.sendActions(for: .touchUpInside)
+      XCTAssertTrue(field?.isSecureTextEntry ?? false,
+        "A delayed password field must not reveal through its disabled rightView")
       switched.fulfill()
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
@@ -790,36 +889,30 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
-  func testUnavailableSetupKeepsContinueWithoutAnExternalSettingsAction() throws {
-    for availability: IOSVaultBiometrics.SetupAvailability in [.notEnrolled, .lockedOut, .unavailable] {
+  func testNativeSetupContainsCredentialControlsWithoutPublicChoices() throws {
+    for method in [IOSWalletCredentialMethod.pin, .password] {
       let controller = IOSWalletPINViewController(purpose: .set,
-        showsSetupProgress: true, allowsMethodSelection: true,
-        setupBiometricPresentation: .init(displayName: "Face ID", systemImageName: "faceid"),
-        setupBiometricAvailability: availability) { _ in }
+        showsSetupProgress: true, credentialMethod: method) { _ in }
       controller.loadViewIfNeeded()
       let views = descendants(controller.view)
-      let toggle = try XCTUnwrap(views.compactMap { $0 as? UISwitch }.first)
-      XCTAssertFalse(toggle.isEnabled)
-      let labels = views.compactMap { $0 as? UILabel }
-      XCTAssertTrue(labels.contains { $0.text == IOSNativeCopy.biometricSetupLater })
-      let action = try XCTUnwrap(views.compactMap { $0 as? UIButton }.first {
-        $0.accessibilityIdentifier == "native.wallet.setup.method.continue" })
-      XCTAssertTrue(action.isEnabled)
+      XCTAssertFalse(views.contains { $0 is UISwitch })
+      XCTAssertFalse(views.contains { $0.accessibilityIdentifier?.hasPrefix("native.wallet.setup.method.") == true })
       XCTAssertFalse(views.compactMap { $0 as? UIButton }.contains {
         $0.currentTitle == "Open Settings" || $0.currentTitle == "Set up" })
+      XCTAssertEqual(controller.testCredentialMethod, method)
       controller.finishPresentation(revealing: false)
     }
   }
 
-  func testNativeMethodActionKeepsReadableWidthOnIPad() throws {
+  func testNativePasswordActionKeepsReadableWidthOnIPad() throws {
     try IOSRecoveryStyle.registerFonts()
     let controller = IOSWalletPINViewController(purpose: .set,
-      showsSetupProgress: true, allowsMethodSelection: true) { _ in }
+      showsSetupProgress: true, credentialMethod: .password) { _ in }
     controller.loadViewIfNeeded()
     controller.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
     controller.view.layoutIfNeeded()
     let action = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }.first {
-      $0.accessibilityIdentifier == "native.wallet.setup.method.continue" })
+      $0.accessibilityIdentifier == "native.wallet.password.continue" })
     XCTAssertEqual(action.bounds.width, 420, accuracy: 1)
     XCTAssertEqual(action.convert(action.bounds, to: controller.view).midX, 512, accuracy: 1)
     controller.finishPresentation(revealing: false)
@@ -911,15 +1004,8 @@ final class MultiWalletTests: XCTestCase {
         controller.finishPresentation()
       }
       let setup = IOSWalletPINViewController(purpose: .set, showsSetupProgress: true,
-        credentialMethod: .password, allowsMethodSelection: true,
-        setupBiometricPresentation: .init(displayName: "Face ID", systemImageName: "faceid"),
-        setupBiometricAvailability: .available) { _ in }
+        credentialMethod: .password) { _ in }
       setup.loadViewIfNeeded()
-      guard let proceed = self.descendants(setup.view).compactMap({ $0 as? UIButton }).first(where: {
-        $0.accessibilityIdentifier == "native.wallet.setup.method.continue" }) else {
-        XCTFail("Setup Continue is missing"); return
-      }
-      proceed.sendActions(for: .touchUpInside)
       XCTAssertTrue(self.descendants(setup.view).compactMap { $0 as? UILabel }.contains {
         $0.text == IOSNativeCopy.passwordRequirements && !$0.isHidden })
       XCTAssertEqual(IOSNativeCopy.passwordRequirements,
@@ -937,11 +1023,7 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(presentation.displayName, displayName)
       XCTAssertEqual(presentation.systemImageName, systemImageName)
       XCTAssertNotNil(UIImage(systemName: systemImageName))
-      let controller = IOSWalletPINViewController(
-        purpose: .set, setupBiometricPresentation: presentation
-      ) { _ in }
-      controller.loadViewIfNeeded()
-      XCTAssertEqual(controller.testBiometricBadgeSystemImageName, systemImageName)
+
     }
   }
 
@@ -1847,6 +1929,55 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(copiedPINs, [Array("987654".utf8), Array("123456".utf8)])
   }
 
+  func testUnlockBiometricCancellationReturnsToFreshCredentialsWithoutCompletingFlow() {
+    let retried = expectation(description: "biometric cancellation restores entry")
+    let delivered = expectation(description: "only a fresh authenticated attempt completes")
+    var controller: IOSWalletPINViewController!
+    var attempts = 0
+    var completions = 0
+    var oldCover: UIView?
+    let flow = IOSWalletPINAttemptFlow(
+      purpose: .unlock, allowsMethodSelection: true,
+      worker: DispatchQueue(label: "multi-wallet-test-biometric-cancel-retry"),
+      presenter: { controller = $0; $0.testDisplaySafety = { true } },
+      attempt: { _, current in
+        attempts += 1
+        XCTAssertTrue(current())
+        if attempts == 1 {
+          try DispatchQueue.main.sync {
+            try controller.beginUnlockBiometricPrompt()
+            oldCover = controller.view.subviews.last {
+              $0.accessibilityIdentifier == "native.wallet.entry.waiting"
+            }
+            controller.testPhaseChanged = { _, feedback in
+              XCTAssertEqual(feedback, .none)
+              retried.fulfill()
+            }
+          }
+          throw IOSVaultFailure.cancelled
+        }
+        return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
+      })
+    flow.start { result in
+      completions += 1
+      XCTAssertEqual(try? result.get().outcome, .ok)
+      delivered.fulfill()
+    }
+    enter([1, 2, 3, 4, 5, 6], in: controller)
+    wait(for: [retried], timeout: 2)
+    XCTAssertNotNil(oldCover)
+    XCTAssertNil(oldCover?.superview)
+    XCTAssertFalse(controller.isAwaitingUnlockBiometrics)
+    XCTAssertEqual(controller.testPresentedPINCount, 0)
+    XCTAssertEqual(attempts, 1)
+    XCTAssertEqual(completions, 0)
+    controller.testPhaseChanged = nil
+    enter([1, 2, 3, 4, 5, 6], in: controller)
+    wait(for: [delivered], timeout: 2)
+    XCTAssertEqual(attempts, 2)
+    XCTAssertEqual(completions, 1)
+  }
+
   func testPINAttemptKeepsUnavailableAuthenticationTerminal() {
     let delivered = expectation(description: "authentication unavailable delivered")
     var presented: [IOSWalletPINViewController] = []
@@ -2694,7 +2825,7 @@ final class MultiWalletTests: XCTestCase {
     onMain {
       XCTAssertTrue(bridge.testBeginRestoredMultiWalletRecovery(
         token: draft,
-        presentPIN: { purpose, feedback, completion in
+        presentPIN: { purpose, feedback, method, completion in
           XCTAssertEqual(purpose, .set)
           XCTAssertEqual(feedback, .none)
           let pad = IOSWalletPINViewController(
@@ -3238,13 +3369,13 @@ final class MultiWalletTests: XCTestCase {
           if #available(iOS 17.0, *) {
             host.traitOverrides.preferredContentSizeCategory = category
           }
-          for (copy, size, capped) in [
-            (IOSNativeCopy.phraseTitle, 24.0, false),
-            (IOSNativeCopy.passphraseTitle, 28.0, false),
-            (IOSNativeCopy.backupConfirmed, 28.0, true),
-            (IOSNativeCopy.backupNotConfirmed, 28.0, true),
+          // Public backup result titles are Flutter-owned and covered by
+          // setup_backup_result_layout_test.dart on both platform themes.
+          for (copy, size) in [
+            (IOSNativeCopy.phraseTitle, 24.0),
+            (IOSNativeCopy.passphraseTitle, 28.0),
           ] {
-            let label = capped ? IOSNativeTitleLabel.statusTitle() : IOSNativeTitleLabel(size: size)
+            let label = IOSNativeTitleLabel(size: size)
             label.text = copy
             host.view.addSubview(label)
             defer { label.removeFromSuperview() }
@@ -3602,6 +3733,140 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(submissions, 1)
       controller.finishPresentation()
     }
+  }
+
+  func testSubmittedUnlockPINStaysDisabledAndBiometricWaitingCannotReturnToCredentials() throws {
+    var submitted: IOSWalletPIN?
+    let controller = IOSWalletPINViewController(
+      purpose: .unlock, allowsMethodSelection: true
+    ) { result in submitted = try? result.get() }
+    controller.testDisplaySafety = { true }
+    enter([1, 2, 3, 4, 5, 6], in: controller)
+    defer {
+      submitted?.erase()
+      controller.finishPresentation()
+    }
+
+    let dots = try XCTUnwrap(controller.testIndicators as? UIStackView)
+    XCTAssertEqual(controller.testPresentedPINCount, 6)
+    XCTAssertEqual(dots.arrangedSubviews.compactMap { $0.subviews.first }.filter {
+      $0.backgroundColor == IOSRecoveryStyle.heading
+    }.count, 6)
+    let digits = descendants(controller.view).compactMap { $0 as? UIButton }.filter {
+      Int($0.configuration?.title ?? $0.currentTitle ?? "") != nil
+    }
+    XCTAssertEqual(digits.count, 10)
+    XCTAssertTrue(digits.allSatisfy { !$0.isEnabled })
+
+    try controller.beginUnlockBiometricPrompt()
+    let waiting = try XCTUnwrap(controller.view.subviews.last {
+      $0.accessibilityIdentifier == "native.wallet.entry.waiting"
+    })
+    let waitingNodes = descendants(waiting)
+    XCTAssertTrue(waiting.isOpaque)
+    XCTAssertEqual(waiting.backgroundColor, IOSRecoveryStyle.ground)
+    XCTAssertTrue(waiting.accessibilityElementsHidden)
+    XCTAssertTrue(waitingNodes.compactMap { ($0 as? UILabel)?.text }.isEmpty)
+    let mark = try XCTUnwrap(waitingNodes.compactMap { $0 as? UIImageView }.first)
+    waiting.layoutIfNeeded()
+    XCTAssertNotNil(mark.image)
+    XCTAssertEqual(mark.bounds.size, CGSize(width: 88, height: 88))
+    XCTAssertEqual(mark.center.x, waiting.bounds.midX, accuracy: 0.5)
+    XCTAssertEqual(mark.center.y, waiting.bounds.midY, accuracy: 0.5)
+    XCTAssertFalse(waitingNodes.contains { $0 is UITextField || $0 is UIButton })
+    XCTAssertFalse(waitingNodes.contains {
+      ["native.wallet.entry.waiting.dots", "native.wallet.entry.waiting.keypad",
+       "native.wallet.entry.waiting.password", "native.wallet.entry.waiting.unlock",
+       "native.wallet.entry.waiting.switch_method"].contains($0.accessibilityIdentifier)
+    })
+
+    try controller.beginUnlockBiometricPrompt()
+    let waitingAfterRepeat = controller.view.subviews.filter {
+      $0.accessibilityIdentifier == "native.wallet.entry.waiting"
+    }
+    XCTAssertEqual(waitingAfterRepeat.count, 1)
+    XCTAssertTrue(waitingAfterRepeat[0] === waiting)
+    XCTAssertTrue(descendants(waitingAfterRepeat[0]).compactMap { ($0 as? UILabel)?.text }.isEmpty)
+    XCTAssertTrue(digits.allSatisfy { !$0.isEnabled },
+      "Repeated prompt notification must not restore credential input")
+
+    // A cancelled/failed biometric returns to normal input, never a retained cover.
+    submitted?.erase()
+    submitted = nil
+    let restored = expectation(description: "completed PIN frame commits the restored entry phase")
+    controller.testPhaseChanged = { _, _ in restored.fulfill() }
+    controller.replace(purpose: .unlock, feedback: .mismatch,
+      completion: { result in submitted = try? result.get() }, reduceMotion: true)
+    wait(for: [restored], timeout: 1)
+    controller.testPhaseChanged = nil
+    XCTAssertNil(waiting.superview)
+    XCTAssertTrue(digits.allSatisfy(\.isEnabled))
+    enter([1, 2, 3, 4, 5, 6], in: controller)
+    try controller.beginUnlockBiometricPrompt()
+    let successCover = controller.view.subviews.last {
+      $0.accessibilityIdentifier == "native.wallet.entry.waiting"
+    }
+    var successor: UIView?
+    controller.configureEntryPresentationHandoff { child in
+      successor = child.makeEntryWaitingSurface()
+      return successor != nil
+    }
+    controller.finishPresentation()
+    let publicCover = try XCTUnwrap(successor)
+    XCTAssertTrue(publicCover === successCover,
+      "The existing cover must transfer to the entry lease without replacement")
+    XCTAssertTrue(publicCover.isOpaque)
+    XCTAssertTrue(descendants(publicCover).compactMap { ($0 as? UILabel)?.text }.isEmpty)
+    XCTAssertEqual(descendants(publicCover).compactMap { $0 as? UIImageView }.count, 1,
+      "The same privacy appearance persists through native completion and loading")
+  }
+
+  func testSubmittedStandalonePasswordConcealsAndDisablesRevealWhileBusy() throws {
+    var submitted: IOSWalletPIN?
+    let controller = IOSWalletPINViewController(
+      purpose: .unlock, allowsMethodSelection: true
+    ) { result in submitted = try? result.get() }
+    controller.testDisplaySafety = { true }
+    enter([], in: controller)
+    defer {
+      submitted?.erase()
+      controller.finishPresentation()
+    }
+    let toggle = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }.first {
+      $0.accessibilityIdentifier == "native.wallet.unlock.switch_method"
+    })
+    toggle.sendActions(for: .touchUpInside)
+    let field = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UITextField }.first {
+      $0.accessibilityIdentifier == "native.wallet.password.input"
+    })
+    let reveal = try XCTUnwrap(descendants(field).compactMap { $0 as? UIButton }.first)
+    let unlock = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }.first {
+      $0.accessibilityIdentifier == "native.wallet.password.continue"
+    })
+    field.text = "PublicFixture1!"
+    field.sendActions(for: .editingChanged)
+    XCTAssertTrue(unlock.isEnabled)
+    reveal.sendActions(for: .touchUpInside)
+    XCTAssertFalse(field.isSecureTextEntry)
+    unlock.sendActions(for: .touchUpInside)
+    XCTAssertNotNil(submitted)
+    XCTAssertFalse(field.isEnabled)
+    XCTAssertTrue(field.isSecureTextEntry)
+    XCTAssertFalse(reveal.isEnabled)
+    reveal.sendActions(for: .touchUpInside)
+    XCTAssertTrue(field.isSecureTextEntry)
+    XCTAssertFalse(unlock.isEnabled)
+    XCTAssertEqual(unlock.configuration?.showsActivityIndicator, true)
+    XCTAssertFalse(toggle.isEnabled)
+    XCTAssertEqual(toggle.alpha, 1, accuracy: 0.001)
+    toggle.setNeedsUpdateConfiguration()
+    let disabledInk = expectation(for: NSPredicate { _, _ in
+      toggle.configuration?.baseForegroundColor?.resolvedColor(with: toggle.traitCollection) ==
+        IOSWalletPINViewController.methodSwitchDisabledInk.resolvedColor(with: toggle.traitCollection)
+    }, evaluatedWith: nil)
+    wait(for: [disabledInk], timeout: 1)
+    XCTAssertEqual(toggle.configuration?.baseForegroundColor?.resolvedColor(with: toggle.traitCollection),
+      IOSWalletPINViewController.methodSwitchDisabledInk.resolvedColor(with: toggle.traitCollection))
   }
 
   func testWrongUnlockPINShakesOnlyTheDotsUnlessMotionIsReduced() {
@@ -4221,7 +4486,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-retry"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         XCTAssertEqual(purpose, .set)
         let controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, completion: completion)
@@ -4288,7 +4553,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-password-setup-retry"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         XCTAssertEqual(purpose, .set)
         let presented = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, credentialMethod: .password,
@@ -4359,7 +4624,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-passcode-back"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         XCTAssertEqual(purpose, .set)
         let controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, completion: completion)
@@ -4431,7 +4696,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-restore-entry-back"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         XCTAssertEqual(purpose, .set)
         let controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, completion: completion)
@@ -4494,7 +4759,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-confirm-mismatch"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, completion: completion)
         controller.testConfirmationMismatchSignaled = {
@@ -4562,7 +4827,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-confirm-back"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         XCTAssertNil(controller, "Set and Confirm must share one controller")
         controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, completion: completion)
@@ -4645,7 +4910,7 @@ final class MultiWalletTests: XCTestCase {
     root.present(parent, animated: false)
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner, worker: worker,
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         pin = IOSWalletPINViewController(purpose: purpose, feedback: feedback, completion: completion)
         pin.testDisplaySafety = { true }
         pin.testPhaseChanged = { next, _ in if next == .confirm { confirm.fulfill() } }
@@ -4708,7 +4973,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-worker-back"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, completion: completion)
         controller.testPhaseChanged = { purpose, _ in
@@ -4767,7 +5032,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-cancel"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         let value = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, completion: completion)
         controller = value; prompt.fulfill(); return value
@@ -4890,7 +5155,7 @@ final class MultiWalletTests: XCTestCase {
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-precommit-retry"),
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         XCTAssertEqual(purpose, .set)
         XCTAssertEqual(feedback, .none)
         let controller = IOSWalletPINViewController(
@@ -5971,8 +6236,6 @@ final class MultiWalletTests: XCTestCase {
         .first { $0.activationState == .foregroundActive })
     }
     let states: [(String, IOSWalletPINPurpose, IOSWalletCredentialMethod, Bool, IOSWalletPINFeedback)] = [
-      ("method", .set, .pin, true, .none),
-      ("method-unavailable", .set, .pin, true, .none),
       ("pin-set", .set, .pin, false, .none),
       ("pin-confirm", .confirm, .pin, false, .none),
       ("pin-unlock", .unlock, .pin, false, .none),
@@ -5997,31 +6260,13 @@ final class MultiWalletTests: XCTestCase {
         controller = IOSWalletPINViewController(purpose: purpose,
           walletName: purpose == .delete ? "Public fixture vault" : nil, feedback: feedback,
           showsSetupProgress: setup || purpose == .set || purpose == .confirm,
-          credentialMethod: method, allowsMethodSelection: setup,
-          setupBiometricPresentation: .init(displayName: "Face ID", systemImageName: "faceid"),
-          setupBiometricAvailability: name == "method-unavailable" ? .unavailable : .available
+          credentialMethod: method
         ) { result in try? result.get().erase() }
         if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = .large }
         presenter.present(controller, animated: false) { shown.fulfill() }
       }
       wait(for: [shown], timeout: 8)
       NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try NativePolishCapture.main {
-        let views = self.descendants(controller.view)
-        if name == "password-set" {
-          let choice = try XCTUnwrap(views.compactMap { $0 as? UIControl }.first {
-            $0.accessibilityIdentifier == "native.wallet.setup.method.password" })
-          choice.sendActions(for: .touchUpInside)
-          let proceed = try XCTUnwrap(views.compactMap { $0 as? UIButton }.first {
-            $0.accessibilityIdentifier == "native.wallet.setup.method.continue" })
-          proceed.sendActions(for: .touchUpInside)
-        }
-        if name == "method" {
-          let toggle = try XCTUnwrap(views.compactMap { $0 as? UISwitch }.first)
-          toggle.setOn(true, animated: false)
-          toggle.sendActions(for: .valueChanged)
-        }
-      }
       if name.hasPrefix("password-") {
         XCTAssertTrue(NativePolishCapture.keyboardVisible(controller, true),
           "Password captures wait for the software keyboard layout")
@@ -6236,6 +6481,24 @@ final class MultiWalletTests: XCTestCase {
         capture: { .safe }
       ) { _ in stamp("\(label)-callback", nil) }
       controller.overrideUserInterfaceStyle = style
+      if mode == .create {
+        controller.configurePublicBackup(from: presenter, accepted: {
+          XCTFail("The motion fixture must not save a vault")
+        }, transition: { [weak controller] phase, _ in
+          guard let controller else { XCTFail("The native motion owner disappeared"); return }
+          XCTAssertEqual(phase, .backupIntroduction)
+          stamp("\(label)-public-introduction-detached", nil)
+          XCTAssertTrue(controller.testPublicBackupDetached)
+          guard controller.acknowledgeSetupChoiceFrame() else {
+            XCTFail("The actual introduction cover must acknowledge before reveal"); return
+          }
+          do { try controller.continuePublicBackup(.revealWords) }
+          catch { XCTFail("The actual public handoff refused reveal: \(error)"); return }
+          presenter.present(controller, animated: false) {
+            stamp("\(label)-native-words-reattached", nil)
+          }
+        })
+      }
       stamp("\(label)-entry-begin", nil)
       presenter.present(controller, animated: false) {
         stamp("\(label)-entry-presented-covered", nil)
@@ -6247,6 +6510,7 @@ final class MultiWalletTests: XCTestCase {
       finishPause()
       stamp("\(label)-exit-end", nil)
       XCTAssertNil(presenter.presentedViewController)
+      controller.finishSetupFrameCover()
     }
     captureRecovery("create", mode: .create)
     captureRecovery("restore", mode: .restore)
@@ -6298,7 +6562,6 @@ final class MultiWalletTests: XCTestCase {
           presenter.presentedViewController == nil else {
       throw XCTSkip("The key window is not displaying an available Flutter presenter")
     }
-    let configuredAppearance = IOSAppAppearanceStore.shared.read()
     let actualStyle = presenter.traitCollection.userInterfaceStyle
     guard actualStyle == .light || actualStyle == .dark else {
       throw XCTSkip("The actual Flutter root has no resolved light or dark appearance")
@@ -6326,7 +6589,6 @@ final class MultiWalletTests: XCTestCase {
     }
     stamp("flutter-host-ready-class=\(String(describing: type(of: presenter)))"
       + ";first-frame-displayed=\(presenter.isDisplayingFlutterUI)"
-      + ";configured-appearance=\(configuredAppearance.rawValue)"
       + ";resolved-appearance=\(appearanceName)", nil)
     pause(0.35)
     try awaitCaptureRecorder(

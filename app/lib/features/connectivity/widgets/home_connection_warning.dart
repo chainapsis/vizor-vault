@@ -21,9 +21,7 @@ import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/widgets/vault_icon.dart';
-import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_components.dart';
 
@@ -574,34 +572,6 @@ class HomeConnectionWarningStrip extends StatelessWidget {
         ),
       );
     },
-  );
-}
-
-class HomeConnectionWarningAction extends StatelessWidget {
-  const HomeConnectionWarningAction({
-    super.key,
-    required this.observation,
-    required this.onPressed,
-  });
-
-  final ConnectionObservation observation;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.center,
-    child: VaultIdentifiedSemantics(
-      identifier: VaultSemanticIds.homeConnectionWarning,
-      child: TextButton.icon(
-        onPressed: onPressed,
-        style: TextButton.styleFrom(foregroundColor: context.warningMark),
-        icon: const VaultIcon(VaultGlyph.warning, size: 20),
-        label: Text(
-          _activeConnectionWarning(observation),
-          textAlign: TextAlign.center,
-        ),
-      ),
-    ),
   );
 }
 

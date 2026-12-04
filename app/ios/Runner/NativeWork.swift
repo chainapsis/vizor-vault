@@ -148,6 +148,7 @@ struct IOSBiometricSettingsProvider {
   let isEnabled: (IOSWalletCredentialIdentity) throws -> Bool
   let configure: (IOSWalletCredentialIdentity, Bool, @escaping () -> Bool,
                   @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void
+  let authorizeRemoval: (IOSWalletCredentialIdentity, @escaping () -> Bool) throws -> IOSVaultBiometrics.RemovalAuthorization
   let retire: (IOSWalletCredentialIdentity) throws -> Void
 
   static let live = IOSBiometricSettingsProvider(
@@ -156,10 +157,11 @@ struct IOSBiometricSettingsProvider {
       IOSVaultBiometrics.shared.configure(identity, enable: enable,
         current: current, completion: completion)
     },
+    authorizeRemoval: { try IOSVaultBiometrics.shared.authorizeRemoval($0, current: $1) },
     retire: { try IOSVaultBiometrics.shared.retire($0) })
 }
 
-/// Retains the exact first-factor owner until accepted native work and any
+/// Retains the exact settings owner until accepted native work and any
 /// enrollment retirement drain. Inactivity hides UI without renewing authority.
 final class IOSBiometricSettingsOperation {
   enum CaptureState: Equatable { case safe, captured, unknown }
@@ -178,7 +180,9 @@ final class IOSBiometricSettingsOperation {
   }
   private enum Phase {
     case idle, preparing
-    case waitingForConfirmation(Bool), confirming(Bool), configuring(Bool)
+    case waitingForConfiguration(Bool), configuring(Bool), verifyingEnable
+    case authorizingRemoval, waitingForRemovalResult(Result<IOSVaultBiometrics.RemovalAuthorization, IOSVaultFailure>)
+    case waitingForFallback, authorizingFallback
     case waitingForResult(Bool, Result<Void, IOSVaultFailure>)
     case waitingForPolicyUpdate, updatingPolicy
     case waitingForPolicyResult(Result<Void, IOSVaultFailure>)
@@ -194,7 +198,8 @@ final class IOSBiometricSettingsOperation {
   private let foregroundAdmission: () -> Bool
   private let worker: DispatchQueue
   private let provider: IOSBiometricSettingsProvider
-  private let authorization: Authorization
+  private let authorization: Authorization?
+  private let fallbackAttempt: IOSWalletPINAttemptFlow.Attempt?
   private let signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)?
   private let releaseAuthorization: (Data) throws -> Void
   private var expiration: DispatchWorkItem?
@@ -204,11 +209,11 @@ final class IOSBiometricSettingsOperation {
   private weak var presenter: UIViewController?
   private weak var window: UIWindow?
   private weak var scene: UIWindowScene?
-  private weak var confirmation: UIAlertController?
+  private var fallback: IOSWalletPINAttemptFlow?
+  private var ownsNewEnrollment = false
   private var phase = Phase.idle
 
   #if DEBUG
-  var testConfirmation: ((Bool, @escaping () -> Void, @escaping () -> Void) -> Void)?
   var testCaptureState: (() -> CaptureState)?
   #endif
 
@@ -220,7 +225,8 @@ final class IOSBiometricSettingsOperation {
        selectionIsCurrent: @escaping () -> Bool,
        foregroundAdmission: @escaping () -> Bool,
        signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)? = nil,
-       authorization: Data, releaseAuthorization: @escaping (Data) throws -> Void) {
+       authorization: Data?, releaseAuthorization: @escaping (Data) throws -> Void,
+       fallbackAttempt: IOSWalletPINAttemptFlow.Attempt? = nil) {
     self.owner = owner; self.use = use; self.identity = identity
     self.lifetime = lifetime; self.deadline = deadline
     self.presenter = presenter
@@ -231,7 +237,8 @@ final class IOSBiometricSettingsOperation {
     self.selectionIsCurrent = selectionIsCurrent
     self.foregroundAdmission = foregroundAdmission
     self.signingPolicyUpdate = signingPolicyUpdate
-    self.authorization = Authorization(authorization)
+    self.authorization = authorization.map(Authorization.init)
+    self.fallbackAttempt = fallbackAttempt
     self.releaseAuthorization = releaseAuthorization
   }
 
@@ -276,8 +283,9 @@ final class IOSBiometricSettingsOperation {
     worker.async {
       let prepared: Result<Bool, IOSVaultFailure>
       do {
-        guard self.use.isCurrent else { throw IOSVaultFailure.cancelled }
-        try self.authorization.release(using: self.releaseAuthorization)
+        // Revocation still has to release any accepted first-factor token.
+        do { try self.authorization?.release(using: self.releaseAuthorization) }
+        catch { throw IOSVaultFailure.storage }
         guard self.isCurrent else { throw IOSVaultFailure.cancelled }
         prepared = .success(self.signingPolicyUpdate == nil
           ? try self.provider.isEnabled(self.identity) : false)
@@ -292,7 +300,7 @@ final class IOSBiometricSettingsOperation {
     switch result {
     case .failure(let failure): finish(.failure(failure))
     case .success(let enabled):
-      phase = signingPolicyUpdate == nil ? .waitingForConfirmation(enabled) : .waitingForPolicyUpdate
+      phase = signingPolicyUpdate == nil ? .waitingForConfiguration(enabled) : .waitingForPolicyUpdate
       resume()
     }
   }
@@ -338,8 +346,14 @@ final class IOSBiometricSettingsOperation {
       revoke(); return
     }
     guard foreground else { return }
+    if let presented = presenter?.presentedViewController {
+      if presented === departingCredential { return }
+      revoke(); return
+    }
     switch phase {
-    case .waitingForConfirmation(let enabled): showConfirmation(enabled: enabled)
+    case .waitingForConfiguration(let enabled): configure(wasEnabled: enabled)
+    case .waitingForRemovalResult(let result): receiveRemoval(result)
+    case .waitingForFallback: authorizeFallback()
     case .waitingForResult(let enabled, let configured): settle(configured, wasEnabled: enabled)
     case .waitingForPolicyUpdate: updateSigningPolicy()
     case .waitingForPolicyResult(let result): settleSigningPolicy(result)
@@ -382,71 +396,172 @@ final class IOSBiometricSettingsOperation {
     else { finish(isCurrent ? result : .failure(.cancelled)) }
   }
 
-  private func showConfirmation(enabled: Bool) {
-    guard let presenter else { revoke(); return }
-    if let presented = presenter.presentedViewController {
-      if presented === departingCredential { return }
-      revoke(); return
+  private func configure(wasEnabled: Bool) {
+    guard case .waitingForConfiguration = phase else { return }
+    guard isCurrent, samePresentation, captureState == .safe else { revoke(); return }
+    if wasEnabled {
+      phase = .authorizingRemoval
+      worker.async {
+        let result: Result<IOSVaultBiometrics.RemovalAuthorization, IOSVaultFailure>
+        do {
+          guard self.isCurrent else { throw IOSVaultFailure.cancelled }
+          result = .success(try self.provider.authorizeRemoval(self.identity, { self.isCurrent }))
+        } catch { result = .failure((error as? IOSVaultFailure) ?? .storage) }
+        DispatchQueue.main.async {
+          guard case .authorizingRemoval = self.phase else { return }
+          self.phase = .waitingForRemovalResult(result)
+          if !self.isCurrent { self.revoke() } else { self.resume() }
+        }
+      }
+      return
     }
-    phase = .confirming(enabled)
-    let confirm = { [weak self] in self?.confirm(wasEnabled: enabled) }
-    let cancel = { [weak self] in self?.revoke() }
-    #if DEBUG
-    if let testConfirmation {
-      testConfirmation(enabled, { confirm() }, { cancel() }); return
+    phase = .configuring(false)
+    provider.configure(identity, true, { [weak self] in self?.isCurrent == true }) { configured in
+      DispatchQueue.main.async {
+        guard case .configuring(false) = self.phase else { return }
+        guard case .success = configured else {
+          self.phase = .waitingForResult(false, configured)
+          if !self.isCurrent { self.settle(configured, wasEnabled: false) } else { self.resume() }
+          return
+        }
+        self.ownsNewEnrollment = true
+        self.phase = .verifyingEnable
+        self.worker.async {
+          let verified: Result<Void, IOSVaultFailure>
+          do {
+            guard try self.provider.isEnabled(self.identity) else { throw IOSVaultFailure.storage }
+            verified = .success(())
+          } catch { verified = .failure(.storage) }
+          DispatchQueue.main.async {
+            guard case .verifyingEnable = self.phase else { return }
+            self.phase = .waitingForResult(false, verified)
+            if !self.isCurrent { self.settle(verified, wasEnabled: false) } else { self.resume() }
+          }
+        }
+      }
     }
-    #endif
-    let name = IOSVaultBiometrics.displayName()
-    let action = enabled ? "Turn off" : "Turn on"
-    let alert = UIAlertController(title: "\(action) \(name)?", message: enabled
-      ? "You will no longer be asked for \(name) after your PIN or password."
-      : "You will be asked for \(name) after your PIN or password.", preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cancel() })
-    alert.addAction(UIAlertAction(title: action, style: enabled ? .destructive : .default) { _ in confirm() })
-    confirmation = alert
-    presenter.present(alert, animated: true)
   }
 
-  private func confirm(wasEnabled: Bool) {
-    guard case .confirming = phase else { return }
-    guard isCurrent, samePresentation, captureState == .safe else { revoke(); return }
-    phase = .configuring(wasEnabled)
-    provider.configure(identity, !wasEnabled, { [weak self] in self?.isCurrent == true }) { configured in
+  private func receiveRemoval(_ result: Result<IOSVaultBiometrics.RemovalAuthorization, IOSVaultFailure>) {
+    guard case .waitingForRemovalResult = phase else { return }
+    switch result {
+    case .failure(let failure): finish(.failure(failure))
+    case .success(.authorized): disable()
+    case .success(.credentialRequired):
+      phase = .waitingForFallback
+      resume()
+    }
+  }
+
+  private func authorizeFallback() {
+    guard case .waitingForFallback = phase, let fallbackAttempt, let presenter else {
+      finish(.failure(.storage)); return
+    }
+    phase = .authorizingFallback
+    let flow = IOSWalletPINAttemptFlow(purpose: .authorize, credentialMethod: identity.method,
+      worker: worker, presenter: { [weak self, weak presenter] controller in
+        guard let self, let presenter, self.isCurrent, self.foreground,
+              self.captureState == .safe, presenter.presentedViewController == nil else {
+          throw IOSVaultFailure.cancelled
+        }
+        self.departingCredential = controller
+        controller.afterCredentialDismissal { [weak self] in self?.resume() }
+        presenter.present(controller, animated: false)
+      }, attempt: { [weak self] pin, current in
+        guard let self else { throw IOSVaultFailure.cancelled }
+        return try fallbackAttempt(pin, { self.isCurrent && current() })
+      })
+    fallback = flow
+    flow.start { [weak self] result in self?.receiveFallback(result) }
+  }
+
+  private func receiveFallback(_ result: Result<IOSWalletAttemptResult, IOSVaultFailure>) {
+    guard case .authorizingFallback = phase else { return }
+    fallback = nil
+    switch result {
+    case .success(let attempt) where attempt.outcome == .ok && attempt.continuation.count == 32 &&
+      attempt.continuation.contains(where: { $0 != 0 }):
+      // A revoked flow may still return an accepted Rust continuation. Always
+      // drain that exact token, including when removal is no longer authorized.
+      disable(pendingAuthorization: attempt.continuation)
+    case .failure(let failure): finish(.failure(failure))
+    default: finish(.failure(.storage))
+    }
+  }
+
+  private func disable(pendingAuthorization: Data? = nil) {
+    phase = .configuring(true)
+    let pending = pendingAuthorization.map(Authorization.init)
+    worker.async {
+      var released = false
+      var result: Result<Void, IOSVaultFailure>
+      do {
+        try self.lifetime.commit(self.deadline) {
+          guard self.isCurrent else { throw IOSVaultFailure.cancelled }
+          if let pending {
+            released = true
+            do { try pending.release(using: self.releaseAuthorization) }
+            catch { throw IOSVaultFailure.storage }
+          }
+          guard self.isCurrent else { throw IOSVaultFailure.cancelled }
+          do {
+            try self.provider.retire(self.identity)
+            guard try !self.provider.isEnabled(self.identity) else { throw IOSVaultFailure.storage }
+          } catch { throw IOSVaultFailure.storage }
+          guard self.isCurrent else { throw IOSVaultFailure.cancelled }
+        }
+        result = .success(())
+      } catch { result = .failure((error as? IOSVaultFailure) ?? .storage) }
+      if let pending, !released {
+        do { try pending.release(using: self.releaseAuthorization) }
+        catch { result = .failure(.storage) }
+      }
       DispatchQueue.main.async {
-        guard case .configuring = self.phase else { return }
-        self.phase = .waitingForResult(wasEnabled, configured)
-        if !self.isCurrent { self.settle(configured, wasEnabled: wasEnabled) }
-        else { self.resume() }
+        guard case .configuring(true) = self.phase else { return }
+        self.phase = .waitingForResult(true, result)
+        if !self.isCurrent { self.settle(result, wasEnabled: true) } else { self.resume() }
       }
     }
   }
 
   private func settle(_ configured: Result<Void, IOSVaultFailure>, wasEnabled: Bool) {
     guard case .waitingForResult = phase else { return }
-    if !wasEnabled, case .success = configured, !isCurrent {
+    let succeeded: Bool
+    if case .success = configured { succeeded = true } else { succeeded = false }
+    if !wasEnabled, ownsNewEnrollment, !isCurrent || !succeeded {
       phase = .retiring
       worker.async {
-        let settled = NativeBridge.settleExpiredBiometricEnable(configured,
-          identity: self.identity, current: false, retire: self.provider.retire)
+        let settled: Result<Void, IOSVaultFailure>
+        do {
+          try self.provider.retire(self.identity)
+          guard try !self.provider.isEnabled(self.identity) else { throw IOSVaultFailure.storage }
+          if case .failure(.storage) = configured { settled = .failure(.storage) }
+          else { settled = .failure(.cancelled) }
+        } catch { settled = .failure(.storage) }
         DispatchQueue.main.async {
           guard case .retiring = self.phase else { return }
           self.phase = .idle
           self.finish(settled)
         }
       }
-    } else { finish(configured) }
+    } else if case .failure(.storage) = configured { finish(configured) }
+    else { finish(isCurrent ? configured : .failure(.cancelled)) }
   }
 
   func revoke() {
     precondition(Thread.isMainThread)
     lifetime.close()
     switch phase {
-    case .waitingForConfirmation, .confirming, .waitingForPolicyUpdate:
+    case .waitingForRemovalResult(.failure(.storage)):
+      finish(.failure(.storage))
+    case .waitingForConfiguration, .waitingForRemovalResult, .waitingForFallback, .waitingForPolicyUpdate:
       finish(.failure(.cancelled))
+    case .authorizingFallback: fallback?.cancel()
     case .waitingForResult(let enabled, let configured): settle(configured, wasEnabled: enabled)
     case .waitingForPolicyResult(let result): settleSigningPolicy(result)
     // Accepted work must settle before its storage owner can be released.
-    case .idle, .preparing, .configuring, .updatingPolicy, .retiring, .closed: break
+    case .idle, .preparing, .authorizingRemoval, .configuring, .verifyingEnable,
+         .updatingPolicy, .retiring, .closed: break
     }
   }
 
@@ -457,10 +572,9 @@ final class IOSBiometricSettingsOperation {
     expiration?.cancel(); expiration = nil
     activationObservers.forEach(NotificationCenter.default.removeObserver)
     activationObservers.removeAll()
-    authorization.erase()
+    authorization?.erase()
     if case .failure(.storage) = result { use.block() }
-    confirmation?.dismiss(animated: false)
-    confirmation = nil
+    fallback = nil
     use.close(); owner.close()
     let callback = completion; completion = nil
     callback?(result)

@@ -583,14 +583,21 @@ enum IOSPresentationRequest {
           isVersionTwo(source["version"]) else { return false }
     return true
   }
-  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession)? {
+  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession, IOSVaultAvatar?)? {
     guard let source = value as? [String: Any],
-          Set(source.keys) == ["version", "session", "name"],
+          Set(source.keys) == ["version", "session", "name"] ||
+            Set(source.keys) == ["version", "session", "name", "avatar"],
           isVersionTwo(source["version"]), let name = source["name"] as? String,
           let canonical = IOSVaultAccountName.canonical(name),
           let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
     else { return nil }
-    return (canonical, session)
+    var avatar: IOSVaultAvatar?
+    if source.keys.contains("avatar") {
+      guard let raw = source["avatar"] as? String,
+            let parsed = IOSVaultAvatar(rawValue: raw) else { return nil }
+      avatar = parsed
+    }
+    return (canonical, session, avatar)
   }
   static func selectedAvatarWrite(_ value: Any?) -> (IOSVaultAvatar, IOSWalletSelectionSession)? {
     guard let source = value as? [String: Any],
@@ -640,70 +647,6 @@ enum IOSPresentationRequest {
   }
   private static func isId(_ id: String) -> Bool {
     id.count == 64 && id.unicodeScalars.allSatisfy { (48...57).contains($0.value) || (97...102).contains($0.value) }
-  }
-}
-
-
-/// App-wide, non-secret appearance. Independent of custody and selected account.
-enum IOSAppAppearance: String, CaseIterable {
-  case system, light, dark
-  var style: UIUserInterfaceStyle {
-    switch self { case .system: .unspecified; case .light: .light; case .dark: .dark }
-  }
-}
-
-enum IOSAppAppearanceCommand {
-  case read
-  case write(IOSAppAppearance)
-
-  static func parse(method: String, arguments: Any?) -> IOSAppAppearanceCommand? {
-    guard let map = arguments as? [String: Any],
-          let version = map["version"] as? NSNumber,
-          CFGetTypeID(version) != CFBooleanGetTypeID(),
-          !CFNumberIsFloatType(version), version.int64Value == 1 else { return nil }
-    switch method {
-    case "appAppearanceRead":
-      return Set(map.keys) == ["version"] ? .read : nil
-    case "appAppearanceWrite":
-      guard Set(map.keys) == ["version", "theme"],
-            let raw = map["theme"] as? String,
-            let theme = IOSAppAppearance(rawValue: raw) else { return nil }
-      return .write(theme)
-    default: return nil
-    }
-  }
-}
-
-final class IOSAppAppearanceStore {
-  static let shared = IOSAppAppearanceStore(defaults: .standard)
-  static let key = "vault_ui_theme"
-  private let defaults: UserDefaults
-
-  init(defaults: UserDefaults) { self.defaults = defaults }
-
-  func read() -> IOSAppAppearance {
-    defaults.string(forKey: Self.key).flatMap(IOSAppAppearance.init(rawValue:)) ?? .system
-  }
-
-  func write(_ theme: IOSAppAppearance) -> Bool {
-    defaults.set(theme.rawValue, forKey: Self.key)
-    return read() == theme
-  }
-
-  func apply(to window: UIWindow) {
-    precondition(Thread.isMainThread)
-    let style = read().style
-    if window.overrideUserInterfaceStyle != style { window.overrideUserInterfaceStyle = style }
-    window.backgroundColor = IOSRecoveryStyle.ground
-  }
-
-  func applyToWindows() {
-    precondition(Thread.isMainThread)
-    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-      // UIKit owns additional transparent windows, including text-input overlays.
-      // Giving those windows the app's ground colour hides the Flutter surface.
-      if let window = (scene.delegate as? SceneDelegate)?.window { apply(to: window) }
-    }
   }
 }
 

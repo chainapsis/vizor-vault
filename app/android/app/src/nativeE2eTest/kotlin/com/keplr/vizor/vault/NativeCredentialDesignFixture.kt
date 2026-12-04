@@ -31,10 +31,10 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
         val result = Bundle()
         try {
             check(actor.targetContext.packageName == "com.keplr.vizor.vault.e2e")
-            AppAppearance.write(actor.targetContext, AppAppearance.Theme.LIGHT)
+            SystemAppearance.LIGHT.apply(actor)
             compactOnly = arguments.getString("states") == "compact-credentials"
             backupOnly = arguments.getString("states") == "backup-large"
-            val availabilityOnly = arguments.getString("states") == "biometric-availability"
+            check(arguments.getString("states") != "biometric-availability") { "Lock method is rendered by Flutter" }
             focusPurpose = arguments.getString("purpose")?.also { value ->
                 check(compactOnly && WalletPasscodePurpose.entries.any { it.name == value })
             }
@@ -43,6 +43,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             activity = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("vaultPublicRecoveryFixture", true)
+                .putExtra("vaultMultiWalletStoreMode", true)
                 .putExtra("vaultE2ERootNamespace", "credential-design-${java.util.UUID.randomUUID()}")) as E2EMainActivity
             actor.waitForIdleSync()
             if (arguments.getString("states") == "hidden-entry") {
@@ -66,23 +67,6 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 actor.finish(Activity.RESULT_OK, result)
                 return
             }
-            if (!compactOnly && !backupOnly) {
-            for (setup in if (availabilityOnly) listOf(false) else listOf(true, false)) {
-                main {
-                    activity.intent.putExtra("vaultBiometricVisualAvailable", true)
-                    val view = WalletCredentialChoiceOverlay(activity, setup, { _, _ -> }, {})
-                    view.present(root()); surface = view; cleanup = view::close
-                }
-                capture(if (setup) "01-method" else "02-change-method"); close()
-            }
-            main {
-                activity.intent.putExtra("vaultBiometricVisualAvailable", false)
-                val view = WalletCredentialChoiceOverlay(activity, true, { _, _ -> }, {})
-                view.present(root()); surface = view; cleanup = view::close
-            }
-            capture("01u-biometric-capability"); close()
-            }
-            if (!availabilityOnly) {
             for (purpose in WalletPasscodePurpose.entries.filter {
                 (!compactOnly || it in setOf(WalletPasscodePurpose.UNLOCK, WalletPasscodePurpose.OLD_PASSCODE)) && focusPurpose == null && !backupOnly
             }) {
@@ -147,14 +131,9 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             }
             capture("10-hidden-entry", keyboard = true); close()
             }
-            main {
-                val session = AndroidRecoverySession(activity.createRecoveryNative { false },
-                    SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE)
-                val view = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, activity.nativeVault) {}
-                view.present(root()); surface = view; cleanup = view::close
-            }
-            capture("11-backup-covered")
-            main { check(checkNotNull(surface).findViewById<View>(R.id.vault_native_recovery_show_words).performClick()) }
+            val backup = (actor as RecoveryInstrumentation)
+                .startCheckedRecoveryComponent(activity, AndroidRecoverySession.Mode.CREATE)
+            main { surface = backup; cleanup = backup::close }
             capture("11-backup-revealed")
             if (backupOnly) {
                 main {
@@ -165,16 +144,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 }
                 capture("11-backup-large-bottom")
             }
-            main {
-                val view = checkNotNull(surface)
-                AndroidRecoveryOverlay::class.java.getDeclaredMethod("clearColumn").apply { isAccessible = true }.invoke(view)
-                AndroidRecoveryOverlay::class.java.declaredMethods.single { it.name == "renderStatus" }
-                    .apply { isAccessible = true }.invoke(view,
-                        activity.getString(R.string.native_recovery_protecting_title), null,
-                        NativeVizorGlyph.LOCK, NativeVizorStyle(activity).heading, false, null, true)
-            }
-            capture("committing"); close()
-            }
+            close()
             }
             File(directory, "receipt.json").writeText(JSONObject()
                 .put("publicFixtureOnly", true).put("protectedReadOrCommitInvoked", false)
@@ -196,7 +166,6 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             val deadline = SystemClock.elapsedRealtime() + 10_000
             while (SystemClock.elapsedRealtime() < deadline) {
                 main {
-                    check(descendants(root()).none { it is WalletCredentialChoiceOverlay && it.isShown })
                     surface = descendants(root()).singleOrNull {
                         it.isShown && if (password) it is WalletPasswordOverlay else it is WalletPasscodeOverlay
                     }
@@ -275,6 +244,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
         failure?.let { throw it }
     }
     private fun close() {
+        val recovery = surface is AndroidRecoveryOverlay
         main {
             cleanup?.invoke(); cleanup = null
             surface = null
@@ -282,6 +252,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 .hideSoftInputFromWindow(root().windowToken, 0)
         }
         actor.waitForIdleSync()
+        if (recovery) (actor as RecoveryInstrumentation).awaitRecoveryComponentClosed(activity)
     }
     private fun capture(name: String, keyboard: Boolean = false) {
         stage = name

@@ -9,6 +9,16 @@ final class IOSWalletSecurityLogObserver {
 
   init(bridge: NativeBridge) { self.bridge = bridge }
 
+  /// The admitted native setup invokes this once after durable completion.
+  /// Public read/cancel receipts and Lock returns never record setup events.
+  func recordCompletedSetup(mode: IOSRecoverySession.Mode) {
+    guard let bridge, let current = bridge.captureSecurityLogTicket() else { return }
+    IOSWalletSecurityLog.shared.record(
+      walletID: current.walletID, kind: mode == .create ? .created : .restored,
+      session: current.session
+    ) { [weak self] in self?.bridge?.securityLogWorkerCurrent(current) == true }
+  }
+
   private static func error(code: String, message: String) -> FlutterError {
     FlutterError(code: code, message: message, details: nil)
   }
@@ -22,7 +32,9 @@ final class IOSWalletSecurityLogObserver {
       if initial != nil, let before = bridge.securityLogSelectedPresentation(),
          let args = call.arguments as? [String: Any] {
         metadataChanged = call.method == "vaultPresentationWrite"
-          ? before.name != args["name"] as? String
+          ? (before.name != (args["name"] as? String)) ||
+            (args.keys.contains("avatar") &&
+              (before.avatar == 0 ? nil : String(format: "%02d", before.avatar)) != (args["avatar"] as? String))
           : (before.avatar == 0 ? nil : String(format: "%02d", before.avatar)) != args["avatar"] as? String
       }
     }
@@ -36,15 +48,12 @@ final class IOSWalletSecurityLogObserver {
          let kind = IOSSecurityLogSource.event(
           method: call.method, arguments: call.arguments, response: value,
           previousEnabled: previous, metadataChanged: metadataChanged,
-          eligibleAtStart: initial != nil || call.method == "launchRecovery"),
+          eligibleAtStart: initial != nil),
          let current = call.method == "finishSharedSpend" ? initial :
-            (call.method == "launchRecovery" && initial == nil
-              ? bridge.captureSecurityLogTicket()
-              : IOSSecurityLogSource.completionSession(
-                  method: call.method, initial: initial?.session, response: value)
-                .flatMap { bridge.captureSecurityLogTicket(session: $0) }),
-         (initial?.walletID == current.walletID ||
-           (call.method == "launchRecovery" && initial == nil)) {
+            IOSSecurityLogSource.completionSession(
+              method: call.method, initial: initial?.session, response: value)
+              .flatMap { bridge.captureSecurityLogTicket(session: $0) },
+         initial?.walletID == current.walletID {
         IOSWalletSecurityLog.shared.record(
           walletID: current.walletID, kind: kind, session: current.session
         ) { [weak self] in

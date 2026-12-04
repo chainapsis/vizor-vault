@@ -152,7 +152,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 351));
-      await _show(tester, state.pageContext, AppMessage.passphraseClosed);
+      await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
       dismiss();
       await tester.pump(const Duration(milliseconds: 351));
       expect(
@@ -160,7 +160,7 @@ void main() {
         findsNothing,
       );
       expect(
-        find.text(AppCopy.message(AppMessage.passphraseClosed)),
+        find.text(AppCopy.message(AppMessage.vaultCredentialChanged)),
         findsOneWidget,
       );
       await tester.pump(const Duration(seconds: 4));
@@ -284,7 +284,7 @@ void main() {
       await tester.pump();
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await _show(tester, state.pageContext, AppMessage.passphraseOpened);
-      await _show(tester, state.pageContext, AppMessage.passphraseClosed);
+      await _show(tester, state.pageContext, AppMessage.vaultCredentialChanged);
       expect(find.byKey(_cardKey), findsNothing);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
@@ -294,7 +294,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 351));
       expect(
-        find.text(AppCopy.message(AppMessage.passphraseClosed)),
+        find.text(AppCopy.message(AppMessage.vaultCredentialChanged)),
         findsOneWidget,
       );
       state.update(enabled: false, covered: true);

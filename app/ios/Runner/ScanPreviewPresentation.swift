@@ -62,16 +62,37 @@ final class IOSPrivacyCoverAppearance {
     if let existing = window.viewWithTag(tag), existing.superview === window {
       cover = existing
     } else {
-      cover = UIView(frame: window.bounds)
+      cover = Self.makeGround(frame: window.bounds)
       cover.tag = tag
-      cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      cover.isUserInteractionEnabled = true
-      cover.accessibilityElementsHidden = true
       window.addSubview(cover)
-      // Conceal synchronously before even loading the public decoration.
+      // Conceal synchronously before loading the public decoration.
       restoreOpaque(cover, in: window)
-      // This bundled public mark contains no captured or private content.
-      if let frameworks = Bundle.main.privateFrameworksURL,
+      Self.installMark(in: cover)
+    }
+    restoreOpaque(cover, in: window)
+  }
+
+  /// The same public appearance can be retained by an exact entry lease without
+  /// taking ownership of the scene's separately managed lifecycle cover.
+  static func makeCover(frame: CGRect) -> UIView {
+    let cover = makeGround(frame: frame)
+    installMark(in: cover)
+    return cover
+  }
+
+  private static func makeGround(frame: CGRect) -> UIView {
+    let cover = UIView(frame: frame)
+    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    cover.isUserInteractionEnabled = true
+    cover.accessibilityElementsHidden = true
+    cover.backgroundColor = IOSRecoveryStyle.ground
+    cover.isOpaque = true
+    return cover
+  }
+
+  private static func installMark(in cover: UIView) {
+    // This bundled public mark contains no captured or private content.
+    if let frameworks = Bundle.main.privateFrameworksURL,
          let mark = UIImage(contentsOfFile: frameworks.appendingPathComponent(
           "App.framework/flutter_assets/assets/marks/vault-lock.webp").path) {
         let markView = UIImageView(image: mark)
@@ -86,9 +107,7 @@ final class IOSPrivacyCoverAppearance {
           markView.widthAnchor.constraint(equalToConstant: 88),
           markView.heightAnchor.constraint(equalToConstant: 88),
         ])
-      }
     }
-    restoreOpaque(cover, in: window)
   }
 
   func removeIfSafe(
@@ -226,6 +245,10 @@ final class IOSScanPreviewHost: UIView {
 
   static func installPrivacyCover(in window: UIWindow) {
     privacyCoverAppearance.install(in: window, tag: privacyCoverTag)
+  }
+
+  static func makePrivacyCover(frame: CGRect) -> UIView {
+    IOSPrivacyCoverAppearance.makeCover(frame: frame)
   }
 
   static func setWalletLockFailureGuidance(_ visible: Bool, in window: UIWindow) {

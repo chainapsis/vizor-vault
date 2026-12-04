@@ -38,6 +38,38 @@ final class WalletSelectionRetirement {
   }
 }
 
+enum WalletEntrySurface { home, entryFailure }
+
+final class WalletEntryPresentation {
+  WalletEntryPresentation(this.epoch);
+  final int epoch;
+  final _frame = Completer<WalletEntrySurface?>();
+
+  Future<WalletEntrySurface?> get rendered => _frame.future;
+
+  void acknowledgeFrame({required WalletEntrySurface? surface}) {
+    if (!_frame.isCompleted) _frame.complete(surface);
+  }
+
+  static WalletEntryPresentation? parse(Object? value) {
+    if (value is! Map ||
+        value.length != 2 ||
+        !value.keys.every(const {'version', 'epoch'}.contains) ||
+        value['version'] is! int ||
+        value['version'] != 1 ||
+        value['epoch'] is! int ||
+        (value['epoch'] as int) < 1 ||
+        (value['epoch'] as int) > 0x7fffffffffffffff) {
+      return null;
+    }
+    return WalletEntryPresentation(value['epoch'] as int);
+  }
+}
+
+abstract interface class WalletEntryPresentationClient {
+  Stream<WalletEntryPresentation> get walletEntryPresentations;
+}
+
 abstract interface class WalletSelectionEventClient {
   Stream<WalletSelectionRetirement> get walletSelectionsRetired;
 }
@@ -80,7 +112,8 @@ class PrivacyRevocation {
 
 /// The sole incoming handler for the shared native channel. Services subscribe
 /// by purpose and controllers match the exact current operation before hiding.
-class PlatformPrivacyEventClient implements WalletSelectionEventClient {
+class PlatformPrivacyEventClient
+    implements WalletSelectionEventClient, WalletEntryPresentationClient {
   PlatformPrivacyEventClient._() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'cameraPermissionTicketArmed') {
@@ -109,6 +142,13 @@ class PlatformPrivacyEventClient implements WalletSelectionEventClient {
         _unifiedScanEvents.add(call.arguments);
       } else if (call.method == 'selectedScanStateChanged') {
         _selectedScanStateChanges.add(call.arguments);
+      } else if (call.method == 'walletEntryPresentation') {
+        final event = WalletEntryPresentation.parse(call.arguments);
+        if (event == null) return null;
+        final hasListener = _walletEntryPresentations.hasListener;
+        if (hasListener) _walletEntryPresentations.add(event);
+        final surface = hasListener ? await event.rendered : null;
+        return {'version': 1, 'epoch': event.epoch, 'surface': surface?.name};
       } else if (call.method == 'walletSelectionRetired' ||
           call.method == 'walletAdditionRetired') {
         final event = WalletSelectionRetirement.parse(
@@ -158,6 +198,13 @@ class PlatformPrivacyEventClient implements WalletSelectionEventClient {
   );
   final _walletSelectionsRetired =
       StreamController<WalletSelectionRetirement>.broadcast(sync: true);
+
+  final _walletEntryPresentations =
+      StreamController<WalletEntryPresentation>.broadcast(sync: true);
+
+  @override
+  Stream<WalletEntryPresentation> get walletEntryPresentations =>
+      _walletEntryPresentations.stream;
 
   Stream<String> forOperation(PrivateOperation kind) => _events.stream
       .where((event) => event.kind == kind)

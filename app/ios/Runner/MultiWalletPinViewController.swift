@@ -1,10 +1,176 @@
+import CoreText
 import UIKit
+
+/// A newly built public control appearance, with no UIControl or action owner.
+private final class IOSWalletPublicControl: UIView {
+  private let label = UILabel()
+  private let image = UIImageView()
+  private let activity: UIActivityIndicatorView?
+  private let minimumHeight: CGFloat
+  private let compact: Bool
+  init(_ source: UIButton, busy: Bool = false) {
+    compact = source.accessibilityIdentifier == "native.wallet.unlock.switch_method"
+    minimumHeight = max(compact ? 44 : 54, source.bounds.height)
+    activity = busy ? UIActivityIndicatorView(style: .medium) : nil
+    super.init(frame: .zero)
+    label.text = source.configuration?.title ?? source.currentTitle
+    label.font = source.titleLabel?.font
+    label.textColor = source.configuration?.baseForegroundColor ?? source.currentTitleColor
+    label.numberOfLines = 0
+    label.textAlignment = .center
+    label.adjustsFontForContentSizeCategory = true
+    image.image = source.configuration?.image ?? source.currentImage
+    image.tintColor = source.configuration?.baseForegroundColor ?? source.tintColor
+    image.contentMode = .scaleAspectFit
+    backgroundColor = source.configuration?.background.backgroundColor ?? source.backgroundColor
+    if compact {
+      label.textColor = IOSWalletPINViewController.methodSwitchDisabledInk
+      image.tintColor = label.textColor
+    }
+    alpha = compact ? 1 : source.alpha
+    layer.cornerRadius = source.layer.cornerRadius > 0 ? source.layer.cornerRadius : source.bounds.height / 2
+    addSubview(label); addSubview(image)
+    if let activity {
+      addSubview(activity)
+      activity.color = label.textColor
+      activity.startAnimating()
+    }
+    isAccessibilityElement = true
+    accessibilityLabel = source.accessibilityLabel ?? label.text
+    accessibilityTraits = [.button, .notEnabled]
+    isUserInteractionEnabled = false
+  }
+  required init?(coder: NSCoder) { nil }
+  override func sizeThatFits(_ size: CGSize) -> CGSize {
+    let decoration: CGFloat = image.image != nil || activity != nil ? (compact ? 20 : 28) : 0
+    let text = label.sizeThatFits(CGSize(width: max(1, size.width - (compact ? 28 : 44) - decoration), height: .greatestFiniteMagnitude))
+    return CGSize(width: size.width, height: max(minimumHeight, text.height + (compact ? 20 : 24)))
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let decorated = image.image != nil || activity != nil
+    let iconSize: CGFloat = compact ? 16 : 20
+    let decoration: CGFloat = decorated ? (compact ? 20 : 28) : 0
+    let width = max(1, bounds.width - (compact ? 28 : 44) - decoration)
+    let text = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+    let total = min(width, text.width) + decoration
+    let x = (bounds.width - total) / 2 - (compact ? 2 : 0)
+    image.frame = CGRect(x: x, y: bounds.midY - iconSize / 2, width: iconSize, height: iconSize)
+    activity?.center = CGPoint(x: x + 10, y: bounds.midY)
+    image.isHidden = activity != nil
+    label.frame = CGRect(x: x + decoration, y: (bounds.height - text.height) / 2,
+      width: min(width, text.width), height: text.height)
+  }
+}
+
+/// Owns only newly created public chrome after the credential controller exits.
+private final class IOSWalletEntryWaitingSurface: UIView {
+  private let scroll = IOSNativeOverflowScrollView(frame: .zero)
+  private var publicViews: [UIView] = []
+  private var originalFrames: [CGRect] = []
+  private let originalSize: CGSize
+  private let originalInsets: UIEdgeInsets
+  private var originalFonts: [UIFont] = []
+
+  init(frame: CGRect, safeAreaInsets: UIEdgeInsets) {
+    originalSize = frame.size
+    originalInsets = safeAreaInsets
+    super.init(frame: frame)
+    autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    scroll.contentInsetAdjustmentBehavior = .never
+    addSubview(scroll)
+  }
+  required init?(coder: NSCoder) { nil }
+
+  func install(mark: UIView, title: UILabel, detail: UILabel?, chrome: [UIView]) {
+    publicViews = [mark, title] + (detail.map { [$0] } ?? []) + chrome
+    originalFrames = publicViews.map(\.frame)
+    originalFonts = publicViews.compactMap { ($0 as? UILabel)?.font }
+    for view in publicViews {
+      view.autoresizingMask = []
+      scroll.addSubview(view)
+    }
+    setNeedsLayout()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    scroll.frame = bounds
+    guard publicViews.count >= 3 else { return }
+    let fonts = publicViews.compactMap { ($0 as? UILabel)?.font }
+    if bounds.size == originalSize, safeAreaInsets == originalInsets, fonts == originalFonts {
+      // The first portrait frame must match the outgoing public heading exactly.
+      for (view, frame) in zip(publicViews, originalFrames) { view.frame = frame }
+      scroll.contentSize = bounds.size
+      scroll.isScrollEnabled = false
+      scroll.contentOffset = .zero
+      return
+    }
+    let safe = bounds.inset(by: safeAreaInsets)
+    let labelWidth = max(1, min(max(0, safe.width - 48), originalFrames[1].width))
+    let sizes = zip(publicViews, originalFrames).map { view, original -> CGSize in
+      guard let label = view as? UILabel else {
+        let width = min(labelWidth, original.width)
+        if let control = view as? IOSWalletPublicControl {
+          return control.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        }
+        if let stack = view as? UIStackView {
+          let fitted = stack.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+          // Dot slots and keypad rows retain their copied public metrics even
+          // when a frame-positioned stack has no intrinsic fitting height.
+          return CGSize(width: width, height: max(original.height, fitted.height))
+        }
+        return CGSize(width: width, height: original.height)
+      }
+      label.layoutIfNeeded()
+      return CGSize(width: labelWidth,
+        height: ceil(label.sizeThatFits(CGSize(width: labelWidth, height: .greatestFiniteMagnitude)).height))
+    }
+    // Retain the original rhythm where it fits, compressing only public gaps.
+    let gaps = (1..<publicViews.count).map { index -> CGFloat in
+      let original = max(0, originalFrames[index].minY - originalFrames[index - 1].maxY)
+      return min(original, index == 1 ? 28 : (index == publicViews.count - 1 ? 24 : 12))
+    }
+    let contentHeight = sizes.reduce(0) { $0 + $1.height } + gaps.reduce(0, +)
+    let originalTop = max(0, originalFrames[0].minY - originalInsets.top)
+    var y = safe.minY + min(originalTop, max(0, (safe.height - contentHeight) / 3))
+    for index in publicViews.indices {
+      if index > 0 { y += gaps[index - 1] }
+      let size = sizes[index]
+      publicViews[index].frame = CGRect(x: safe.midX - size.width / 2, y: y,
+        width: size.width, height: size.height)
+      y += size.height
+    }
+    // Enlarged text or very short windows retain readable public content.
+    scroll.contentSize = CGSize(width: bounds.width, height: max(bounds.height, y + safeAreaInsets.bottom))
+    scroll.isScrollEnabled = scroll.contentSize.height > bounds.height
+    if !scroll.isScrollEnabled { scroll.contentOffset = .zero }
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    setNeedsLayout()
+  }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    setNeedsLayout()
+  }
+}
 
 private final class IOSWalletPasswordField: IOSPrivateTextField {
   private weak var revealControl: UIButton?
   private var credentialLabel = "password"
   private let persistentLabel = IOSNativeTextLabel(role: IOSVaultFoundation.footnote)
   private var showsPersistentLabel = false
+
+  override var isEnabled: Bool {
+    didSet {
+      revealControl?.isEnabled = isEnabled
+      if !isEnabled { concealCredential() }
+    }
+  }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
     false
@@ -62,92 +228,6 @@ private final class IOSWalletPasswordField: IOSPrivateTextField {
   override func rightViewRect(forBounds bounds: CGRect) -> CGRect {
     guard showsPersistentLabel else { return super.rightViewRect(forBounds: bounds) }
     return CGRect(x: bounds.maxX - 56, y: (bounds.height - 48) / 2, width: 48, height: 48)
-  }
-}
-
-private final class IOSSetupChoiceCard: UIControl {
-  private let icon = UIImageView()
-  private let titleLabel = IOSNativeTextLabel(role: IOSVaultFoundation.headline)
-  private let detailLabel = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
-  private let radio = UILabel()
-
-  init(title: String, detail: String, systemImage: String, identifier: String) {
-    super.init(frame: .zero)
-    accessibilityIdentifier = identifier
-    accessibilityLabel = "\(title). \(detail)"
-    accessibilityTraits = .button
-    backgroundColor = IOSVaultFoundation.color(
-      light: IOSVaultFoundation.Light.surface, dark: IOSVaultFoundation.Dark.surface)
-    layer.cornerRadius = IOSVaultFoundation.cardRadius
-    layer.shadowColor = UIColor.black.cgColor
-    layer.shadowOpacity = 0.08
-    layer.shadowRadius = 8
-    layer.shadowOffset = CGSize(width: 0, height: 3)
-
-    icon.image = UIImage(systemName: systemImage)
-    icon.tintColor = IOSRecoveryStyle.heading
-    icon.contentMode = .scaleAspectFit
-    let iconBadge = UIView()
-    iconBadge.backgroundColor = IOSVaultFoundation.color(
-      light: IOSVaultFoundation.Light.surfaceSunken, dark: IOSVaultFoundation.Dark.surfaceSunken)
-    iconBadge.layer.cornerRadius = 21
-    iconBadge.addSubview(icon)
-    titleLabel.text = title
-    titleLabel.textColor = IOSRecoveryStyle.heading
-    detailLabel.text = detail
-    detailLabel.textColor = IOSRecoveryStyle.secondary
-    detailLabel.numberOfLines = 0
-    titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-    detailLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-    radio.font = .systemFont(ofSize: 30, weight: .regular)
-    radio.textAlignment = .center
-    [iconBadge, titleLabel, detailLabel, radio].forEach {
-      $0.translatesAutoresizingMaskIntoConstraints = false
-      addSubview($0)
-    }
-    icon.translatesAutoresizingMaskIntoConstraints = false
-    let preferredHeight = heightAnchor.constraint(equalToConstant: 100)
-    preferredHeight.priority = UILayoutPriority(999)
-    NSLayoutConstraint.activate([
-      preferredHeight,
-      heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
-      iconBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-      iconBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
-      iconBadge.widthAnchor.constraint(equalToConstant: 42),
-      iconBadge.heightAnchor.constraint(equalToConstant: 42),
-      icon.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
-      icon.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
-      icon.widthAnchor.constraint(equalToConstant: 22),
-      icon.heightAnchor.constraint(equalToConstant: 22),
-      titleLabel.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 14),
-      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: radio.leadingAnchor, constant: -10),
-      titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 16),
-      detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-      detailLabel.trailingAnchor.constraint(lessThanOrEqualTo: radio.leadingAnchor, constant: -10),
-      detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-      detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -16),
-      radio.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-      radio.centerYAnchor.constraint(equalTo: centerYAnchor),
-      radio.widthAnchor.constraint(equalToConstant: 32),
-    ])
-    updateSelection()
-  }
-
-  required init?(coder: NSCoder) { nil }
-
-  override var isSelected: Bool { didSet { updateSelection() } }
-  override var isHighlighted: Bool {
-    didSet { alpha = isHighlighted ? 0.78 : 1 }
-  }
-
-  private func updateSelection() {
-    layer.borderWidth = isSelected ? IOSVaultFoundation.outlineWidth : 0
-    layer.borderColor = (isSelected ? IOSRecoveryStyle.heading : IOSRecoveryStyle.controlOutline)
-      .resolvedColor(with: traitCollection).cgColor
-    radio.text = isSelected ? "◉" : "○"
-    radio.textColor = isSelected ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
-    if isSelected { accessibilityTraits.insert(.selected) }
-    else { accessibilityTraits.remove(.selected) }
   }
 }
 
@@ -218,9 +298,9 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private var feedback: IOSWalletPINFeedback
   private var credentialMethod: IOSWalletCredentialMethod
   private let allowsMethodSelection: Bool
-  private var methodChosen: Bool
   private var completion: Completion?
   private var inFlightCancellation: Completion?
+  private var entryPresentationHandoff: ((IOSWalletPINViewController) -> Bool)?
   private var phaseBackAction: (() -> Void)?
   private var pin: IOSWalletPIN
   // Presentation-only count. It never contains digit values and may outlive
@@ -235,7 +315,9 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private var measuringPhaseCopy = false
   private let indicatorContainer = UIView()
   private let header = UIStackView()
-  private let promptMark = UIImageView(image: UIImage(named: "VaultPromptMark"))
+  private let staticPromptMark = UIImageView(image: UIImage(named: "VaultPromptMark"))
+  private lazy var unlockMark = IOSVaultLiquidMetalMarkView()
+  private var promptMark: UIView { isStandaloneUnlock ? unlockMark : staticPromptMark }
   private var promptMarkHeight: NSLayoutConstraint!
   private let setupProgress: IOSNativeSetupProgress?
   private let back = UIButton(type: .custom)
@@ -247,15 +329,11 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private let keypad = UIStackView()
   private let methodControl = UISegmentedControl(items: ["6-digit PIN", "Password"])
   private let unlockMethodSwitch = UIButton(type: .system)
-  private let setupChoiceArea = UIStackView()
-  private lazy var pinChoice = IOSSetupChoiceCard(
-    title: "6-digit PIN", detail: "Fast to enter · 1 PIN per vault",
-    systemImage: "circle.grid.3x3.fill", identifier: "native.wallet.setup.method.pin")
-  private lazy var passwordChoice = IOSSetupChoiceCard(
-    title: "Password", detail: "Letters, numbers and symbols.",
-    systemImage: "key.horizontal.fill", identifier: "native.wallet.setup.method.password")
-  private let biometricSwitch = UISwitch()
-  private lazy var methodContinue = IOSRecoveryButton(title: "Continue", filled: true)
+  static let methodSwitchDisabledInk = IOSVaultFoundation.color(light: 0xFF9A9A9A, dark: 0xFF626767)
+  static let methodSwitchTypography = IOSVaultFoundation.TypeRole(
+    size: 14, lineHeight: 16, weight: .medium, tracking: -0.06, tabular: false)
+  private let unlockActions = UIStackView()
+  private var unlockBiometricSurface: UIView?
   private let passwordArea = UIStackView()
   private let passwordField = IOSWalletPasswordField()
   private let passwordConfirmationField = IOSWalletPasswordField()
@@ -270,8 +348,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private var scrollToPasswordContinue: NSLayoutConstraint?
   private var passwordContinueBottom: NSLayoutConstraint!
   private var passwordContinueRestingBottom: NSLayoutConstraint!
-  private var scrollToMethodContinue: NSLayoutConstraint!
-  private var methodContinueBottom: NSLayoutConstraint!
   private var keypadWidth: NSLayoutConstraint!
   private var keypadBottom: NSLayoutConstraint!
   private var keyHeights: [NSLayoutConstraint] = []
@@ -279,12 +355,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private var topMarks: NSLayoutConstraint!
   private var keySize: CGFloat = 76
   private var keypadEnabled = true
-  private let setupBiometricAvailable: Bool
-  private let setupBiometricAvailability: IOSVaultBiometrics.SetupAvailability
-  private let setupBiometricPresentation: IOSVaultBiometrics.Presentation
-  private var setupBiometricName: String { setupBiometricPresentation.displayName }
   private let setupMethodFlow: Bool
-  private(set) var setupWantsBiometrics = false
+  private var setupMethodBackAction: (() -> Void)?
   private var presentingSetupBiometrics = false
   private var credentialDismissalWaiters: [() -> Void] = []
   private static let danger = IOSVaultFoundation.color(
@@ -321,9 +393,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   var testDetailLabel: UILabel { detailLabel }
   var testFeedbackLabel: UILabel { feedbackLabel }
   var testCredentialMethod: IOSWalletCredentialMethod { credentialMethod }
-  var testBiometricBadgeSystemImageName: String {
-    setupBiometricPresentation.systemImageName
-  }
   func testRequestBack() { requestBack() }
   var testConfirmationMismatchSignaled: (() -> Void)?
   var testShieldVisible: Bool { !shield.isHidden }
@@ -338,9 +407,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     authorizationDetail: String? = nil,
     credentialMethod: IOSWalletCredentialMethod = .pin,
     allowsMethodSelection: Bool = false,
-    setupBiometricAvailable: Bool? = nil,
-    setupBiometricPresentation: IOSVaultBiometrics.Presentation? = nil,
-    setupBiometricAvailability: IOSVaultBiometrics.SetupAvailability? = nil,
+    setupMethodBackAction: (() -> Void)? = nil,
     completion: @escaping Completion
   ) {
     self.purpose = purpose
@@ -348,15 +415,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     self.feedback = feedback
     self.credentialMethod = credentialMethod
     self.allowsMethodSelection = allowsMethodSelection
-    let capability = IOSVaultBiometrics.setupCapability()
-    let availability = setupBiometricAvailability
-      ?? setupBiometricAvailable.map { $0 ? .available : .notEnrolled }
-      ?? capability.availability
-    self.setupBiometricAvailability = availability
-    self.setupBiometricAvailable = availability == .available
-    self.setupBiometricPresentation = setupBiometricPresentation ?? capability.presentation
-    setupMethodFlow = showsSetupProgress && allowsMethodSelection && purpose == .set
-    methodChosen = !allowsMethodSelection || purpose == .unlock
+    setupMethodFlow = showsSetupProgress && purpose == .set
+    self.setupMethodBackAction = setupMethodBackAction
     pin = IOSWalletPIN(method: credentialMethod)
     setupProgress = showsSetupProgress ? IOSNativeSetupProgress(step: .lock) : nil
     self.authorizationDetail = authorizationDetail
@@ -373,6 +433,168 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
 
   private var isSetupMethodFlow: Bool { setupMethodFlow }
   private var isStandaloneUnlock: Bool { purpose == .unlock && allowsMethodSelection }
+
+  func configureEntryPresentationHandoff(_ handoff: @escaping (IOSWalletPINViewController) -> Bool) {
+    precondition(Thread.isMainThread && isStandaloneUnlock && !closed)
+    entryPresentationHandoff = handoff
+  }
+
+  /// Rebuild public geometry only. No credential view, buffer or callback is copied.
+  func makeEntryWaitingSurface() -> UIView? {
+    precondition(Thread.isMainThread)
+    guard closed, isStandaloneUnlock, let window = viewIfLoaded?.window else { return nil }
+    view.accessibilityElementsHidden = true
+    if let cover = unlockBiometricSurface {
+      // The native entry lease moves this exact cover into the window before
+      // detaching the credential controller; do not replay or replace its mark.
+      cover.frame = window.bounds
+      return cover
+    }
+    return makeUnlockPublicSurface(in: window)
+  }
+
+  func beginUnlockBiometricPrompt() throws {
+    precondition(Thread.isMainThread)
+    guard isStandaloneUnlock, !closed, !acceptingInput,
+          let window = viewIfLoaded?.window else { throw IOSVaultFailure.cancelled }
+    if let refusal = displayRefusal() { throw refusal }
+    guard unlockBiometricSurface == nil else { return }
+    passwordField.text = nil
+    passwordConfirmationField.text = nil
+    concealPasswordFields()
+    passwordField.resignFirstResponder()
+    passwordConfirmationField.resignFirstResponder()
+    view.layoutIfNeeded()
+    let surface = IOSScanPreviewHost.makePrivacyCover(frame: view.bounds)
+    surface.accessibilityIdentifier = "native.wallet.entry.waiting"
+    surface.frame = view.bounds
+    surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.addSubview(surface)
+    unlockBiometricSurface = surface
+    unlockMark.isPrivacyCovered = true
+    [header, scroll, keypadArea, unlockActions].forEach { $0.accessibilityElementsHidden = true }
+    UIAccessibility.post(notification: .screenChanged, argument: surface)
+  }
+
+  var isAwaitingUnlockBiometrics: Bool { isStandaloneUnlock && unlockBiometricSurface != nil }
+
+  private func makeUnlockPublicSurface(in window: UIWindow) -> UIView {
+    let surface = IOSWalletEntryWaitingSurface(frame: window.bounds, safeAreaInsets: window.safeAreaInsets)
+    surface.backgroundColor = Self.padCanvas
+    surface.isOpaque = true
+    surface.isUserInteractionEnabled = true
+    surface.accessibilityViewIsModal = true
+    surface.accessibilityIdentifier = "native.wallet.entry.waiting"
+    let mark = unlockMark.makeReplica()
+    mark.accessibilityIdentifier = "native.wallet.entry.waiting.mark"
+    mark.isPrivacyCovered = false
+    mark.frame = promptMark.convert(promptMark.bounds, to: window)
+    mark.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin]
+    mark.isAccessibilityElement = false
+    surface.addSubview(mark)
+    func copy(_ original: UILabel, role: IOSVaultFoundation.TypeRole, text: String) -> UILabel {
+      let label = IOSNativeTextLabel(role: role)
+      label.frame = original.convert(original.bounds, to: window)
+      label.autoresizingMask = [.flexibleWidth]
+      label.text = text
+      label.font = original.font
+      label.textColor = original.textColor
+      label.textAlignment = original.textAlignment
+      label.numberOfLines = original.numberOfLines
+      label.adjustsFontForContentSizeCategory = original.adjustsFontForContentSizeCategory
+      surface.addSubview(label)
+      label.layoutIfNeeded()
+      return label
+    }
+    let title = copy(promptLabel, role: IOSVaultFoundation.title,
+      text: credentialMethod == .password ? IOSNativeCopy.passwordEnterTitle : IOSWalletPINPurpose.unlock.prompt)
+    title.accessibilityTraits.insert(.header)
+    title.accessibilityIdentifier = "native.wallet.entry.waiting.title"
+    // Retry feedback can temporarily occupy detailLabel. Retain only the
+    // selected method's fixed public unlock copy after stopping its countdown.
+    let publicDetail = credentialMethod == .password ? "Passwords are case-sensitive." : IOSWalletPINPurpose.unlock.detail
+    let detail = publicDetail.map { copy(detailLabel, role: IOSVaultFoundation.body, text: $0) }
+    detail?.textColor = IOSRecoveryStyle.secondary
+    var chrome: [UIView] = []
+    func append(_ replica: UIView, matching original: UIView, id: String) {
+      replica.frame = original.convert(original.bounds, to: window)
+      replica.accessibilityIdentifier = id
+      chrome.append(replica)
+    }
+    if credentialMethod == .pin {
+      let dots = publicReplica(indicators)
+      dots.isAccessibilityElement = true
+      dots.accessibilityLabel = indicators.accessibilityLabel
+      dots.accessibilityValue = IOSNativeCopy.walletPINProgress(presentedPINCount)
+      append(dots, matching: indicators, id: "native.wallet.entry.waiting.dots")
+      append(publicReplica(keypad), matching: keypad, id: "native.wallet.entry.waiting.keypad")
+    } else {
+      let card = UIView()
+      card.backgroundColor = passwordField.backgroundColor
+      card.layer.cornerRadius = passwordField.layer.cornerRadius
+      card.layer.borderWidth = 1
+      card.layer.borderColor = IOSRecoveryStyle.controlOutline.resolvedColor(with: traitCollection).cgColor
+      let label = IOSNativeTextLabel(role: IOSVaultFoundation.footnote)
+      label.text = "Password"
+      label.textColor = IOSRecoveryStyle.secondary
+      label.frame = CGRect(x: 16, y: 10, width: max(1, passwordField.bounds.width - 72), height: 22)
+      card.addSubview(label)
+      let eye = UIImageView(image: IOSVaultIcon.eye.image)
+      eye.tintColor = IOSRecoveryStyle.secondary
+      eye.frame = CGRect(x: passwordField.bounds.width - 42, y: passwordField.bounds.midY - 10, width: 20, height: 20)
+      eye.autoresizingMask = [.flexibleLeftMargin]
+      card.addSubview(eye)
+      append(card, matching: passwordField, id: "native.wallet.entry.waiting.password")
+      append(IOSWalletPublicControl(passwordContinue, busy: true), matching: passwordContinue,
+        id: "native.wallet.entry.waiting.unlock")
+    }
+    append(IOSWalletPublicControl(unlockMethodSwitch), matching: unlockMethodSwitch,
+      id: "native.wallet.entry.waiting.switch_method")
+    surface.install(mark: mark, title: title, detail: detail, chrome: chrome)
+    return surface
+  }
+
+  private func publicReplica(_ source: UIView) -> UIView {
+    if let button = source as? UIButton {
+      let control = IOSWalletPublicControl(button)
+      control.alpha = min(button.alpha, 0.45)
+      return control
+    }
+    if let stack = source as? UIStackView {
+      let result = UIStackView()
+      result.axis = stack.axis; result.alignment = stack.alignment
+      result.distribution = stack.distribution; result.spacing = stack.spacing
+      for child in stack.arrangedSubviews {
+        let replica = publicReplica(child)
+        result.addArrangedSubview(replica)
+        if stack.axis == .vertical {
+          replica.heightAnchor.constraint(equalToConstant: child.bounds.height).isActive = true
+        } else if stack.distribution != .fillEqually {
+          replica.widthAnchor.constraint(equalToConstant: child.bounds.width).isActive = true
+          replica.heightAnchor.constraint(equalToConstant: child.bounds.height).isActive = true
+        }
+      }
+      result.isUserInteractionEnabled = false
+      return result
+    }
+    let result = UIView()
+    result.backgroundColor = source.backgroundColor
+    result.layer.cornerRadius = source.layer.cornerRadius
+    result.alpha = source.alpha
+    for child in source.subviews {
+      let replica = publicReplica(child)
+      replica.frame = child.frame
+      result.addSubview(replica)
+    }
+    result.isUserInteractionEnabled = false
+    return result
+  }
+
+  func dismissUnderEntryWaitingSurface() {
+    precondition(Thread.isMainThread && closed)
+    guard presentingViewController != nil else { credentialDidDismiss(); return }
+    dismiss(animated: false) { self.credentialDidDismiss() }
+  }
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -433,8 +655,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(column)
 
-    promptMark.contentMode = .scaleAspectFit
-    promptMark.tintColor = IOSRecoveryStyle.secondary
+    staticPromptMark.contentMode = .scaleAspectFit
+    staticPromptMark.tintColor = IOSRecoveryStyle.secondary
     promptMark.isAccessibilityElement = false
     column.addArrangedSubview(promptMark)
     promptMarkHeight = promptMark.heightAnchor.constraint(equalToConstant: 56)
@@ -536,95 +758,67 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     column.setCustomSpacing(20, after: methodControl)
 
     unlockMethodSwitch.accessibilityIdentifier = "native.wallet.unlock.switch_method"
-    unlockMethodSwitch.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
+    var switchConfiguration = UIButton.Configuration.plain()
+    // The 36-point visual content sits inside an invisible 44-point tap target.
+    // The extra trailing four points match the label's second reference gap.
+    switchConfiguration.contentInsets = .init(top: 10, leading: 12, bottom: 10, trailing: 16)
+    switchConfiguration.imagePlacement = .leading
+    switchConfiguration.imagePadding = 4
+    switchConfiguration.titleAlignment = .center
+    unlockMethodSwitch.configuration = switchConfiguration
+    unlockMethodSwitch.titleLabel?.numberOfLines = 0
+    unlockMethodSwitch.titleLabel?.lineBreakMode = .byWordWrapping
     unlockMethodSwitch.titleLabel?.adjustsFontForContentSizeCategory = true
-    unlockMethodSwitch.setTitleColor(IOSRecoveryStyle.heading, for: .normal)
-    unlockMethodSwitch.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    unlockMethodSwitch.configurationUpdateHandler = { button in
+      guard var configuration = button.configuration else { return }
+      let ink = button.isEnabled
+        ? IOSVaultFoundation.color(light: 0xFF2E3232, dark: 0xFFC2C3C3)
+        : Self.methodSwitchDisabledInk
+      configuration.baseForegroundColor = ink
+      configuration.background.backgroundColor = .clear
+      configuration.background.strokeColor = .clear
+      configuration.background.backgroundColorTransformer = UIConfigurationColorTransformer { _ in .clear }
+      configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in ink }
+      let traits = button.traitCollection
+      configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        var result = attributes
+        let role = Self.methodSwitchTypography
+        let font = role.font(compatibleWith: traits)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let height = max(font.ascender - font.descender,
+          UIFontMetrics(forTextStyle: .body).scaledValue(for: role.lineHeight, compatibleWith: traits))
+        paragraph.minimumLineHeight = height
+        paragraph.maximumLineHeight = height
+        result.font = font
+        result.kern = role.tracking
+        result.paragraphStyle = paragraph
+        result.foregroundColor = ink
+        return result
+      }
+      button.alpha = 1
+      button.configuration = configuration
+    }
+    NSLayoutConstraint.activate([
+      unlockMethodSwitch.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+      unlockMethodSwitch.widthAnchor.constraint(greaterThanOrEqualToConstant: 96),
+    ])
     unlockMethodSwitch.addAction(UIAction { [weak self] _ in
       guard let self, self.isStandaloneUnlock, self.acceptingInput else { return }
       self.methodControl.selectedSegmentIndex = self.credentialMethod == .pin ? 1 : 0
       self.changeCredentialMethod()
       self.refreshCountdown()
     }, for: .touchUpInside)
-    column.insertArrangedSubview(unlockMethodSwitch, at: max(0, column.arrangedSubviews.count - 1))
-
-    setupChoiceArea.axis = .vertical
-    setupChoiceArea.spacing = 10
-    setupChoiceArea.translatesAutoresizingMaskIntoConstraints = false
-    pinChoice.isSelected = true
-    pinChoice.addAction(UIAction { [weak self] _ in self?.selectSetupMethod(.pin) }, for: .touchUpInside)
-    passwordChoice.addAction(UIAction { [weak self] _ in self?.selectSetupMethod(.password) }, for: .touchUpInside)
-    setupChoiceArea.addArrangedSubview(pinChoice)
-    setupChoiceArea.addArrangedSubview(passwordChoice)
-    setupChoiceArea.setCustomSpacing(28, after: passwordChoice)
-    let extra = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
-    extra.text = "Extra security"
-    extra.textColor = IOSRecoveryStyle.secondary
-    extra.setContentCompressionResistancePriority(.required, for: .vertical)
-    extra.accessibilityTraits.insert(.header)
-    setupChoiceArea.addArrangedSubview(extra)
-    setupChoiceArea.setCustomSpacing(8, after: extra)
-    extra.isHidden = !isSetupMethodFlow || setupBiometricAvailability == .noHardware
-    let biometricCopy = UIStackView()
-    biometricCopy.axis = .vertical
-    biometricCopy.spacing = 2
-    let biometricTitle = IOSNativeTextLabel(role: IOSVaultFoundation.headline)
-    biometricTitle.text = setupBiometricName
-    biometricTitle.textColor = IOSRecoveryStyle.heading
-    biometricTitle.setContentCompressionResistancePriority(.required, for: .vertical)
-    let biometricDetail = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
-    biometricDetail.text = "An extra check after your PIN or password. Your PIN or password still opens the vault."
-    biometricDetail.textColor = IOSRecoveryStyle.secondary
-    biometricDetail.numberOfLines = 0
-    biometricDetail.setContentCompressionResistancePriority(.required, for: .vertical)
-    biometricCopy.addArrangedSubview(biometricTitle)
-    biometricCopy.addArrangedSubview(biometricDetail)
-    biometricSwitch.isEnabled = setupBiometricAvailable
-    biometricSwitch.accessibilityIdentifier = "native.wallet.setup.biometrics.switch"
-    biometricSwitch.accessibilityLabel = "Use \(setupBiometricName) after the PIN or password"
-    biometricSwitch.addAction(UIAction { [weak self] _ in
-      self?.setupWantsBiometrics = self?.biometricSwitch.isOn == true
-    }, for: .valueChanged)
-    let biometricRow = UIStackView(arrangedSubviews: [biometricCopy, biometricSwitch])
-    biometricRow.axis = .horizontal
-    biometricRow.alignment = .center
-    biometricRow.spacing = 12
-    biometricRow.isLayoutMarginsRelativeArrangement = true
-    biometricRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 18, bottom: 16, trailing: 14)
-    biometricRow.backgroundColor = IOSVaultFoundation.color(
-      light: IOSVaultFoundation.Light.surface, dark: IOSVaultFoundation.Dark.surface)
-    biometricRow.layer.cornerRadius = IOSVaultFoundation.cardRadius
-    setupChoiceArea.addArrangedSubview(biometricRow)
-    biometricRow.isHidden = !isSetupMethodFlow || setupBiometricAvailability == .noHardware
-    if isSetupMethodFlow && !setupBiometricAvailable && setupBiometricAvailability != .noHardware {
-      let unavailable = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
-      switch setupBiometricAvailability {
-      case .notEnrolled: unavailable.text = IOSNativeCopy.biometricSetupNotEnrolled(setupBiometricName)
-      case .lockedOut: unavailable.text = IOSNativeCopy.biometricSetupLockedOut(setupBiometricName)
-      default: unavailable.text = IOSNativeCopy.biometricSetupUnavailable(setupBiometricName)
-      }
-      unavailable.textColor = IOSRecoveryStyle.secondary
-      unavailable.numberOfLines = 0
-      unavailable.accessibilityIdentifier = "native.wallet.setup.biometrics.unavailable"
-      setupChoiceArea.addArrangedSubview(unavailable)
-      let later = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
-      later.text = IOSNativeCopy.biometricSetupLater
-      later.textColor = IOSRecoveryStyle.secondary
-      later.accessibilityIdentifier = "native.wallet.setup.biometrics.later"
-      later.setContentCompressionResistancePriority(.required, for: .vertical)
-      setupChoiceArea.addArrangedSubview(later)
+    if isStandaloneUnlock {
+      unlockActions.axis = .vertical
+      unlockActions.alignment = .center
+      unlockActions.spacing = 12
+      unlockActions.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(unlockActions)
+    } else {
+      column.insertArrangedSubview(unlockMethodSwitch, at: max(0, column.arrangedSubviews.count - 1))
     }
-    setupChoiceArea.setCustomSpacing(24, after: biometricRow)
-    column.insertArrangedSubview(setupChoiceArea, at: max(0, column.arrangedSubviews.count - 1))
-    let fillChoiceWidth = setupChoiceArea.widthAnchor.constraint(equalTo: column.widthAnchor)
-    fillChoiceWidth.priority = .defaultHigh
-    fillChoiceWidth.isActive = true
-    methodContinue.accessibilityIdentifier = "native.wallet.setup.method.continue"
-    methodContinue.addAction(UIAction { [weak self] _ in self?.continueSetupMethod() }, for: .touchUpInside)
-    NSLayoutConstraint.activate([
-      setupChoiceArea.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
-      setupChoiceArea.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
-    ])
+
     indicators.translatesAutoresizingMaskIntoConstraints = false
     feedbackLabel.translatesAutoresizingMaskIntoConstraints = false
     centerMarks = indicators.centerYAnchor.constraint(equalTo: indicatorContainer.centerYAnchor)
@@ -665,7 +859,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     keypadArea.axis = .vertical
     keypadArea.spacing = 0
     keypadArea.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(keypadArea)
+    if isStandaloneUnlock { unlockActions.addArrangedSubview(keypadArea) }
+    else { view.addSubview(keypadArea) }
 
     passwordArea.axis = .vertical
     passwordArea.spacing = 10
@@ -700,29 +895,23 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     column.insertArrangedSubview(passwordArea, at: column.arrangedSubviews.count - 1)
     column.addArrangedSubview(credentialSpacer)
     column.setCustomSpacing(24, after: credentialSpacer)
-    methodContinue.translatesAutoresizingMaskIntoConstraints = false
-    methodContinue.useTypography(IOSVaultFoundation.headline)
     passwordContinue.useTypography(IOSVaultFoundation.headline)
-    view.addSubview(methodContinue)
-    methodContinueBottom = methodContinue.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
-    let methodWidth = methodContinue.widthAnchor.constraint(equalTo: column.widthAnchor)
-    methodWidth.priority = .defaultHigh
-    NSLayoutConstraint.activate([
-      methodWidth,
-      methodContinue.centerXAnchor.constraint(equalTo: column.centerXAnchor),
-      methodContinue.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
-      methodContinue.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
-      methodContinue.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
-      methodContinueBottom,
-    ])
-    scrollToMethodContinue = scroll.bottomAnchor.constraint(equalTo: methodContinue.topAnchor, constant: -16)
     do {
       passwordContinue.translatesAutoresizingMaskIntoConstraints = false
-      view.addSubview(passwordContinue)
+      if isStandaloneUnlock {
+        unlockActions.addArrangedSubview(passwordContinue)
+        unlockActions.addArrangedSubview(unlockMethodSwitch)
+        NSLayoutConstraint.activate([
+          unlockActions.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+          unlockActions.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+          unlockMethodSwitch.widthAnchor.constraint(lessThanOrEqualTo: unlockActions.widthAnchor),
+        ])
+      } else { view.addSubview(passwordContinue) }
       let preferredWidth = passwordContinue.widthAnchor.constraint(equalTo: column.widthAnchor)
       preferredWidth.priority = .defaultHigh
-      passwordContinueBottom = passwordContinue.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
-      passwordContinueRestingBottom = passwordContinue.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+      let bottomActions: UIView = isStandaloneUnlock ? unlockActions : passwordContinue
+      passwordContinueBottom = bottomActions.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+      passwordContinueRestingBottom = bottomActions.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
       NSLayoutConstraint.activate([
         preferredWidth,
         passwordContinue.centerXAnchor.constraint(equalTo: column.centerXAnchor),
@@ -732,7 +921,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
       ])
       view.keyboardLayoutGuide.setConstraints([passwordContinueBottom], activeWhenAwayFrom: .top)
       view.keyboardLayoutGuide.setConstraints([passwordContinueRestingBottom], activeWhenNearEdge: .top)
-      scrollToPasswordContinue = scroll.bottomAnchor.constraint(equalTo: passwordContinue.topAnchor, constant: -8)
+      scrollToPasswordContinue = scroll.bottomAnchor.constraint(equalTo: bottomActions.topAnchor, constant: -12)
     }
     let fillPasswordWidth = passwordArea.widthAnchor.constraint(equalTo: column.widthAnchor)
     fillPasswordWidth.priority = .defaultHigh
@@ -777,14 +966,14 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
       column.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, constant: -16),
       keypadArea.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
       keypadWidth,
-      keypadBottom,
       shield.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       shield.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       shield.topAnchor.constraint(equalTo: view.topAnchor),
       shield.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
+    keypadBottom.isActive = !isStandaloneUnlock
     applyPhaseCopy()
-    entryAppearance.prepare([header, scroll, keypadArea], over: view)
+    entryAppearance.prepare([header, scroll, isStandaloneUnlock ? unlockActions : keypadArea], over: view)
     observers.append(NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.finish(.failure(.cancelled)) })
@@ -819,20 +1008,29 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     super.viewDidLayoutSubviews()
     let compact = view.bounds.width < 360 &&
       traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-    let size: CGFloat = compact ? 48 : 76
+    let availableKeyWidth = max(44, (view.safeAreaLayoutGuide.layoutFrame.width - 96) / 3)
+    let spacing: CGFloat = compact ? 4 : 16
+    let actionWidth = max(1, view.safeAreaLayoutGuide.layoutFrame.width - 48)
+    let switchHeight = max(44, unlockMethodSwitch.systemLayoutSizeFitting(
+      CGSize(width: actionWidth, height: 0), withHorizontalFittingPriority: .required,
+      verticalFittingPriority: .fittingSizeLevel).height)
+    let heroHeight = 56 + 28 + copyHeight(prompt: promptLabel, detail: detailLabel, width: actionWidth) + 54 + 32
+    let availableKeyHeight = max(44, (view.safeAreaLayoutGuide.layoutFrame.height - header.bounds.height
+      - heroHeight - switchHeight - 12 - 16 - 3 * spacing) / 4)
+    let size: CGFloat = isStandaloneUnlock
+      ? min(compact ? 48 : 76, availableKeyWidth, availableKeyHeight) : (compact ? 48 : 76)
     let keyboardVisible = view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 1
     passwordContinueBottom.constant = keyboardVisible ? -16 : -max(16 - view.safeAreaInsets.bottom, 0)
     passwordContinueRestingBottom.constant = -max(16 - view.safeAreaInsets.bottom, 0)
-    let compactHeading = compact || isStandaloneUnlock || countdownDeadline != nil ||
-      (methodChosen && credentialMethod == .password && keyboardVisible)
+    let compactHeading = !isStandaloneUnlock && (compact || countdownDeadline != nil ||
+      (credentialMethod == .password && keyboardVisible))
     promptMarkHeight.constant = compactHeading ? 36 : 56
     let markGap: CGFloat = compactHeading ? 12 : 28
     if column.customSpacing(after: promptMark) != markGap { column.setCustomSpacing(markGap, after: promptMark) }
-    methodContinueBottom.constant = -max(16 - view.safeAreaInsets.bottom, 0)
     if keySize != size {
       keySize = size
       keypadWidth.constant = 3 * size + 48
-      keypad.spacing = compact ? 4 : 16
+      keypad.spacing = spacing
       keypadBottom.constant = compact ? -12 : -36
       keyHeights.forEach { $0.constant = size }
       centerMarks.isActive = !compact
@@ -846,8 +1044,16 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     attachedScene = view.window?.windowScene
     if let refusal = displayRefusal() { finish(.failure(refusal)); return }
     shield.isHidden = true
-    entryAppearance.reveal([header, scroll, keypadArea])
-    if methodChosen, credentialMethod == .password, keypadEnabled {
+    if isStandaloneUnlock { unlockMark.isPrivacyCovered = unlockBiometricSurface != nil }
+    if unlockBiometricSurface != nil { return }
+    entryAppearance.reveal([header, scroll, isStandaloneUnlock ? unlockActions : keypadArea]) { [weak self] in
+      guard let self, self.isStandaloneUnlock, !self.closed else { return }
+      // Reveal is deferred until a covered display boundary. Wake the mark
+      // after the ancestor's model alpha actually changes, rather than earlier.
+      self.unlockMark.setNeedsLayout()
+      self.unlockMark.layoutIfNeeded()
+    }
+    if credentialMethod == .password, keypadEnabled {
       passwordField.becomeFirstResponder()
     }
     UIAccessibility.post(notification: .screenChanged, argument: credentialAccessibilityFocus)
@@ -855,6 +1061,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
 
   override func viewWillDisappear(_ animated: Bool) {
     shield.isHidden = false
+    view.bringSubviewToFront(shield)
+    if isStandaloneUnlock { unlockMark.isPrivacyCovered = true }
     super.viewWillDisappear(animated)
   }
 
@@ -986,7 +1194,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     reveal.tintColor = IOSRecoveryStyle.secondary
     reveal.accessibilityLabel = "Show \(label.lowercased())"
     reveal.addAction(UIAction { [weak field] _ in
-      guard let field else { return }
+      guard let field, field.isEnabled else { return }
       field.setCredentialRevealed(field.isSecureTextEntry)
     }, for: .touchUpInside)
     reveal.frame = CGRect(x: 0, y: 0, width: 48, height: 48)
@@ -1000,26 +1208,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private func concealPasswordFields() {
     passwordField.concealCredential()
     passwordConfirmationField.concealCredential()
-  }
-
-  private func selectSetupMethod(_ method: IOSWalletCredentialMethod) {
-    guard allowsMethodSelection, !methodChosen, acceptingInput else { return }
-    credentialMethod = method
-    methodControl.selectedSegmentIndex = method == .pin ? 0 : 1
-    pinChoice.isSelected = method == .pin
-    passwordChoice.isSelected = method == .password
-  }
-
-  private func continueSetupMethod() {
-    guard allowsMethodSelection, !methodChosen, acceptingInput else { return }
-    methodChosen = true
-    pin.erase()
-    pin = IOSWalletPIN(method: credentialMethod)
-    passwordField.text = nil
-    passwordConfirmationField.text = nil
-    concealPasswordFields()
-    presentedPINCount = 0
-    applyPhaseCopy()
   }
 
   private func passwordRuleState() -> (
@@ -1084,7 +1272,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
 
   private func changeCredentialMethod() {
     guard allowsMethodSelection, acceptingInput else { return }
-    methodChosen = true
     credentialMethod = methodControl.selectedSegmentIndex == 0 ? .pin : .password
     pin.erase()
     pin = IOSWalletPIN(method: credentialMethod)
@@ -1293,10 +1480,17 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private func setKeypadEnabled(_ enabled: Bool) {
     keypadEnabled = enabled
     unlockMethodSwitch.isEnabled = acceptingInput
+    unlockMethodSwitch.alpha = 1
     passwordField.isEnabled = enabled
     passwordConfirmationField.isEnabled = enabled
     if isSetupMethodFlow { updatePasswordRules() }
     else { passwordContinue.isEnabled = enabled && passwordCandidateIsValid }
+    if isStandaloneUnlock, var configuration = passwordContinue.configuration {
+      configuration.showsActivityIndicator = !acceptingInput && credentialMethod == .password
+      configuration.imagePlacement = .leading
+      configuration.imagePadding = 8
+      passwordContinue.configuration = configuration
+    }
     for button in keypadControls {
       button.isEnabled = enabled
       button.alpha = enabled ? 1 : 0.45
@@ -1334,19 +1528,18 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private func requestBack() {
     precondition(Thread.isMainThread)
     guard !closed, acceptingInput, !presentingSetupBiometrics, back.isEnabled else { return }
-    if isSetupMethodFlow, purpose == .set, methodChosen {
+    if isSetupMethodFlow, purpose == .set, let setupMethodBackAction {
+      acceptingInput = false
+      setKeypadEnabled(false)
       pin.erase()
-      pin = IOSWalletPIN(method: credentialMethod)
       passwordField.text = nil
       passwordConfirmationField.text = nil
       concealPasswordFields()
       passwordField.resignFirstResponder()
       passwordConfirmationField.resignFirstResponder()
       presentedPINCount = 0
-      methodChosen = false
-      setupWantsBiometrics = biometricSwitch.isOn
-      applyPhaseCopy()
-      UIAccessibility.post(notification: .screenChanged, argument: pinChoice)
+      refreshIndicators()
+      setupMethodBackAction()
       return
     }
     guard purpose == .confirm, acceptingInput, let phaseBackAction else {
@@ -1375,6 +1568,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     acceptingInput = false
     setKeypadEnabled(false)
     back.isEnabled = false
+    if isStandaloneUnlock { UIAccessibility.post(notification: .announcement, argument: "Please wait") }
     let submitted = pin
     pin = IOSWalletPIN(method: credentialMethod)
     let callback = completion
@@ -1390,6 +1584,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     countdownDeadline = nil
     cancelCompletedPINPresentation()
     shield.isHidden = false
+    view.bringSubviewToFront(shield)
+    if isStandaloneUnlock { unlockMark.isPrivacyCovered = true }
     entryAppearance.conceal()
     passwordField.text = nil
     passwordConfirmationField.text = nil
@@ -1404,9 +1600,13 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     completion = nil
     inFlightCancellation = nil
     phaseBackAction = nil
+    setupMethodBackAction = nil
+    let handoff = entryPresentationHandoff
+    entryPresentationHandoff = nil
     if case .failure = result { pin.erase() }
+    let retained = handoff?(self) == true
     callback?(result)
-    dismissWithGroundCover()
+    if !retained { dismissWithGroundCover() }
   }
 
   func replace(
@@ -1431,7 +1631,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     pin.erase()
     if let credentialMethod {
       self.credentialMethod = credentialMethod
-      methodChosen = true
       methodControl.selectedSegmentIndex = credentialMethod == .pin ? 0 : 1
     }
     pin = IOSWalletPIN(method: self.credentialMethod)
@@ -1443,6 +1642,13 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     self.feedback = feedback
     self.phaseBackAction = purpose == .confirm ? phaseBackAction : nil
     presentingSetupBiometrics = false
+    unlockBiometricSurface?.removeFromSuperview()
+    unlockBiometricSurface = nil
+    if isStandaloneUnlock {
+      unlockMark.symbol = .vault
+      unlockMark.isPrivacyCovered = false
+    }
+    [header, scroll, keypadArea, unlockActions].forEach { $0.accessibilityElementsHidden = false }
     self.completion = completion
     inFlightCancellation = nil
     acceptingInput = true
@@ -1533,6 +1739,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     cancelCompletedPINPresentation()
     pin.erase()
     shield.isHidden = false
+    view.bringSubviewToFront(shield)
+    if isStandaloneUnlock { unlockMark.isPrivacyCovered = true }
     entryAppearance.conceal()
     passwordField.text = nil
     passwordConfirmationField.text = nil
@@ -1546,9 +1754,12 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     completion = nil
     inFlightCancellation = nil
     phaseBackAction = nil
+    setupMethodBackAction = nil
+    let handoff = entryPresentationHandoff
+    entryPresentationHandoff = nil
     // A closing recovery parent owns the one dismissal/reveal of its entire
     // native stack. Private input is already erased and concealed above.
-    if revealing { dismissWithGroundCover() }
+    if revealing, handoff?(self) != true { dismissWithGroundCover() }
   }
 
   func beginSetupBiometricPrompt() {
@@ -1580,15 +1791,13 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func applyPhaseCopy() {
-    let choosingMethod = allowsMethodSelection && purpose != .confirm && !methodChosen
     if let setupProgress {
       let fraction: CGFloat
-      switch (choosingMethod, credentialMethod, purpose) {
-      case (true, _, _): fraction = SetupProgressModel.unlockMethod
-      case (_, .pin, .confirm): fraction = SetupProgressModel.confirmPin
-      case (_, .password, .confirm): fraction = SetupProgressModel.setPassword
-      case (_, .pin, _): fraction = SetupProgressModel.setPin
-      case (_, .password, _): fraction = SetupProgressModel.setPassword
+      switch (credentialMethod, purpose) {
+      case (.pin, .confirm): fraction = SetupProgressModel.confirmPin
+      case (.password, .confirm): fraction = SetupProgressModel.setPassword
+      case (.pin, _): fraction = SetupProgressModel.setPin
+      case (.password, _): fraction = SetupProgressModel.setPassword
       }
       setupProgress.update(fraction: fraction)
     }
@@ -1605,16 +1814,11 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     } else {
       credentialPrompt = purpose.prompt
     }
-    promptLabel.text = choosingMethod && isSetupMethodFlow
-      ? "How do you want to\nunlock Vizor Vault?"
-      : (choosingMethod ? "Choose how to unlock" : credentialPrompt)
-    promptLabel.accessibilityLabel = choosingMethod && isSetupMethodFlow
-      ? "How do you want to unlock Vizor Vault?" : nil
+    promptLabel.text = credentialPrompt
+    promptLabel.accessibilityLabel = nil
     indicators.accessibilityLabel = credentialPrompt
     let detail: String?
-    if choosingMethod {
-      detail = nil
-    } else if purpose == .delete {
+    if purpose == .delete {
       detail = IOSNativeCopy.walletPINDeleteDetail(
         walletName: walletName.flatMap { $0.isEmpty ? nil : $0 }
           ?? IOSNativeCopy.walletPINDefaultWalletName)
@@ -1644,46 +1848,40 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     setKeypadEnabled(countdownDeadline == nil)
     applyCredentialMethod()
     updatePasswordFeedback()
-    column.setCustomSpacing(choosingMethod ? 28 : 0, after: phaseCopySlot)
+    column.setCustomSpacing(0, after: phaseCopySlot)
     view.setNeedsLayout()
     view.layoutIfNeeded()
   }
 
   private func applyCredentialMethod() {
     scrollToPasswordContinue?.isActive = false
-    scrollToMethodContinue.isActive = false
     if presentingSetupBiometrics { return }
-    let usesKeypad = methodChosen && credentialMethod == .pin
-    if allowsMethodSelection && !methodChosen {
-      scrollToKeyboardBottom.isActive = false
-      scrollToKeypadBottom.isActive = false
-      scrollToMethodContinue.isActive = true
-    } else if usesKeypad {
-      scrollToKeyboardBottom.isActive = false
-      scrollToKeypadBottom.isActive = true
-    } else {
-      scrollToKeypadBottom.isActive = false
-      let showsPassword = methodChosen && credentialMethod == .password
-      scrollToKeyboardBottom.isActive = !showsPassword
-      scrollToPasswordContinue?.isActive = showsPassword
+    let usesKeypad = credentialMethod == .pin
+    if isStandaloneUnlock {
+      // Keep inactive views in the same hierarchy, but outside stack sizing.
+      // Hidden arranged subviews otherwise conflict with fixed keypad rows.
+      for child in [keypadArea as UIView, passwordContinue as UIView]
+        where unlockActions.arrangedSubviews.contains(child) {
+        unlockActions.removeArrangedSubview(child)
+      }
+      unlockActions.insertArrangedSubview(usesKeypad ? keypadArea : passwordContinue, at: 0)
     }
+    scrollToKeyboardBottom.isActive = false
+    scrollToKeypadBottom.isActive = usesKeypad && !isStandaloneUnlock
+    scrollToPasswordContinue?.isActive = !usesKeypad || isStandaloneUnlock
     credentialSpacer.isHidden = usesKeypad
-    setupChoiceArea.isHidden = !allowsMethodSelection || methodChosen
-    methodContinue.isHidden = setupChoiceArea.isHidden
-    methodControl.isHidden = !allowsMethodSelection || isSetupMethodFlow || !methodChosen || isStandaloneUnlock
+    methodControl.isHidden = !allowsMethodSelection || isSetupMethodFlow || isStandaloneUnlock
     unlockMethodSwitch.isHidden = !isStandaloneUnlock
-    unlockMethodSwitch.setTitle(credentialMethod == .pin
-      ? IOSNativeCopy.usePassword : IOSNativeCopy.usePIN, for: .normal)
-    promptMark.isHidden = !methodChosen || (isSetupMethodFlow && credentialMethod == .password)
-    indicatorContainer.isHidden = credentialMethod == .password || (isSetupMethodFlow && !methodChosen)
-    guard methodChosen else {
-      indicators.isHidden = true
-      keypadArea.isHidden = true
-      passwordArea.isHidden = true
-      passwordContinue.isHidden = true
-      passwordField.resignFirstResponder()
-      return
+    if var configuration = unlockMethodSwitch.configuration {
+      configuration.title = credentialMethod == .pin ? IOSNativeCopy.usePassword : IOSNativeCopy.usePIN
+      if isStandaloneUnlock {
+        do { configuration.image = try Self.methodSwitchImage(password: credentialMethod == .pin) }
+        catch { DispatchQueue.main.async { [weak self] in self?.finish(.failure(.unavailable)) } }
+      }
+      unlockMethodSwitch.configuration = configuration
     }
+    promptMark.isHidden = isSetupMethodFlow && credentialMethod == .password
+    indicatorContainer.isHidden = credentialMethod == .password
     let password = credentialMethod == .password
     indicators.isHidden = password
     keypadArea.isHidden = password
@@ -1697,9 +1895,28 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     else { passwordField.resignFirstResponder() }
   }
 
+  private static func methodSwitchImage(password: Bool) throws -> UIImage {
+    guard let frameworks = Bundle.main.privateFrameworksURL,
+          let bundle = Bundle(url: frameworks.appendingPathComponent("App.framework")),
+          let url = bundle.url(forResource: "MaterialSymbolsRounded", withExtension: "ttf",
+            subdirectory: "flutter_assets/assets/fonts/material-symbols"),
+          let provider = CGDataProvider(url: url as CFURL), let graphicsFont = CGFont(provider),
+          let name = graphicsFont.postScriptName else { throw IOSVaultFailure.unavailable }
+    if UIFont(name: name as String, size: 16) == nil {
+      CTFontManagerRegisterGraphicsFont(graphicsFont, nil)
+    }
+    guard let font = UIFont(name: name as String, size: 16) else { throw IOSVaultFailure.unavailable }
+    return UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in
+      let glyph = password ? "\u{F042}" : "\u{E0BC}"
+      let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+      let size = (glyph as NSString).size(withAttributes: attributes)
+      (glyph as NSString).draw(at: CGPoint(x: (16 - size.width) / 2, y: (16 - size.height) / 2),
+        withAttributes: attributes)
+    }.withRenderingMode(.alwaysTemplate)
+  }
+
   private var credentialAccessibilityFocus: UIView {
     if presentingSetupBiometrics { return promptLabel }
-    if !methodChosen { return isSetupMethodFlow ? pinChoice : methodControl }
     return credentialMethod == .password ? passwordField : indicators
   }
 
@@ -1921,6 +2138,12 @@ final class IOSWalletPINAttemptFlow {
   ) {
     precondition(Thread.isMainThread)
     switch result {
+    case .failure(.cancelled) where purpose == .unlock &&
+      controller?.isAwaitingUnlockBiometrics == true:
+      // The exact worker has returned after draining its pending attempt.
+      // A revoked/background operation never reaches this current-ticket path.
+      // Retry requires a fresh user credential and the same enrolled factor.
+      present(feedback: .none)
     case .success(let value) where value.outcome == .mismatch:
       present(feedback: value.delayMilliseconds > 0
         ? .delayed(milliseconds: value.delayMilliseconds) : .mismatch)

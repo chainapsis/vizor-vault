@@ -54,6 +54,19 @@ class WalletBiometricsTest {
             AndroidVaultBiometrics.classifySetupAvailability(Int.MAX_VALUE))
     }
 
+    @Test fun removalFallbackAcceptsOnlyUnavailableEnrollmentOrLockoutErrors() {
+        for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+            BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT, BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+            BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT)) {
+            assertEquals(AndroidVaultBiometrics.Outcome.UNAVAILABLE, AndroidVaultBiometrics.removalPromptFailure(code))
+        }
+        for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+            BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT, BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS)) {
+            assertEquals(AndroidVaultBiometrics.Outcome.CANCELLED, AndroidVaultBiometrics.removalPromptFailure(code))
+        }
+        assertEquals(AndroidVaultBiometrics.Outcome.STORAGE, AndroidVaultBiometrics.removalPromptFailure(Int.MAX_VALUE))
+    }
+
     @Test fun setupErrorObserverCannotChangeLockoutOutcomesAndRunsOnMainBeforeCompletion() {
         val prompt = AndroidVaultBiometrics::class.java.declaredMethods.single { it.name == "prompt" }
             .apply { isAccessible = true }

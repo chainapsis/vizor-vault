@@ -213,16 +213,13 @@ struct IOSSecurityLogTicket {
   let session: String
 }
 enum IOSSecurityLogSource {
-  static let methods: Set<String> = ["launchRecovery", "finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
+  static let methods: Set<String> = ["finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
     "qrAutoCloseSet", "oneTimeAddressVerificationSet", "launchVaultPasscodeChange", "configureVaultBiometrics"]
   static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true) -> IOSSecurityEventKind? {
     guard eligibleAtStart else { return nil }
     guard let value = response as? [String: Any] else { return nil }
     let args = arguments as? [String: Any]
     switch method {
-    case "launchRecovery":
-      guard value["status"] as? String == "completed" else { return nil }
-      switch args?["mode"] as? String { case "create": return .created; case "restore": return .restored; default: return nil }
     case "finishSharedSpend": return value["phase"] as? String == "response" ? .signed : nil
     case "vaultPresentationWrite", "vaultAvatarWrite": return metadataChanged && value["version"] as? Int == 2 && value["session"] is String ? .settings : nil
     case "launchVaultPasscodeChange": return value["status"] as? String == "changed" ? .settings : nil

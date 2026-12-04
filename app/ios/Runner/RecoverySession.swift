@@ -1,33 +1,6 @@
 import Darwin
 import Foundation
 
-struct IOSRecoveryLaunch {
-  let mode: IOSRecoverySession.Mode
-  var isCreation: Bool { mode != .restore }
-
-  static func parse(_ arguments: Any?) -> Self? {
-    guard let source = arguments as? [String: Any], Set(source.keys) == ["version", "mode", "profile"],
-          let version = source["version"] as? NSNumber,
-          CFGetTypeID(version) != CFBooleanGetTypeID(),
-          ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: version.objCType)),
-          version.int64Value == 1,
-          source["profile"] as? String == "ios-keychain-device-passcode" else { return nil }
-    switch source["mode"] as? String {
-    case "create": return Self(mode: .create)
-    case "restore": return Self(mode: .restore)
-    default: return nil
-    }
-  }
-
-  static func completed(_ result: Result<Void, IOSVaultFailure>) -> [String: Any]? {
-    switch result {
-    case .success: return ["version": 1, "status": "completed"]
-    case .failure(.cancelled): return ["version": 1, "status": "cancelled"]
-    default: return nil
-    }
-  }
-}
-
 protocol IOSRecoveryNative {
   func dictionary() -> VaultNativeFinishResult
   func create() -> VaultNativeLeaseResult

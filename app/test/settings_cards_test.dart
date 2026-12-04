@@ -7,13 +7,13 @@ import 'package:flutter/rendering.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
-import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
+import 'package:vizor_vault/features/settings/native/security_log_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/app/appearance/app_appearance_controller.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -46,13 +46,6 @@ class _Names implements AccountDisplayNameClient {
   Future<void> save(AccountDisplayName name) async {}
   @override
   Future<void> clear() async {}
-}
-
-class _Appearance implements AppAppearanceClient {
-  @override
-  Future<AppAppearance> read() async => AppAppearance.system;
-  @override
-  Future<void> write(AppAppearance appearance) async {}
 }
 
 class _Qr implements QrAutoCloseClient {
@@ -104,6 +97,14 @@ class _Verification implements OneTimeAddressVerificationClient {
   }) async => OneTimeAddressVerificationPreference(enabled: enabled);
 }
 
+class _HeldSecurityLog implements SecurityLogClient {
+  final reply = Completer<List<SecurityLogEvent>>();
+  @override
+  Future<List<SecurityLogEvent>> read(String session) => reply.future;
+  @override
+  Future<void> recordSignal(String session, SecurityEventKind kind) async {}
+}
+
 const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
     ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
@@ -144,9 +145,11 @@ Future<GlobalKey> _mount(
   CaptureViewport viewport, {
   bool fail = false,
   bool hidden = false,
+  bool openSettings = true,
   ConnectionStateController? connections,
   TargetPlatform? platform,
   MemoryVaultService? vault,
+  SecurityLogClient? securityLog,
   TextDirection? direction,
 }) async {
   configureCaptureViewport(tester, viewport, safeArea: true);
@@ -154,6 +157,7 @@ Future<GlobalKey> _mount(
   final app = AppController(
     signer,
     connections: connections,
+    securityLogService: securityLog,
     vaultService:
         vault ??
         MemoryVaultService(
@@ -169,29 +173,24 @@ Future<GlobalKey> _mount(
     qrAutoCloseService: _Qr(fail),
     oneTimeAddressVerificationService: _Verification(fail),
   );
-  final appearance = AppAppearanceController(_Appearance());
   addTearDown(() {
     app.dispose();
     signer.dispose();
-    appearance.dispose();
   });
   await app.refreshInventory();
-  app.selectSection(AppSection.settings);
+  if (openSettings) app.selectSection(AppSection.settings);
   final boundary = GlobalKey();
   await tester.pumpWidget(
     RepaintBoundary(
       key: boundary,
-      child: AppAppearanceScope(
-        controller: appearance,
-        child: MaterialApp(
-          builder: direction == null
-              ? null
-              : (context, child) =>
-                    Directionality(textDirection: direction, child: child!),
-          debugShowCheckedModeBanner: false,
-          theme: buildAppTheme(viewport.brightness, platform: platform),
-          home: ProductShell(controller: app),
-        ),
+      child: MaterialApp(
+        builder: direction == null
+            ? null
+            : (context, child) =>
+                  Directionality(textDirection: direction, child: child!),
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(viewport.brightness, platform: platform),
+        home: ProductShell(controller: app),
       ),
     ),
   );
@@ -231,6 +230,308 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
   );
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      'Settings content stays in place on entry and child return: $platform',
+      (tester) async {
+        final unlock = Completer<VaultUnlockSettings>();
+        final signing = Completer<VaultSigningSettings>();
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        );
+        vault.onReadUnlockSettings = () => unlock.future;
+        vault.onReadSigningSettings = () => signing.future;
+        await _mount(
+          tester,
+          (
+            name: 'settings-motion',
+            size: const Size(375, 852),
+            textScale: 1,
+            brightness: Brightness.light,
+          ),
+          platform: platform,
+          vault: vault,
+          openSettings: false,
+        );
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: false);
+        await tester.pump();
+
+        const ids = [
+          VaultSemanticIds.settingsConnectWallet,
+          VaultSemanticIds.settingsUnlockMethod,
+          VaultSemanticIds.settingsOfflineUpdate,
+        ];
+        double opacityOf(Finder control) {
+          var opacity = 1.0;
+          tester.element(control).visitAncestorElements((element) {
+            if (element.widget case final Opacity fade) {
+              opacity *= fade.opacity;
+            }
+            return true;
+          });
+          return opacity;
+        }
+
+        Future<void> expectStationaryContent() async {
+          await tester.pump();
+          final positions = [
+            for (final id in ids) tester.getTopLeft(vaultControl(id)),
+          ];
+          expect(opacityOf(vaultControl(ids.first)), lessThan(1));
+          for (var frame = 0; frame < 56; frame++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            for (final (index, id) in ids.indexed) {
+              final position = tester.getTopLeft(vaultControl(id));
+              expect(position.dx, closeTo(positions[index].dx, .01));
+              expect(position.dy, closeTo(positions[index].dy, .01));
+            }
+          }
+          expect(opacityOf(vaultControl(ids.first)), 1);
+        }
+
+        // Route motion is independent of the preceding local metadata read.
+        unlock.complete(vault.unlockSettings);
+        signing.complete(vault.signingSettings);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await expectStationaryContent();
+        await tester.pumpAndSettle();
+        for (final id in [
+          VaultSemanticIds.settingsName,
+          VaultSemanticIds.settingsUnlockMethod,
+        ]) {
+          await Scrollable.ensureVisible(
+            tester.element(vaultControl(id)),
+            alignment: .5,
+          );
+          await tester.pumpAndSettle();
+          expect(vaultControl(id).hitTestable(), findsOneWidget);
+          await tester.tap(vaultControl(id));
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          await expectStationaryContent();
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    for (final failRead in [false, true]) {
+      testWidgets(
+        'Settings first paint has settled metadata: scale=$scale fail=$failRead',
+        (tester) async {
+          final unlock = Completer<VaultUnlockSettings>();
+          final signing = Completer<VaultSigningSettings>();
+          final version = Completer<Object?>();
+          final log = _HeldSecurityLog();
+          final vault = MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          );
+          vault.onReadUnlockSettings = () => unlock.future;
+          vault.onReadSigningSettings = () => signing.future;
+          vault.signingSettings = const VaultSigningSettings(
+            usesPassword: false,
+            biometricName: 'Face ID',
+            biometricEnabled: true,
+            biometricAvailable: true,
+            policy: VaultSigningPolicy.credentialThenBiometrics,
+          );
+          WalletSelectionController.observe('0100000000000000');
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, (call) async {
+                if (call.method == 'appVersion') return version.future;
+                if (call.method == 'selectedWalletSummary') {
+                  return {'version': 2, 'number': 1, 'count': 1};
+                }
+                throw MissingPluginException();
+              });
+          await _mount(
+            tester,
+            (
+              name: 'metadata-$scale',
+              size: Size(scale == 1 ? 375 : 320, 852),
+              textScale: scale,
+              brightness: Brightness.light,
+            ),
+            platform: TargetPlatform.iOS,
+            vault: vault,
+            securityLog: log,
+            openSettings: false,
+          );
+          final app = tester
+              .widget<ProductShell>(find.byType(ProductShell))
+              .controller;
+          await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+          for (var frame = 0; frame < 12; frame++) {
+            if (frame == 3) {
+              if (failRead) {
+                unlock.completeError(const NativeFailure('vault_unavailable'));
+              } else {
+                unlock.complete(vault.unlockSettings);
+              }
+            }
+            if (frame == 6) {
+              if (failRead) {
+                signing.completeError(const NativeFailure('vault_unavailable'));
+              } else {
+                signing.complete(vault.signingSettings);
+              }
+            }
+            if (frame == 9) {
+              version.complete(
+                failRead
+                    ? null
+                    : {
+                        'version': 1,
+                        'name': '0.1.0',
+                        'build': '20261204',
+                        'supportedNetworkUpgrade': 'NU6.3, NU7',
+                      },
+              );
+            }
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(app.section, AppSection.home);
+            expect(vaultControl(VaultSemanticIds.screenSettings), findsNothing);
+            expect(
+              find.byType(CircularProgressIndicator).hitTestable(),
+              findsNothing,
+            );
+          }
+          if (failRead) {
+            log.reply.completeError(const NativeFailure('vault_unavailable'));
+          } else {
+            log.reply.complete(const []);
+          }
+          await tester.pump();
+          expect(app.section, AppSection.settings);
+          await tester.pump();
+          const ids = [
+            VaultSemanticIds.settingsUnlockMethod,
+            VaultSemanticIds.settingsSigning,
+            VaultSemanticIds.settingsSecurityLog,
+            VaultSemanticIds.settingsOfflineUpdate,
+          ];
+          final rects = [
+            for (final id in ids) tester.getRect(vaultControl(id)),
+          ];
+          for (var frame = 0; frame < 94; frame++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            for (final (i, id) in ids.indexed) {
+              expect(tester.getRect(vaultControl(id)), rects[i]);
+            }
+          }
+          if (!failRead) {
+            expect(find.text('PIN, then Face ID'), findsOneWidget);
+            expect(find.text('v0.1.0'), findsOneWidget);
+          }
+          final about = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
+          await Scrollable.ensureVisible(tester.element(about), alignment: .5);
+          await tester.pumpAndSettle();
+          await tester.tap(about);
+          await tester.pumpAndSettle();
+          expect(
+            vaultControl(VaultSemanticIds.screenOfflineUpdate),
+            findsOneWidget,
+          );
+          await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          await tester.pump();
+          final returned = [
+            for (final id in ids) tester.getRect(vaultControl(id)),
+          ];
+          for (var frame = 0; frame < 94; frame++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            for (final (i, id) in ids.indexed) {
+              expect(tester.getRect(vaultControl(id)), returned[i]);
+            }
+          }
+          if (failRead) {
+            vault.onReadUnlockSettings = () async => vault.unlockSettings;
+            vault.onReadSigningSettings = () async => vault.signingSettings;
+            final unlockRow = vaultControl(
+              VaultSemanticIds.settingsUnlockMethod,
+            );
+            await Scrollable.ensureVisible(
+              tester.element(unlockRow),
+              alignment: .5,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(unlockRow);
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+            await tester.pumpAndSettle();
+            await Scrollable.ensureVisible(
+              tester.element(about),
+              alignment: .5,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(about);
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+            await tester.pumpAndSettle();
+            expect(find.text('PIN, then Face ID'), findsOneWidget);
+          }
+          app.onLifecycle(AppLifecycleState.paused);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  for (final interruption in ['cap', 'background', 'home']) {
+    testWidgets(
+      'Settings metadata wait is bounded and current: $interruption',
+      (tester) async {
+        final pending = Completer<VaultSigningSettings>();
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        );
+        vault.onReadSigningSettings = () => pending.future;
+        await _mount(
+          tester,
+          (
+            name: 'metadata-bound',
+            size: const Size(375, 852),
+            textScale: 1,
+            brightness: Brightness.light,
+          ),
+          vault: vault,
+          openSettings: false,
+        );
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 299));
+        expect(app.section, AppSection.home);
+        if (interruption == 'background') {
+          app.onLifecycle(AppLifecycleState.paused);
+        }
+        if (interruption == 'home') app.selectSection(AppSection.home);
+        await tester.pump(const Duration(milliseconds: 1));
+        await tester.pump();
+        expect(
+          app.section,
+          interruption == 'cap' ? AppSection.settings : AppSection.home,
+        );
+        expect(
+          find.byType(CircularProgressIndicator).hitTestable(),
+          findsNothing,
+        );
+        pending.complete(vault.signingSettings);
+        await tester.pumpAndSettle();
+        expect(
+          app.section,
+          interruption == 'cap' ? AppSection.settings : AppSection.home,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   for (final partial in [false, true]) {
     testWidgets(

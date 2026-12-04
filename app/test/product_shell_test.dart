@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
@@ -177,108 +179,16 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
 void main() {
   setUpAll(loadCaptureFonts);
   _homeEntryRouteTests();
-  testWidgets('wallet loading presentation waits 300ms', (tester) async {
-    final signer = _controller(ProductNative());
-    final vault = MemoryVaultService();
-    final app = AppController(signer, vaultService: vault);
-    addTearDown(() {
-      app.dispose();
-      signer.dispose();
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: StorageScreen(controller: app),
-      ),
-    );
-    expect(find.text('Opening your wallet…'), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    await tester.pump(const Duration(milliseconds: 299));
-    expect(find.text('Opening your wallet…'), findsNothing);
-    await tester.pump(const Duration(milliseconds: 1));
-    expect(find.text('Opening your wallet…'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(
-      tester.getSize(find.byType(CircularProgressIndicator)),
-      const Size(32, 32),
-    );
-    expect(findVaultIcon(VaultGlyph.lock), findsNothing);
-    expect(find.byType(VaultStatusPanel), findsNothing);
-    expect(
-      find.text(ShellCopy.stayInThisAppWhileYourPhoneChecksAccess),
-      findsOneWidget,
-    );
-    expect(find.byType(VaultButton), findsNothing);
-    expect(vault.authenticatedInspections, 0);
-    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
-  });
-
-  testWidgets('wallet loading fast return never publishes stale copy', (
-    tester,
-  ) async {
-    final signer = _controller(ProductNative());
-    final app = AppController(signer, vaultService: MemoryVaultService());
-    addTearDown(() {
-      app.dispose();
-      signer.dispose();
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: StorageScreen(controller: app),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Opening your wallet…'), findsNothing);
-    await tester.pumpWidget(const MaterialApp(home: Text('Home')));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Opening your wallet…'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-    'wallet loading reduced motion keeps the same delay and static indicator',
-    (tester) async {
-      final signer = _controller(ProductNative());
-      final app = AppController(signer, vaultService: MemoryVaultService());
-      addTearDown(() {
-        app.dispose();
-        signer.dispose();
-      });
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
-          ),
-          home: StorageScreen(controller: app),
-        ),
-      );
-      expect(find.text('Opening your wallet…'), findsNothing);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Opening your wallet…'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(findVaultIcon(VaultGlyph.hourglass), findsOneWidget);
-      expect(findVaultIcon(VaultGlyph.lock), findsNothing);
-      expect(
-        find.text(ShellCopy.stayInThisAppWhileYourPhoneChecksAccess),
-        findsOneWidget,
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
   for (final reduced in [false, true]) {
     testWidgets(
-      'storage loading stays complete at large text reduced=$reduced',
+      'entry waiting has no intermediate loading page reduced=$reduced',
       (tester) async {
         tester.view.physicalSize = const Size(320, 568);
         tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.reset);
         final signer = _controller(ProductNative());
-        final app = AppController(signer, vaultService: MemoryVaultService());
+        final vault = MemoryVaultService();
+        final app = AppController(signer, vaultService: vault);
         addTearDown(() {
           app.dispose();
           signer.dispose();
@@ -296,31 +206,22 @@ void main() {
             home: StorageScreen(controller: app),
           ),
         );
-        await tester.pump(const Duration(milliseconds: 299));
-        expect(find.text(ShellCopy.openingYourWallet), findsNothing);
-        await tester.pump(const Duration(milliseconds: 1));
-        expect(find.text(ShellCopy.openingYourWallet), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Opening your wallet…'), findsNothing);
         expect(
-          find.byType(CircularProgressIndicator),
-          reduced ? findsNothing : findsOneWidget,
+          find.text('Stay in this app while your phone checks access.'),
+          findsNothing,
         );
-        expect(
-          findVaultIcon(VaultGlyph.hourglass),
-          reduced ? findsOneWidget : findsNothing,
-        );
-        expect(findVaultIcon(VaultGlyph.lock), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(findVaultIcon(VaultGlyph.hourglass), findsNothing);
         expect(find.byType(VaultStatusPanel), findsNothing);
-        final guidance = find.text(
-          ShellCopy.stayInThisAppWhileYourPhoneChecksAccess,
-        );
-        await tester.ensureVisible(guidance);
-        await tester.pump();
-        expect(guidance.hitTestable(), findsOneWidget);
-        expect(tester.widget<Text>(guidance).maxLines, isNull);
-        expect(tester.getRect(guidance).right, lessThanOrEqualTo(320));
         expect(find.byType(VaultButton), findsNothing);
+        expect(vault.authenticatedInspections, 0);
         expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(const MaterialApp(home: Text('Home')));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Opening your wallet…'), findsNothing);
+        expect(find.text('Home'), findsOneWidget);
       },
     );
   }
@@ -356,6 +257,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+    await continueSetupLockThroughUi(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('Two phones,\none wallet'), findsOneWidget);
@@ -560,6 +462,7 @@ void main() {
           findsNothing,
         );
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+        await continueSetupLockThroughUi(tester);
         await tester.pumpAndSettle();
         expect(recovery.calls, [
           (
@@ -587,6 +490,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+    await continueSetupLockThroughUi(tester);
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
@@ -626,6 +530,7 @@ void main() {
           return entry.future;
         };
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+        await continueSetupLockThroughUi(tester);
         await tester.pumpAndSettle();
         expect(recovery.calls, hasLength(1));
         expect(
@@ -706,6 +611,7 @@ void main() {
           );
           await _reachProtection(tester);
           await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+          await continueSetupLockThroughUi(tester);
           await tester.pumpAndSettle();
           vault.state = VaultState.locked;
           vault.profile = RecoveryProfile.androidStrongBox.wireId;
@@ -788,6 +694,7 @@ void main() {
         await _reachProtection(tester, restoring: true);
         expect(recovery.calls, isEmpty);
         await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
+        await continueSetupLockThroughUi(tester);
         await tester.pumpAndSettle();
         expect(find.text('Your Vault is Ready'), findsNothing);
         expect(find.text('Name your vault'), findsNothing);
@@ -897,6 +804,7 @@ void main() {
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsOneWidget);
     expect(find.text('Vault'), findsOneWidget);
@@ -1372,6 +1280,7 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Show secret passphrase'), 180);
@@ -1405,6 +1314,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     final title = find.text('Show secret passphrase');
     await tester.scrollUntilVisible(
@@ -1493,6 +1403,7 @@ void main() {
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         expect(app.section, AppSection.settings);
 
@@ -1630,13 +1541,14 @@ void main() {
     );
 
     testWidgets(
-      'additional-wallet Welcome hides Home guidance until Back returns Home',
+      'additional-wallet Welcome Back clears old guidance through fresh entry',
       (tester) async {
         await pumpLockedHome(tester);
         final app = tester
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         final guidance = AppCopy.message(AppMessage.phraseInterrupted);
         app
@@ -1660,9 +1572,7 @@ void main() {
           vaultControl(VaultSemanticIds.settingsAddWallet).hitTestable(),
           findsOneWidget,
         );
-        // Exercise the pre-transfer Welcome. The Settings shortcut enters the
-        // introduction immediately and retires this selection through D42.
-        await app.addWallet();
+        await tester.tap(vaultControl(VaultSemanticIds.settingsAddWallet));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.welcome);
         expect(app.recoveryMessage, AppMessage.phraseInterrupted);
@@ -1670,14 +1580,9 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
-        expect(app.section, AppSection.settings);
-        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
-        expect(find.text(guidance), findsNothing);
-
-        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
-        await tester.pumpAndSettle();
         expect(app.section, AppSection.home);
-        expect(find.text(guidance), findsOneWidget);
+        expect(app.recoveryMessage, isNull);
+        expect(find.text(guidance), findsNothing);
       },
     );
 
@@ -1986,8 +1891,9 @@ void main() {
     ) async {
       await pumpLockedHome(tester);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
-      expect(vaultControl(VaultSemanticIds.settingsTheme), findsNothing);
+      expect(vaultControl('vault.settings.theme'), findsNothing);
       expect(find.text('Theme'), findsNothing);
       expect(find.text('Home image'), findsNothing);
       expect(vaultControl('vault.settings.home_image'), findsNothing);
@@ -2001,6 +1907,7 @@ void main() {
       try {
         await pumpLockedHome(tester);
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         for (final title in ['Vault', 'Security', 'Experimental', 'About']) {
           await tester.scrollUntilVisible(
@@ -2031,6 +1938,7 @@ void main() {
     ) async {
       await pumpLockedHome(tester);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       final profile = vaultControl(VaultSemanticIds.settingsName);
       final about = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
@@ -2095,6 +2003,7 @@ void main() {
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pump();
         await tester.scrollUntilVisible(
           vaultControl(VaultSemanticIds.settingsOneTimeAddressVerification),
@@ -2154,6 +2063,7 @@ void main() {
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await pumpLockedHome(tester);
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         final key = vaultControl(
           VaultSemanticIds.settingsOneTimeAddressVerification,
@@ -2572,6 +2482,7 @@ void main() {
             );
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+            await continueSetupLockThroughUi(tester);
             await tester.pumpAndSettle();
             await tester.tap(find.text('Continue'));
             await tester.pumpAndSettle();

@@ -66,17 +66,8 @@ private struct PresentationPreferencesEmptyExpectations: IOSVaultExpectations {
 }
 
 final class PresentationPreferencesTests: XCTestCase {
-  func testNativeBridgeKeepsThemeRoutesAndRejectsRetiredHomeImageRoutes() throws {
-    XCTAssertTrue(NativeBridge.handlesAppAppearanceMethod("appAppearanceRead"))
-    XCTAssertTrue(NativeBridge.handlesAppAppearanceMethod("appAppearanceWrite"))
-    XCTAssertFalse(NativeBridge.handlesAppAppearanceMethod("vaultHomeImageRead"))
-    XCTAssertFalse(NativeBridge.handlesAppAppearanceMethod("vaultHomeImageWrite"))
-    XCTAssertNotNil(IOSAppAppearanceCommand.parse(
-      method: "appAppearanceRead", arguments: ["version": 1]))
-    XCTAssertNil(IOSAppAppearanceCommand.parse(
-      method: "vaultHomeImageRead", arguments: ["version": 1]))
-
-    let keys = [IOSAppAppearanceStore.key, "vault_ui_home_art"]
+  func testNativeBridgeRejectsRemovedPresentationRoutesWithoutMutatingStoredValues() throws {
+    let keys = ["vault_ui_theme", "vault_ui_home_art"]
     let defaults = UserDefaults.standard
     let previous = keys.map { ($0, defaults.object(forKey: $0)) }
     defer {
@@ -85,7 +76,7 @@ final class PresentationPreferencesTests: XCTestCase {
         else { defaults.removeObject(forKey: key) }
       }
     }
-    defaults.set("dark", forKey: IOSAppAppearanceStore.key)
+    defaults.set("dark", forKey: "vault_ui_theme")
     defaults.set("stamp", forKey: "vault_ui_home_art")
     let expected = keys.map { defaults.object(forKey: $0) as? String }
 
@@ -99,14 +90,9 @@ final class PresentationPreferencesTests: XCTestCase {
     let messenger = PresentationPreferencesTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
 
-    let codec = FlutterStandardMethodCodec.sharedInstance()
-    let themeReply = onMain {
-      messenger.call("appAppearanceRead", arguments: ["version": 1])
-    }
-    let theme = try codec.decodeEnvelope(XCTUnwrap(themeReply)) as? [String: Any]
-    XCTAssertEqual(theme?["theme"] as? String, "dark")
-
     for (method, arguments): (String, [String: Any]) in [
+      ("appAppearanceRead", ["version": 1]),
+      ("appAppearanceWrite", ["version": 1, "theme": "light"]),
       ("vaultHomeImageRead", ["version": 1]),
       ("vaultHomeImageWrite", ["version": 1, "homeImage": "letter"]),
     ] {
@@ -138,6 +124,29 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertTrue(IOSVaultSetupMonth.isCanonical("2026-01"))
     XCTAssertFalse(IOSVaultSetupMonth.isCanonical("2026-13"))
     XCTAssertFalse(IOSVaultSetupMonth.isCanonical("＋026-01"))
+  }
+
+  func testCombinedProfileWriteKeepsExactSessionAndRejectsMalformedFields() {
+    let request: [String: Any] = [
+      "version": 2, "name": "Local", "session": "0807060504030201", "avatar": "02",
+    ]
+    let codec = FlutterStandardMessageCodec.sharedInstance()
+    let parsed = IOSPresentationRequest.selectedWrite(codec.decode(codec.encode(request)))
+    XCTAssertEqual(parsed?.0, "Local")
+    XCTAssertEqual(parsed?.1.wire, "0807060504030201")
+    XCTAssertEqual(parsed?.2?.rawValue, "02")
+    let invalidAvatars: [Any] = [NSNull(), 2, "2", "00", "16"]
+    for avatar in invalidAvatars {
+      var invalid = request; invalid["avatar"] = avatar
+      XCTAssertNil(IOSPresentationRequest.selectedWrite(invalid))
+    }
+    let invalidFields: [(String, Any)] = [
+      ("version", true), ("session", "stale"), ("name", " Local "), ("extra", 1),
+    ]
+    for (key, value) in invalidFields {
+      var invalid = request; invalid[key] = value
+      XCTAssertNil(IOSPresentationRequest.selectedWrite(invalid))
+    }
   }
 
   func testStrictRequestParsersAcceptFoundationCodecTypesWithoutCoercion() {
@@ -736,9 +745,11 @@ final class SecurityLogTests: XCTestCase {
     func event(_ method: String, _ status: String) -> IOSSecurityEventKind? {
       IOSSecurityLogSource.event(method: method, arguments: ["mode": "create"], response: ["status": status])
     }
-    XCTAssertEqual(event("launchRecovery", "completed"), .created)
+    XCTAssertNil(event("launchRecovery", "completed"))
     XCTAssertNil(event("launchRecovery", "cancelled"))
-    XCTAssertEqual(IOSSecurityLogSource.event(method: "launchRecovery", arguments: ["mode": "restore"], response: ["status": "completed"]), .restored)
+    for method in ["beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame"] {
+      XCTAssertNil(event(method, "completed"), "Public receipts cannot create setup log events")
+    }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"]), .signed)
     for method in ["redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet", "closePassphraseWallet"] {
       XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["phase": "response", "status": "completed"]))

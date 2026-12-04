@@ -109,7 +109,7 @@ void main() {
             primaryControls: const ['Show account QR'],
             evidence: {
               'renderingDartFile':
-                  'app/lib/features/setup/screens/setup_screens.dart',
+                  'app/lib/features/account/screens/connect_wallet_screen.dart',
               'context': mode,
               'metadataRead': 'pending',
             },

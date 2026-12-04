@@ -9,10 +9,17 @@ internal class AndroidRecoverySubmission(
     private val retryHandler: (VaultFailureCode, () -> Boolean) -> Unit,
 ) {
     private var ownsCustody = false
+    val hasAcceptedWork get() = ownsCustody
+    var wasAccepted = false
+        private set
     private var closing = false
     private var closed: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
     private var delivered = false
+    // A committed result may arrive while cancellation joins queued cleanup.
+    // Keep the actual outcome even when its ordinary UI callback is revoked.
+    var terminalOutcome: Result<Unit>? = null
+        private set
 
     fun submit(
         passcode: ByteArray,
@@ -25,6 +32,7 @@ internal class AndroidRecoverySubmission(
         var early: Result<ByteArray?>? = null
         fun deliver(result: Result<ByteArray?>) {
             result.getOrNull()?.fill(0)
+            if (terminalOutcome == null) terminalOutcome = result.map { Unit }
             if (closing || delivered) return
             delivered = true
             ownsCustody = false
@@ -57,6 +65,9 @@ internal class AndroidRecoverySubmission(
             throw failure
         }
         ownsCustody = accepted
+        // An accepted operation can complete before submit returns. Receipt
+        // eligibility must survive that early delivery and later cleanup.
+        wasAccepted = accepted
         admissionKnown = true
         early?.let(::deliver)
     }

@@ -5,6 +5,7 @@ protocol IOSRecoveryCommitter {
   var setupBiometricNotice: String? { get }
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
+  func resumeSetupCredential() throws
   func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
   func completeRestoredDraft(token: VaultNativeToken,
@@ -24,6 +25,8 @@ extension IOSRecoveryCommitter {
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     completion(.success(()))
   }
+
+  func resumeSetupCredential() throws { throw IOSVaultFailure.invalidInput }
 }
 
 /// Recovery remains live for a duplicate-PIN retry. Every terminal result,
@@ -34,6 +37,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   typealias PINPresenter = (
     IOSWalletPINPurpose,
     IOSWalletPINFeedback,
+    IOSWalletCredentialMethod,
     @escaping IOSWalletPINViewController.Completion
   ) throws -> IOSWalletPINViewController
 
@@ -84,6 +88,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var pendingBiometricEnrollment: IOSVaultBiometrics.PendingEnrollment?
   private var stagedBiometricIdentity: IOSWalletCredentialIdentity?
   private var setupWantsBiometrics = false
+  private var setupMethod: IOSWalletCredentialMethod = .pin
+  private var setupMethodBack: (() -> Void)?
   private(set) var setupBiometricNotice: String?
 
   #if DEBUG
@@ -160,7 +166,35 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     setupReady = completion
     do { use = try storageOwner.acquireUse() }
     catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-    presentSetPIN()
+    presentSetPIN(credentialMethod: setupMethod)
+  }
+
+  func chooseSetupCredential(_ method: IOSWalletCredentialMethod, useBiometrics: Bool,
+                             back: @escaping () -> Void) throws {
+    precondition(Thread.isMainThread)
+    guard !closed, !running, !started, authorization == nil, pinController == nil,
+          lifetime.isCurrent else { throw IOSVaultFailure.busy }
+    setupMethod = method
+    setupWantsBiometrics = useBiometrics
+    setupMethodBack = back
+  }
+
+  func resumeSetupCredential() throws {
+    precondition(Thread.isMainThread)
+    guard setupReady != nil, use?.isCurrent == true, pinController == nil,
+          !running, !closed, lifetime.isCurrent else { throw IOSVaultFailure.cancelled }
+    presentSetPIN(credentialMethod: setupMethod)
+  }
+
+  func returnToSetupChoice() {
+    precondition(Thread.isMainThread)
+    guard !closed, !running, !started, authorization == nil,
+          setupReady != nil, lifetime.isCurrent, use?.isCurrent == true,
+          let setupMethodBack else { return }
+    firstPIN?.erase(); firstPIN = nil
+    pinController?.finishPresentation(revealing: false)
+    pinController = nil
+    setupMethodBack()
   }
 
   func protectRecovery(
@@ -271,14 +305,13 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           self.pinController = nil
           self.waitingForPasscodeResume = true
           self.passcodeBackHandler?()
-        case .failure(let failure): self.finish(.failure(failure))
+        case .failure(let failure): self.deferPINFailureOrFinish(failure)
         case .success(let pin):
-          guard let activeController = self.pinController else {
+          guard self.pinController != nil else {
             pin.erase()
             self.finish(.failure(.cancelled))
             return
           }
-          self.setupWantsBiometrics = activeController.setupWantsBiometrics
           if pin.method == .password { self.runAvailabilityCheck(pin: pin) }
           else { self.firstPIN = pin; self.presentConfirmation() }
         }
@@ -397,21 +430,28 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       finish(.failure(.cancelled)); return
     }
     setupBiometricNotice = nil
+    // Enrollment is accepted native work. Revocation invalidates its context,
+    // but cleanup must still join the OS reply before releasing this owner.
+    running = true
     pinController.beginSetupBiometricPrompt()
     let current = { self.lifetime.isCurrent && !self.closed }
     let completion: (Result<IOSVaultBiometrics.PendingEnrollment, IOSVaultFailure>) -> Void = { result in
       DispatchQueue.main.async {
         guard self.lifetime.isCurrent, self.use?.isCurrent == true, !self.closed else {
-          self.finish(.failure(.cancelled)); return
+          self.running = false
+          self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
         }
         switch result {
         case .success(let enrollment):
           self.pendingBiometricEnrollment = enrollment
           self.finishBiometricChoice(ready: ready)
-        case .failure:
+        case .failure(.cancelled), .failure(.unavailable):
           self.setupWantsBiometrics = false
           self.setupBiometricNotice = IOSNativeCopy.biometricSetupLater
           self.finishBiometricChoice(ready: ready)
+        case .failure(let failure):
+          self.running = false
+          self.finish(.failure(failure))
         }
       }
     }
@@ -429,12 +469,22 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
     guard let pinController, lifetime.isCurrent, !closed else {
+      running = false
       finish(.failure(.cancelled)); return
     }
+    // Keep accepted presentation work joined through the real child detach,
+    // including the credential-only path that skips enrollment.
+    running = true
     pinController.finishPresentation(revealing: false)
     pinController.dismiss(animated: false) {
+      self.running = false
       self.pinController = nil
-      guard self.lifetime.isCurrent, !self.closed else { return }
+      guard pinController.presentingViewController == nil, pinController.viewIfLoaded?.window == nil else {
+        self.finish(.failure(.storage)); return
+      }
+      guard self.lifetime.isCurrent, !self.closed else {
+        self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
+      }
       self.setupReady = nil
       ready(.success(()))
     }
@@ -454,7 +504,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         completion: completion)
       return pinController
     }
-    let controller = try presentPIN(purpose, feedback, completion)
+    let controller = try presentPIN(purpose, feedback, credentialMethod, completion)
     if phaseBackAction != nil {
       controller.replace(
         purpose: purpose, feedback: feedback,
@@ -553,6 +603,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     lifetime.revoke()
     waitingForPasscodeResume = false
     passcodeBackHandler = nil
+    setupMethodBack = nil
     firstPIN?.erase(); firstPIN = nil
     proof?.erase()
     var token = token
@@ -610,6 +661,8 @@ final class IOSRecoverySubmission {
   private let committer: IOSRecoveryCommitter
   private let now: () -> TimeInterval
   private var ownsCustody = false
+  private var acceptedWork = false
+  private(set) var completedPublication = false
   private var closing = false
   private var delivered = false
   private var closed: Result<Void, IOSVaultFailure>?
@@ -631,14 +684,21 @@ final class IOSRecoverySubmission {
     ownsCustody && !closing && !delivered && committer.resumePasscodeEntry()
   }
 
-  func submit(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) throws {
+  var ownsAcceptedWork: Bool { ownsCustody && !closing && !delivered }
+
+  func submit(accepted onAcceptedWork: (() -> Void)? = nil,
+              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) throws {
     guard !closing, !delivered, !ownsCustody else { throw IOSVaultFailure.cancelled }
     var admissionKnown = false
     var early: Result<Void, IOSVaultFailure>?
     func deliver(_ result: Result<Void, IOSVaultFailure>) {
-      guard !closing, !delivered else { return }
+      guard !delivered else { return }
       delivered = true
       ownsCustody = false
+      if acceptedWork, case .success = result { completedPublication = true }
+      // Cancellation still joins the accepted worker. Preserve its actual
+      // publication receipt for the closing controller instead of discarding it.
+      guard !closing else { return }
       completion(result)
     }
     func callback(_ result: Result<Void, IOSVaultFailure>) {
@@ -655,7 +715,9 @@ final class IOSRecoverySubmission {
         deadline: workDeadline, completion: callback)
     })
     ownsCustody = accepted
+    acceptedWork = accepted
     admissionKnown = true
+    if accepted { onAcceptedWork?() }
     if let early { deliver(early) }
   }
 

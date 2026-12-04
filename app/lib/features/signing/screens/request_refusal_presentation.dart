@@ -275,8 +275,10 @@ class RequestRefusalPage extends StatelessWidget {
       PageRouteBuilder<void>(
         transitionDuration: Duration.zero,
         reverseTransitionDuration: Duration.zero,
-        pageBuilder: (guideContext, _, _) =>
-            OfflineUpdateScreen(onDone: () => Navigator.of(guideContext).pop()),
+        pageBuilder: (guideContext, _, _) => OfflineUpdateScreen(
+          onDone: () => Navigator.of(guideContext).pop(),
+          handlesSystemBack: true,
+        ),
       ),
     );
   }
