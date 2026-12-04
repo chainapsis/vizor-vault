@@ -994,6 +994,17 @@ class AppController extends ChangeNotifier {
       // real public failure successor even when native open itself succeeded.
       return WalletEntrySurface.entryFailure;
     }
+    if (!attempt.opened &&
+        stage == AppStage.welcome &&
+        inventory?.state == VaultState.empty &&
+        _inventoryContextIsEntry &&
+        _entryInspectionFailure == null &&
+        _inventoryFailure == null &&
+        !hasWalletAdditionRoute &&
+        !_setupCleanupFault &&
+        custodyFault == null) {
+      return WalletEntrySurface.welcome;
+    }
     if (attempt.opened &&
         stage == AppStage.shell &&
         section == AppSection.home &&
@@ -1419,6 +1430,7 @@ class AppController extends ChangeNotifier {
   var _navigationEpoch = 0;
   var _privateRouteEpoch = 0;
   var _inventoryEpoch = 0;
+  int? _emptyEntryInspectionEpoch;
   var _completedInventorySerial = 0;
   var _accountNameEpoch = 0;
   int? _presentationRefreshEpoch;
@@ -2268,6 +2280,7 @@ class AppController extends ChangeNotifier {
       _additionCancelRequested = false;
     }
     _walletEntryState = WalletEntryState.closed;
+    _emptyEntryInspectionEpoch = null;
     ++_walletEntryEpoch;
     ++_inventoryEpoch;
     ++_navigationEpoch;
@@ -2323,6 +2336,7 @@ class AppController extends ChangeNotifier {
       locked = true;
       if (_disposed || epoch != _walletEntryEpoch) return;
       _walletLockPending = false;
+      _emptyEntryInspectionEpoch = epoch;
       if (!_active) return;
       requests.acceptVerifiedWalletLock();
       await _vault.verifyNetwork();
@@ -2570,7 +2584,12 @@ class AppController extends ChangeNotifier {
         if (_disposed || !_active || epoch != _inventoryEpoch) {
           return _InventoryReadOutcome.stale;
         }
-        if (observed?.state == VaultState.locked &&
+        if (observed?.state == VaultState.empty &&
+            _emptyEntryInspectionEpoch == _walletEntryEpoch) {
+          // A completed Lock may retain its native cover after an interrupted
+          // release. EMPTY still needs an exact native inspect/Welcome handoff.
+          await enter();
+        } else if (observed?.state == VaultState.locked &&
             (_walletEntryState != WalletEntryState.opened ||
                 _expectedCreatedProfile != null) &&
             (_walletEntryState != WalletEntryState.adding ||
@@ -2640,6 +2659,9 @@ class AppController extends ChangeNotifier {
     if (route != _state.stamp) {
       notifyListeners();
       return _InventoryReadOutcome.stale;
+    }
+    if (entryRequested && settledFailure == null) {
+      _emptyEntryInspectionEpoch = null;
     }
     if (openedProof && settledFailure == null) {
       _walletEntryState = WalletEntryState.opened;

@@ -17,6 +17,7 @@ import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
@@ -651,6 +652,131 @@ void main() {
       },
     );
   }
+
+  for (final eventFirst in [true, false]) {
+    testWidgets(
+      'Welcome ACK needs the EMPTY inspect result and actual paint, eventFirst=$eventFirst',
+      (tester) async {
+        final r = rig();
+        r.vault.state = VaultState.empty;
+        r.vault.profile = null;
+        final native = Completer<VaultEntryResult>();
+        r.vault.onEntry = () => native.future;
+        final inspecting = r.app.inspectStorage();
+        await tester.runAsync(_flush);
+        expect(r.vault.authenticatedInspections, 1);
+        _Reply? reply;
+        if (eventFirst) {
+          reply = r.entries.emit(400, surface: WalletEntrySurface.welcome);
+        }
+        await tester.pumpWidget(_host(r.app));
+        await _paint(tester);
+        expect(r.app.walletEntryPresentationSurface, isNull);
+        expect(reply?.completed, isNot(true));
+        native.complete(VaultEntryObserved(await r.vault.inventory()));
+        await tester.runAsync(() => inspecting);
+        reply ??= r.entries.emit(400, surface: WalletEntrySurface.welcome);
+        expect(
+          r.app.walletEntryPresentationSurface,
+          WalletEntrySurface.welcome,
+        );
+        expect(reply.completed, isFalse);
+        expect(r.app.hasLockedVault, isFalse);
+        expect(r.app.hasViewingContext, isFalse);
+        await _paint(tester);
+        expect(find.byType(WelcomeScreen), findsOneWidget);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(reply.surface, WalletEntrySurface.welcome);
+        expect(reply.completed, isTrue);
+        expect(r.app.setupFlow.active, isFalse);
+      },
+    );
+  }
+
+  test('an EMPTY inventory hint cannot admit a Welcome frame proof', () async {
+    final r = rig();
+    r.vault.state = VaultState.empty;
+    r.vault.profile = null;
+    await r.app.refreshInventory();
+    expect(r.app.stage, AppStage.welcome);
+    expect(r.vault.authenticatedInspections, 0);
+    final reply = r.entries.emit(401, surface: WalletEntrySurface.welcome);
+    await _flush();
+    expect(reply.completed, isTrue);
+    expect(reply.surface, isNull);
+    expect(r.app.walletEntryPresentationSurface, isNull);
+  });
+
+  testWidgets(
+    'empty background return performs a fresh inspect before Welcome ACK',
+    (tester) async {
+      final r = rig();
+      r.vault.state = VaultState.empty;
+      r.vault.profile = null;
+      await r.app.refreshInventory();
+      expect(r.vault.authenticatedInspections, 0);
+      final native = Completer<VaultEntryResult>();
+      r.vault.onEntry = () => native.future;
+      r.app.onLifecycle(AppLifecycleState.paused);
+      r.app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pumpWidget(_host(r.app));
+      await _paint(tester);
+      expect(r.vault.walletLocks, 1);
+      expect(r.vault.authenticatedInspections, 1);
+      final reply = r.entries.emit(404, surface: WalletEntrySurface.welcome);
+      expect(reply.completed, isFalse);
+      native.complete(VaultEntryObserved(await r.vault.inventory()));
+      await _paint(tester);
+      await _paint(tester);
+      expect(find.byType(WelcomeScreen), findsOneWidget);
+      expect(reply.surface, WalletEntrySurface.welcome);
+      expect(reply.completed, isTrue);
+      expect(r.app.hasViewingContext, isFalse);
+      await tester.runAsync(r.app.refreshInventory);
+      expect(r.vault.authenticatedInspections, 1);
+    },
+  );
+
+  for (final state in [VaultState.locked, VaultState.corrupt]) {
+    test('a $state inspection cannot acknowledge Welcome', () async {
+      final r = rig();
+      r.vault.state = state;
+      r.vault.profile = state == VaultState.locked ? 'android-strongbox' : null;
+      await r.app.inspectStorage();
+      final reply = r.entries.emit(402, surface: WalletEntrySurface.welcome);
+      r.app.acknowledgeWalletEntryFrame(
+        reply.frame,
+        WalletEntrySurface.welcome,
+      );
+      await _flush();
+      expect(reply.completed, isFalse);
+      expect(
+        r.app.walletEntryPresentationSurface,
+        isNot(WalletEntrySurface.welcome),
+      );
+    });
+  }
+
+  test(
+    'leaving Welcome before its paint cannot reuse the EMPTY proof',
+    () async {
+      final r = rig();
+      r.vault.state = VaultState.empty;
+      r.vault.profile = null;
+      await r.app.inspectStorage();
+      final reply = r.entries.emit(403, surface: WalletEntrySurface.welcome);
+      expect(r.app.walletEntryPresentationSurface, WalletEntrySurface.welcome);
+      await r.app.begin();
+      expect(r.app.stage, AppStage.checklist);
+      r.app.acknowledgeWalletEntryFrame(
+        reply.frame,
+        WalletEntrySurface.welcome,
+      );
+      await _flush();
+      expect(reply.completed, isFalse);
+      expect(r.app.walletEntryPresentationSurface, isNull);
+    },
+  );
 
   testWidgets(
     'event before inspect result ACKs only a rendered confirmed Home',
