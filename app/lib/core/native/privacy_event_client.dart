@@ -38,7 +38,7 @@ final class WalletSelectionRetirement {
   }
 }
 
-enum WalletEntrySurface { waiting, home, entryFailure, lockFailure }
+enum WalletEntrySurface { waiting, home, welcome, entryFailure, lockFailure }
 
 final class WalletEntryPresentation {
   WalletEntryPresentation(
