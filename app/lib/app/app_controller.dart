@@ -4238,6 +4238,9 @@ class AppController extends ChangeNotifier {
         if (_setupCleanupFault) {
           recoveryMessage = AppMessage.custodyCleanupUncertain;
         }
+        // A QR can close before its credential successor's paint ACK. Bind
+        // the drained result to the actual destination, after navigation.
+        if (lease != null) _completeCredentialSuccessor(lease);
         notifyListeners();
       }
       done.complete();
