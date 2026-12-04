@@ -171,6 +171,7 @@ void main() {
         findsNothing,
       );
       await t.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await t.pump(const Duration(milliseconds: 300));
       await t.pumpAndSettle();
       expect(app.section, AppSection.settings);
       app.selectSection(AppSection.home);

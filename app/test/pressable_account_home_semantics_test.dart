@@ -61,6 +61,7 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final scene in [
       'home',
+      'hidden-home',
       'unavailable-home',
       'online-sheet',
       'online-sheet-checking',
@@ -109,6 +110,8 @@ void main() {
         });
         if (scene == 'unavailable-home') {
           rig.passphrase.selected = WalletContextKind.unavailable;
+        } else if (scene == 'hidden-home') {
+          rig.passphrase.selected = WalletContextKind.passphrase;
         }
         await rig.app.refreshInventory();
         await connections.refresh();
@@ -212,6 +215,12 @@ void main() {
                     widget.onPressed == null,
               ),
               findsOneWidget,
+            );
+          }
+          if (scene == 'home' || scene == 'hidden-home') {
+            expect(
+              find.text('Close now').hitTestable(),
+              scene == 'hidden-home' ? findsOneWidget : findsNothing,
             );
           }
           await expectIndependentControls(

@@ -134,6 +134,12 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
         excluded = true;
         return false;
       }
+      if (widget is Visibility &&
+          !widget.visible &&
+          !widget.maintainSemantics) {
+        excluded = true;
+        return false;
+      }
       if (widget is ExcludeSemantics && widget.excluding) {
         excluded = true;
         return false;
