@@ -189,6 +189,49 @@ final class CredentialChannelTests: XCTestCase {
     }
   }
 
+  func testRevocationBetweenAttachAndItsAsyncResumeStillConcealsAndDrainsExactlyOnce() throws {
+    for settledBeforeResume in [false, true] {
+      for captureSafe in [false, true] {
+        let harness = CredentialPresentationHarness()
+        _ = harness.call("attach", ["version": 1])
+        let entry = try harness.admit()
+        harness.render(try XCTUnwrap(harness.calls.last), "pin")
+        harness.activate(try XCTUnwrap(harness.calls.last))
+        let originalCalls = harness.calls.count
+        harness.coordinator.willResignActive()
+        _ = harness.call("attach", ["version": 1])
+        harness.safe = captureSafe
+        harness.coordinator.revoke(.cancelled, reason: "capture")
+        var finished = 0
+        let finish = {
+          harness.coordinator.finish(entry, handoff: { $0(true) }) {
+            XCTAssertTrue($0); finished += 1
+          }
+        }
+        if settledBeforeResume { finish() }
+        harness.drainAcknowledgementQueue()
+        let conceal = try XCTUnwrap(harness.calls.last)
+        XCTAssertEqual(conceal.method, "concealCredential")
+        XCTAssertTrue(harness.coordinator.requiresCover)
+        harness.render(conceal, "hidden")
+        if !settledBeforeResume {
+          XCTAssertEqual(finished, 0, "Hidden input cannot pretend accepted native work drained")
+          XCTAssertTrue(harness.coordinator.hasPresentation)
+          finish()
+        }
+        let release = try XCTUnwrap(harness.calls.last)
+        XCTAssertEqual(release.method, "releaseCredential")
+        harness.render(release, "released")
+        XCTAssertEqual(finished, 1)
+        XCTAssertFalse(harness.coordinator.hasPresentation)
+        XCTAssertEqual(harness.calls.dropFirst(originalCalls).map(\.method), ["concealCredential", "releaseCredential"])
+        XCTAssertEqual(harness.submissions, 0)
+        XCTAssertEqual(harness.actions, 0)
+        XCTAssertEqual(harness.faults, 0)
+      }
+    }
+  }
+
   func testHiddenAndSuccessorACKPrecedeReleaseAndWrongReleaseKeepsCover() throws {
     let harness = CredentialPresentationHarness()
     _ = harness.call("attach", ["version": 1])
@@ -625,8 +668,9 @@ private final class CredentialPresentationHarness {
   var submissions = 0
   var actions = 0
   var faults = 0
+  var safe = true
   lazy var coordinator = IOSCredentialPresentationCoordinator(generation: 1,
-    safe: { true }, cover: {}, coverChanged: {}, fault: { [weak self] in self?.faults += 1 },
+    safe: { [weak self] in self?.safe == true }, cover: {}, coverChanged: {}, fault: { [weak self] in self?.faults += 1 },
     now: { [weak self] in self?.clock ?? 100 },
     send: { [weak self] method, fields, reply in self?.calls.append(.init(method: method, fields: fields, reply: reply)) })
 

@@ -219,18 +219,18 @@ final class IOSCredentialPresentationCoordinator {
 
   func replace(_ entry: Entry, frame: IOSCredentialFrame, preservingDelay: Bool = false) {
     precondition(Thread.isMainThread)
-    guard self.entry === entry, !entry.revoked, frame.isValid else { return }
+    guard self.entry === entry, !entry.revoked, !entry.nativeSettled, frame.isValid else { return }
     let delayDeadline = preservingDelay ? entry.delayDeadline : frame.delayMilliseconds > 0
       ? now() + Double(frame.delayMilliseconds) / 1000 : nil
     conceal(entry, reason: "replaced") { [weak self, weak entry] in
       guard let self, let entry, self.entry === entry,
-            !entry.revoked, entry.phase == .hidden, entry.current(), self.advance(entry) else { return }
+            !entry.revoked, !entry.nativeSettled, entry.phase == .hidden, entry.current(), self.advance(entry) else { return }
       entry.frame = frame
       entry.delayDeadline = delayDeadline
       entry.phase = .queued
       if !self.safe() || !self.readyForVisual {
         self.waitForReadiness(entry) { [weak self, weak entry] in
-          guard let self, let entry, !entry.revoked else { return }
+          guard let self, let entry, !entry.revoked, !entry.nativeSettled else { return }
           entry.phase = .queued; self.publish(entry)
         }
       } else { self.publish(entry) }
@@ -249,7 +249,7 @@ final class IOSCredentialPresentationCoordinator {
   func didBecomeActive() {
     precondition(Thread.isMainThread)
     resumePendingVisual()
-    guard readyForVisual, let entry, !entry.revoked, entry.current(), safe() else { return }
+    guard readyForVisual, let entry, !entry.revoked, !entry.nativeSettled, entry.current(), safe() else { return }
     if entry.phase == .visible || entry.phase == .delayed {
       // An interrupted editor is empty on return; it needs a new exact frame,
       // not replay of the old activation or partial Dart input.
@@ -407,7 +407,7 @@ final class IOSCredentialPresentationCoordinator {
   }
 
   private func publish(_ entry: Entry) {
-    guard self.entry === entry, attached, readyForVisual, !entry.revoked, entry.phase == .queued else { return }
+    guard self.entry === entry, attached, readyForVisual, !entry.revoked, !entry.nativeSettled, entry.phase == .queued else { return }
     cover()
     guard entry.current(), safe() else { fail(entry); return }
     if let deadline = entry.delayDeadline, now() >= deadline {
@@ -526,7 +526,22 @@ final class IOSCredentialPresentationCoordinator {
   }
 
   private func resumePendingVisual() {
-    guard attached, readyForVisual, safe(), let entry else { return }
+    guard attached, readyForVisual, let entry else { return }
+    if entry.phase == .awaitingReady, entry.revoked || entry.nativeSettled {
+      // A readiness continuation may have been replaced by cancellation while
+      // its attach reply was leaving. Terminal hiding must still drain, even
+      // during capture; it grants no input or renewed authorization.
+      entry.resumeVisual = nil
+      if entry.nativeSettled {
+        entry.hiddenWaiters.append { [weak self, weak entry] in
+          guard let self, let entry else { return }
+          self.finishHidden(entry)
+        }
+      }
+      sendConceal(entry, reason: entry.revoked ? "cancelled" : "completed")
+      return
+    }
+    guard safe() else { return }
     if let resume = entry.resumeVisual {
       entry.resumeVisual = nil
       resume()

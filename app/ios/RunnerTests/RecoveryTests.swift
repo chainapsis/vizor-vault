@@ -355,7 +355,11 @@ final class NativeRecoveryTestUI {
     }
     beforePresent?(presenter)
     presenter.present(controller, animated: false) {
-      if !usesPublicBackup || !controller.testHasRecoverySession || controller.testIsClosed { notifyShown() }
+      // Recovery admits credential setup only after this UIKit transition.
+      // Its already-queued setup turn must precede a word-ready fixture signal.
+      DispatchQueue.main.async {
+        if !usesPublicBackup || !controller.testHasRecoverySession || controller.testIsClosed { notifyShown() }
+      }
     }
     controller.view.layoutIfNeeded()
   }
