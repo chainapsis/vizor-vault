@@ -388,8 +388,10 @@ empty plate over stationary Home.
 PIN and app-password entry may render in Flutter only under the
 [credential-entry security contract](docs/SECURITY.md#flutter-credential-entry),
 including its own numeric keypad, obscured password fields and input disposal.
-Keep all 24 words, backup quiz, recovery-word entry and extra-word screens native
-pending that contract's second-phase decision. Privacy cover/capture handling,
+All 24 words, backup quiz, recovery-word entry and extra-word screens may render
+in Flutter only under the
+[recovery-word screen contract](docs/SECURITY.md#flutter-recovery-word-and-extra-word-screens),
+with position- or purpose-only semantics. Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
