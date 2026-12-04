@@ -104,10 +104,11 @@ revokes the old binding instead of replaying a secret route.
 | `feedback` | `none`, `mismatch`, `confirmationMismatch`, `duplicate`, `delayed` |
 | `remainingMs` | Integer 0..3,600,000; positive only with `delayed`. Display interpolation grants no retry. |
 | `vault` | Null, or exactly `{name,number}`: native selected name at most 128 UTF-8 bytes without controls, number 1..5. Null for unlock/setup/signing. No inventory list. |
-| `signing` | Null outside signing; otherwise exactly `{kind:'amount',display:<native formatted ZEC>}`, `{kind:'vote'}` or `{kind:'request'}` |
+| `signing` | Null outside signing; otherwise exactly `{kind:'amount',display:<native formatted amount>}`, `{kind:'vote'}` or `{kind:'request'}` |
 
 The amount display is at most 32 ASCII bytes, digits with an optional decimal
-fraction of at most eight digits, followed by ` ZEC`. Native supplies the same
+fraction of at most eight digits, followed by ` ZEC` (or ` TAZ` only for the
+existing isolated Testnet fixture build). Native supplies the same
 verified `content.total_leaving_zat` shown on the preceding review, including
 its existing debit/fee meaning; Dart only displays it. A fee-only internal
 transfer uses `request`; voting without an amount uses `vote`. No fee, address,
