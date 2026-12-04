@@ -432,7 +432,9 @@ Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
 60 minutes.
 
 Show **Your secret passphrase** with the words covered until **Show words**.
-Show all 24 numbered words in one scrolling grid, in row order. In Settings,
+Show all 24 numbered words in one scrolling grid, in row order.
+The covered public preview mirrors the native grid using constant masks; reveal
+keeps its card geometry while the words remain entirely native. In Settings,
 place **Your Secret Passphrase** in the navigation bar using headline 17/22
 semibold, with the selected vault name as a centered 16/21 semibold body eyebrow.
 Show no additional paper instruction. Keep the shield note **Anyone who sees
