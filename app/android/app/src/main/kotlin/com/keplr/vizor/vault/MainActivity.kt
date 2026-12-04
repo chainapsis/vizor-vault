@@ -1763,6 +1763,8 @@ open class MainActivity : FlutterActivity() {
             try {
                 when (command) {
                     "readSetupFlow" -> result.success(owner?.snapshot() ?: receipt ?: SetupFlowRequest.absent(request))
+                    "awaitSetupTermination" -> if (owner != null) owner.awaitTermination(request, result::success)
+                        else result.success(receipt ?: SetupFlowRequest.absent(request))
                     "awaitSetupCompletion" -> when {
                         owner != null -> owner.awaitCompletion(request, result::success)
                         receipt == null -> result.success(SetupFlowRequest.absent(request))
@@ -2301,7 +2303,7 @@ open class MainActivity : FlutterActivity() {
                             } else closeSelected()
                         }
                     }
-                    "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion" -> {
+                    "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion", "awaitSetupTermination" -> {
                         handleSetupFlow(call.method, call.arguments, result)
                     }
                     "networkState" -> {

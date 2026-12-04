@@ -101,6 +101,37 @@ class SetupFlowOwnerTest {
         assertTrue(replies.all { it["phase"] == "completed" })
     }
 
+    @Test fun idlePublicTerminationObservesExactDrainWithoutAnAction() {
+        for (backup in listOf(false, true)) {
+            var cancels = 0
+            val owner = owner(cancel = { cancels++ })
+            owner.acknowledge(request(owner))
+            if (backup) {
+                owner.continueFlow(request(owner)) {}
+                owner.publishPublic(SetupBackupPhase.INTRODUCTION)
+                owner.acknowledge(request(owner, 3))
+            }
+            val observed = mutableListOf<Map<String, Any>>()
+            val watch = SetupFlowRequest(id, owner.generation)
+            refused(VaultFailureCode.CANCELLED) { owner.awaitTermination(watch.copy(generation = owner.generation + 1)) {} }
+            owner.awaitTermination(watch, observed::add)
+            refused(VaultFailureCode.BUSY) { owner.awaitTermination(watch) {} }
+            owner.cancel(VaultFailureCode.RECOVERY_INTERRUPTED)
+            assertEquals(1, cancels)
+            assertTrue(observed.isEmpty())
+            owner.finish(Result.failure(VaultFailure(VaultFailureCode.RECOVERY_INTERRUPTED)))
+            owner.finish(Result.success(Unit))
+            assertEquals(1, observed.size)
+            assertEquals(id, observed.single()["id"])
+            assertEquals(owner.generation, observed.single()["generation"])
+            assertEquals(if (backup) 4L else 2L, observed.single()["revision"])
+            assertEquals("vault_recovery_interrupted", observed.single()["code"])
+            var replay: Map<String, Any>? = null
+            owner.awaitTermination(watch) { replay = it }
+            assertEquals(observed.single(), replay)
+        }
+    }
+
     private val id = "ab".repeat(32)
     private fun request(owner: SetupFlowOwner, revision: Long = 1, biometrics: Boolean = false) =
         SetupFlowRequest(id, owner.generation, revision, method = WalletCredentialMethod.PIN, useBiometrics = biometrics)
@@ -122,6 +153,8 @@ class SetupFlowOwnerTest {
             begin + ("mode" to "unknown"), begin + ("profile" to "unknown")))
             assertNull(SetupFlowRequest.parse("beginSetupFlow", bad))
         val read = mapOf("version" to 1, "id" to id, "generation" to 1L)
+        assertEquals(1L, SetupFlowRequest.parse("awaitSetupTermination", read)?.generation)
+        assertNull(SetupFlowRequest.parse("awaitSetupTermination", read + ("revision" to 1L)))
         assertEquals(1L, SetupFlowRequest.parse("readSetupFlow", read)?.generation)
         assertEquals(1L, SetupFlowRequest.parse("readSetupFlow", read + ("generation" to 1))?.generation)
         for (bad in listOf(0L, -1L, 1.0, true, "1"))

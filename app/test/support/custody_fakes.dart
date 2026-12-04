@@ -202,6 +202,7 @@ class RecordingRecoveryService implements RecoveryClient {
   final _launches = <int, (RecoveryMode, RecoveryProfile)>{};
   final _pending = <int, Future<RecoveryOutcome>>{};
   final _receipts = <int, SetupFlowSnapshot>{};
+  final _terminationWaiters = <int, Completer<SetupFlowSnapshot>>{};
 
   @override
   Future<SetupFlowSnapshot> begin(
@@ -223,22 +224,33 @@ class RecordingRecoveryService implements RecoveryClient {
     );
   }
 
-  SetupFlowSnapshot _result(SetupFlowSnapshot owner, RecoveryOutcome outcome) =>
-      SetupFlowSnapshot(
-        id: owner.id,
-        generation: owner.generation,
-        revision: owner.revision! + 2,
-        phase: switch (outcome) {
-          RecoveryOutcome.completed => SetupFlowPhase.completed,
-          RecoveryOutcome.cancelled => SetupFlowPhase.cancelled,
-          RecoveryOutcome.cancelledAfterBackupExhaustion =>
-            SetupFlowPhase.cancelledAfterBackupExhaustion,
-          RecoveryOutcome.capacityReached => SetupFlowPhase.failed,
-        },
-        code: outcome == RecoveryOutcome.capacityReached
-            ? 'vault_wallet_full'
-            : null,
-      );
+  SetupFlowSnapshot _result(SetupFlowSnapshot owner, RecoveryOutcome outcome) {
+    final result = SetupFlowSnapshot(
+      id: owner.id,
+      generation: owner.generation,
+      revision: owner.revision! + 2,
+      phase: switch (outcome) {
+        RecoveryOutcome.completed => SetupFlowPhase.completed,
+        RecoveryOutcome.cancelled => SetupFlowPhase.cancelled,
+        RecoveryOutcome.cancelledAfterBackupExhaustion =>
+          SetupFlowPhase.cancelledAfterBackupExhaustion,
+        RecoveryOutcome.capacityReached => SetupFlowPhase.failed,
+      },
+      code: outcome == RecoveryOutcome.capacityReached
+          ? 'vault_wallet_full'
+          : null,
+    );
+    final waiter = _terminationWaiters[owner.generation];
+    if (waiter != null && !waiter.isCompleted) waiter.complete(result);
+    return result;
+  }
+
+  @override
+  Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner) async =>
+      _receipts[owner.generation] ??
+      await _terminationWaiters
+          .putIfAbsent(owner.generation, Completer<SetupFlowSnapshot>.new)
+          .future;
 
   @override
   Future<SetupFlowSnapshot> continueFlow(

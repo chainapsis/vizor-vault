@@ -21,7 +21,7 @@ internal data class SetupFlowRequest(
 ) {
     companion object {
         val commands = setOf("beginSetupFlow", "continueSetupFlow", "readSetupFlow",
-            "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion")
+            "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion", "awaitSetupTermination")
 
         fun parse(command: String, arguments: Any?): SetupFlowRequest? {
             val fields = arguments as? Map<*, *> ?: return null
@@ -30,7 +30,7 @@ internal data class SetupFlowRequest(
                 "continueSetupFlow" -> if ("action" in fields) setOf("version", "id", "generation", "revision", "action")
                     else setOf("version", "id", "generation", "revision", "method", "useBiometrics")
                 "acknowledgeSetupFrame", "awaitSetupCompletion" -> setOf("version", "id", "generation", "revision")
-                "readSetupFlow", "cancelSetupFlow" -> setOf("version", "id", "generation")
+                "readSetupFlow", "cancelSetupFlow", "awaitSetupTermination" -> setOf("version", "id", "generation")
                 else -> return null
             }
             if (fields.keys != keys || positiveInteger(fields["version"]) != 1L) return null
@@ -92,6 +92,7 @@ internal class SetupFlowOwner(
     private val waiters = mutableListOf<(Map<String, Any>) -> Unit>()
     private var continuation: ((Map<String, Any>) -> Unit)? = null
     private var completionWaiter: ((Map<String, Any>) -> Unit)? = null
+    private var terminationWaiter: ((Map<String, Any>) -> Unit)? = null
     private var publicNotice = "none"
     private var frameExpired = false
     private var actionInFlight = false
@@ -186,6 +187,14 @@ internal class SetupFlowOwner(
         completionWaiter = completion
     }
 
+    /** One exact-owner observation, including idle public frames; no action authority. */
+    fun awaitTermination(request: SetupFlowRequest, completion: (Map<String, Any>) -> Unit) {
+        if (!matches(request)) throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (isTerminal) { completion(snapshot()); return }
+        if (terminationWaiter != null) throw VaultFailure(VaultFailureCode.BUSY)
+        terminationWaiter = completion
+    }
+
     /** Losing a saving frame never authorizes or cancels its already accepted persistence. */
     fun revokeSavingFrame() {
         if (isSaving && awaitingFrame) frameExpired = true
@@ -215,10 +224,11 @@ internal class SetupFlowOwner(
         revision++
         acknowledgeFrame = null; startNative = null; cancelNative = null; backupAction = null
         val value = snapshot()
-        val callbacks = waiters.toList() + listOfNotNull(continuation, completionWaiter)
+        val callbacks = waiters.toList() + listOfNotNull(continuation, completionWaiter, terminationWaiter)
         waiters.clear()
         continuation = null
         completionWaiter = null
+        terminationWaiter = null
         publish(value)
         callbacks.forEach { callback -> runCatching { callback(value) } }
         return value

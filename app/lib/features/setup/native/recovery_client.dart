@@ -194,6 +194,7 @@ abstract interface class RecoveryClient {
     SetupBackupAction action,
   );
   Future<SetupFlowSnapshot> awaitCompletion(SetupFlowSnapshot saving);
+  Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner);
   Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner);
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner);
   Future<void> acknowledgeFrame(SetupFlowSnapshot frame);
@@ -328,6 +329,19 @@ class PlatformRecoveryClient implements RecoveryClient {
     );
     if (result.phase != SetupFlowPhase.absent &&
         (!result.phase.terminal || result.revision! <= saving.revision!)) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return result;
+  }
+
+  @override
+  Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner) async {
+    final result = SetupFlowSnapshot.parse(
+      await _invoke('awaitSetupTermination', _owner(owner)),
+      owner.id,
+      generation: owner.generation,
+    );
+    if (!result.phase.terminal || result.revision! <= owner.revision!) {
       throw const NativeFailure('invalid_recovery_result');
     }
     return result;

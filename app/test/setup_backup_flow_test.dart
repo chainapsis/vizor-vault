@@ -14,6 +14,13 @@ final class BackupClient implements RecoveryClient {
   SetupFlowSnapshot? next, cancellation;
   Completer<SetupFlowSnapshot> completion = Completer();
   bool failSavingAck = false;
+  final terminations = <int, Completer<SetupFlowSnapshot>>{};
+
+  @override
+  Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner) =>
+      terminations
+          .putIfAbsent(owner.generation, Completer<SetupFlowSnapshot>.new)
+          .future;
 
   SetupFlowSnapshot receipt(SetupFlowPhase phase, int revision) =>
       SetupFlowSnapshot(
@@ -93,6 +100,118 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test(
+    'idle acknowledged Backup receives native termination without an action',
+    () async {
+      final client = BackupClient();
+      final flow = SetupFlowController(client);
+      addTearDown(flow.dispose);
+      Object? failure;
+      final running = flow.run(
+        RecoveryMode.create,
+        RecoveryProfile.iosKeychain,
+      );
+      unawaited(
+        running.then<void>(
+          (_) {},
+          onError: (Object error) {
+            failure = error;
+          },
+        ),
+      );
+      await flush();
+      await flow.acknowledgeFrame(flow.publicFrame!);
+      client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
+      await flow.continueFlow();
+      await flow.acknowledgeFrame(flow.publicFrame!);
+      client.terminations
+          .putIfAbsent(
+            client.owner.generation,
+            Completer<SetupFlowSnapshot>.new,
+          )
+          .complete(
+            SetupFlowSnapshot(
+              id: client.owner.id,
+              generation: client.owner.generation,
+              revision: 4,
+              phase: SetupFlowPhase.failed,
+              code: 'vault_screen_capture_active',
+            ),
+          );
+      await flush();
+      expect(
+        failure,
+        isA<NativeFailure>().having(
+          (e) => e.code,
+          'code',
+          'vault_screen_capture_active',
+        ),
+      );
+      expect(flow.active, isFalse);
+      expect(flow.publicFrame, isNull);
+      expect(client.actions, isEmpty);
+      expect(client.cancellations, 0);
+    },
+  );
+
+  test('terminal wait sends only exact owner and rejects malformed or nonterminal receipts', () async {
+    final client = PlatformRecoveryClient();
+    final id = 'ab' * 32;
+    final owner = SetupFlowSnapshot(
+      id: id,
+      generation: 7,
+      revision: 1,
+      phase: SetupFlowPhase.lockChoice,
+    );
+    final receipt = <String, Object>{
+      'version': 1,
+      'id': id,
+      'generation': 7,
+      'revision': 2,
+      'phase': 'failed',
+      'code': 'vault_recovery_interrupted',
+    };
+    Map<String, Object> response = receipt;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'awaitSetupTermination');
+      expect(call.arguments, {'version': 1, 'id': id, 'generation': 7});
+      return response;
+    });
+    expect(
+      (await client.awaitTermination(owner)).code,
+      'vault_recovery_interrupted',
+    );
+    for (final invalid in [
+      {...receipt, 'id': 'cd' * 32},
+      {...receipt, 'generation': 8},
+      {...receipt, 'revision': 1},
+      {...receipt, 'revision': 2.0},
+      {
+        ...receipt,
+        'secret': <int>[1],
+      },
+      <String, Object>{
+        'version': 1,
+        'id': id,
+        'generation': 7,
+        'phase': 'absent',
+      },
+      <String, Object>{
+        'version': 1,
+        'id': id,
+        'generation': 7,
+        'revision': 2,
+        'phase': 'nativeFlow',
+      },
+    ]) {
+      response = invalid;
+      await expectLater(
+        client.awaitTermination(owner),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
+  });
 
   test(
     'public backup actions require their own exact frame ACK and phase',

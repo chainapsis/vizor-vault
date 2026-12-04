@@ -59,7 +59,7 @@ final class SetupFlowTests: XCTestCase {
                    ["method": "biometrics"], ["useBiometrics": 1], ["password": "fixture"]] as [[String: Any]] {
       XCTAssertNil(IOSSetupFlowRequest.parse("continueSetupFlow", step.merging(change) { _, new in new }))
     }
-    for command in ["readSetupFlow", "cancelSetupFlow"] {
+    for command in ["readSetupFlow", "cancelSetupFlow", "awaitSetupTermination"] {
       XCTAssertNotNil(IOSSetupFlowRequest.parse(command, ["version": 1, "id": id, "generation": Int64.max]))
       XCTAssertNil(IOSSetupFlowRequest.parse(command, step))
     }
@@ -136,6 +136,62 @@ final class SetupFlowTests: XCTestCase {
       XCTAssertEqual(replies.count, 2)
       XCTAssertEqual(replies[1]["phase"] as? String, "completed")
       XCTAssertEqual(owner.revision, 5)
+    }
+  }
+
+  func testIdlePublicTerminationWaitsForExactCleanupAndRejectsAnotherOwner() throws {
+    try onMain {
+      for backup in [false, true] {
+        var cancels = 0, terminal: [[String: Any]] = []
+        let owner: IOSSetupFlowOwner
+        if backup {
+          owner = try createOwnerAtBackupConfirmed(action: { _ in }, cancel: { cancels += 1 })
+        } else {
+          owner = IOSSetupFlowOwner(id: id, generation: 1, mode: .restore,
+            capability: .init(presentation: .init(displayName: "Biometrics", systemImageName: "faceid"), availability: .unavailable),
+            start: { _, _, _ in XCTFail() }, continueBackup: { _ in XCTFail() },
+            cancel: { cancels += 1 }, releaseFrameCover: { true })
+        }
+        let publicRevision = owner.revision
+        _ = try owner.acknowledge(request("acknowledgeSetupFrame", revision: publicRevision))
+        XCTAssertThrowsError(try owner.awaitTermination(request("awaitSetupTermination", generation: 2)) { _ in XCTFail() })
+        try owner.awaitTermination(request("awaitSetupTermination")) { terminal.append($0) }
+        XCTAssertThrowsError(try owner.awaitTermination(request("awaitSetupTermination")) { _ in XCTFail() })
+        owner.interrupt(.recoveryInterrupted)
+        owner.interrupt(.screenCaptureActive)
+        XCTAssertEqual(cancels, 1)
+        XCTAssertTrue(terminal.isEmpty, "Interruption is not proof that accepted work and cleanup drained")
+        owner.settle(.failure(.cancelled))
+        owner.settle(.success(()))
+        XCTAssertEqual(terminal.count, 1)
+        XCTAssertEqual(terminal[0]["id"] as? String, id)
+        XCTAssertEqual(terminal[0]["generation"] as? Int64, 1)
+        XCTAssertEqual(terminal[0]["revision"] as? Int64, publicRevision + 1)
+        XCTAssertEqual(terminal[0]["phase"] as? String, "failed")
+        XCTAssertEqual(terminal[0]["code"] as? String, "vault_recovery_interrupted")
+        var replay: [String: Any]?
+        try owner.awaitTermination(request("awaitSetupTermination")) { replay = $0 }
+        XCTAssertEqual(replay?["revision"] as? Int64, publicRevision + 1)
+      }
+    }
+  }
+
+  func testTerminationObserverAndSavingWaiterReceiveTheSameAcceptedPublication() throws {
+    try onMain {
+      let owner = try createOwnerAtBackupConfirmed(action: { _ in })
+      var terminal: [[String: Any]] = [], saving: [[String: Any]] = []
+      try owner.awaitTermination(request("awaitSetupTermination")) { terminal.append($0) }
+      _ = try owner.acknowledge(request("acknowledgeSetupFrame", revision: 5))
+      try owner.proceed(request("continueSetupFlow", revision: 5, action: "save")) { _ in }
+      owner.acceptCreateSave(); owner.presentBackup(.saving)
+      try owner.awaitCompletion(request("awaitSetupCompletion", revision: 6)) { saving.append($0) }
+      owner.interrupt(.recoveryInterrupted)
+      XCTAssertTrue(terminal.isEmpty); XCTAssertTrue(saving.isEmpty)
+      owner.settle(.success(()))
+      XCTAssertEqual(terminal.count, 1); XCTAssertEqual(saving.count, 1)
+      XCTAssertEqual(terminal[0]["phase"] as? String, "completed")
+      XCTAssertEqual(terminal[0]["revision"] as? Int64, 7)
+      XCTAssertEqual(saving[0]["revision"] as? Int64, 7)
     }
   }
 

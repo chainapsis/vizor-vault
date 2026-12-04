@@ -32,6 +32,7 @@ void main() {
       rig.app.continueSetupIntroduction();
       await rig.app.inspectProtection();
       late String id;
+      Map? terminationArguments;
       var revision = 1, phase = 'lockChoice', waits = 0, cancels = 0;
       final acknowledged = <int>{};
       final nativeQuiz = Completer<Map<String, Object>>();
@@ -60,6 +61,9 @@ void main() {
           case 'beginSetupFlow':
             id = args['id'] as String;
             return packet(phase, revision);
+          case 'awaitSetupTermination':
+            terminationArguments = Map<Object?, Object?>.from(args);
+            return terminal.future;
           case 'acknowledgeSetupFrame':
             expect(args['revision'], revision);
             expect(rig.app.setupFlow.publicFrame!.phase.name, phase);
@@ -110,6 +114,7 @@ void main() {
       );
       final launched = rig.app.launchRecovery(RecoveryMode.create);
       await tester.pumpAndSettle();
+      expect(terminationArguments, {'version': 1, 'id': id, 'generation': 11});
       await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
       await tester.pumpAndSettle();
       expect(find.byType(SetupBackupIntroductionScreen), findsOneWidget);

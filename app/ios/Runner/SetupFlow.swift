@@ -27,7 +27,7 @@ struct IOSSetupFlowRequest {
       if (arguments as? [String: Any])?["action"] != nil {
         keys = ["version", "id", "generation", "revision", "action"]
       } else { keys = ["version", "id", "generation", "revision", "method", "useBiometrics"] }
-    case "readSetupFlow", "cancelSetupFlow": keys = ["version", "id", "generation"]
+    case "readSetupFlow", "cancelSetupFlow", "awaitSetupTermination": keys = ["version", "id", "generation"]
     case "acknowledgeSetupFrame", "awaitSetupCompletion": keys = ["version", "id", "generation", "revision"]
     default: return nil
     }
@@ -108,6 +108,7 @@ final class IOSSetupFlowOwner {
   private let releaseFrameCover: () -> Bool
   private var pendingContinue: Reply?
   private var completionWaiter: Reply?
+  private var terminationWaiter: Reply?
   private var savingRevision: Int64?
   private var acceptedCreateSave = false
   private var backupActionInFlight = false
@@ -300,6 +301,16 @@ final class IOSSetupFlowOwner {
     completionWaiter = reply
   }
 
+  /// Observes this exact owner's terminal cleanup across every public phase.
+  /// It grants no frame, continuation, cancellation or custody authority.
+  func awaitTermination(_ request: IOSSetupFlowRequest, reply: @escaping Reply) throws {
+    precondition(Thread.isMainThread)
+    guard matches(request) else { throw IOSVaultFailure.invalidInput }
+    if isTerminal { reply(snapshot); return }
+    guard terminationWaiter == nil else { throw IOSVaultFailure.busy }
+    terminationWaiter = reply
+  }
+
   func cancel(reply: @escaping Reply) {
     precondition(Thread.isMainThread)
     guard !isTerminal else { reply(snapshot); return }
@@ -337,10 +348,12 @@ final class IOSSetupFlowOwner {
     }
     let reply = pendingContinue; pendingContinue = nil
     let completion = completionWaiter; completionWaiter = nil
+    let termination = terminationWaiter; terminationWaiter = nil
     let waiters = cancellationWaiters; cancellationWaiters.removeAll()
     let final = snapshot
     reply?(final)
     completion?(final)
+    termination?(final)
     waiters.forEach { $0(final) }
   }
 
