@@ -300,7 +300,12 @@ class _BiometricChoice extends StatelessWidget {
                       label: 'Use $name after the PIN or password',
                       child: Switch.adaptive(
                         value: value,
-                        onChanged: available ? onChanged : null,
+                        onChanged: !available || onChanged == null
+                            ? null
+                            : (next) {
+                                Haptics.toggle();
+                                onChanged!(next);
+                              },
                         activeTrackColor: c.ok,
                       ),
                     ),

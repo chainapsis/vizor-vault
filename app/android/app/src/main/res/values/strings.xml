@@ -13,9 +13,6 @@
     <string name="native_recovery_quiz_option">Option %1$d</string>
     <string name="native_recovery_quiz_one_try">1 wrong pick left</string>
     <string name="native_recovery_quiz_tries">%1$d wrong picks left</string>
-    <string name="native_recovery_quiz_check_paper">Check your paper</string>
-    <string name="native_recovery_quiz_check_paper_body">Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.</string>
-    <string name="native_recovery_retry_action">Try again</string>
     <string name="native_cancel">Cancel</string>
     <string name="native_passphrase_body">Your 24 words plus an extra word open a hidden vault. The extra word isn\'t stored, and a typo opens an empty vault.</string>
     <string name="native_passphrase_confirmation_field">Confirm extra word</string>
