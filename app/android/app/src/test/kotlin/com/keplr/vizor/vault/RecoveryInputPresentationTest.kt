@@ -324,29 +324,34 @@ class RecoveryInputPresentationTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             setNightMode(Configuration.UI_MODE_NIGHT_NO)
-            val recoverySession = AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
-                AndroidRecoverySession.Mode.RESTORE)
-            val recovery = AndroidRecoveryOverlay(activity, recoverySession, AndroidVaultProfile.entries.first(),
-                coordinator, publicPhase = { _, _ -> }) {}
-            recovery.present(root)
-            val recoveryInput = recovery.findViewById<EditText>(R.id.vault_native_recovery_word_input)
-            recoveryInput.setText("pub")
-            recoveryInput.requestFocus()
-            val recoveryIdentity = System.identityHashCode(recovery)
-            val recoveryInputIdentity = System.identityHashCode(recoveryInput)
-            for ((night, colors) in listOf(
-                Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
-                Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
-            )) {
-                setNightMode(night)
-                assertPalette(recovery, recoveryInput, colors.first, colors.second)
-                assertEquals(recoveryIdentity, System.identityHashCode(recovery))
-                assertEquals(recoveryInputIdentity, System.identityHashCode(recoveryInput))
-                assertEquals("pub", recoveryInput.text.toString())
-                assertTrue(recoveryInput.hasFocus())
+            CheckedRecoverySetup().use { checkedSetup ->
+                val recoverySession = AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
+                    AndroidRecoverySession.Mode.RESTORE)
+                val recovery = AndroidRecoveryOverlay(activity, { recoverySession }, AndroidVaultProfile.entries.first(),
+                    checkedSetup.coordinator, mode = AndroidRecoverySession.Mode.RESTORE, publicPhase = { _, _ -> }) {}
+                try {
+                    checkedSetup.present(recovery, root)
+                    val recoveryInput = recovery.findViewById<EditText>(R.id.vault_native_recovery_word_input)
+                    recoveryInput.setText("pub")
+                    recoveryInput.requestFocus()
+                    val recoveryIdentity = System.identityHashCode(recovery)
+                    val recoveryInputIdentity = System.identityHashCode(recoveryInput)
+                    for ((night, colors) in listOf(
+                        Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
+                        Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
+                    )) {
+                        setNightMode(night)
+                        assertPalette(recovery, recoveryInput, colors.first, colors.second)
+                        assertEquals(recoveryIdentity, System.identityHashCode(recovery))
+                        assertEquals(recoveryInputIdentity, System.identityHashCode(recoveryInput))
+                        assertEquals("pub", recoveryInput.text.toString())
+                        assertTrue(recoveryInput.hasFocus())
+                    }
+                } finally {
+                    recovery.close()
+                    shadowOf(Looper.getMainLooper()).idle()
+                }
             }
-            recovery.close()
-            shadowOf(Looper.getMainLooper()).idle()
 
             setNightMode(Configuration.UI_MODE_NIGHT_NO)
             val passphrase = AndroidPassphraseOverlay(activity, "public-appearance", coordinator, { true }) {}
@@ -1680,10 +1685,8 @@ class RecoveryInputPresentationTest {
         val fonts = repositoryFontAssets()
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
-        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
-            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
-            { error("No custody owner") }, {})
+        val checkedSetup = CheckedRecoverySetup()
+        val coordinator = checkedSetup.coordinator
         var sessions = 0
         val publicNotices = mutableListOf<Pair<SetupBackupPhase, Boolean>>()
         val recovery = AndroidRecoveryOverlay(
@@ -1693,15 +1696,15 @@ class RecoveryInputPresentationTest {
                 AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
                     AndroidRecoverySession.Mode.CREATE)
             },
-            AndroidVaultProfile.entries.first(), coordinator, null, true, AndroidRecoverySession.Mode.CREATE, publicPhase = { phase, later -> publicNotices.add(phase to later) },
+            AndroidVaultProfile.entries.first(), coordinator, null, AndroidRecoverySession.Mode.CREATE,
+            setupUseBiometrics = true, publicPhase = { phase, later -> publicNotices.add(phase to later) },
         ) {}
         try {
             org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
                 activity.getSystemService(android.hardware.biometrics.BiometricManager::class.java))
                 .setCanAuthenticate(false)
-            org.robolectric.util.ReflectionHelpers.setField(recovery, "wantsBiometrics", true)
-            AndroidRecoveryOverlay::class.java.getDeclaredMethod("presentSetupBiometric")
-                .apply { isAccessible = true }.invoke(recovery)
+            val root = activity.findViewById<ViewGroup>(android.R.id.content)
+            checkedSetup.present(recovery, root)
             assertEquals(1, sessions)
             assertFalse(org.robolectric.util.ReflectionHelpers.getField<Boolean>(recovery, "wantsBiometrics"))
             assertNull(org.robolectric.util.ReflectionHelpers.getField<Any?>(recovery, "biometricEnrollment"))
@@ -1710,6 +1713,7 @@ class RecoveryInputPresentationTest {
             assertFalse(labels.any { it == "Not now" || it.startsWith("Use biometrics") })
         } finally {
             recovery.close()
+            checkedSetup.close()
             controller.pause().stop().destroy()
             check(fonts.delete())
         }
@@ -1722,18 +1726,18 @@ class RecoveryInputPresentationTest {
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true)
 
     @Test fun committingKeepsTheInitiatingPageAndBlocksUserInputUntilSettlement() {
-        checkBusyRecovery(retry = false)
+        checkBusyRecovery()
     }
 
-    @Test fun committingStorageRetryRestoresTheExistingInteractiveRetryPage() {
-        checkBusyRecovery(retry = true)
+    @Test fun committingStorageFailureRetiresWithoutReopeningSetup() {
+        checkBusyRecovery(failureCode = VaultFailureCode.STORAGE)
     }
 
-    @Test fun committingCredentialRetryKeepsItsOwnBackCancellation() {
-        checkBusyRecovery(retry = true, credentialRetry = true)
+    @Test fun committingCredentialFailureRetiresWithoutAnotherCredential() {
+        checkBusyRecovery(failureCode = VaultFailureCode.PASSCODE_UNAVAILABLE)
     }
 
-    private fun checkBusyRecovery(retry: Boolean, credentialRetry: Boolean = false) {
+    private fun checkBusyRecovery(failureCode: VaultFailureCode? = null) {
         for (mode in listOf(AndroidRecoverySession.Mode.RESTORE)) {
             val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
             val activity = controller.get()
@@ -1741,17 +1745,16 @@ class RecoveryInputPresentationTest {
             check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
                 .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
             val native = SyntheticRecoveryNative()
-            val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
-            if (mode == AndroidRecoverySession.Mode.CREATE) {
-                session.startQuiz()
-                repeat(24) { session.chooseQuiz(session.quizGeneration, 0) }
-            } else repeat(24) { session.replacePrefix(native.dictionaryWords[0]); session.select(0) }
-            val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
-                RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                    arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
-                { error("No custody owner") }, {})
+            val session by lazy {
+                AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode).also { session ->
+                    repeat(24) { session.replacePrefix(native.dictionaryWords[0]); session.select(0) }
+                }
+            }
+            val checkedSetup = CheckedRecoverySetup()
+            val coordinator = checkedSetup.coordinator
             val completions = mutableListOf<Result<Unit>>()
-            val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, coordinator, publicPhase = { _, _ -> }) {
+            val overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.STRONGBOX, coordinator,
+                mode = mode, publicPhase = { _, _ -> }) {
                 completions.add(it)
             }
             val root = FrameLayout(activity)
@@ -1767,7 +1770,7 @@ class RecoveryInputPresentationTest {
                 }
             }
             try {
-                overlay.present(root)
+                checkedSetup.present(overlay, root)
                 settle(root, 375, 812)
                 val action = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
                 val title = overlay.findViewById<TextView>(R.id.vault_native_recovery_title)
@@ -1799,38 +1802,22 @@ class RecoveryInputPresentationTest {
                 assertTrue(overlay.handleBack())
                 assertSame(root, overlay.parent)
                 assertTrue(completions.isEmpty())
-                if (retry) {
-                    var retryCount = 0
-                    AndroidRecoveryOverlay::class.java.getDeclaredMethod("retrySetup",
-                        VaultFailureCode::class.java, kotlin.jvm.functions.Function0::class.java)
-                        .apply { isAccessible = true }.invoke(overlay,
-                            if (credentialRetry) VaultFailureCode.PASSCODE_UNAVAILABLE else VaultFailureCode.STORAGE,
-                            { retryCount++; false })
-                    settle(root, 375, 812)
-                    if (credentialRetry) {
-                        assertTrue(descendants(root).filterIsInstance<WalletPasscodeOverlay>().single().isShown)
-                        assertTrue(overlay.handleBack())
-                        shadowOf(Looper.getMainLooper()).idle()
-                        assertNull("The retry credential's Back must retain its cancellation behaviour", overlay.parent)
-                        assertEquals(VaultFailureCode.CANCELLED,
-                            (completions.single().exceptionOrNull() as VaultFailure).code)
-                        assertEquals(1, native.aborts)
-                        continue
-                    }
-                    assertTrue(overlay.isEnabled)
-                    assertTrue(descendants(overlay).none { it is android.widget.ProgressBar })
-                    val retryAction = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
-                    assertTrue(retryAction.isEnabled)
-                    assertEquals(activity.getString(R.string.native_recovery_retry_action), retryAction.text.toString())
-                    retryAction.performClick()
-                    assertEquals(1, retryCount)
+                if (failureCode != null) {
+                    overlay.cancelSetup(failureCode)
+                    shadowOf(Looper.getMainLooper()).idle()
+                    assertNull(overlay.parent)
+                    assertTrue(descendants(root).none { it is WalletCredentialOverlay })
+                    assertEquals(failureCode, (completions.single().exceptionOrNull() as VaultFailure).code)
+                    assertEquals(1, native.aborts)
+                    assertEquals(1, checkedSetup.releases)
+                    continue
                 }
                 overlay.interrupt()
                 assertNull(overlay.parent)
                 assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
                 assertEquals(1, native.aborts)
                 assertEquals(VaultFailureCode.INACTIVE, (completions.single().exceptionOrNull() as VaultFailure).code)
-            } finally { overlay.close(); controller.pause().stop().destroy(); check(fonts.delete()) }
+            } finally { overlay.close(); checkedSetup.close(); controller.pause().stop().destroy(); check(fonts.delete()) }
         }
     }
 
@@ -1860,12 +1847,13 @@ class RecoveryInputPresentationTest {
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
         val native = SyntheticRecoveryNative()
-        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
-        if (confirmed) session.startQuiz()
-        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
-            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
-            { error("No custody owner") }, {})
+        val session by lazy {
+            AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode).also {
+                if (confirmed) it.startQuiz()
+            }
+        }
+        val checkedSetup = CheckedRecoverySetup()
+        val coordinator = checkedSetup.coordinator
         val completions = mutableListOf<Result<Unit>>()
         val idle = AndroidIdlePreferenceController(
             { activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
@@ -1875,7 +1863,8 @@ class RecoveryInputPresentationTest {
         val publicPhases = mutableListOf<SetupBackupPhase>()
         var publicCover: SetupFrameCover? = null
         lateinit var overlay: AndroidRecoveryOverlay
-        overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator, idle = idle,
+        overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.entries.first(), coordinator, idle = idle,
+            mode = mode,
             publicPhase = { phase, _ ->
                 publicCover?.close()
                 publicCover = SetupFrameCover(parent) { overlay.detachForPublic() }
@@ -1903,7 +1892,7 @@ class RecoveryInputPresentationTest {
             }
         }
         try {
-            overlay.present(parent)
+            checkedSetup.present(overlay, parent)
             parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
             parent.layout(0, 0, 375, 812)
@@ -2032,6 +2021,7 @@ class RecoveryInputPresentationTest {
             assertEquals(1, labels.count { it == sharingWarning })
         } finally {
             overlay.close()
+            checkedSetup.close()
             publicCover?.close()
             assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             controller.pause().stop().destroy()
@@ -2089,24 +2079,26 @@ class RecoveryInputPresentationTest {
         }, activity.resources.displayMetrics)
         val displayedDark = dark
         val native = SyntheticRecoveryNative()
-        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
-            if (confirming) AndroidRecoverySession.Mode.CREATE else AndroidRecoverySession.Mode.RESTORE)
-        if (confirming) session.startQuiz()
-        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
-            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
-            { error("No custody owner") }, {})
+        val mode = if (confirming) AndroidRecoverySession.Mode.CREATE else AndroidRecoverySession.Mode.RESTORE
+        val session by lazy {
+            AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode).also {
+                if (confirming) it.startQuiz()
+            }
+        }
+        val checkedSetup = CheckedRecoverySetup()
+        val coordinator = checkedSetup.coordinator
         val root = FrameLayout(activity)
         activity.setContentView(root)
         var publicPhase: SetupBackupPhase? = null
         var publicCover: SetupFrameCover? = null
         lateinit var overlay: AndroidRecoveryOverlay
-        overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator,
+        overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.entries.first(), coordinator,
+            mode = mode,
             publicPhase = { phase, _ ->
                 publicCover = SetupFrameCover(root) { overlay.detachForPublic() }
                 publicPhase = phase
             }) {}
-        overlay.present(root)
+        checkedSetup.present(overlay, root)
         fun layout() = settle(root, if (fontScale >= 1.3f) 320 else 375, if (fontScale >= 1.3f) 568 else 812)
         try {
             layout()
@@ -2264,6 +2256,7 @@ class RecoveryInputPresentationTest {
             assertEquals(1, native.restores)
         } finally {
             overlay.close()
+            checkedSetup.close()
             publicCover?.close()
             activityController.pause().stop().destroy()
             check(fontAssets.delete())

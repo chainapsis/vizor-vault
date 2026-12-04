@@ -409,6 +409,7 @@ class VaultCoordinatorTest {
         var reportDurableCreation = false
         var creationPrepareCount = 0
         var setupProbe: ((ByteArray) -> ByteArray)? = null
+        var authorizedCreationOverride: ((ByteArray) -> VaultProtectedCreation)? = null
         val releasedSetupGrants = mutableListOf<ByteArray>()
         val sharedSpendAborts = mutableListOf<ByteArray>()
         val coordinator: AndroidVaultCoordinator = AndroidVaultCoordinator(
@@ -441,6 +442,9 @@ class VaultCoordinatorTest {
                     }
                     override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, onPublished: () -> Unit): VaultProtectedRead =
                         roundAuthorization ?: base.prepareRoundSigning(lease, terminal, onPublished)
+                    override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation =
+                        authorizedCreationOverride?.invoke(authorization) ?: base.prepareAuthorizedCreation(authorization)
+
                     override fun prepareCreation(
                         profile: AndroidVaultProfile,
                         passcode: ByteArray
@@ -2045,6 +2049,89 @@ class VaultCoordinatorTest {
             assertFalse(f.coordinator.isBusy)
             assertFalse(f.coordinator.hasCleanupFault)
             assertFalse(f.blobs.contains())
+        }
+    }
+
+    @Test fun checkedSetupCommitFailuresTerminateWithoutRetryAndReleaseExactOwners() {
+        for (mode in AndroidRecoverySession.Mode.entries) {
+            for (code in listOf(VaultFailureCode.STORAGE, VaultFailureCode.PASSCODE_UNAVAILABLE,
+                VaultFailureCode.PASSCODE_DELAYED)) {
+                val f = fixture()
+                val grant = ByteArray(32) { 9 }
+                f.setupProbe = { grant }
+                var checked: Result<ByteArray>? = null
+                f.coordinator.checkRecoveryPIN(AndroidVaultProfile.STRONGBOX,
+                    "123456".encodeToByteArray()) { checked = it }
+                f.scheduler.drain()
+                val authorization = checkNotNull(checked).getOrThrow()
+                var preparedClosed = 0
+                var attempts = 0
+                var borrowedAuthorization: ByteArray? = null
+                var borrowedDraft: ByteArray? = null
+                var expectedDraft: ByteArray? = null
+                f.authorizedCreationOverride = { token ->
+                    assertArrayEquals(grant, token)
+                    borrowedAuthorization = token
+                    object : VaultProtectedCreation {
+                        override val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                        override val commitsViewing = false
+                        override val retryableFailure = true
+                        private fun reject(lifetime: AndroidVaultLifetime,
+                            ticket: AndroidVaultLifetime.Ticket, draft: ByteArray): ByteArray {
+                            lifetime.requireActive(ticket)
+                            borrowedDraft = draft
+                            expectedDraft = draft.copyOf()
+                            attempts++
+                            throw VaultFailure(code, waitMs = 5_000)
+                        }
+                        override fun confirmAndPersist(authenticated: Cipher?, token: ByteArray, answers: ByteArray,
+                            lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+                            viewingToken: ByteArray?): ByteArray = reject(lifetime, ticket, token)
+                        override fun completeRestoreAndPersist(authenticated: Cipher?, token: ByteArray,
+                            lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+                            viewingToken: ByteArray?): ByteArray = reject(lifetime, ticket, token)
+                        override fun close() { preparedClosed++ }
+                    }
+                }
+                val native = SyntheticRecoveryNative()
+                val recovery = AndroidRecoverySession(native, { f.scheduler.now() }, mode)
+                if (mode == AndroidRecoverySession.Mode.CREATE) {
+                    recovery.startQuiz()
+                    repeat(24) { recovery.chooseQuiz(recovery.quizGeneration, 0) }
+                } else {
+                    repeat(24) { recovery.replacePrefix(native.dictionaryWords[0]); recovery.select(0) }
+                    recovery.beginConfirmation()
+                }
+                val submission = AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX,
+                    f.coordinator, f::creationRetry)
+                val terminal = mutableListOf<Result<Unit>>()
+                submission.submit(ByteArray(0), authorization) { terminal.add(it) }
+                assertTrue(submission.hasAcceptedWork)
+                f.scheduler.drain()
+                assertEquals(1, attempts)
+                assertEquals(1, preparedClosed)
+                assertEquals(code, (terminal.single().exceptionOrNull() as VaultFailure).code)
+                assertTrue(f.creationRetries.isEmpty())
+                assertFalse(submission.hasAcceptedWork)
+                assertFalse(f.coordinator.isBusy)
+                assertFalse(f.coordinator.hasCleanupFault)
+                assertFalse(f.blobs.contains())
+                assertTrue(checkNotNull(borrowedAuthorization).all { it == 0.toByte() })
+                var cleanup: Result<Unit>? = null
+                submission.cancel { cleanup = it }
+                assertTrue(checkNotNull(cleanup).isSuccess)
+                assertEquals(AndroidRecoverySession.Phase.CLOSED, recovery.phase)
+                assertEquals("The accepted session must not abort its transferred token twice", 0, native.aborts)
+                assertArrayEquals(checkNotNull(expectedDraft), f.sessions.abortedDrafts.single())
+                assertTrue(checkNotNull(borrowedDraft).all { it == 0.toByte() })
+                f.coordinator.releaseRecoveryPIN(authorization) { assertTrue(it.isSuccess) }
+                f.scheduler.drain()
+                assertEquals(1, f.releasedSetupGrants.size)
+                assertArrayEquals(ByteArray(32) { 9 }, f.releasedSetupGrants.single())
+                assertTrue(authorization.all { it == 0.toByte() })
+                f.owner.close()
+                assertNotNull(f.storageGate.observationTicket())
+            }
         }
     }
 

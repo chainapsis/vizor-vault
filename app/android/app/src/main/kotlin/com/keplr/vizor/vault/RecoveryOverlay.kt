@@ -53,24 +53,12 @@ internal class AndroidRecoveryOverlay(
     private val profile: AndroidVaultProfile,
     private val coordinator: AndroidVaultCoordinator,
     private val idle: AndroidIdlePreferenceController? = null,
-    private val pinFirst: Boolean,
     private val mode: AndroidRecoverySession.Mode,
     private val setupMethod: WalletCredentialMethod = WalletCredentialMethod.PIN,
     private val setupUseBiometrics: Boolean = false,
     private val publicPhase: (SetupBackupPhase, Boolean) -> Unit,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable, NativeAppearanceSurface {
-    constructor(
-        activity: Activity,
-        session: AndroidRecoverySession,
-        profile: AndroidVaultProfile,
-        coordinator: AndroidVaultCoordinator,
-        idle: AndroidIdlePreferenceController? = null,
-        publicPhase: (SetupBackupPhase, Boolean) -> Unit,
-        completion: (Result<Unit>) -> Unit,
-    ) : this(activity, { session }, profile, coordinator, idle, false, session.mode,
-        publicPhase = publicPhase, completion = completion)
-
     private var recoverySession: AndroidRecoverySession? = null
     private val session get() = checkNotNull(recoverySession)
     private var setupAuthorization: ByteArray? = null
@@ -108,12 +96,13 @@ internal class AndroidRecoveryOverlay(
         biometricPrompt == null && !setupCheckPending && enteredWords == null && column.childCount == 0
     private var setupWordsRevealed = false
     private var passcodeOverlay:WalletCredentialOverlay?=null
-    private var setupCredentialMethod = WalletCredentialMethod.PIN
     private var setupBiometricNotice: String? = null
     private var wantsBiometrics = false
     private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
     private var biometricPrompt: AutoCloseable? = null
-    private val submission by lazy { AndroidRecoverySubmission(session, profile, coordinator, ::retrySetup) }
+    private val submission by lazy {
+        AndroidRecoverySubmission(session, profile, coordinator) { code, _ -> finish(failure(code)) }
+    }
     val acceptedCreateSave get() = mode == AndroidRecoverySession.Mode.CREATE &&
         recoverySession != null && submission.wasAccepted
     private var restoreProgress: NativeSetupProgress? = null
@@ -146,12 +135,9 @@ internal class AndroidRecoveryOverlay(
     private var retainCommitSurface = false
     private var commitSurfaceBusy = false
     private var commitSpinner: ProgressBar? = null
-    private var setupRetryAction: (() -> Boolean)? = null
-    private var setupRetryReason: VaultFailureCode? = null
     private var restoreError = false
     private val usesNativeResultLayout: Boolean
         get() {
-            if (setupRetryReason != null) return true
             val current = recoverySession ?: return false
             return current.phase == AndroidRecoverySession.Phase.COMMITTING ||
                 (current.phase == AndroidRecoverySession.Phase.CONFIRMING && current.quizVerified && !quizBusy) ||
@@ -201,9 +187,6 @@ internal class AndroidRecoveryOverlay(
         content.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         scroll.addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        if (!pinFirst) {
-            recoverySession = newSession()
-        }
     }
 
     fun present(parent: ViewGroup) {
@@ -231,8 +214,7 @@ internal class AndroidRecoveryOverlay(
         }
         requestApplyInsets()
         requestFocus()
-        if (pinFirst && recoverySession == null) {
-            setupCredentialMethod = setupMethod
+        if (recoverySession == null) {
             wantsBiometrics = setupUseBiometrics
             presentSetupCredential(parent, setupMethod)
         }
@@ -281,7 +263,7 @@ internal class AndroidRecoveryOverlay(
             "save" -> {
                 if (publicBackupPhase != SetupBackupPhase.CONFIRMED || !session.quizVerified)
                     throw VaultFailure(VaultFailureCode.CANCELLED)
-                protectVault()
+                saveVerifiedDraft()
             }
             else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         }
@@ -339,7 +321,6 @@ internal class AndroidRecoveryOverlay(
 
     private fun render() {
         val nextPublic = when {
-            setupRetryReason != null -> null
             mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.REVEALING && !setupWordsRevealed -> SetupBackupPhase.INTRODUCTION
             mode == AndroidRecoverySession.Mode.CREATE && session.quizVerified -> SetupBackupPhase.CONFIRMED
             mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.EXHAUSTED -> SetupBackupPhase.EXHAUSTED
@@ -353,27 +334,13 @@ internal class AndroidRecoveryOverlay(
             }
             return
         }
-        if (retainCommitSurface && setupRetryReason == null &&
+        if (retainCommitSurface &&
             recoverySession?.phase == AndroidRecoverySession.Phase.COMMITTING) {
             showCommitBusy()
             return
         }
         clearColumn()
         updateKeepAwake()
-        setupRetryReason?.let {
-            renderStatus(resources.getString(R.string.native_recovery_protecting_title),
-                null, NativeVizorGlyph.LOCK, heading)
-            pinPrimary(button(resources.getString(R.string.native_recovery_retry_action), true) {
-                val action = setupRetryAction
-                if (action != null && !closed) mutate {
-                    setupRetryAction = null
-                    setupRetryReason = null
-                    primary?.isEnabled = false
-                    if (action() && !closed) render()
-                }
-            }.apply { id = R.id.vault_native_recovery_primary; minHeight = dp(50) })
-            return
-        }
         when (session.phase) {
             AndroidRecoverySession.Phase.REVEALING -> renderReveal()
             AndroidRecoverySession.Phase.ENTERING -> renderInput()
@@ -991,7 +958,7 @@ internal class AndroidRecoveryOverlay(
                         render()
                         return@mutate
                     }
-                    protectVault()
+                    saveVerifiedDraft()
                 }
             }
         }.apply { id = R.id.vault_native_recovery_primary })
@@ -1194,54 +1161,6 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    private fun retrySetup(code: VaultFailureCode, action: () -> Boolean) {
-        if (closed) return
-        if(code in setOf(VaultFailureCode.PASSCODE_UNAVAILABLE,VaultFailureCode.PASSCODE_DELAYED)) {
-            collectPasscode(VaultFailure(code,waitMs=coordinator.creationPasscodeDelayMs())) { digits ->
-                try { if(coordinator.replaceCreationPasscode(digits))action() else finish(failure(VaultFailureCode.CANCELLED)) }
-                finally { digits.fill(0) }
-            }
-            return
-        }
-        setupRetryReason = code
-        setupRetryAction = action
-        render()
-    }
-
-    private fun collectPasscode(feedback:VaultFailure?=null,accepted:(ByteArray)->Unit) {
-        if(closed||passcodeOverlay!=null)return
-        lateinit var overlay: WalletCredentialOverlay
-        val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, done ->
-            done(Result.success(credential.copyOf()))
-        }
-        val completed: (Result<ByteArray?>) -> Unit = { result ->
-            if(passcodeOverlay===overlay)passcodeOverlay=null
-            val credential=result.getOrNull()
-            if(closed){credential?.fill(0)}
-            else if(credential!=null)accepted(credential)
-            else if(session.phase==AndroidRecoverySession.Phase.READY_TO_PROTECT) {
-                mutate {
-                    session.returnToCompletedRestore()
-                    render()
-                    scroll.scrollTo(0, 0)
-                }
-            }
-            else if(session.phase==AndroidRecoverySession.Phase.COMMITTING)
-                finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
-        }
-        overlay = if (setupCredentialMethod == WalletCredentialMethod.PIN) WalletPasscodeOverlay(
-            activity,WalletPasscodePurpose.SET,
-            attempt,
-            {done->done(Result.success(Unit))},
-            completed) else WalletPasswordOverlay(activity, WalletPasscodePurpose.SET, attempt,
-            { done -> done(Result.success(Unit)) }, completed)
-        passcodeOverlay=overlay
-        val root = (parent as? ViewGroup)?:throw VaultFailure(VaultFailureCode.INACTIVE)
-        when (overlay) {
-            is WalletPasscodeOverlay -> { overlay.present(root); feedback?.let(overlay::showFeedback) }
-            is WalletPasswordOverlay -> { overlay.present(root); feedback?.let(overlay::showFeedback) }
-        }
-    }
     private fun presentSetupCredential(parent: ViewGroup, method: WalletCredentialMethod) {
         lateinit var credentialOverlay: WalletCredentialOverlay
         val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
@@ -1284,7 +1203,7 @@ internal class AndroidRecoveryOverlay(
         clearColumn()
         mountSetupProgressBar(NativeSetupProgress.Step.LOCK, SetupProgressModel.biometrics)
         var promptAvailability = AndroidVaultBiometrics.Availability.UNAVAILABLE
-        biometricPrompt = AndroidVaultBiometrics.beginEnrollment(activity, setupCredentialMethod,
+        biometricPrompt = AndroidVaultBiometrics.beginEnrollment(activity, setupMethod,
             setupPromptError = { code -> promptAvailability = AndroidVaultBiometrics.classifySetupPromptError(code) },
         ) { outcome, enrollment ->
             biometricPrompt = null
@@ -1328,27 +1247,20 @@ internal class AndroidRecoveryOverlay(
         } catch (error: Exception) { finish(Result.failure(error)) }
     }
 
-    private fun protectVault() {
+    private fun saveVerifiedDraft() {
         retainCommitSurface = primary != null && (session.quizVerified ||
             session.phase == AndroidRecoverySession.Phase.READY_TO_PROTECT)
-        if (pinFirst) {
-            val authorization = setupAuthorization ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-            val enrollment = biometricEnrollment
-            biometricEnrollment = null
-            try {
-                submission.submit(ByteArray(0), authorization, enrollment) { finish(it) }
-            } catch (failure: Exception) {
-                if (!closeBiometricEnrollment(enrollment))
-                    throw VaultFailure(VaultFailureCode.STORAGE)
-                throw failure
-            }
-            if (!closed) render()
-            return
+        val authorization = setupAuthorization ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+        val enrollment = biometricEnrollment
+        biometricEnrollment = null
+        try {
+            submission.submit(ByteArray(0), authorization, enrollment) { finish(it) }
+        } catch (failure: Exception) {
+            if (!closeBiometricEnrollment(enrollment))
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            throw failure
         }
-        collectPasscode {digits->
-            try{submission.submit(digits){finish(it)}}finally{digits.fill(0)}
-            if(!closed)render()
-        }
+        if (!closed) render()
     }
 
     private fun finish(result: Result<Unit>) {
@@ -1363,8 +1275,6 @@ internal class AndroidRecoveryOverlay(
         passcodeOverlay?.close();passcodeOverlay=null
         val callback = completion
         completion = null
-        setupRetryAction = null
-        setupRetryReason = null
         // Hide secret views immediately, but retain the modal and its owner
         // until native abort and prepared-key cleanup have both completed.
         clearColumn()

@@ -3221,13 +3221,13 @@ final class MultiWalletTests: XCTestCase {
           if #available(iOS 17.0, *) {
             host.traitOverrides.preferredContentSizeCategory = category
           }
-          for (copy, size, capped) in [
-            (IOSNativeCopy.phraseTitle, 24.0, false),
-            (IOSNativeCopy.passphraseTitle, 28.0, false),
-            (IOSNativeCopy.backupConfirmed, 28.0, true),
-            (IOSNativeCopy.backupNotConfirmed, 28.0, true),
+          // Public backup result titles are Flutter-owned and covered by
+          // setup_backup_result_layout_test.dart on both platform themes.
+          for (copy, size) in [
+            (IOSNativeCopy.phraseTitle, 24.0),
+            (IOSNativeCopy.passphraseTitle, 28.0),
           ] {
-            let label = capped ? IOSNativeTitleLabel.statusTitle() : IOSNativeTitleLabel(size: size)
+            let label = IOSNativeTitleLabel(size: size)
             label.text = copy
             host.view.addSubview(label)
             defer { label.removeFromSuperview() }
@@ -6199,6 +6199,24 @@ final class MultiWalletTests: XCTestCase {
         capture: { .safe }
       ) { _ in stamp("\(label)-callback", nil) }
       controller.overrideUserInterfaceStyle = style
+      if mode == .create {
+        controller.configurePublicBackup(from: presenter, accepted: {
+          XCTFail("The motion fixture must not save a vault")
+        }, transition: { [weak controller] phase, _ in
+          guard let controller else { XCTFail("The native motion owner disappeared"); return }
+          XCTAssertEqual(phase, .backupIntroduction)
+          stamp("\(label)-public-introduction-detached", nil)
+          XCTAssertTrue(controller.testPublicBackupDetached)
+          guard controller.acknowledgeSetupChoiceFrame() else {
+            XCTFail("The actual introduction cover must acknowledge before reveal"); return
+          }
+          do { try controller.continuePublicBackup(.revealWords) }
+          catch { XCTFail("The actual public handoff refused reveal: \(error)"); return }
+          presenter.present(controller, animated: false) {
+            stamp("\(label)-native-words-reattached", nil)
+          }
+        })
+      }
       stamp("\(label)-entry-begin", nil)
       presenter.present(controller, animated: false) {
         stamp("\(label)-entry-presented-covered", nil)
@@ -6210,6 +6228,7 @@ final class MultiWalletTests: XCTestCase {
       finishPause()
       stamp("\(label)-exit-end", nil)
       XCTAssertNil(presenter.presentedViewController)
+      controller.finishSetupFrameCover()
     }
     captureRecovery("create", mode: .create)
     captureRecovery("restore", mode: .restore)
