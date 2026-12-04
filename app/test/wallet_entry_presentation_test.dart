@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -10,6 +11,11 @@ import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
+import 'package:vizor_vault/core/native/secret_route_client.dart';
+import 'package:vizor_vault/core/native/secret_route_contract.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
@@ -30,8 +36,16 @@ class _EntryEvents implements WalletEntryPresentationClient {
   @override
   Stream<WalletEntryPresentation> get walletEntryPresentations => events.stream;
 
-  _Reply emit(int epoch) {
-    final frame = WalletEntryPresentation(epoch);
+  _Reply emit(
+    int epoch, {
+    int revision = 1,
+    WalletEntrySurface surface = WalletEntrySurface.home,
+  }) {
+    final frame = WalletEntryPresentation(
+      epoch,
+      revision: revision,
+      surface: surface,
+    );
     final reply = _Reply(frame);
     events.add(frame);
     return reply;
@@ -146,6 +160,122 @@ void main() {
     return value;
   }
 
+  for (final terminalFirst in [true, false]) {
+    testWidgets(
+      'Settings waiting needs terminal result and secret release, terminalFirst=$terminalFirst',
+      (tester) async {
+        final r = rig();
+        await r.app.refreshInventory();
+        r.app.selectSection(AppSection.settings);
+        expect(r.app.canManageWalletSecurity, isTrue);
+        const codec = StandardMethodCodec();
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMessageHandler(
+          secretRouteChannelName,
+          (_) async => codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0])),
+        );
+        final client = PlatformSecretRouteClient();
+        final credentials = CredentialRouteController(client);
+        addTearDown(() {
+          credentials.dispose();
+          client.dispose();
+          messenger.setMockMessageHandler(secretRouteChannelName, null);
+        });
+        Future<Object?> event(String method, Map<String, Object?> value) {
+          final result = Completer<Object?>();
+          unawaited(
+            messenger.handlePlatformMessage(
+              secretRouteChannelName,
+              codec.encodeMethodCall(MethodCall(method, value)),
+              (reply) => result.complete(codec.decodeEnvelope(reply!)),
+            ),
+          );
+          return result.future;
+        }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => CredentialRoutePresenter(
+              credentials: credentials,
+              app: r.app,
+              child: child!,
+            ),
+            home: ProductShell(
+              controller: r.app,
+              acknowledgeEntryFrames: false,
+            ),
+          ),
+        );
+        final terminal = Completer<PasscodeChangeOutcome>();
+        r.vault.onChangePasscode = (_) => terminal.future;
+        final change = r.app.changeVaultCredential();
+        const identity = {
+          'version': 1,
+          'id': 1,
+          'generation': 1,
+          'revision': 1,
+        };
+        final presented = event('presentCredential', {
+          ...identity,
+          'flow': 'change',
+          'purpose': 'current',
+          'method': 'pin',
+          'actions': ['back'],
+          'feedback': 'none',
+          'remainingMs': 0,
+          'vault': null,
+          'signing': null,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await presented as Map)['rendered'], isTrue);
+        final hidden = event('concealCredential', {
+          ...identity,
+          'revision': 2,
+          'reason': 'completed',
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], isTrue);
+        final waiting = r.entries.emit(
+          200,
+          surface: WalletEntrySurface.waiting,
+        );
+        await _paint(tester);
+        await _paint(tester);
+        expect(waiting.surface, WalletEntrySurface.waiting);
+        expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        if (terminalFirst) {
+          terminal.complete(PasscodeChangeOutcome.cancelled);
+          await tester.runAsync(() => change);
+          await _paint(tester);
+          expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        }
+        final released = event('releaseCredential', {
+          ...identity,
+          'revision': 2,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await released as Map)['rendered'], isTrue);
+        if (!terminalFirst) {
+          expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+          terminal.complete(PasscodeChangeOutcome.cancelled);
+          await tester.runAsync(() => change);
+        }
+        await _paint(tester);
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsNothing);
+        expect(r.app.pendingPublicWalletEntryFrame, isNull);
+        expect(r.app.section, AppSection.settings);
+        expect(r.app.hasLockedVault, isTrue);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'event before inspect result ACKs only a rendered confirmed Home',
     (tester) async {
@@ -236,7 +366,7 @@ void main() {
       r.vault.onEntry = () => native.future;
       final loading = r.app.refreshInventory();
       await tester.runAsync(_flush);
-      final reply = r.entries.emit(4);
+      final reply = r.entries.emit(4, surface: WalletEntrySurface.entryFailure);
       await tester.pumpWidget(_host(r.app));
       expect(reply.completed, isFalse);
       if (outcome == 'cancelled') {
@@ -265,7 +395,7 @@ void main() {
       r.passphrase.onContext = () => context.future;
       final loading = r.app.refreshInventory();
       await tester.runAsync(_flush);
-      final reply = r.entries.emit(5);
+      final reply = r.entries.emit(5, surface: WalletEntrySurface.entryFailure);
       await tester.pumpWidget(_host(r.app));
       context.completeError(const NativeFailure('vault_unavailable'));
       await tester.runAsync(() => loading);
@@ -282,7 +412,7 @@ void main() {
   );
 
   testWidgets(
-    'inactive native completion waits for resumed readiness and paint',
+    'inactive frame NACKs and resumed final revision needs fresh paint',
     (tester) async {
       final r = rig();
       final native = Completer<VaultEntryResult>();
@@ -294,14 +424,16 @@ void main() {
       final reply = r.entries.emit(6);
       native.complete(VaultEntryOpened(await r.vault.inventory()));
       await _paint(tester);
-      expect(reply.completed, isFalse);
+      expect(reply.completed, isTrue);
+      expect(reply.surface, isNull);
       expect(r.app.walletEntryPresentationSurface, isNull);
       r.app.onLifecycle(AppLifecycleState.resumed);
       await tester.runAsync(() => loading);
-      expect(reply.completed, isFalse);
+      final resumed = r.entries.emit(6, revision: 2);
+      expect(resumed.completed, isFalse);
       await _paint(tester);
-      expect(reply.completed, isTrue);
-      expect(reply.surface, WalletEntrySurface.home);
+      expect(resumed.completed, isTrue);
+      expect(resumed.surface, WalletEntrySurface.home);
     },
   );
 

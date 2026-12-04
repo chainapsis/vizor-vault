@@ -15,6 +15,28 @@ class VaultPasswordController extends ChangeNotifier {
   int get length => _value.text.length;
   bool get isEmpty => length == 0;
 
+  /// Live format guidance only; native code validates admitted credentials.
+  ({bool length, bool letter, bool digit, bool symbol}) get rules {
+    var letter = false;
+    var digit = false;
+    var symbol = false;
+    for (var i = 0; i < length; i++) {
+      final unit = _value.text.codeUnitAt(i);
+      final isLetter =
+          (unit >= 0x41 && unit <= 0x5a) || (unit >= 0x61 && unit <= 0x7a);
+      final isDigit = unit >= 0x30 && unit <= 0x39;
+      letter |= isLetter;
+      digit |= isDigit;
+      symbol |= unit >= 0x21 && unit <= 0x7e && !isLetter && !isDigit;
+    }
+    return (
+      length: length >= 8 && length <= 64,
+      letter: letter,
+      digit: digit,
+      symbol: symbol,
+    );
+  }
+
   /// Transfers one bounded submission. The receiver must wipe the byte buffer.
   Uint8List takeBytes() {
     final bytes = Uint8List(length);

@@ -197,6 +197,22 @@ final class _WalletEntryPaintAttempt {
   int? completedWalletEpoch;
 }
 
+final class _SettingsCredentialPaint {
+  _SettingsCredentialPaint(
+    this.lease,
+    this.route,
+    this.section,
+    this.wallet,
+    this.selection,
+  );
+  final PrivateOperationLease lease;
+  final AppRouteStamp route;
+  final AppSection section;
+  final int wallet;
+  final String? selection;
+  bool terminal = false;
+}
+
 final class _UnavailableAccountDisplayNameStore
     implements AccountDisplayNameClient {
   const _UnavailableAccountDisplayNameStore();
@@ -697,7 +713,10 @@ class AppController extends ChangeNotifier {
   StreamSubscription<WalletEntryPresentation>?
   _walletEntryPresentationSubscription;
   _WalletEntryPaintAttempt? _walletEntryPaintAttempt;
+  WalletEntryPresentation? _publicWalletEntryFrame;
+  _SettingsCredentialPaint? _settingsCredentialPaint;
   int _lastNativeWalletEntryPresentation = 0;
+  int _lastNativeWalletEntryRevision = 0;
   int _lastNativeWalletRetirement = 0;
   final Set<PrivateOperationLease> _backgroundRetiredOwners = {};
 
@@ -707,26 +726,111 @@ class AppController extends ChangeNotifier {
   void _retireWalletEntryPaint() {
     _walletEntryPaintAttempt?.frame?.acknowledgeFrame(surface: null);
     _walletEntryPaintAttempt = null;
+    _publicWalletEntryFrame?.acknowledgeFrame(surface: null);
+    _publicWalletEntryFrame = null;
+    _settingsCredentialPaint = null;
   }
 
   void _receiveWalletEntryPresentation(WalletEntryPresentation frame) {
-    if (frame.epoch <= _lastNativeWalletEntryPresentation) {
+    if (_disposed ||
+        !_active ||
+        frame.epoch < _lastNativeWalletEntryPresentation ||
+        (frame.epoch == _lastNativeWalletEntryPresentation &&
+            frame.revision <= _lastNativeWalletEntryRevision)) {
       frame.acknowledgeFrame(surface: null);
       return;
     }
     _lastNativeWalletEntryPresentation = frame.epoch;
+    _lastNativeWalletEntryRevision = frame.revision;
     final attempt = _walletEntryPaintAttempt;
-    if (_disposed || attempt == null) {
+    if (frame.surface == WalletEntrySurface.lockFailure) {
+      attempt?.frame?.acknowledgeFrame(surface: null);
+      if (attempt != null) attempt.frame = null;
+      _publicWalletEntryFrame?.acknowledgeFrame(surface: null);
+      _publicWalletEntryFrame = frame;
+      notifyListeners();
+      return;
+    }
+    final settings = _settingsCredentialPaint;
+    if (frame.surface == WalletEntrySurface.waiting &&
+        settings != null &&
+        _settingsCredentialPaintMatches(settings)) {
+      _publicWalletEntryFrame?.acknowledgeFrame(surface: null);
+      _publicWalletEntryFrame = frame;
+      notifyListeners();
+      return;
+    }
+    if (attempt == null) {
       frame.acknowledgeFrame(surface: null);
       return;
     }
     attempt.frame?.acknowledgeFrame(surface: null);
-    attempt.frame = frame;
+    if (frame.surface == WalletEntrySurface.waiting) {
+      attempt.frame = null;
+      _publicWalletEntryFrame?.acknowledgeFrame(surface: null);
+      _publicWalletEntryFrame = frame;
+    } else {
+      attempt.frame = frame;
+    }
     notifyListeners();
   }
 
   WalletEntryPresentation? get pendingWalletEntryPresentation =>
       _walletEntryPaintAttempt?.frame;
+
+  WalletEntryPresentation? get pendingPublicWalletEntryFrame =>
+      _publicWalletEntryFrame;
+
+  bool _settingsCredentialPaintMatches(_SettingsCredentialPaint paint) =>
+      paint.route == _state.stamp &&
+      paint.section == section &&
+      paint.wallet == _walletEntryEpoch &&
+      paint.selection == WalletSelectionController.latest;
+
+  /// A terminal general API result is separate from native barrier release.
+  /// The global presenter also requires release and a painted successor.
+  bool get canRetireSettingsWaiting {
+    final paint = _settingsCredentialPaint;
+    return !_disposed &&
+        _active &&
+        paint != null &&
+        paint.terminal &&
+        _settingsCredentialPaintMatches(paint) &&
+        !busy &&
+        stage == AppStage.shell &&
+        hasLockedVault &&
+        hasViewingContext &&
+        _homePresentationSettled &&
+        _publicWalletEntryFrame?.surface == WalletEntrySurface.waiting;
+  }
+
+  void acknowledgeSettingsSuccessor(WalletEntryPresentation frame) {
+    if (identical(frame, _publicWalletEntryFrame) && canRetireSettingsWaiting) {
+      _publicWalletEntryFrame = null;
+      _settingsCredentialPaint = null;
+      notifyListeners();
+    }
+  }
+
+  WalletEntrySurface? get publicWalletEntrySurface {
+    final frame = _publicWalletEntryFrame;
+    if (frame == null) return null;
+    final finalFrame = _walletEntryPaintAttempt?.frame;
+    if (finalFrame != null &&
+        walletEntryPresentationSurface == finalFrame.surface) {
+      return null;
+    }
+    return frame.surface;
+  }
+
+  void acknowledgePublicWalletEntryFrame(WalletEntryPresentation frame) {
+    if (!_disposed &&
+        _active &&
+        identical(_publicWalletEntryFrame, frame) &&
+        publicWalletEntrySurface == frame.surface) {
+      frame.acknowledgeFrame(surface: frame.surface);
+    }
+  }
 
   /// Presentation readiness only. The native inspect and inventory proofs
   /// continue to decide whether Home exists at all.
@@ -770,10 +874,13 @@ class AppController extends ChangeNotifier {
   ) {
     final attempt = _walletEntryPaintAttempt;
     if (!identical(attempt?.frame, frame) ||
+        frame.surface != surface ||
         walletEntryPresentationSurface != surface) {
       return;
     }
     attempt!.frame = null;
+    _publicWalletEntryFrame?.acknowledgeFrame(surface: null);
+    _publicWalletEntryFrame = null;
     frame.acknowledgeFrame(surface: surface);
   }
 
@@ -784,6 +891,7 @@ class AppController extends ChangeNotifier {
       !_disposed &&
       _active &&
       (pendingWalletEntryPresentation != null ||
+          _publicWalletEntryFrame != null ||
           (!inventoryBusy &&
               _completedInventorySerial > 0 &&
               switch (stage) {
@@ -800,7 +908,22 @@ class AppController extends ChangeNotifier {
 
   PrivateOperationLease? _beginOperation(PrivateOperationKind kind) {
     final lease = _privateOwner.open(kind);
-    if (lease != null) _privateOwner.enterNative(lease);
+    if (lease != null) {
+      _privateOwner.enterNative(lease);
+      if (const {
+        PrivateOperationKind.passcodeChange,
+        PrivateOperationKind.vaultBiometrics,
+        PrivateOperationKind.vaultSigningSettings,
+      }.contains(kind)) {
+        _settingsCredentialPaint = _SettingsCredentialPaint(
+          lease,
+          _state.stamp,
+          section,
+          _walletEntryEpoch,
+          WalletSelectionController.latest,
+        );
+      }
+    }
     return lease;
   }
 
@@ -809,6 +932,9 @@ class AppController extends ChangeNotifier {
     PrivateCloseOutcome outcome,
   ) {
     if (lease != null) {
+      if (identical(_settingsCredentialPaint?.lease, lease)) {
+        _settingsCredentialPaint!.terminal = true;
+      }
       _backgroundRetiredOwners.remove(lease);
       _privateOwner.settle(lease, outcome);
       if (_active && stage == AppStage.loading && _pendingInventory != null) {

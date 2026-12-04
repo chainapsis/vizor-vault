@@ -1,0 +1,579 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/secret_text_field.dart';
+import '../../../core/design/widgets/step_progress.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_logo.dart';
+import '../../../core/native/secret_payload.dart';
+import '../../../core/native/secret_route_contract.dart';
+import '../state/credential_route_controller.dart';
+import 'credential_heading.dart';
+import 'pin_entry_widgets.dart';
+
+/// The one mounted form owns current input; route state owns no credential.
+class CredentialRouteForm extends StatefulWidget {
+  const CredentialRouteForm({
+    super.key,
+    required this.controller,
+    required this.frame,
+  });
+
+  final CredentialRouteController controller;
+  final CredentialRouteFrame frame;
+
+  @override
+  State<CredentialRouteForm> createState() => _CredentialRouteFormState();
+}
+
+class _CredentialRouteFormState extends State<CredentialRouteForm> {
+  Uint8List? _pin = Uint8List(6);
+  int _count = 0;
+  final _password = VaultPasswordController();
+  final _confirmation = VaultPasswordController();
+  final _primaryFocus = FocusNode(debugLabel: 'CredentialPrimary');
+  final _confirmationFocus = FocusNode(debugLabel: 'CredentialConfirmation');
+  late final VoidCallback _unregister;
+  bool _retired = false;
+  bool _focused = false;
+  Timer? _clock;
+  final _elapsed = Stopwatch();
+
+  CredentialRouteFrame get frame => widget.frame;
+  bool get _enabled => !_retired && widget.controller.inputEnabled;
+  bool get _checking =>
+      widget.controller.phase == CredentialRoutePhase.checking;
+
+  @override
+  void initState() {
+    super.initState();
+    _unregister = widget.controller.registerInputRetirement(
+      frame.ticket,
+      _retire,
+    );
+    if (frame.remainingMs > 0) {
+      _elapsed.start();
+      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  void _retire() {
+    if (_retired) return;
+    _retired = true;
+    final pin = _pin;
+    _pin = null;
+    pin?.fillRange(0, pin.length, 0);
+    _password.dispose();
+    _confirmation.dispose();
+    _primaryFocus.unfocus();
+    _confirmationFocus.unfocus();
+  }
+
+  void _digit(int digit) {
+    if (!_enabled || _count == 6 || digit < 0 || digit > 9) return;
+    _pin![_count++] = 0x30 + digit;
+    if (_count == 6) {
+      final owned = _pin!;
+      _pin = null;
+      unawaited(widget.controller.submit(SecretPayload.pin(owned)));
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _delete() {
+    if (!_enabled || _count == 0) return;
+    setState(() => _pin![--_count] = 0);
+  }
+
+  bool get _canSubmitPassword =>
+      _enabled &&
+      _password.length >= 8 &&
+      (!frame.combinedPassword ||
+          (_confirmation.length >= 8 &&
+              _password.rules.length &&
+              _password.rules.letter &&
+              _password.rules.digit &&
+              _password.rules.symbol));
+
+  void _submitPassword() {
+    if (!_canSubmitPassword) return;
+    final primary = _password.takeBytes();
+    Uint8List? confirmation;
+    try {
+      if (frame.combinedPassword) confirmation = _confirmation.takeBytes();
+      final payload = SecretPayload.password(
+        primary,
+        confirmation: confirmation,
+      );
+      unawaited(widget.controller.submit(payload));
+    } catch (_) {
+      primary.fillRange(0, primary.length, 0);
+      confirmation?.fillRange(0, confirmation.length, 0);
+      _retire();
+    }
+    if (mounted) setState(() {});
+  }
+
+  String get _prompt {
+    final password = frame.method == CredentialMethod.password;
+    return switch (frame.purpose) {
+      CredentialPurpose.unlock => 'Vizor Vault',
+      CredentialPurpose.current =>
+        'Enter your current ${password ? 'password' : 'PIN'}',
+      CredentialPurpose.set => password ? 'Set a password' : 'Set a PIN',
+      CredentialPurpose.confirm =>
+        password ? 'Confirm password' : 'Confirm your PIN',
+      CredentialPurpose.delete =>
+        'Enter this vault’s ${password ? 'password' : 'PIN'}',
+      CredentialPurpose.authorize =>
+        'Enter your ${password ? 'password' : 'PIN'}',
+    };
+  }
+
+  String? get _detail => switch (frame.purpose) {
+    CredentialPurpose.set =>
+      frame.method == CredentialMethod.pin
+          ? 'Enter 6 digits for this vault.'
+          : null,
+    CredentialPurpose.confirm =>
+      frame.method == CredentialMethod.pin
+          ? 'Enter the same 6 digits again.'
+          : 'Enter the same password again.',
+    CredentialPurpose.current => 'To change how this vault unlocks.',
+    CredentialPurpose.unlock =>
+      frame.method == CredentialMethod.password
+          ? 'Passwords are case-sensitive.'
+          : 'Enter your PIN',
+    CredentialPurpose.delete =>
+      'To remove ${frame.vault?.name.isNotEmpty == true ? frame.vault!.name : 'this vault'} from this phone.',
+    CredentialPurpose.authorize => switch (frame.flow) {
+      CredentialFlow.phrase => 'To view your secret passphrase.',
+      CredentialFlow.account => 'To show your account QR.',
+      CredentialFlow.biometricRemoval => 'To change biometric unlock.',
+      CredentialFlow.signingPolicy => 'To change signing approval.',
+      _ => null,
+    },
+  };
+
+  String? get _feedback {
+    final password = frame.method == CredentialMethod.password;
+    return switch (frame.feedback) {
+      CredentialFeedback.none => null,
+      CredentialFeedback.mismatch =>
+        password
+            ? 'That password didn’t open a vault.'
+            : 'That PIN didn’t open a vault.',
+      CredentialFeedback.confirmationMismatch =>
+        password
+            ? 'Passwords didn’t match. Try again.'
+            : 'PINs didn’t match. Try again.',
+      CredentialFeedback.duplicate =>
+        password
+            ? 'Another vault uses this password. Choose a different password.'
+            : 'Another vault uses this PIN. Choose a different PIN.',
+      CredentialFeedback.delayed => _delayCopy,
+    };
+  }
+
+  String get _delayCopy {
+    final ms = (frame.remainingMs - _elapsed.elapsedMilliseconds).clamp(
+      0,
+      frame.remainingMs,
+    );
+    final seconds = (ms / 1000).ceil();
+    return 'Try again in ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  Widget _heading(BuildContext context) {
+    final signing = frame.signing;
+    if (signing != null) {
+      final headline = switch (signing.kind) {
+        CredentialSigningKind.amount => 'To sign ${signing.display}',
+        CredentialSigningKind.vote => 'To sign the vote',
+        CredentialSigningKind.request => 'To sign this request',
+      };
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const ExcludeSemantics(
+            child: VaultLogoMetal(size: VaultLogoMetal.promptSize),
+          ),
+          const SizedBox(height: 28),
+          VaultCredentialHeading(
+            instruction: _feedback ?? _prompt,
+            headline: headline,
+            error: _feedback != null,
+          ),
+        ],
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (!frame.isSetup || frame.method == CredentialMethod.pin) ...[
+          const ExcludeSemantics(
+            child: VaultLogoMetal(size: VaultLogoMetal.promptSize),
+          ),
+          const SizedBox(height: 28),
+        ],
+        if (frame.vault case final vault?) ...[
+          Text(
+            vault.name.isEmpty ? 'Vault ${vault.number}' : vault.name,
+            textAlign: TextAlign.center,
+            style: context.type.callout.copyWith(
+              color: context.colors.inkSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        Semantics(
+          header: true,
+          child: Text(
+            _prompt,
+            textAlign: TextAlign.center,
+            style: context.type.title.copyWith(color: context.colors.ink),
+          ),
+        ),
+        if (_detail case final detail?) ...[
+          const SizedBox(height: 10),
+          Text(
+            detail,
+            textAlign: TextAlign.center,
+            style: context.type.body.copyWith(
+              color: context.colors.inkSecondary,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _status(BuildContext context) => Semantics(
+    liveRegion: _feedback != null,
+    child: Text(
+      frame.signing == null ? (_feedback ?? '') : '',
+      textAlign: TextAlign.center,
+      style: context.type.footnote.copyWith(color: context.colors.danger),
+    ),
+  );
+
+  List<Widget> _switches(BuildContext context) => [
+    for (final action in frame.actions)
+      if (action == CredentialAction.switchToPassword ||
+          action == CredentialAction.switchToPin)
+        TextButton(
+          onPressed: _enabled
+              ? () => unawaited(widget.controller.perform(action))
+              : null,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(96, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            foregroundColor: context.colors.ink,
+          ),
+          child: Text(
+            action == CredentialAction.switchToPassword
+                ? 'Use a password'
+                : 'Use a 6-digit PIN',
+            textAlign: TextAlign.center,
+            style: context.type.footnote.copyWith(fontWeight: FontWeight.w500),
+          ),
+        ),
+  ];
+
+  Widget _rules(BuildContext context) {
+    final rules = _password.rules;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final rule in [
+          (label: '8–64 characters', satisfied: rules.length),
+          (label: 'A letter', satisfied: rules.letter),
+          (label: 'A number', satisfied: rules.digit),
+          (label: 'A symbol', satisfied: rules.symbol),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                ExcludeSemantics(
+                  child: rule.satisfied
+                      ? Icon(
+                          VaultIcons.check,
+                          size: 16,
+                          color: context.colors.ink,
+                        )
+                      : Container(
+                          width: 16,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: context.colors.inkTertiary,
+                            ),
+                          ),
+                        ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Semantics(
+                    label:
+                        '${rule.label}, ${rule.satisfied ? 'met' : 'not met'}',
+                    excludeSemantics: true,
+                    child: Text(
+                      rule.label,
+                      style: context.type.footnote.copyWith(
+                        color: rule.satisfied
+                            ? context.colors.ink
+                            : context.colors.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _pinBody(BuildContext context, BoxConstraints bounds) {
+    final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
+    final side = ((width - 48) / 3).clamp(44.0, 76.0);
+    return SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: bounds.maxHeight),
+        child: IntrinsicHeight(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              16,
+              24,
+              math.max(MediaQuery.paddingOf(context).bottom, 16),
+            ),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                width: width,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _heading(context),
+                    Expanded(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 96),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              VaultPinDots(
+                                length: _count,
+                                error:
+                                    frame.feedback != CredentialFeedback.none,
+                              ),
+                              const SizedBox(height: 12),
+                              _status(context),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Tight outer height makes the keypad's LayoutBuilder compatible
+                    // with the scrollable intrinsic composition at enlarged text.
+                    SizedBox(
+                      height: side * 4 + 16 * 3 + 32,
+                      child: VaultPinKeypad(
+                        onDigit: _digit,
+                        onDelete: _delete,
+                        enabled: _enabled,
+                        canDelete: _enabled && _count > 0,
+                        focusNode: _primaryFocus,
+                      ),
+                    ),
+                    ..._switches(context),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_enabled && !_focused) {
+      _focused = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _enabled) _primaryFocus.requestFocus();
+      });
+    }
+    final back = frame.actions.contains(CredentialAction.back)
+        ? CredentialAction.back
+        : frame.actions.contains(CredentialAction.cancel)
+        ? CredentialAction.cancel
+        : null;
+    final pin = frame.method == CredentialMethod.pin;
+    final body = pin
+        ? LayoutBuilder(builder: _pinBody)
+        : LayoutBuilder(
+            builder: (context, bounds) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: bounds.maxHeight),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _heading(context),
+                          const SizedBox(height: 28),
+                          if (_enabled) ...[
+                            VaultSecretTextField(
+                              label: 'Password',
+                              controller: _password,
+                              enabled: _enabled,
+                              focusNode: _primaryFocus,
+                              textInputAction: frame.combinedPassword
+                                  ? TextInputAction.next
+                                  : TextInputAction.done,
+                              onChanged: () => setState(() {}),
+                              onSubmitted: frame.combinedPassword
+                                  ? () {
+                                      if (_enabled) {
+                                        _confirmationFocus.requestFocus();
+                                      }
+                                    }
+                                  : _submitPassword,
+                            ),
+                            if (frame.combinedPassword) ...[
+                              const SizedBox(height: 16),
+                              VaultSecretTextField(
+                                label: 'Confirm password',
+                                controller: _confirmation,
+                                enabled: _enabled,
+                                focusNode: _confirmationFocus,
+                                onChanged: () => setState(() {}),
+                                onSubmitted: _submitPassword,
+                              ),
+                            ],
+                          ] else ...[
+                            const _RetiredPasswordField(label: 'Password'),
+                            if (frame.combinedPassword) ...[
+                              const SizedBox(height: 16),
+                              const _RetiredPasswordField(
+                                label: 'Confirm password',
+                              ),
+                            ],
+                          ],
+                          if (frame.combinedPassword) ...[
+                            const SizedBox(height: 16),
+                            if (!_retired)
+                              _rules(context)
+                            else
+                              Text(
+                                'Use 8–64 characters with a letter, number and symbol.',
+                                style: context.type.footnote.copyWith(
+                                  color: context.colors.inkSecondary,
+                                ),
+                              ),
+                          ],
+                          const SizedBox(height: 16),
+                          _status(context),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+    return PopScope<void>(
+      canPop: false,
+      child: StepScaffold(
+        progress: frame.isSetup
+            ? SetupStage.lock.at(
+                pin
+                    ? frame.purpose == CredentialPurpose.confirm
+                          ? SetupLockProgress.confirmPin
+                          : SetupLockProgress.setPin
+                    : SetupLockProgress.setPassword,
+              )
+            : null,
+        showBack: back != null,
+        onBack: back == null
+            ? null
+            : () => unawaited(widget.controller.perform(back)),
+        close: back == CredentialAction.cancel,
+        onClose: back == CredentialAction.cancel
+            ? () => unawaited(widget.controller.perform(back!))
+            : null,
+        backFenced: !_enabled,
+        body: body,
+        actions: pin
+            ? const []
+            : [
+                VaultButton(
+                  label: frame.purpose == CredentialPurpose.unlock
+                      ? 'Open'
+                      : 'Continue',
+                  icon: _checking
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : null,
+                  onPressed: _canSubmitPassword ? _submitPassword : null,
+                ),
+                ..._switches(context),
+              ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _unregister();
+    _retire();
+    _clock?.cancel();
+    _elapsed.stop();
+    _primaryFocus.dispose();
+    _confirmationFocus.dispose();
+    super.dispose();
+  }
+}
+
+/// Submitted values and editing widgets have already been removed.
+class _RetiredPasswordField extends StatelessWidget {
+  const _RetiredPasswordField({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(label, style: context.type.callout),
+      const SizedBox(height: 8),
+      Container(
+        height: 56,
+        decoration: BoxDecoration(
+          color: context.colors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: context.colors.inkTertiary),
+        ),
+      ),
+    ],
+  );
+}

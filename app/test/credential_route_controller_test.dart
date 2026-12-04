@@ -124,6 +124,42 @@ void main() {
     );
   });
 
+  test('unadopted inactive presentation reconciles only an empty monotonic barrier', () async {
+    controller.setForeground(false);
+    expect(
+      (await _native('presentCredential', _frame()) as Map)['rendered'],
+      isFalse,
+    );
+    expect(controller.ticket, isNull);
+    controller.setForeground(true);
+    final hidden = _native('concealCredential', {
+      ..._identity(1, 2),
+      'reason': 'background',
+    });
+    await _flush();
+    expect(controller.phase, CredentialRoutePhase.hidden);
+    expect(controller.frame, isNull);
+    expect(controller.inputEnabled, isFalse);
+    controller.acknowledgeFrame(controller.pendingFrame!);
+    expect((await hidden as Map)['rendered'], isTrue);
+    expect(
+      (await _native('activateCredential', _identity(1, 2)) as Map)['accepted'],
+      isFalse,
+    );
+    final release = _native('releaseCredential', _identity(1, 2));
+    await _flush();
+    controller.acknowledgeFrame(controller.pendingFrame!);
+    expect((await release as Map)['rendered'], isTrue);
+    expect(
+      (await _native('concealCredential', {
+        ..._identity(1, 3),
+        'reason': 'background',
+      }) as Map)['rendered'],
+      isFalse,
+    );
+    expect(controller.phase, CredentialRoutePhase.absent);
+  });
+
   test(
     'one complete submit fences edits and acceptance never opens a route',
     () async {

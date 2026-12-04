@@ -38,31 +38,53 @@ final class WalletSelectionRetirement {
   }
 }
 
-enum WalletEntrySurface { home, entryFailure }
+enum WalletEntrySurface { waiting, home, entryFailure, lockFailure }
 
 final class WalletEntryPresentation {
-  WalletEntryPresentation(this.epoch);
+  WalletEntryPresentation(
+    this.epoch, {
+    required this.revision,
+    required this.surface,
+  });
   final int epoch;
+  final int revision;
+  final WalletEntrySurface surface;
   final _frame = Completer<WalletEntrySurface?>();
 
   Future<WalletEntrySurface?> get rendered => _frame.future;
 
   void acknowledgeFrame({required WalletEntrySurface? surface}) {
-    if (!_frame.isCompleted) _frame.complete(surface);
+    if (!_frame.isCompleted) {
+      _frame.complete(surface == this.surface ? surface : null);
+    }
   }
 
   static WalletEntryPresentation? parse(Object? value) {
     if (value is! Map ||
-        value.length != 2 ||
-        !value.keys.every(const {'version', 'epoch'}.contains) ||
+        value.length != 4 ||
+        !value.keys.every(
+          const {'version', 'epoch', 'revision', 'surface'}.contains,
+        ) ||
         value['version'] is! int ||
-        value['version'] != 1 ||
+        value['version'] != 2 ||
         value['epoch'] is! int ||
         (value['epoch'] as int) < 1 ||
-        (value['epoch'] as int) > 0x7fffffffffffffff) {
+        (value['epoch'] as int) > 0x7fffffffffffffff ||
+        value['revision'] is! int ||
+        (value['revision'] as int) < 1 ||
+        (value['revision'] as int) > 0x7fffffffffffffff) {
       return null;
     }
-    return WalletEntryPresentation(value['epoch'] as int);
+    WalletEntrySurface? surface;
+    for (final candidate in WalletEntrySurface.values) {
+      if (candidate.name == value['surface']) surface = candidate;
+    }
+    if (surface == null) return null;
+    return WalletEntryPresentation(
+      value['epoch'] as int,
+      revision: value['revision'] as int,
+      surface: surface,
+    );
   }
 }
 
@@ -148,7 +170,13 @@ class PlatformPrivacyEventClient
         final hasListener = _walletEntryPresentations.hasListener;
         if (hasListener) _walletEntryPresentations.add(event);
         final surface = hasListener ? await event.rendered : null;
-        return {'version': 1, 'epoch': event.epoch, 'surface': surface?.name};
+        return {
+          'version': 2,
+          'epoch': event.epoch,
+          'revision': event.revision,
+          'surface': event.surface.name,
+          'rendered': surface == event.surface,
+        };
       } else if (call.method == 'walletSelectionRetired' ||
           call.method == 'walletAdditionRetired') {
         final event = WalletSelectionRetirement.parse(
@@ -185,6 +213,26 @@ class PlatformPrivacyEventClient
 
   static final instance = PlatformPrivacyEventClient._();
   static const _channel = PlatformCapabilityClient.channel;
+
+  /// Call only after the renderer/controller subscribers have been installed.
+  Future<void> attachPublicPresentationClient() async {
+    try {
+      final result = await _channel.invokeMethod<Object?>(
+        'attachPublicPresentationClient',
+        const {'version': 2},
+      );
+      if (result is! Map ||
+          result.length != 2 ||
+          result['version'] is! int ||
+          result['version'] != 2 ||
+          result['attached'] != true) {
+        throw const NativeFailure('entry_presentation_unavailable');
+      }
+    } catch (_) {
+      throw const NativeFailure('entry_presentation_unavailable');
+    }
+  }
+
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);
   final _connectionPathChanges = StreamController<Object?>.broadcast(
     sync: true,

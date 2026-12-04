@@ -41,8 +41,10 @@ Future<Object?> _entryEvent(int epoch) {
           'com.keplr.vizor.vault/native',
           codec.encodeMethodCall(
             MethodCall('walletEntryPresentation', {
-              'version': 1,
+              'version': 2,
               'epoch': epoch,
+              'revision': 1,
+              'surface': 'home',
             }),
           ),
           (value) => reply.complete(
@@ -261,7 +263,13 @@ void main() {
             findsNothing,
           );
           await _paint(tester);
-          expect(acknowledged, {'version': 1, 'epoch': 11, 'surface': 'home'});
+          expect(acknowledged, {
+            'version': 2,
+            'epoch': 11,
+            'revision': 1,
+            'surface': 'home',
+            'rendered': true,
+          });
           expect(acknowledgedCount, 1);
           expect(plateLifted, isFalse);
         } else {
@@ -444,7 +452,13 @@ void main() {
         await _paint(tester);
         await tester.pumpAndSettle();
         await _paint(tester);
-        expect(acknowledged, {'version': 1, 'epoch': 23, 'surface': 'home'});
+        expect(acknowledged, {
+          'version': 2,
+          'epoch': 23,
+          'revision': 1,
+          'surface': 'home',
+          'rendered': true,
+        });
         expect(replies, 1);
         expect(plateLifted, isFalse);
         expect(app.stage, AppStage.shell);
