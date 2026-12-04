@@ -1261,15 +1261,6 @@ final class IOSRecoveryViewController: UIViewController {
     (primary as? IOSRecoveryButton)?.showCommitActivity()
     UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.protectingVault)
   }
-  private func addWordCard(_ session: IOSRecoverySession, notice: UIView, title: String?) {
-    columnBottom.constant = -16
-    column.addArrangedSubview(notice)
-    column.setCustomSpacing(20, after: notice)
-    if displayIsSafe() { voiceOverNotice.announceIfNeeded() }
-    column.addArrangedSubview(IOSSeedPhraseCard(title: title,
-      cells: (0..<24).map { IOSRecoveryWordView(session, $0, inPhraseCard: true) }))
-  }
-
   private func addSeedPhraseReveal(_ session: IOSRecoverySession) -> UILabel {
     columnBottom.constant = -16
     let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.setupPhraseTitle,
@@ -2577,26 +2568,6 @@ final class IOSRecoveryVoiceOverNotice {
   }
 }
 
-/// Public catalog copy only. Secret words keep the native word-cell renderer.
-final class IOSNativeNoticeRow: UIStackView {
-  init(text: String, icon: IOSVaultIcon, emphasis: Bool = true, ink: UIColor? = nil, large: Bool = false) {
-    super.init(frame: .zero)
-    axis = .horizontal; spacing = large ? 8 : 10; alignment = .top
-    let iconView = UIImageView(image: icon.image)
-    iconView.tintColor = ink ?? (icon == .warning ? IOSRecoveryStyle.warning : (emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary))
-    iconView.contentMode = .scaleAspectFit
-    iconView.isAccessibilityElement = false
-    iconView.widthAnchor.constraint(equalToConstant: large ? 20 : 18).isActive = true
-    iconView.heightAnchor.constraint(equalToConstant: 20).isActive = true
-    let label = IOSNativeTextLabel(size: 16, weight: large ? "Regular" : (emphasis ? "Medium" : "Regular"), lineHeight: large ? 24 : 22)
-    label.text = text
-    label.adjustsFontForContentSizeCategory = true
-    label.textColor = ink ?? (emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary)
-    addArrangedSubview(iconView); addArrangedSubview(label)
-  }
-  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
-}
-
 /// Reveals only this controller's current content over its opaque ground.
 /// Concealment and terminal cleanup never wait for an appearance animation.
 private final class IOSNativeCoveredFrameProbe: UIView {
@@ -2843,43 +2814,6 @@ enum IOSNativeReturnMotion {
     let animator = UIViewPropertyAnimator(duration: duration, curve: .easeOut) { cover.alpha = 0 }
     animator.addCompletion { _ in cover.removeFromSuperview() }
     animator.startAnimation()
-  }
-}
-
-final class IOSRecoveryPositionChips: UIStackView {
-  init() {
-    super.init(frame: .zero)
-    axis = .horizontal; spacing = 4; alignment = .center
-    accessibilityElementsHidden = true
-    let leading = UIView(); let trailing = UIView()
-    addArrangedSubview(leading); addArrangedSubview(trailing)
-    leading.widthAnchor.constraint(equalTo: trailing.widthAnchor).isActive = true
-  }
-  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
-
-  func update(_ positions: [Int], current: Int) {
-    for view in arrangedSubviews.dropFirst().dropLast() {
-      removeArrangedSubview(view); view.removeFromSuperview()
-    }
-    for (slot, position) in positions.enumerated() {
-      let chip = IOSNativeTextLabel(size: 17, weight: "SemiBold", lineHeight: 24)
-      chip.text = String(format: "%02d", position + 1)
-      chip.textAlignment = .center
-      chip.backgroundColor = slot == current ? IOSRecoveryStyle.buttonFill
-        : slot < current ? IOSRecoveryStyle.disabledFill : IOSRecoveryStyle.ground
-      chip.textColor = slot == current ? IOSRecoveryStyle.buttonInk
-        : slot < current ? IOSRecoveryStyle.secondary : IOSRecoveryStyle.heading
-      chip.layer.cornerRadius = 8; chip.clipsToBounds = true
-      if slot > current {
-        chip.layer.borderWidth = 1.5
-        chip.layer.borderColor = IOSRecoveryStyle.buttonFill.resolvedColor(with: traitCollection).cgColor
-      }
-      chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
-      // Equal flexible gutters keep the chips centered without fixing text height.
-      chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
-      chip.setContentHuggingPriority(.required, for: .horizontal)
-      insertArrangedSubview(chip, at: arrangedSubviews.count - 1)
-    }
   }
 }
 
