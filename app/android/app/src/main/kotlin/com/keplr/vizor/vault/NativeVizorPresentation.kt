@@ -307,47 +307,6 @@ internal fun nativeRecoveryNotice(context: Context, value: String, icon: NativeV
     }
 }
 
-internal class NativeRecoveryPositionChips(context: Context) : android.widget.LinearLayout(context) {
-    private val style = NativeVizorStyle(context)
-    private val face = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
-    init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER
-        isSaveEnabled = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-    }
-
-    fun update(positions: List<Int>, current: Int) {
-        removeAllViews()
-        fun dp(value: Float) = kotlin.math.round(value * resources.displayMetrics.density).toInt()
-        positions.forEachIndexed { slot, position ->
-            addView(NativeVizorText(context, 17f, 24f).apply {
-                text = (position + 1).toString().padStart(2, '0')
-                typeface = face
-                gravity = Gravity.CENTER
-                minWidth = dp(64f)
-                minHeight = dp(30f)
-                setTextColor(when {
-                    slot == current -> style.onControl
-                    slot < current -> style.secondary
-                    else -> style.heading
-                })
-                background = GradientDrawable().apply {
-                    setColor(when {
-                        slot == current -> style.control
-                        slot < current -> style.raised
-                        else -> style.ground
-                    })
-                    cornerRadius = dp(8f).toFloat()
-                    if (slot > current) setStroke(dp(1.5f), style.control)
-                }
-            }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                if (slot > 0) marginStart = dp(4f)
-            })
-        }
-    }
-}
-
 internal enum class NativeVizorTitleRole { STANDARD, STATUS }
 
 /** Public serif headings only; private word canvases and body scaling are separate. */
