@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import 'pressable.dart';
 
 /// Current password input only: no restoration, editing history or comparison.
 /// The route owns this controller and disposes it when its native owner retires.
@@ -80,6 +82,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   final _scroll = ScrollController(keepScrollOffset: false);
   TextInputConnection? _connection;
   bool _retired = false;
+  bool _revealed = false;
   FocusNode get _focusNode => widget.focusNode ?? _ownedFocusNode;
   bool get _enabled =>
       widget.enabled &&
@@ -106,6 +109,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       widget.controller.clear();
       widget.controller.addListener(_inputChanged);
       _retired = false;
+      _revealed = false;
     }
     if (oldWidget.focusNode != widget.focusNode) {
       _closeInput();
@@ -124,10 +128,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!mounted || widget.controller._disposed) return;
     if (widget.controller._sealed) {
       _retired = true;
+      _revealed = false;
       _closeInput();
       _focusNode.unfocus();
     }
-    _connection?.setEditingState(widget.controller._value);
+    if (_connection?.attached ?? false) {
+      _connection!.setEditingState(widget.controller._value);
+    }
     setState(() {});
   }
 
@@ -135,6 +142,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (_focusNode.hasFocus && _enabled) {
       _openInput();
     } else {
+      _revealed = false;
       _closeInput();
     }
     if (mounted) setState(() {});
@@ -153,7 +161,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         this,
         TextInputConfiguration(
           viewId: View.of(context).viewId,
-          inputType: TextInputType.visiblePassword,
+          // Android's engine ORs PASSWORD into this variation. Starting from
+          // VISIBLE_PASSWORD would leave that visible variation set (0x90).
+          inputType: defaultTargetPlatform == TargetPlatform.android
+              ? TextInputType.text
+              : TextInputType.visiblePassword,
           obscureText: true,
           autocorrect: false,
           enableSuggestions: false,
@@ -173,13 +185,17 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   }
 
   void _closeInput() {
-    _connection?.setEditingState(TextEditingValue.empty);
-    _connection?.close();
+    final connection = _connection;
     _connection = null;
+    if (connection?.attached ?? false) {
+      connection!.setEditingState(TextEditingValue.empty);
+      connection.close();
+    }
   }
 
   void _retire() {
     _retired = true;
+    _revealed = false;
     widget.controller._sealed = true;
     widget.controller.clear();
     _closeInput();
@@ -224,17 +240,17 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void performAction(TextInputAction action) {
     if (!_enabled || !(_connection?.attached ?? false)) return;
     if (action == TextInputAction.done || action == TextInputAction.next) {
-      try {
-        // The route takes bytes synchronously before beginning async work.
-        widget.onSubmitted?.call();
-      } finally {
-        _retire();
-      }
+      // Next may only move focus. An admitted submit calls takeBytes(), which
+      // clears and seals synchronously before the route begins async work.
+      widget.onSubmitted?.call();
     }
   }
 
   @override
   void connectionClosed() {
+    if (_connection?.attached ?? false) {
+      _connection!.connectionClosedReceived();
+    }
     _connection = null;
     _retire();
   }
@@ -309,6 +325,18 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       length,
     );
     final focused = _enabled && _focusNode.hasFocus;
+    final display = _revealed ? widget.controller._value.text : '•' * length;
+    final style = context.type.body.copyWith(color: c.ink);
+    final painter = TextPainter(
+      text: TextSpan(text: display, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final caretX = painter
+        .getOffsetForCaret(TextPosition(offset: caret), Rect.zero)
+        .dx;
+    final textSize = painter.size;
+    painter.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateGeometry());
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -318,69 +346,102 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
           child: Text(widget.label, style: context.type.callout),
         ),
         const SizedBox(height: 8),
-        Semantics(
-          label: widget.label,
-          textField: true,
-          obscured: true,
-          enabled: _enabled,
-          focusable: _enabled,
-          focused: focused,
-          onTap: _enabled ? _requestInput : null,
-          excludeSemantics: true,
-          child: Focus(
-            focusNode: _focusNode,
-            canRequestFocus: _enabled,
-            includeSemantics: false,
-            child: GestureDetector(
-              onTap: _enabled ? _requestInput : null,
-              excludeFromSemantics: true,
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                key: _editorKey,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: c.surface,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                foregroundDecoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: focused ? c.ink : c.inkTertiary,
-                    width: focused ? 3 : 1,
-                  ),
-                ),
-                child: ClipRect(
-                  key: _viewportKey,
-                  child: SingleChildScrollView(
-                    controller: _scroll,
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      textDirection: TextDirection.ltr,
-                      children: [
-                        Text(
-                          '•' * caret,
-                          style: context.type.body.copyWith(color: c.ink),
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                label: widget.label,
+                textField: true,
+                obscured: true,
+                enabled: _enabled,
+                focusable: _enabled,
+                focused: focused,
+                onTap: _enabled ? _requestInput : null,
+                excludeSemantics: true,
+                child: Focus(
+                  focusNode: _focusNode,
+                  canRequestFocus: _enabled,
+                  includeSemantics: false,
+                  child: GestureDetector(
+                    onTap: _enabled ? _requestInput : null,
+                    excludeFromSemantics: true,
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      key: _editorKey,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: c.surface,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      foregroundDecoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: focused ? c.ink : c.inkTertiary,
+                          width: focused ? 3 : 1,
                         ),
-                        SizedBox(
-                          key: _caretKey,
-                          width: 2,
-                          height: MediaQuery.textScalerOf(context).scale(24),
-                          child: ColoredBox(
-                            color: focused ? c.ink : Colors.transparent,
+                      ),
+                      child: ClipRect(
+                        key: _viewportKey,
+                        child: SelectionContainer.disabled(
+                          child: SingleChildScrollView(
+                            controller: _scroll,
+                            scrollDirection: Axis.horizontal,
+                            child: SizedBox(
+                              width: textSize.width + 2,
+                              height: textSize.height,
+                              child: Stack(
+                                children: [
+                                  Text(
+                                    display,
+                                    style: style,
+                                    textDirection: TextDirection.ltr,
+                                  ),
+                                  Positioned(
+                                    left: caretX,
+                                    top: 0,
+                                    child: SizedBox(
+                                      key: _caretKey,
+                                      width: 2,
+                                      height: textSize.height,
+                                      child: ColoredBox(
+                                        color: focused
+                                            ? c.ink
+                                            : Colors.transparent,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                        Text(
-                          '•' * (length - caret),
-                          style: context.type.body.copyWith(color: c.ink),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Pressable(
+              semanticLabel:
+                  '${_revealed ? 'Hide' : 'Show'} ${widget.label.toLowerCase()}',
+              onPressed: _enabled
+                  ? () {
+                      setState(() => _revealed = !_revealed);
+                      _requestInput();
+                    }
+                  : null,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: Center(
+                  child: Text(
+                    _revealed ? 'Hide' : 'Show',
+                    style: context.type.callout,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );
