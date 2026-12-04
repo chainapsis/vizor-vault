@@ -156,12 +156,17 @@ def codex_check(comments, head):
         "completed, exact head, no findings" if clean else "stale, incomplete or reports findings"))
 
 
-def lane_check(comments, body, head):
+def author_identity(body):
     authors = [AUTHOR.fullmatch(line.strip()) for line in body.splitlines()]
     authors = [match for match in authors if match]
-    if len(authors) != 1:
+    return authors[0].groups() if len(authors) == 1 else None
+
+
+def lane_check(comments, body, head):
+    author = author_identity(body)
+    if author is None:
         return check(False, "require exactly one Author-Lane: <lane> <term_8hex> line"), []
-    author_lane, author_handle = authors[0].groups()
+    author_lane, author_handle = author
     latest = {}
     for comment in sorted(comments, key=lambda c: (c["updated_at"], c["id"])):
         match = RECEIPT.fullmatch(comment["body"].strip())
@@ -190,15 +195,15 @@ def orca_cli():
     return "orca"
 
 
-def verify_provenance(receipts):
+def verify_provenance(receipts, author):
     """Use each reviewer's latest original decision; an old match is not approval."""
     try:
         data = run_json([orca_cli(), "orchestration", "inbox", "--full", "--limit", "1000", "--json"])
         require(isinstance(data, dict) and data.get("ok") is True, "Orca inbox unavailable")
         messages = data["result"]["messages"]
         require(isinstance(messages, list), "missing Orca messages")
-        # The inbox spans PRs; a review of another head cannot revoke this one.
-        wanted = {(r["lane"].lower(), r["handle"], r["head"]) for r in receipts}
+        author_lane, author_handle = author
+        head = receipts[0]["head"]
         latest = {}
         for message in messages:
             if not isinstance(message, dict):
@@ -213,7 +218,10 @@ def verify_provenance(receipts):
             for match in matches:
                 lane, handle, sha, verdict = match.groups()
                 key = (lane.lower(), handle, sha)
-                if key not in wanted or sender[:13] != handle:
+                # Scan every independent decision for this head, including a
+                # reviewer whose GitHub receipt is absent. Other PRs stay out.
+                if (sha != head or sender[:13] != handle
+                        or lane.lower() == author_lane.lower() or handle == author_handle):
                     continue
                 require(len(matches) == 1, "ambiguous Orca review receipt")
                 require(type(message.get("sequence")) is int and message["sequence"] > 0,
@@ -225,12 +233,13 @@ def verify_provenance(receipts):
                 if previous is None or message["sequence"] > previous["sequence"]:
                     latest[key] = dict(message, line=match[0], head=sha, verdict=verdict)
         confirmed = None
+        for message in latest.values():
+            if message["verdict"] == "changes":
+                return check(False, f"Orca {message['id']}: latest original reviewer decision requests changes")
         for receipt in receipts:
             message = latest.get((receipt["lane"].lower(), receipt["handle"], receipt["head"]))
             if message is None:
                 continue
-            if message["head"] == receipt["head"] and message["verdict"] == "changes":
-                return check(False, f"Orca {message['id']}: latest original reviewer decision requests changes")
             if message["line"] == receipt["line"]:
                 confirmed = message["id"]
         if confirmed:
@@ -251,7 +260,7 @@ def inspect(number, base):
                          f"{sum(not t['isResolved'] for t in threads)} unresolved / {len(threads)} threads"),
         "independent": lane,
     }
-    provenance = verify_provenance(receipts) if receipts else check(False, "no qualifying receipt to verify")
+    provenance = verify_provenance(receipts, author_identity(before["body"])) if receipts else check(False, "no qualifying receipt to verify")
     require(read_pr(number) == before, "PR head, base or author-lane declaration changed during inspection; rerun")
     github_ok = all(item["ok"] for item in checks.values())
     exit_code = 1 if not github_ok else (0 if provenance["ok"] else 2)

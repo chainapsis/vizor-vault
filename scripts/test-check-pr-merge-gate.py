@@ -19,6 +19,7 @@ GATE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GATE)
 HEAD, OLD = "a" * 40, "b" * 40
 AUTHOR = "Author-Lane: Patrol term_6dfbb8df"
+AUTHOR_ID = ("Patrol", "term_6dfbb8df")
 RECEIPT = f"Independent-Review: lane=Root handle=term_d867234c head={HEAD} verdict=clean"
 SENDER = "term_d867234c-8406-435d-bb12-33125e71b681"
 
@@ -149,11 +150,11 @@ class SourceTests(unittest.TestCase):
             data = {"ok": True, "result": {"messages": [{"id": "msg_original", "sequence": 10,
                     "from_handle": sender, "body": body}]}}
             with self.subTest(sender=sender, body=body), patch.object(GATE, "run_json", return_value=data):
-                self.assertEqual(GATE.verify_provenance(receipts)["ok"], expected)
+                self.assertEqual(GATE.verify_provenance(receipts, AUTHOR_ID)["ok"], expected)
 
     def test_unavailable_orca_never_confirms_provenance(self):
         with patch.object(GATE, "run_json", side_effect=GATE.EvidenceError("unavailable")):
-            self.assertFalse(GATE.verify_provenance([{}])["ok"])
+            self.assertFalse(GATE.verify_provenance([{}], AUTHOR_ID)["ok"])
 
     def test_newer_original_sender_revocation_cannot_reuse_older_clean_receipt(self):
         receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
@@ -163,7 +164,7 @@ class SourceTests(unittest.TestCase):
         for order in [messages, list(reversed(messages))]:
             data = {"ok": True, "result": {"messages": order}}
             with self.subTest(order=order), patch.object(GATE, "run_json", return_value=data):
-                self.assertFalse(GATE.verify_provenance(receipts)["ok"])
+                self.assertFalse(GATE.verify_provenance(receipts, AUTHOR_ID)["ok"])
 
     def test_unrelated_head_does_not_supersede_original_review_for_this_head(self):
         receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
@@ -172,7 +173,7 @@ class SourceTests(unittest.TestCase):
             {"id": "msg_old", "sequence": 10, "from_handle": SENDER, "body": RECEIPT},
         ]}}
         with patch.object(GATE, "run_json", return_value=data):
-            self.assertTrue(GATE.verify_provenance(receipts)["ok"])
+            self.assertTrue(GATE.verify_provenance(receipts, AUTHOR_ID)["ok"])
 
     def test_fresh_original_clean_can_supersede_changes_but_missing_sequence_cannot(self):
         receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
@@ -181,9 +182,9 @@ class SourceTests(unittest.TestCase):
                     {"id": "msg_new", "sequence": 20, "from_handle": SENDER, "body": RECEIPT}]
         data = {"ok": True, "result": {"messages": messages}}
         with patch.object(GATE, "run_json", return_value=data):
-            self.assertTrue(GATE.verify_provenance(receipts)["ok"])
+            self.assertTrue(GATE.verify_provenance(receipts, AUTHOR_ID)["ok"])
             del messages[0]["sequence"]
-            self.assertFalse(GATE.verify_provenance(receipts)["ok"])
+            self.assertFalse(GATE.verify_provenance(receipts, AUTHOR_ID)["ok"])
 
     def test_orca_cli_honors_host_selection_and_avoids_linux_screen_reader(self):
         cases = [({"ORCA_CLI_COMMAND": "/opt/Orca CLI/orca"}, "linux", "/opt/Orca CLI/orca"),
@@ -195,6 +196,20 @@ class SourceTests(unittest.TestCase):
             with self.subTest(env=env, platform=platform), patch.dict(GATE.os.environ, env, clear=True), \
                     patch.object(GATE.sys, "platform", platform):
                 self.assertEqual(GATE.orca_cli(), expected)
+
+    def test_authors_own_original_decision_is_excluded_by_either_identity(self):
+        receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
+        for lane, handle in [("Patrol", "term_6dfbb8df"), ("Alias", "term_6dfbb8df"),
+                             ("Patrol", "term_7f823b9c")]:
+            author_line = f"Independent-Review: lane={lane} handle={handle} head={HEAD} verdict=changes"
+            sender = ("term_6dfbb8df-afe7-407d-b85d-599989474ac6" if handle == "term_6dfbb8df"
+                      else "term_7f823b9c-0aea-48ec-a164-4487f7e4caf3")
+            data = {"ok": True, "result": {"messages": [
+                {"id": "root", "sequence": 10, "from_handle": SENDER, "body": RECEIPT},
+                {"id": "author", "sequence": 20, "from_handle": sender, "body": author_line},
+            ]}}
+            with self.subTest(lane=lane, handle=handle), patch.object(GATE, "run_json", return_value=data):
+                self.assertTrue(GATE.verify_provenance(receipts, AUTHOR_ID)["ok"])
 
     def test_subprocess_uses_argument_array_and_redacts_errors(self):
         with patch.object(GATE.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "gh", stderr="PRIVATE DATA")) as run:
@@ -249,6 +264,19 @@ class IntegratedGateTests(unittest.TestCase):
         ]
         with patch.object(GATE, "read_pr", return_value=pr), \
                 patch.object(GATE, "read_comments", return_value=[summary(), comment(RECEIPT, 2), comment(android, 3)]), \
+                patch.object(GATE, "read_threads", return_value=[]), \
+                patch.object(GATE, "run_json", return_value={"ok": True, "result": {"messages": messages}}):
+            self.assertEqual(GATE.inspect(167, GATE.DEFAULT_BASE)["exit_code"], 2)
+
+    def test_original_independent_changes_blocks_without_a_github_clean_candidate(self):
+        pr = {"head": HEAD, "base": GATE.DEFAULT_BASE, "body": AUTHOR}
+        android = RECEIPT.replace("Root", "Android").replace("term_d867234c", "term_7f823b9c")
+        messages = [
+            {"id": "android", "sequence": 15, "from_handle": "term_7f823b9c-0aea-48ec-a164-4487f7e4caf3", "body": android},
+            {"id": "root_changes", "sequence": 20, "from_handle": SENDER, "body": RECEIPT.replace("clean", "changes")},
+        ]
+        with patch.object(GATE, "read_pr", return_value=pr), \
+                patch.object(GATE, "read_comments", return_value=[summary(), comment(android, 3)]), \
                 patch.object(GATE, "read_threads", return_value=[]), \
                 patch.object(GATE, "run_json", return_value={"ok": True, "result": {"messages": messages}}):
             self.assertEqual(GATE.inspect(167, GATE.DEFAULT_BASE)["exit_code"], 2)
