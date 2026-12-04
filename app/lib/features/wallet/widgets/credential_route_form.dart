@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,17 +36,21 @@ class CredentialRouteForm extends StatefulWidget {
   State<CredentialRouteForm> createState() => _CredentialRouteFormState();
 }
 
-class _CredentialRouteFormState extends State<CredentialRouteForm> {
+class _CredentialRouteFormState extends State<CredentialRouteForm>
+    with WidgetsBindingObserver {
   Uint8List? _pin = Uint8List(6);
   int _count = 0;
   final _password = VaultPasswordController();
   final _confirmation = VaultPasswordController();
   final _primaryFocus = FocusNode(debugLabel: 'CredentialPrimary');
   final _confirmationFocus = FocusNode(debugLabel: 'CredentialConfirmation');
+  final _primaryField = GlobalKey();
+  final _confirmationField = GlobalKey();
   late final VoidCallback _unregister;
   bool _retired = false;
   bool _focused = false;
   bool _feedbackAnimated = false;
+  bool _revealScheduled = false;
   final _shake = GlobalKey<ShakerState>();
   Timer? _clock;
   final _elapsed = Stopwatch();
@@ -62,12 +67,74 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       frame.ticket,
       _retire,
     );
+    WidgetsBinding.instance.addObserver(this);
+    _primaryFocus.addListener(_schedulePasswordReveal);
+    _confirmationFocus.addListener(_schedulePasswordReveal);
     if (frame.remainingMs > 0) {
       _elapsed.start();
       _clock = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _schedulePasswordReveal();
+  }
+
+  @override
+  void didChangeMetrics() => _schedulePasswordReveal();
+
+  @override
+  void didChangeTextScaleFactor() => _schedulePasswordReveal();
+
+  void _schedulePasswordReveal() {
+    if (_revealScheduled ||
+        !_enabled ||
+        frame.method != CredentialMethod.password ||
+        (!_primaryFocus.hasFocus && !_confirmationFocus.hasFocus)) {
+      return;
+    }
+    _revealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      if (!mounted ||
+          !_enabled ||
+          (!_primaryFocus.hasFocus && !_confirmationFocus.hasFocus)) {
+        return;
+      }
+      final fieldContext =
+          (_confirmationFocus.hasFocus ? _confirmationField : _primaryField)
+              .currentContext;
+      if (fieldContext == null) return;
+      final field = fieldContext.findRenderObject();
+      final scrollable = Scrollable.maybeOf(fieldContext, axis: Axis.vertical);
+      final viewport = RenderAbstractViewport.maybeOf(field);
+      if (field is! RenderBox ||
+          !field.attached ||
+          scrollable == null ||
+          viewport == null ||
+          !scrollable.position.hasContentDimensions) {
+        return;
+      }
+      // The custom input client has no EditableText reveal behavior. Keep the
+      // label, entire input and Show/Hide row clear of the reserved action dock.
+      final rect = field.paintBounds.inflate(12);
+      final end = viewport
+          .getOffsetToReveal(field, 1, rect: rect, axis: Axis.vertical)
+          .offset;
+      final start = viewport
+          .getOffsetToReveal(field, 0, rect: rect, axis: Axis.vertical)
+          .offset;
+      final position = scrollable.position;
+      var target = position.pixels;
+      if (target < end) target = end;
+      if (target > start) target = start;
+      target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
+      if (target != position.pixels) position.jumpTo(target);
+    });
   }
 
   void _retire() {
@@ -520,6 +587,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                             Shaker(
                               key: confirmationError ? null : _shake,
                               child: VaultSecretTextField(
+                                key: _primaryField,
                                 label: 'Password',
                                 controller: _password,
                                 identifier:
@@ -545,6 +613,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                               Shaker(
                                 key: confirmationError ? _shake : null,
                                 child: VaultSecretTextField(
+                                  key: _confirmationField,
                                   label: 'Confirm password',
                                   controller: _confirmation,
                                   identifier: VaultSemanticIds
@@ -653,6 +722,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _primaryFocus.removeListener(_schedulePasswordReveal);
+    _confirmationFocus.removeListener(_schedulePasswordReveal);
     _unregister();
     try {
       _retire();

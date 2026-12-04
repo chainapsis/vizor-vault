@@ -403,12 +403,18 @@ digit indices with key feedback disabled and static, value-free semantics;
 it never opens system text input. Empty dots use `surfacePressed`; digit keys
 retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
 bounded password input client, obscured by default, with separate Show/Hide
-controls. Its
+controls. The global credential form scrolls the focused label, entire input
+and Show/Hide row into the body viewport
+with at least 12 points above the action dock after focus or viewport changes.
+Use the reported keyboard inset; do not infer system-keyboard visibility from
+input focus or bypass the inset. Its
 platform keyboard configuration stays obscured during deliberate app reveal;
 fixed field semantics always exclude the value. Its optional `error` flag
 paints the existing danger outline without changing input validation, focus or
 ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
+Platform replacement edits and focused Backspace/Delete share the same bounded
+current value and selection; key repeats never add editing history.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
