@@ -3134,8 +3134,11 @@ final class RecoveryTests: XCTestCase {
           ui.controller.close()
         }
         foreground = true
-        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        // App-wide activation also resumes the live Flutter shell's wallet owner.
+        // This component fixture activates only its exact native presentation scene.
+        let scene = try XCTUnwrap(ui.window.windowScene)
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
         if exit != .foreground {
           XCTAssertEqual(native.creates, 0)
           XCTAssertTrue(ui.controller.testShieldVisible)
