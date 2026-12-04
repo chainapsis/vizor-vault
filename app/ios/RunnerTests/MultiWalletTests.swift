@@ -616,7 +616,7 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [drawing], timeout: 5)
     onMain {
       XCTAssertEqual(controller.testPresentedPINCount, 0)
-      XCTAssertFalse(descendants(controller.view).compactMap { $0 as? UITextField }.contains(\.isFirstResponder),
+      XCTAssertFalse(descendants(controller.view).compactMap { $0 as? UITextField }.contains(where: \.isFirstResponder),
         "The initial PIN mark must wake without a password keyboard relayout")
     }
   }
