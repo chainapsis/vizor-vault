@@ -448,6 +448,32 @@ void main() {
               expect(tester.getRect(vaultControl(id)), returned[i]);
             }
           }
+          if (failRead) {
+            vault.onReadUnlockSettings = () async => vault.unlockSettings;
+            vault.onReadSigningSettings = () async => vault.signingSettings;
+            final unlockRow = vaultControl(
+              VaultSemanticIds.settingsUnlockMethod,
+            );
+            await Scrollable.ensureVisible(
+              tester.element(unlockRow),
+              alignment: .5,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(unlockRow);
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+            await tester.pumpAndSettle();
+            await Scrollable.ensureVisible(
+              tester.element(about),
+              alignment: .5,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(about);
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+            await tester.pumpAndSettle();
+            expect(find.text('PIN, then Face ID'), findsOneWidget);
+          }
           app.onLifecycle(AppLifecycleState.paused);
           expect(tester.takeException(), isNull);
         },

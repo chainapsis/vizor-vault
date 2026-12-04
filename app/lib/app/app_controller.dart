@@ -1751,6 +1751,7 @@ class AppController extends ChangeNotifier {
 
   Future<VaultUnlockSettings?> readVaultUnlockSettings() async {
     if (!canManageWalletSecurity) return null;
+    _settingsPresentation = null;
     final epoch = walletPresentationEpoch;
     final revision = _walletSecuritySettingsRevision;
     final route = _state.stamp;
@@ -1769,6 +1770,7 @@ class AppController extends ChangeNotifier {
 
   Future<VaultSigningSettings?> readVaultSigningSettings() async {
     if (!canManageWalletSecurity) return null;
+    _settingsPresentation = null;
     final epoch = walletPresentationEpoch;
     final revision = _walletSecuritySettingsRevision;
     final route = _state.stamp;
