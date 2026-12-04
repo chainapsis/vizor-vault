@@ -33,6 +33,7 @@ import '../../../core/design/motion/swap.dart';
 import '../../../core/design/haptics.dart';
 import '../../connectivity/widgets/connection_signal_panel.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/settings_toggle.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
 import '../../../core/design/motion/vault_motion.dart';
@@ -468,9 +469,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: 'Settings',
             handlesSystemBack: false,
             animateContent: false,
-            onBack: controller.busy || controller.accountNames.busy
-                ? null
-                : () => controller.selectSection(AppSection.home),
+            backFenced: controller.busy || controller.accountNames.busy,
+            onBack: () {
+              if (!controller.busy && !controller.accountNames.busy) {
+                controller.selectSection(AppSection.home);
+              }
+            },
             content: [
               _ProfileCard(
                 name: profile.name,
@@ -644,6 +648,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     changing: controller.qrAutoClose.changing,
                     identifier: VaultSemanticIds.settingsQrAutoClose,
                     value: controller.qrAutoClose.enabled,
+                    available: controller.qrAutoClose.available,
                     onChanged:
                         !controller.busy &&
                             !controller.qrAutoClose.busy &&
@@ -675,6 +680,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     identifier:
                         VaultSemanticIds.settingsOneTimeAddressVerification,
                     value: controller.oneTimeAddressVerification.enabled,
+                    available: controller.oneTimeAddressVerification.available,
+                    changing: controller.oneTimeAddressVerification.changing,
                     iconColor: c.warnInk,
                     onChanged:
                         !controller.busy &&
@@ -1132,6 +1139,7 @@ class _BoolRow extends StatelessWidget {
     required this.identifier,
     required this.value,
     required this.onChanged,
+    required this.available,
     this.iconColor,
     this.detail,
     this.changing = false,
@@ -1141,7 +1149,7 @@ class _BoolRow extends StatelessWidget {
   final String? detail;
   final bool changing;
   final String identifier;
-  final bool value;
+  final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;
 
@@ -1153,6 +1161,7 @@ class _BoolRow extends StatelessWidget {
         title: title,
         identifier: identifier,
         value: value,
+        available: available,
         onChanged: onChanged,
         iconColor: iconColor,
         detail: detail,
@@ -1161,7 +1170,7 @@ class _BoolRow extends StatelessWidget {
     }
     final c = context.colors;
     final changed = onChanged;
-    final labelColor = changed == null ? c.inkSecondary : c.ink;
+    final labelColor = available ? c.ink : c.inkSecondary;
     final flip = changed == null
         ? null
         : (bool next) {
@@ -1202,22 +1211,11 @@ class _BoolRow extends StatelessWidget {
                 }
                 // Current Material3 adaptive control: 60pt width plus 4pt padding per side.
                 final stacked = widestWord > box.maxWidth - 26 - 14 - 10 - 68;
-                final control = Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Switch.adaptive(
-                      value: value,
-                      activeTrackColor: c.ok,
-                      onChanged: flip,
-                    ),
-                    if (changing)
-                      const IgnorePointer(
-                        child: SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      ),
-                  ],
+                final control = VaultSettingsToggle(
+                  value: value,
+                  available: available,
+                  onChanged: flip,
+                  changing: changing,
                 );
                 final label = Column(
                   mainAxisSize: MainAxisSize.min,
@@ -1308,6 +1306,9 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       : _UnlockSettingsReadState.loading;
   bool _reading = false;
   bool _readAgain = false;
+  bool _applying = false;
+  Completer<void>? _readFinished;
+  int _readGeneration = 0;
 
   @override
   void initState() {
@@ -1320,11 +1321,16 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   Future<void> _refresh() async {
     if (_reading) {
       _readAgain = true;
+      // A mutation may overlap an earlier metadata read. Keep its input fence
+      // until that read and the queued authoritative refresh both finish.
+      await _readFinished!.future;
       return;
     }
     _reading = true;
+    final finished = _readFinished = Completer<void>();
     try {
       do {
+        final generation = _readGeneration;
         _readAgain = false;
         if (_readState == _UnlockSettingsReadState.failed && mounted) {
           setState(() => _readState = _UnlockSettingsReadState.loading);
@@ -1336,6 +1342,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           settings = null;
         }
         if (!_readAgain &&
+            generation == _readGeneration &&
             mounted &&
             _epoch == widget.controller.walletPresentationEpoch) {
           setState(() {
@@ -1350,12 +1357,27 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           _epoch == widget.controller.walletPresentationEpoch);
     } finally {
       _reading = false;
+      _readFinished = null;
+      finished.complete();
     }
   }
 
   Future<void> _apply(Future<void> Function() action) async {
-    await action();
-    if (mounted) await _refresh();
+    if (_applying || !widget.controller.canManageWalletSecurity) {
+      return;
+    }
+    setState(() {
+      // An earlier read can return a rejected old native revision while the
+      // OS action is pending. Keep the known row until the fresh readback.
+      ++_readGeneration;
+      _applying = true;
+    });
+    try {
+      await action();
+      if (mounted) await _refresh();
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
   }
 
   @override
@@ -1369,12 +1391,19 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       final readState = _epoch == controller.walletPresentationEpoch
           ? _readState
           : _UnlockSettingsReadState.loading;
-      final active = settings != null && controller.canManageWalletSecurity;
+      final fenced = _applying || controller.busy;
+      final active =
+          settings != null && !fenced && controller.canManageWalletSecurity;
       return _SettingsLayout(
         current: false,
         child: StepScaffold(
           title: 'Unlock method',
-          onBack: () => Navigator.of(context).pop(),
+          backFenced: fenced,
+          onBack: () {
+            if (!_applying && !controller.busy) {
+              Navigator.of(context).pop();
+            }
+          },
           content: [
             _Section(
               children: [
@@ -1439,6 +1468,10 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                         : 'An extra check after your PIN or password.',
                     identifier: VaultSemanticIds.settingsBiometrics,
                     value: settings.biometricEnabled,
+                    available:
+                        settings.biometricAvailable ||
+                        settings.biometricEnabled,
+                    changing: _applying,
                     onChanged:
                         active &&
                             (settings.biometricAvailable ||
@@ -1811,6 +1844,7 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
     required this.identifier,
     required this.value,
     required this.onChanged,
+    required this.available,
     this.iconColor,
     this.detail,
     this.changing = false,
@@ -1820,7 +1854,7 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
   final String? detail;
   final bool changing;
   final String identifier;
-  final bool value;
+  final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;
 
@@ -1878,22 +1912,11 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Switch.adaptive(
-                      value: value,
-                      activeTrackColor: c.ok,
-                      onChanged: flip,
-                    ),
-                    if (changing)
-                      const IgnorePointer(
-                        child: SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      ),
-                  ],
+                VaultSettingsToggle(
+                  value: value,
+                  available: available,
+                  onChanged: flip,
+                  changing: changing,
                 ),
               ],
             ),

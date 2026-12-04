@@ -169,7 +169,9 @@ void main() {
           find.descendant(of: control, matching: find.byType(Switch)),
         );
         expect(toggle().value, isFalse);
-        expect(toggle().onChanged, isNull);
+        expect(toggle().onChanged, isNotNull);
+        expect(tester.widget<Semantics>(control).properties.enabled, isFalse);
+        expect(tester.widget<Semantics>(control).properties.onTap, isNull);
         expect(tester.getRect(control), rect);
         await _capture(
           tester,

@@ -873,6 +873,13 @@ columns, place the value below the title. Observed Online/Offline use source
 the verified pressed contrast roles. When complete switch-row words need
 more room than the trailing adaptive control leaves, place the switch below
 the full-width label and detail. Preserve the whole native preference explanation.
+Known settings keep the same opaque switch, label and Back presentation while
+an operation temporarily fences input. Disable semantics and focus admission
+and ignore pointer input; only genuinely unavailable settings use disabled
+paint. The thumb follows native commit/readback, never a pending request or
+drag preview. Show progress after 300 ms without changing row geometry, and
+retain the biometric fence through its native readback. Settings opts into the
+shared header's Back fence; other task cancellation keeps its existing rules.
 
 Name and picture keeps the 72 pt avatar in a .9 scale Swap, quick 3 pt selection
 ring, raised grid and one pick haptic when selection actually changes. Use Vault
