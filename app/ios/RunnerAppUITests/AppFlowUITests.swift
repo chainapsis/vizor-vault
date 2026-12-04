@@ -4299,16 +4299,16 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(submit.isEnabled)
     // A public throwaway value tests length only. Never read the field value,
     // attach a hierarchy, or capture pixels while any entered text is present.
-    field.typeText("Fixture1")
+    field.typeText("Pub1!abc")
     assertSubmissionEnabled(true)
     deleteLastCharacter()
-    field.typeText("1")
+    field.typeText("c")
     assertSubmissionEnabled(true)
     XCTAssertTrue(show.isEnabled && show.isHittable)
     show.tap()
     XCTAssertTrue(app.buttons["Hide password"].exists)
     deleteLastCharacter()
-    field.typeText("1")
+    field.typeText("c")
     assertSubmissionEnabled(true)
     let hide = app.buttons["Hide password"]
     XCTAssertTrue(hide.isEnabled && hide.isHittable)
@@ -4316,7 +4316,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Show password"].exists)
     deleteLastCharacter()
     field.tap()
-    field.typeText("1")
+    field.typeText("c")
     assertSubmissionEnabled(true)
     deleteLastCharacter()
     for _ in 0..<7 { delete.tap() }
