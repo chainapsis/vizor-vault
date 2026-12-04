@@ -1273,6 +1273,12 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testCreatedSeedPhraseUsesOneRowMajorGridWithoutCopyingThePhrase() throws {
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      try checkCreatedSeedPhraseGrid(style: style)
+    }
+  }
+
+  private func checkCreatedSeedPhraseGrid(style: UIUserInterfaceStyle) throws {
     let shown = expectation(description: "public native secret passphrase shown")
     let done = expectation(description: "public native secret passphrase closed")
     let native = RecoveryFaultNative()
@@ -1281,6 +1287,7 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .create, native: native,
         committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+      controller.overrideUserInterfaceStyle = style
       ui = try NativeRecoveryTestUI(controller, publicBackup: true, shown: { shown.fulfill() })
     }
     wait(for: [shown], timeout: 8)
@@ -1328,6 +1335,10 @@ final class RecoveryTests: XCTestCase {
         scroll.scrollRectToVisible(rect, animated: false)
         scroll.layoutIfNeeded()
         XCTAssertTrue(scroll.bounds.insetBy(dx: -1, dy: -1).contains(last.convert(last.bounds, to: scroll)))
+        let attachment = XCTAttachment(data: ui.captureVerifiedPublicFixture(), uniformTypeIdentifier: "public.png")
+        attachment.name = "public-handoff-create-grid-\(Int(width))-\(style == .dark ? "dark" : "light").png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
       }
       try ui.startBackupQuiz()
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
