@@ -3859,7 +3859,12 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(unlock.configuration?.showsActivityIndicator, true)
     XCTAssertFalse(toggle.isEnabled)
     XCTAssertEqual(toggle.alpha, 1, accuracy: 0.001)
-    toggle.updateConfiguration()
+    toggle.setNeedsUpdateConfiguration()
+    let disabledInk = expectation(for: NSPredicate { _, _ in
+      toggle.configuration?.baseForegroundColor?.resolvedColor(with: toggle.traitCollection) ==
+        IOSWalletPINViewController.methodSwitchDisabledInk.resolvedColor(with: toggle.traitCollection)
+    }, evaluatedWith: nil)
+    wait(for: [disabledInk], timeout: 1)
     XCTAssertEqual(toggle.configuration?.baseForegroundColor?.resolvedColor(with: toggle.traitCollection),
       IOSWalletPINViewController.methodSwitchDisabledInk.resolvedColor(with: toggle.traitCollection))
   }
