@@ -838,7 +838,7 @@ class MainActivitySecretLockTest {
 
 /** Observes only the final FlutterActivity Back dispatch, without starting an engine. */
 @Implements(value = io.flutter.embedding.android.FlutterActivity::class, isInAndroidSdk = false)
-class RecoveryFlutterBackShadow {
+class RecoveryFlutterBackShadow : org.robolectric.shadows.ShadowActivity() {
     @Implementation fun onBackPressed() { forwarded++ }
     companion object { var forwarded = 0 }
 }
