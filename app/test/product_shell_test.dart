@@ -1537,7 +1537,7 @@ void main() {
     );
 
     testWidgets(
-      'additional-wallet Welcome hides Home guidance until Back returns Home',
+      'additional-wallet Welcome Back clears old guidance through fresh entry',
       (tester) async {
         await pumpLockedHome(tester);
         final app = tester
@@ -1567,9 +1567,7 @@ void main() {
           vaultControl(VaultSemanticIds.settingsAddWallet).hitTestable(),
           findsOneWidget,
         );
-        // Exercise the pre-transfer Welcome. The Settings shortcut enters the
-        // introduction immediately and retires this selection through D42.
-        await app.addWallet();
+        await tester.tap(vaultControl(VaultSemanticIds.settingsAddWallet));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.welcome);
         expect(app.recoveryMessage, AppMessage.phraseInterrupted);
@@ -1577,14 +1575,9 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
-        expect(app.section, AppSection.settings);
-        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
-        expect(find.text(guidance), findsNothing);
-
-        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
-        await tester.pumpAndSettle();
         expect(app.section, AppSection.home);
-        expect(find.text(guidance), findsOneWidget);
+        expect(app.recoveryMessage, isNull);
+        expect(find.text(guidance), findsNothing);
       },
     );
 

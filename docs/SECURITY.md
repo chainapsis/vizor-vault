@@ -192,7 +192,9 @@ It never gates setup, Home, review or signing.
 
 An occupied store exposes native PIN/password entry only. Addition starts from
 an opened vault's Settings action, which opens Welcome without retiring the
-selection; Back returns to the same Settings. Welcome reads public capacity,
+selection; Back from Welcome locks the selection and returns to fresh native
+credential entry. A full precheck can still return to the opened source's
+Settings without entering setup. Welcome reads public capacity,
 then native atomically transfers the exact selected-vault action into a keyless,
 post-lock, one-use setup ticket and locks the selection.
 Both native recovery paths and Rust kind-6 reservation consume it. Locked

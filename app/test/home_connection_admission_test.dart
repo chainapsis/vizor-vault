@@ -172,6 +172,18 @@ void main() {
           await tester.pumpAndSettle();
           expect(app.homeConnectionBlocked, isFalse);
           expect(app.ignoredOfflineRisk, isTrue);
+          expect(
+            vaultControl(VaultSemanticIds.homeConnectionWarning),
+            findsNothing,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.homeConnectionNotice),
+            findsNothing,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+            findsOneWidget,
+          );
           app.openAccountReveal();
           expect(app.stage, AppStage.accountReveal);
           await app.closeAccountReveal();
