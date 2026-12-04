@@ -72,6 +72,19 @@ class WalletEntryPresentationTest {
         assertTrue(gate.ready())
     }
 
+    @Test fun welcomeHasNoAliasesAndCannotReleaseAnotherPublicSurface() {
+        for (other in WalletPublicSurface.entries.filter { it != WalletPublicSurface.WELCOME }) {
+            var accepted = 0
+            val welcome = WalletPublicFrame(7, { true }, { accepted++ }, WalletPublicSurface.WELCOME)
+            assertFalse(welcome.rendered(reply(welcome, other.wire)))
+            val reverse = WalletPublicFrame(8, { true }, { accepted++ }, other)
+            assertFalse(reverse.rendered(reply(reverse, "welcome")))
+            assertEquals(0, accepted)
+            assertTrue(welcome.rendered(reply(welcome)))
+            assertEquals(1, accepted)
+        }
+    }
+
     @Test fun exactReadinessNackIsDistinctFromMalformedAndCannotAcceptStaleRevisions() {
         val frame = frame(WalletEntryPresentationGate(7))
         assertEquals(false, frame.renderedReply(reply(frame) + ("rendered" to false)))

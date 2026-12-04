@@ -5,7 +5,7 @@ import android.os.Looper
 import io.flutter.plugin.common.MethodChannel
 
 internal enum class WalletPublicSurface(val wire: String) {
-    WAITING("waiting"), HOME("home"), ENTRY_FAILURE("entryFailure"), LOCK_FAILURE("lockFailure"),
+    WAITING("waiting"), HOME("home"), WELCOME("welcome"), ENTRY_FAILURE("entryFailure"), LOCK_FAILURE("lockFailure"),
 }
 
 /** Native-owned public frame identity, independent of authentication/results. */

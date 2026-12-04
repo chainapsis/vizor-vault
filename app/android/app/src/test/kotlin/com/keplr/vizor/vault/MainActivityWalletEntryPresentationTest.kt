@@ -291,6 +291,90 @@ class MainActivityWalletEntryPresentationTest {
         } finally { other.close() }
     }
 
+    @Test fun emptyInspectionAfterBackgroundSetupReleaseRequiresFreshPaintedWelcome() {
+        val messenger = Messenger()
+        val f = Fixture(messenger)
+        try {
+            f.call("retireWalletEntryWaiting")
+            messenger.calls.clear()
+            var cancelled = 0
+            var completed = 0
+            val credential = f.renderer.present(FlutterCredentialRequest(
+                CredentialFlow.CREATE, WalletPasscodePurpose.SET, WalletCredentialMethod.PIN,
+                setOf(CredentialAction.BACK), deadline = { null }, current = { true },
+                attempt = { _, _ -> error("Cancelled setup cannot submit a credential") },
+                cancel = { done -> cancelled++; done(Result.success(Unit)) },
+                completed = { completed++ },
+            ))
+            f.renderer.idle()
+            credential.interrupt(VaultFailure(VaultFailureCode.CANCELLED))
+            f.renderer.idle()
+            credential.nativeHandoffCompleted()
+            assertEquals("waiting", (messenger.calls.last().arguments as Map<*, *>)["surface"])
+            messenger.replySurface()
+            assertTrue(f.renderer.calls.any { it.method == "releaseCredential" })
+            f.set("isForeground", false)
+            f.renderer.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            f.renderer.idle()
+            assertEquals(1, cancelled)
+            assertEquals(1, completed)
+            assertEquals(2, f.parent.childCount)
+
+            f.set("isForeground", true)
+            f.activity.inventory = AndroidVaultInventory(VaultInventoryState.EMPTY)
+            assertEquals("observed", (inspect(f).value as Map<*, *>)["status"])
+            assertEquals("welcome", (messenger.calls.last().arguments as Map<*, *>)["surface"])
+            assertEquals("Inspection alone must retain the cover until actual paint", 2, f.parent.childCount)
+            messenger.replySurface()
+            assertEquals(1, f.parent.childCount)
+            assertEquals(1, cancelled)
+            assertEquals(1, completed)
+        } finally { f.close() }
+    }
+
+    @Test fun emptyInspectionWithoutCoverDebtDoesNotInventAWelcomeFrame() {
+        val messenger = Messenger()
+        val f = Fixture(messenger)
+        try {
+            f.call("retireWalletEntryWaiting")
+            messenger.calls.clear()
+            f.activity.inventory = AndroidVaultInventory(VaultInventoryState.EMPTY)
+            assertEquals("observed", (inspect(f).value as Map<*, *>)["status"])
+            assertTrue(messenger.calls.isEmpty())
+            assertEquals(1, f.parent.childCount)
+        } finally { f.close() }
+    }
+
+    @Test fun emptyWelcomeCannotUncoverAfterInspectionStorageForegroundEngineFaultOrCredentialChanges() {
+        for (change in listOf("inspection", "storage", "background", "engine", "fault", "credential")) {
+            val messenger = Messenger()
+            val f = Fixture(messenger)
+            try {
+                f.call("retireWalletEntryWaiting")
+                messenger.calls.clear()
+                f.renderer.host.transportFailed()
+                f.activity.inventory = AndroidVaultInventory(VaultInventoryState.EMPTY)
+                assertEquals("observed", (inspect(f).value as Map<*, *>)["status"])
+                assertEquals("welcome", (messenger.calls.last().arguments as Map<*, *>)["surface"])
+                when (change) {
+                    "inspection" -> f.set("vaultInspectEpoch", (f.get("vaultInspectEpoch") as Long) + 1)
+                    "storage" -> AndroidVaultStorageGate.process.reserveOwner().close()
+                    "background" -> f.set("isForeground", false)
+                    "engine" -> f.set("flutterCredentialHost", null)
+                    "fault" -> f.set("recoveryFault", true)
+                    "credential" -> f.renderer.present(FlutterCredentialRequest(
+                        CredentialFlow.CREATE, WalletPasscodePurpose.SET, WalletCredentialMethod.PIN,
+                        setOf(CredentialAction.BACK), deadline = { null }, current = { true },
+                        attempt = { _, _ -> error("A stale public ACK cannot submit input") },
+                        cancel = { it(Result.success(Unit)) }, completed = {},
+                    ))
+                }
+                messenger.replySurface()
+                assertEquals("Changed $change cannot uncover Welcome", 2, f.parent.childCount)
+            } finally { f.close() }
+        }
+    }
+
     @Test fun missingSelectionStartsFreshCredentialInputInsteadOfAdoptingOldHomeProof() {
         val f = Fixture(Messenger())
         val reply = Reply()

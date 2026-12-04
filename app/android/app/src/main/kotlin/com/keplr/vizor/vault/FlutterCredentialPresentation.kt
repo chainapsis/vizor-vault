@@ -85,6 +85,12 @@ internal class CredentialNativeCover(private val activity: Activity) {
         hiddenSiblings.clear()
     }
 
+    fun isHeldBy(generation: Long): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val held = cover ?: return false
+        return generation == owner && held.parent === activity.findViewById<ViewGroup>(android.R.id.content)
+    }
+
     fun nativeDrained(generation: Long) {
         check(Looper.myLooper() == Looper.getMainLooper())
         pendingNativeDrains.remove(generation)
@@ -249,6 +255,11 @@ internal class FlutterCredentialHost(
             safePublicSuccessor = true
             removeOwnCover()
         }
+    }
+
+    fun needsPublicSuccessor(): Boolean {
+        requireMain()
+        return route == null && !safePublicSuccessor && currentWindow() && nativeCover.isHeldBy(generation)
     }
 
     fun resumeNativeSuccessor(flow: CredentialFlow): Boolean {

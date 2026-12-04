@@ -1367,6 +1367,22 @@ open class MainActivity : FlutterActivity() {
         releaseWalletEntryWaitingIfReady(lease)
     }
 
+    private fun publishEmptyWalletEntrySuccessor(requestEpoch: Long, ticket: Long, storageTicket: Long) {
+        val credential = flutterCredentialHost ?: return
+        val inspectedWindow = window
+        fun current(): Boolean = isForeground && !isDestroyed && window === inspectedWindow &&
+            requestEpoch == vaultInspectEpoch && nativeScope == null && walletFlow == null &&
+            !custodyBusy && !custodyFault && rustAdmission.isCurrent(ticket) &&
+            AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) &&
+            flutterCredentialHost === credential && credential.needsPublicSuccessor()
+        if (!current()) return
+        retireWalletEntryWaiting()
+        walletPublicPresentationHost?.publish(WalletPublicSurface.WELCOME, current = ::current,
+            accepted = { surface ->
+                if (surface == WalletPublicSurface.WELCOME && current()) credential.publicSuccessorAccepted()
+            })
+    }
+
     private fun releaseWalletEntryWaitingIfReady(lease: EntryWaitingLease) {
         if (walletEntryWaiting !== lease || !lease.gate.ready() || !isForeground || isDestroyed ||
             lease.requestEpoch != vaultInspectEpoch || lease.mutationGeneration != walletEntryMutationGeneration ||
@@ -3749,6 +3765,8 @@ open class MainActivity : FlutterActivity() {
                 }
                 if (inventory.state != VaultInventoryState.LOCKED) {
                     result.success(VaultInspectContract.observed(inventory))
+                    if (inventory.state == VaultInventoryState.EMPTY)
+                        publishEmptyWalletEntrySuccessor(requestEpoch, ticket, checkNotNull(storageTicket))
                     return@runOnUiThread
                 }
                 val nativeEntry = checkNotNull(readiness)
