@@ -130,6 +130,7 @@ class _VaultSigningSettingsScreenState
         color: context.colors.inkSecondary,
       );
       return StepScaffold(
+        onBack: () => Navigator.of(context).pop(),
         title: 'Ask before signing',
         animateContent: false,
         content: [
