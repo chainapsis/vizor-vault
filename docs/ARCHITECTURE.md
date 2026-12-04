@@ -145,6 +145,10 @@ Conceal/release replies use the rendered shape with `surface:'hidden'` or
 `surface:'released'` respectively. Wrong/stale/duplicate/disposed/inactive
 requests NACK and cannot hide a successor. A frame ACK is an application
 protocol assertion after `endOfFrame`, not GPU-presentation or erasure proof.
+Uncertain input retirement latches the renderer closed for that messenger's
+engine lifetime. Later concealment, lifecycle, readiness or a replacement Dart
+controller cannot turn that uncertainty into a hidden/release proof. Owned
+cleanup attempts all remaining buffers even if an earlier step fails.
 
 Native lifecycle activation may precede Dart resumed readiness. An exact-tuple
 `rendered:false` reply preserves a covered pending visual transition instead

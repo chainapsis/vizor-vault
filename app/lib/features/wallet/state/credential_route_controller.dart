@@ -42,7 +42,10 @@ final class CredentialRouteController extends ChangeNotifier {
   SecretRouteTicket? get ticket => _ticket;
   SecretRouteEvent? get pendingFrame => _pendingFrame;
   bool get inputEnabled =>
-      !_disposed && _foreground && _phase == CredentialRoutePhase.active;
+      !_disposed &&
+      !client.rendererCleanupUncertain &&
+      _foreground &&
+      _phase == CredentialRoutePhase.active;
   bool get hasOpaquePresentation =>
       !_disposed &&
       _phase != CredentialRoutePhase.absent &&
@@ -71,6 +74,10 @@ final class CredentialRouteController extends ChangeNotifier {
   }
 
   bool _clearInput() {
+    if (client.rendererCleanupUncertain) {
+      _phase = CredentialRoutePhase.faulted;
+      return false;
+    }
     final retire = _retireInput;
     _retireInput = null;
     try {
@@ -78,6 +85,7 @@ final class CredentialRouteController extends ChangeNotifier {
       return true;
     } catch (_) {
       // Unknown input retirement is never a successful hidden-frame proof.
+      client.markRendererCleanupUncertain();
       _phase = CredentialRoutePhase.faulted;
       return false;
     }

@@ -8,6 +8,7 @@ import 'package:vizor_vault/core/native/secret_route_contract.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 
 const _codec = StandardMethodCodec();
+late TestDefaultBinaryMessenger _engine;
 
 Map<String, Object?> _frame({int id = 1, int revision = 1}) => {
   'version': 1,
@@ -33,12 +34,11 @@ Map<String, Object> _identity(int id, int revision) => {
 
 Future<Object?> _native(String method, Object? args) async {
   final response = Completer<ByteData?>();
-  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .handlePlatformMessage(
-        secretRouteChannelName,
-        _codec.encodeMethodCall(MethodCall(method, args)),
-        response.complete,
-      );
+  _engine.handlePlatformMessage(
+    secretRouteChannelName,
+    _codec.encodeMethodCall(MethodCall(method, args)),
+    response.complete,
+  );
   final bytes = await response.future;
   return bytes == null ? null : _codec.decodeEnvelope(bytes);
 }
@@ -49,23 +49,25 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late PlatformSecretRouteClient client;
   late CredentialRouteController controller;
-  final messenger =
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final calls = <String>[];
 
   setUp(() {
+    // Each test models a fresh engine, including its sticky cleanup latch.
+    _engine = TestDefaultBinaryMessenger(
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+    );
     calls.clear();
-    messenger.setMockMessageHandler(secretRouteChannelName, (packet) async {
+    _engine.setMockMessageHandler(secretRouteChannelName, (packet) async {
       calls.add(_codec.decodeMethodCall(packet!).method);
       return _codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0]));
     });
-    client = PlatformSecretRouteClient();
+    client = PlatformSecretRouteClient(messenger: _engine);
     controller = CredentialRouteController(client);
   });
   tearDown(() {
     controller.dispose();
     client.dispose();
-    messenger.setMockMessageHandler(secretRouteChannelName, null);
+    _engine.setMockMessageHandler(secretRouteChannelName, null);
   });
 
   Future<void> present({
@@ -338,6 +340,41 @@ void main() {
       expect(reply['rendered'], isFalse);
       expect(controller.phase, CredentialRoutePhase.faulted);
       expect(controller.hasOpaquePresentation, isTrue);
+      for (final revision in [3, 4]) {
+        expect(
+          (await _native('concealCredential', {
+            ..._identity(1, revision),
+            'reason': 'background',
+          }) as Map)['rendered'],
+          isFalse,
+        );
+        controller.setForeground(false);
+        controller.setForeground(true);
+        expect(controller.phase, CredentialRoutePhase.faulted);
+        expect(
+          (await _native('releaseCredential', _identity(1, revision))
+              as Map)['rendered'],
+          isFalse,
+        );
+      }
+      controller.dispose();
+      client.dispose();
+      client = PlatformSecretRouteClient(messenger: _engine);
+      controller = CredentialRouteController(client);
+      expect(client.rendererCleanupUncertain, isTrue);
+      expect(
+        (await _native('concealCredential', {
+          ..._identity(2, 1),
+          'reason': 'replaced',
+        }) as Map)['rendered'],
+        isFalse,
+      );
+      expect(controller.phase, CredentialRoutePhase.faulted);
+      expect(
+        (await _native('releaseCredential', _identity(2, 1))
+            as Map)['rendered'],
+        isFalse,
+      );
     },
   );
 }

@@ -74,11 +74,24 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     _retired = true;
     final pin = _pin;
     _pin = null;
-    pin?.fillRange(0, pin.length, 0);
-    _password.dispose();
-    _confirmation.dispose();
-    _primaryFocus.unfocus();
-    _confirmationFocus.unfocus();
+    var uncertain = false;
+    for (final retire in <VoidCallback>[
+      () => pin?.fillRange(0, pin.length, 0),
+      _password.dispose,
+      _confirmation.dispose,
+      _primaryFocus.unfocus,
+      _confirmationFocus.unfocus,
+    ]) {
+      try {
+        retire();
+      } catch (_) {
+        uncertain = true;
+      }
+    }
+    if (uncertain) {
+      widget.controller.client.markRendererCleanupUncertain();
+      throw const SecretRouteFailure(SecretRouteError.cleanupUncertain);
+    }
   }
 
   void _digit(int digit) {
@@ -589,7 +602,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   @override
   void dispose() {
     _unregister();
-    _retire();
+    try {
+      _retire();
+    } catch (_) {
+      widget.controller.client.markRendererCleanupUncertain();
+    }
     _clock?.cancel();
     _elapsed.stop();
     _primaryFocus.dispose();
