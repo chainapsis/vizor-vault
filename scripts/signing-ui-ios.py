@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import runpy
 import secrets
 import stat
 import subprocess
@@ -17,6 +18,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CAPTURE_PREFLIGHT = runpy.run_path(str(ROOT / "scripts/capture-preflight.py"))
 MANIFEST = ROOT / "scripts/signing-ui-cases.json"
 PACKAGE = "com.keplr.vizor.vault.e2e"
 RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
@@ -199,6 +201,7 @@ def parse_destination(destination: str, resources: Path,
     match = DESTINATION_RE.fullmatch(destination)
     if match is None:
         raise AdapterError("destination must be one explicit iOS Simulator UUID")
+    CAPTURE_PREFLIGHT["validate_target"]("ios", match.group(1))
     raw = regular_bytes(resources, 64 * 1024)
     try:
         value = json.loads(raw)
@@ -915,7 +918,7 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
 
 
 def app_evidence(simulator: str, output: Path, minimum_mtime_ns: int) -> tuple[dict, str]:
-    container = Path(checked(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
+    container = CAPTURE_PREFLIGHT["ios_app_container"](simulator)
     source = container / "Documents/vault-app-e2e-evidence.json"
     if source.lstat().st_mtime_ns < minimum_mtime_ns:
         raise AdapterError("application evidence predates the focused UI execution")
@@ -1122,6 +1125,12 @@ def run_case(args: argparse.Namespace) -> dict:
         reset_fixture_installation(
             simulator, args.resource_manifest, args.resource_owner, invocation)
         verify_resource_manifest_unchanged(args.resource_manifest, resource_sha)
+        # Fixed signing selectors use Light; other galleries must explicitly
+        # invoke the standalone preflight with their requested appearance.
+        CAPTURE_PREFLIGHT["preflight"](
+            "ios", device=simulator, appearance="light",
+            resources=args.resource_manifest, owner=args.resource_owner,
+            output=invocation / "capture-preflight", app=built["app"])
         started = time.time_ns()
         process = execute(command, timeout=3600, stdout_path=test_log)
         finished = time.time_ns()
@@ -1212,7 +1221,7 @@ def main() -> int:
     try:
         run_case(parse_args())
         return 0
-    except (AdapterError, KeyError, OSError, ValueError, plistlib.InvalidFileException,
+    except (AdapterError, CAPTURE_PREFLIGHT["PreflightError"], KeyError, OSError, ValueError, plistlib.InvalidFileException,
             subprocess.SubprocessError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
