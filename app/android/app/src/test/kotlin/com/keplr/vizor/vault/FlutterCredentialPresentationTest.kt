@@ -136,6 +136,61 @@ class FlutterCredentialPresentationTest {
         } finally { f.stop() }
     }
 
+    @Test fun successfulReleaseWhileBackgroundedRetiresOwnerButWaitsForFreshPublicUncovering() {
+        val f = Fixture()
+        try {
+            f.begin(); f.activate(); f.submit(); idle(); f.result()
+            f.route.nativeHandoffCompleted()
+            f.messenger.last("concealCredential").rendered("hidden")
+            f.route.publicOpaqueFrameAccepted()
+            val release = f.messenger.last("releaseCredential")
+            var released = 0
+            f.route.afterReleased { released++ }
+            f.foreground = false
+            f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            release.rendered("released")
+            assertEquals(1, released)
+            assertEquals(2, f.parent.childCount)
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.submit())
+            f.host.publicSuccessorAccepted()
+            assertEquals(2, f.parent.childCount)
+            f.foreground = true
+            f.messenger.request("attach", mapOf("version" to 1)); idle()
+            assertEquals(2, f.parent.childCount)
+            f.host.publicSuccessorAccepted()
+            assertEquals(1, f.parent.childCount)
+            f.begin()
+            release.rendered("released")
+            assertEquals(2, f.parent.childCount)
+            assertEquals(1, released)
+            f.activate()
+            assertEquals(1, f.parent.childCount)
+        } finally { f.stop() }
+    }
+
+    @Test fun malformedBackgroundReleaseCannotRetireOwnerOrUsePublicProofToUncover() {
+        val f = Fixture()
+        try {
+            f.begin(); f.activate(); f.submit(); idle(); f.result()
+            f.route.nativeHandoffCompleted()
+            f.messenger.last("concealCredential").rendered("hidden")
+            f.route.publicOpaqueFrameAccepted()
+            val release = f.messenger.last("releaseCredential")
+            var released = 0
+            f.route.afterReleased { released++ }
+            f.foreground = false
+            f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            release.reply!!.reply(codec.encodeSuccessEnvelope(release.identity.fields() +
+                mapOf("revision" to release.identity.revision + 1, "surface" to "released", "rendered" to true)).apply { flip() })
+            f.foreground = true
+            f.messenger.request("attach", mapOf("version" to 1)); idle()
+            f.host.publicSuccessorAccepted()
+            assertEquals(0, released)
+            assertEquals(2, f.parent.childCount)
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.submit())
+        } finally { f.stop() }
+    }
+
     @Test fun pinSetConfirmationCannotSkipHiddenFrameOrCallNativeComparisonTwice() {
         val f = Fixture(WalletPasscodePurpose.SET)
         try {

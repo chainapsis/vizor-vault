@@ -733,10 +733,12 @@ internal class FlutterCredentialHost(
                 if (SecretCredentialProtocol.renderedReply(reply, identity, "released") == false) {
                     pendingVisual(ready); return@release
                 }
-                if (!lease.released(reply) || !currentWindow()) { visualFault = true; return@release }
+                if (!lease.released(reply)) { visualFault = true; return@release }
                 route = null
-                safePublicSuccessor = true
-                removeOwnCover()
+                // A valid release retires this owner even while inactive. The
+                // old public proof cannot uncover a later foreground frame.
+                safePublicSuccessor = currentWindow()
+                if (safePublicSuccessor) removeOwnCover() else installCover()
                 releasedWaiters.toList().also { releasedWaiters.clear() }.forEach { it() }
             }
         }
