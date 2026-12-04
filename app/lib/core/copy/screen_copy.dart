@@ -291,6 +291,7 @@ abstract final class ScreenCopy {
   static const recovery = 'Recovery';
   static const reopenBeforeProtectedAction =
       'Close and reopen this app before another protected action.';
+  static const finishingOnThisPhone = 'Finishing on this phone…';
   static const restoredWordsRemainExposed =
       'Restoring the same secret passphrase does not make it secret again.';
   static const keepUntilRestoredVerified =

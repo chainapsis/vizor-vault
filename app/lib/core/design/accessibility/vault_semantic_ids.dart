@@ -21,6 +21,8 @@ abstract final class VaultSemanticIds {
   static const scanViewfinderHeading = 'vault.scan.viewfinder_heading';
   static const screenAccountExport = 'vault.screen.account_export';
   static const screenPhrase = 'vault.screen.phrase';
+  static const screenWalletEntryWaiting = 'vault.screen.wallet_entry_waiting';
+  static const screenWalletLockFailure = 'vault.screen.wallet_lock_failure';
 
   static const screenSetupLock = 'vault.screen.setup_lock';
   static const setupLockMethodPin = 'vault.setup.lock.method.pin';

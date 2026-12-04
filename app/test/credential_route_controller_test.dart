@@ -1,0 +1,307 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/core/native/secret_route_client.dart';
+import 'package:vizor_vault/core/native/secret_route_contract.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+
+const _codec = StandardMethodCodec();
+
+Map<String, Object?> _frame({int id = 1, int revision = 1}) => {
+  'version': 1,
+  'id': id,
+  'generation': 1,
+  'revision': revision,
+  'flow': 'unlock',
+  'purpose': 'unlock',
+  'method': 'pin',
+  'actions': ['cancel', 'switchToPassword'],
+  'feedback': 'none',
+  'remainingMs': 0,
+  'vault': null,
+  'signing': null,
+};
+
+Map<String, Object> _identity(int id, int revision) => {
+  'version': 1,
+  'id': id,
+  'generation': 1,
+  'revision': revision,
+};
+
+Future<Object?> _native(String method, Object? args) async {
+  final response = Completer<ByteData?>();
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .handlePlatformMessage(
+        secretRouteChannelName,
+        _codec.encodeMethodCall(MethodCall(method, args)),
+        response.complete,
+      );
+  final bytes = await response.future;
+  return bytes == null ? null : _codec.decodeEnvelope(bytes);
+}
+
+Future<void> _flush() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late PlatformSecretRouteClient client;
+  late CredentialRouteController controller;
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final calls = <String>[];
+
+  setUp(() {
+    calls.clear();
+    messenger.setMockMessageHandler(secretRouteChannelName, (packet) async {
+      calls.add(_codec.decodeMethodCall(packet!).method);
+      return _codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0]));
+    });
+    client = PlatformSecretRouteClient();
+    controller = CredentialRouteController(client);
+  });
+  tearDown(() {
+    controller.dispose();
+    client.dispose();
+    messenger.setMockMessageHandler(secretRouteChannelName, null);
+  });
+
+  Future<void> present({
+    int id = 1,
+    int revision = 1,
+    Map<String, Object?>? value,
+  }) async {
+    final response = _native(
+      'presentCredential',
+      value ?? _frame(id: id, revision: revision),
+    );
+    await _flush();
+    expect(controller.phase, CredentialRoutePhase.armed);
+    expect(controller.inputEnabled, isFalse);
+    controller.acknowledgeFrame(controller.pendingFrame!);
+    expect((await response as Map)['rendered'], isTrue);
+  }
+
+  Future<void> activate([int id = 1, int revision = 1]) async {
+    expect(
+      (await _native('activateCredential', _identity(id, revision))
+          as Map)['accepted'],
+      isTrue,
+    );
+    expect(controller.inputEnabled, isTrue);
+  }
+
+  Future<void> hide([int id = 1, int revision = 2]) async {
+    final response = _native('concealCredential', {
+      ..._identity(id, revision),
+      'reason': 'biometric',
+    });
+    await _flush();
+    expect(controller.phase, CredentialRoutePhase.hidden);
+    controller.acknowledgeFrame(controller.pendingFrame!);
+    expect((await response as Map)['rendered'], isTrue);
+  }
+
+  test('native activation needs the exact armed opaque frame first', () async {
+    expect(
+      (await _native('activateCredential', _identity(1, 1)) as Map)['accepted'],
+      isFalse,
+    );
+    final pending = _native('presentCredential', _frame());
+    await _flush();
+    expect(
+      (await _native('activateCredential', _identity(1, 1)) as Map)['accepted'],
+      isFalse,
+    );
+    controller.acknowledgeFrame(controller.pendingFrame!);
+    await pending;
+    await activate();
+    expect(
+      (await _native('activateCredential', _identity(1, 1)) as Map)['accepted'],
+      isFalse,
+    );
+  });
+
+  test(
+    'one complete submit fences edits and acceptance never opens a route',
+    () async {
+      await present();
+      await activate();
+      var retired = 0;
+      controller.registerInputRetirement(controller.ticket!, () => retired++);
+      final a = Uint8List.fromList([48, 49, 50, 51, 52, 53]);
+      final work = controller.submit(SecretPayload.pin(a));
+      expect(controller.phase, CredentialRoutePhase.checking);
+      expect(controller.inputEnabled, isFalse);
+      expect(a, everyElement(0));
+      expect(retired, 1);
+      await work;
+      final duplicate = Uint8List.fromList([48, 49, 50, 51, 52, 53]);
+      await controller.submit(SecretPayload.pin(duplicate));
+      expect(duplicate, everyElement(0));
+      expect(calls, ['submitCredential']);
+      expect(controller.phase, CredentialRoutePhase.checking);
+      await hide();
+      final release = _native('releaseCredential', _identity(1, 2));
+      await _flush();
+      expect(controller.phase, CredentialRoutePhase.releasing);
+      controller.acknowledgeFrame(controller.pendingFrame!);
+      expect((await release as Map)['surface'], 'released');
+      expect(controller.phase, CredentialRoutePhase.absent);
+    },
+  );
+
+  test(
+    'hidden proof is separate from worker adoption and barrier release',
+    () async {
+      await present();
+      await activate();
+      final hidden = _native('concealCredential', {
+        ..._identity(1, 2),
+        'reason': 'capture',
+      });
+      await _flush();
+      expect(
+        (await _native('releaseCredential', _identity(1, 2))
+            as Map)['rendered'],
+        isFalse,
+      );
+      expect(controller.hasOpaquePresentation, isTrue);
+      controller.acknowledgeFrame(controller.pendingFrame!);
+      await hidden;
+      final release = _native('releaseCredential', _identity(1, 2));
+      await _flush();
+      controller.acknowledgeFrame(controller.pendingFrame!);
+      expect((await release as Map)['rendered'], isTrue);
+    },
+  );
+
+  test(
+    'new owner rejects old hide/release and drops a stale armed ACK',
+    () async {
+      await present();
+      await activate();
+      await hide();
+      final next = _native('presentCredential', _frame(id: 2));
+      await _flush();
+      final current = controller.pendingFrame!;
+      expect(
+        (await _native('releaseCredential', _identity(1, 2))
+            as Map)['rendered'],
+        isFalse,
+      );
+      expect(
+        (await _native('concealCredential', {
+          ..._identity(1, 3),
+          'reason': 'replaced',
+        }) as Map)['rendered'],
+        isFalse,
+      );
+      expect(controller.ticket!.id, 2);
+      controller.acknowledgeFrame(current);
+      await next;
+      await activate(2);
+    },
+  );
+
+  test(
+    'only native allowed actions can switch; previous input retires first',
+    () async {
+      await present();
+      await activate();
+      var retired = false;
+      controller.registerInputRetirement(
+        controller.ticket!,
+        () => retired = true,
+      );
+      await controller.perform(CredentialAction.back);
+      expect(controller.inputEnabled, isTrue);
+      expect(calls, isEmpty);
+      final work = controller.perform(CredentialAction.switchToPassword);
+      expect(retired, isTrue);
+      expect(controller.inputEnabled, isFalse);
+      await work;
+      expect(calls, ['credentialAction']);
+      expect(controller.frame!.method, CredentialMethod.pin);
+    },
+  );
+
+  test(
+    'delay countdown cannot activate input without a native ready revision',
+    () async {
+      await present(
+        value: {..._frame(), 'feedback': 'delayed', 'remainingMs': 1000},
+      );
+      expect(
+        (await _native('activateCredential', _identity(1, 1))
+            as Map)['accepted'],
+        isFalse,
+      );
+      expect(controller.inputEnabled, isFalse);
+      await hide();
+      await present(revision: 3);
+      await activate(1, 3);
+    },
+  );
+
+  test(
+    'lifecycle drops current input and old activation cannot restore it',
+    () async {
+      await present();
+      await activate();
+      var retired = false;
+      controller.registerInputRetirement(
+        controller.ticket!,
+        () => retired = true,
+      );
+      controller.setForeground(false);
+      expect(retired, isTrue);
+      expect(controller.frame, isNull);
+      controller.setForeground(true);
+      expect(
+        (await _native('activateCredential', _identity(1, 1))
+            as Map)['accepted'],
+        isFalse,
+      );
+      await hide();
+      await present(revision: 3);
+      await activate(1, 3);
+    },
+  );
+
+  test(
+    'OS prompt inactivity preserves an already acknowledged empty hidden frame',
+    () async {
+      await present();
+      await activate();
+      await hide();
+      controller.setForeground(false);
+      controller.setForeground(true);
+      final release = _native('releaseCredential', _identity(1, 2));
+      await _flush();
+      controller.acknowledgeFrame(controller.pendingFrame!);
+      expect((await release as Map)['rendered'], isTrue);
+    },
+  );
+
+  test(
+    'uncertain input retirement cannot produce a secret-hidden proof',
+    () async {
+      await present();
+      await activate();
+      controller.registerInputRetirement(
+        controller.ticket!,
+        () => throw StateError('public fixture'),
+      );
+      final reply = await _native('concealCredential', {
+        ..._identity(1, 2),
+        'reason': 'capture',
+      }) as Map;
+      expect(reply['rendered'], isFalse);
+      expect(controller.phase, CredentialRoutePhase.faulted);
+      expect(controller.hasOpaquePresentation, isTrue);
+    },
+  );
+}
