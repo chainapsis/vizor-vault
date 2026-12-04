@@ -9,12 +9,12 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Layer | Responsibility |
 | --- | --- |
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
-| Flutter | Routes, verified review, visible session state and private presentation leases |
+| Flutter | Routes, verified review, visible session state, private presentation leases and bounded PIN/app-password input under the credential-entry protocol |
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
 | `vault-store` | Custody, storage, native session authority and secret signing; depends on core |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
-| Android / iOS native | Custody, credential/biometric and recovery-word UI, camera, QR publication and lifecycle cleanup |
-| JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles and non-secret results |
+| Android / iOS native | Custody, credential admission/comparison and attempt budgets, OS biometrics, recovery-word/extra-word UI, camera, QR publication and lifecycle cleanup |
+| JNI / C ABI | Direct native secret access and shared Rust owners; credential bytes reach Rust only through native JNI/C ABI calls |
 
 Both platforms use Flutter; Android and iOS/iPadOS remain product targets.
 Keep host proving/network dependencies out of mobile builds and verify their
@@ -29,7 +29,7 @@ flowchart TD
   Scan[Native bounded scan] --> Hidden[Capture stopped and rendered-hidden ACK]
   Hidden --> Review[Verified immutable request and review]
   Review --> Approve[Deliberate approval]
-  Approve --> Auth[Native credential, optional biometrics and one-use read grant]
+  Approve --> Auth[Native credential authorization, OS biometrics and one-use read grant]
   Auth --> Sign[Fresh identity check and signing]
   Sign --> Response[Native response publication fence]
   Response --> Retained[Retained response and accepted prefix]
@@ -46,15 +46,17 @@ flowchart TD
 - `ViewingOwner` owns selected identity and continuation authority;
   process-wide `SessionOwner` excludes concurrent signing, phrase, address,
   export and scan operations. Rust lock/drain rules are in `crates/AGENTS.md`.
-- The native authorization presenter owns credential presentation and revoked
-  pending-grant cleanup. Custody retrieval and read-grant consumption remain
+- The native authorization owner registers and admits credential presentation
+  and owns revoked pending-grant cleanup. Flutter renders only the bounded
+  PIN/app-password input under the protocol below. Custody retrieval and
+  read-grant consumption remain
   separate operations under [security authorization](SECURITY.md#wallet-custody-and-authorization).
 - Security log observers are bounded, best-effort observers. They cannot
   authorize or delay signing; see [local security activity](SECURITY.md#local-security-activity).
 
 Storage observation is triggered by cold entry, protected-storage return,
 actual foreground return or explicit retry. Cold entry retains the launch
-surface until a verified public route or opaque native entry presentation is
+surface until a verified public route or opaque credential entry frame is
 available. Credential completion releases authentication/storage ownership
 normally while retaining only wiped public waiting chrome. A separate native
 epoch event and matching final rendered Home/failure reply release that visual
@@ -71,9 +73,10 @@ This current-only contract covers PIN/app-password input and public waiting or
 lock guidance. Recovery words/indices, quiz, extra words, roots, keys, Rust read
 grants and native setup tokens never travel through it. Credential rendering
 does not move attempts, comparison, biometrics, KDF, storage or Rust authority
-out of the existing native owner. The separately approved credential-input
-security exception must accompany the complete cutover; an intermediate stack
-is not a releasable alternative renderer.
+out of the existing native owner. The approved
+[credential-entry security exception](SECURITY.md#flutter-credential-entry)
+applies only to that bounded input path. Both native cutovers must accompany
+it; an intermediate stack is not a releasable alternative renderer.
 
 Use `com.keplr.vizor.vault/secret`, StandardMethodCodec-compatible method calls,
 and exactly one Dart client/presenter above the wallet Navigator. Bind it before

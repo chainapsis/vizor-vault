@@ -33,7 +33,8 @@ ChaCha20-Poly1305 and a fresh 12-byte CSPRNG nonce. The document has five fixed
 slots. Each occupied slot contains a random vault ID, slot generation and inner
 ciphertext for BIP-39 entropy, name, avatar and setup metadata. Slot occupancy
 is public. The unauthenticated empty/nonempty startup hint may choose Welcome or
-native credential entry; it never authorizes Home, initialization or overwrite.
+credential entry under the native owner; it never authorizes Home,
+initialization or overwrite.
 
 Each vault has one native credential:
 
@@ -83,12 +84,78 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-No PIN, password, root, slot key, entropy, recovery word, passphrase or read
-grant crosses Dart. Kotlin/Swift passes secret bytes or opaque native sessions
-directly across the JNI/C ABI to Rust. Dart receives opaque handles, fixed
-statuses, non-secret review data and selected-vault display metadata only.
+Roots, seeds, slot keys, entropy, derived keys, recovery words (including
+dictionary indices), passphrases/extra words, read grants and native setup
+tokens never cross Dart. Kotlin/Swift passes their secret bytes or opaque
+native sessions directly across the JNI/C ABI to Rust. Only PIN/app-password
+input has the limited Flutter exception below; other Dart traffic remains
+opaque public handles, fixed statuses, non-secret review data and selected-vault
+display metadata.
 Entry and inventory responses expose no slot count, vault names, IDs or
 credentials; unauthenticated addition reports only `locked` or `full`.
+
+### Flutter credential entry
+
+PIN and app-password entry may use Flutter under these conditions. This permits
+input presentation and a bounded submission, not Dart authorization or custody.
+
+- Collect six ASCII digit bytes with Vault's own numeric keypad, without a
+  system keyboard, text field or PIN string. Set every key's
+  `enableFeedback: false` to suppress the extra app-generated digit click
+  broadcast; retain the existing static accessibility labels and value-free
+  feedback. This does not hide deliberate accessibility exploration or
+  observation of the keypad.
+- App-password fields are obscured by default. An explicit Show/Hide action may
+  reveal text temporarily only with its value excluded from semantics and
+  platform text input still using `obscureText: true`; submit, background and
+  revocation restore obscuring. Keep
+  `autofillHints: null`, `enableSuggestions: false`, `autocorrect: false` and
+  `enableIMEPersonalizedLearning: false`. Disable smart punctuation and stylus
+  handwriting. Retain native host autofill/content-capture exclusions and iOS
+  third-party-keyboard rejection. These settings do not guarantee that an OS
+  keyboard retains no copy.
+- Keep input only in the active, non-restorable entry owner and its bounded
+  in-flight submission buffers. No general Dart provider/cache, persistence,
+  logs, exceptions, diagnostics, restoration or undo/redo history may retain it.
+  Select and verify widgets/controllers that do not retain credential history:
+  `TextEditingController.clear()` alone leaves earlier values in `UndoHistory`.
+  On submit, background, concealment/revocation or route exit, drop input,
+  selection, composition and history references, remove the input widgets and
+  dispose their controllers; a retry creates empty input. Isolate/process death
+  does not prove that Dart cleanup ran.
+- Submit the complete credential once per admitted action through a dedicated,
+  bounded MethodChannel credential API with typed byte arrays. Keep the existing
+  six-ASCII-digit and 8–64-byte password bounds, including separate bounds for
+  confirmation fields. No per-keystroke stream, general-purpose channel,
+  reflective Rust command or Dart FRB secret serialization is allowed. Bind the
+  closed schema to the same exact native request/session owner, purpose,
+  generation and original applicable deadline; reject stale, duplicate or
+  expanded submissions.
+  Never echo credentials in replies or error details. Keep encoded buffers
+  immutable until their transport borrow ends, then clear directly owned
+  mutable input/encoded buffers on every exit. Native code retains its owned
+  decoded/worker buffers until their last borrow ends and zeroizes them on
+  every exit.
+
+Before Flutter can collect input, native code must register the private
+presentation and confirm safe foreground/capture state under its exact owner.
+Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
+cover in place before the first Flutter frame. Only the exact safe-frame
+handoff and a native recheck may uncover credential entry. Native lifecycle and
+capture handlers cover and revoke first, independently of Dart callbacks;
+background or capture never restores an old input or authorization on resume.
+
+The durable attempt budget, comparisons, biometrics, Rust calls, key derivation,
+grants and zeroization of native/Rust owned buffers remain native-authoritative.
+Flutter input or a frame acknowledgement grants none of them. Dart strings,
+text-input/engine buffers and codec copies cannot be reliably overwritten or
+zeroized; clearing references or requesting GC is not erasure. This exception
+accepts weaker memory assurance than native-only credential entry.
+
+Recovery-word display, backup quiz, recovery-word entry and passphrase/extra-word
+screens remain native. A second-phase decision requires an accessibility
+comparison under the same conditions against the current native screens, iOS
+physical-device verification and Rowan's explicit approval.
 
 ## Authorization and shared attempt budget
 
@@ -224,9 +291,10 @@ It never gates setup, Home, review or signing.
 
 ### Entry, addition, credential change and removal
 
-An occupied store exposes native PIN/password entry only. Addition starts from
-an opened vault's Settings action, which opens Welcome without retiring the
-selection; Back from Welcome locks the selection and returns to fresh native
+An occupied store exposes only PIN/password entry under the native
+authorization owner. Addition starts from an opened vault's Settings action,
+which opens Welcome without retiring the selection; Back from Welcome locks
+the selection and returns to fresh
 credential entry. A full precheck can still return to the opened source's
 Settings without entering setup. Welcome reads public capacity,
 then native atomically transfers the exact selected-vault action into a keyless,
@@ -348,9 +416,9 @@ storage again. Dart stores no inventory-authentication cache.
 Observe public inventory at cold entry, after protected-storage operations, on
 actual foreground return and explicit retry. Temporary busy/inactive results
 preserve the current surface and last verified public snapshot. Actual
-background/lock revokes private operations and selection; return to native
-credential entry. Returning from account, phrase, address or signing pages does
-not perform another protected read.
+background/lock revokes private operations and selection; return to credential
+entry under the native owner. Returning from account, phrase, address or signing
+pages does not perform another protected read.
 
 Only exact native `vault_custody_missing` and `vault_custody_corrupt` results
 from protected preparation/validation become typed custody faults. Generic
