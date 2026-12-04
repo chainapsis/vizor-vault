@@ -1,5 +1,6 @@
 import XCTest
 import Flutter
+import UIKit
 @testable import Runner
 
 final class CredentialChannelTests: XCTestCase {
@@ -407,6 +408,40 @@ final class CredentialChannelTests: XCTestCase {
 }
 
 extension CredentialChannelTests {
+  func testNativeWordParentAdmissionUsesTheCompletedExactUIKitPresentation() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let previous = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene), root = UIViewController()
+    let parent = CredentialNativeParentFixture()
+    window.rootViewController = root; window.makeKeyAndVisible()
+    defer {
+      root.dismiss(animated: false)
+      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+    }
+    var duringAppearance = false
+    parent.appeared = { [weak parent] in duringAppearance = parent?.isBeingPresented == true }
+    let completed = expectation(description: "exact native modal presentation completed")
+    var surface: IOSCredentialNativeSurface?
+    root.present(parent, animated: false) {
+      let container = parent.presentationController?.containerView
+      print("Native credential UIKit admission: duringAppearance=\(duringAppearance), completedTransition=\(!parent.isBeingPresented), rootInsideContainer=\(container.map { root.view.isDescendant(of: $0) } ?? false)")
+      do {
+        surface = try IOSCredentialNativeSurface(root: root, parent: parent,
+          rootIsCurrent: { true }, cover: { IOSScanPreviewHost.installPrivacyCover(in: window) })
+        try surface?.suspend()
+        XCTAssertTrue(parent.view.isHidden)
+        XCTAssertFalse(root.view.isHidden)
+        XCTAssertFalse(parent.view.isUserInteractionEnabled)
+        XCTAssertTrue(surface?.restoreOpaqueSuccessor() == true)
+        surface?.completeRelease()
+      } catch { XCTFail("Completed exact native parent must support credential handoff: \(error)") }
+      completed.fulfill()
+    }
+    wait(for: [completed], timeout: 2)
+    XCTAssertNotNil(surface)
+  }
+
   func testUnlockHasOnlyTheNativeMethodSwitchAndNoInventoryOrSetupAction() throws {
     let peer = CredentialProtocolTestClient()
     var submissions = 0
@@ -566,6 +601,17 @@ extension CredentialChannelTests {
     let ready = expectation(for: NSPredicate { _, _ in condition() }, evaluatedWith: nil)
     wait(for: [ready], timeout: 2)
   }
+}
+
+private final class CredentialNativeParentFixture: UIViewController, IOSCredentialNativeParent {
+  var appeared: (() -> Void)?
+  init() { super.init(nibName: nil, bundle: nil); modalPresentationStyle = .overFullScreen }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); appeared?() }
+  var credentialSuccessorIsCurrent: Bool { true }
+  func suspendForCredential() throws {}
+  func prepareCredentialSuccessor() -> Bool { true }
+  func resumeAfterCredential() {}
 }
 
 private final class CredentialPresentationHarness {

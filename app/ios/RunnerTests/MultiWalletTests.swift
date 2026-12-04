@@ -1536,14 +1536,17 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(try? result.get().outcome, .ok)
       delivered.fulfill()
     }
+    let peer = try! CredentialProtocolTestClient.forPrompt(presented[0])
+    peer.clock = 100
     enter([1, 1, 1, 1, 1, 1], in: presented[0])
     wait(for: [waitPresented], timeout: 2)
     XCTAssertEqual(presented.count, 1)
-    let peer = try! CredentialProtocolTestClient.forPrompt(presented[0])
     attachIfNeeded(presented[0])
     XCTAssertEqual(peer.lastFrame?["feedback"] as? String, "delayed")
     XCTAssertEqual(peer.submit(Array(repeating: 0x31, count: 6)), .busy)
     XCTAssertEqual(attempts, 1)
+    peer.clock = 101.1
+    peer.registry.didBecomeActive()
     let ready = expectation(for: NSPredicate { _, _ in
       peer.active && peer.lastFrame?["feedback"] as? String == "none"
     }, evaluatedWith: nil)
@@ -1577,11 +1580,12 @@ final class MultiWalletTests: XCTestCase {
         XCTFail("A delayed mismatch must remain in native PIN UI")
       }
     }
+    let peer = try! CredentialProtocolTestClient.forPrompt(presented[0])
+    peer.clock = 100
     enter([1, 1, 1, 1, 1, 1], in: presented[0])
     wait(for: [waitPresented], timeout: 2)
     XCTAssertEqual(presented.count, 1)
     attachIfNeeded(presented[0])
-    let peer = try! CredentialProtocolTestClient.forPrompt(presented[0])
     XCTAssertEqual(peer.lastFrame?["feedback"] as? String, "delayed")
     let remaining = peer.lastFrame?["remainingMs"] as? Int ?? 0
     XCTAssertGreaterThan(remaining, 0)
@@ -3649,10 +3653,10 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [confirm], timeout: 1)
     enter([1, 2, 3, 4, 5, 6], in: pin)
     wait(for: [accepted], timeout: 1)
-    let released = expectation(for: NSPredicate { _, _ in !peer.registry.hasPresentation }, evaluatedWith: nil)
-    wait(for: [released], timeout: 1)
-    XCTAssertFalse(peer.registry.hasPresentation,
-      "The secret barrier releases independently of draft cleanup")
+    let released = expectation(description: "exact credential release follows actual native cleanup")
+    pin.afterCredentialRelease { safe in XCTAssertTrue(safe); released.fulfill() }
+    XCTAssertTrue(peer.registry.hasPresentation,
+      "A paused native cleanup retains the credential's visual ownership")
     XCTAssertNil(parent.presentedViewController, "Shared credentials create no UIKit editor child")
     XCTAssertThrowsError(try gate.reserveRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
     XCTAssertTrue(root.presentedViewController === parent)
@@ -3660,7 +3664,8 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [held], timeout: 1)
     worker.resume()
     paused = false
-    wait(for: [finished], timeout: 2)
+    wait(for: [finished, released], timeout: 2)
+    XCTAssertFalse(peer.registry.hasPresentation)
     XCTAssertNil(root.presentedViewController)
   }
 
@@ -3712,7 +3717,7 @@ final class MultiWalletTests: XCTestCase {
     enter([1, 2, 3, 4, 5, 6], in: controller)
     wait(for: [workerStarted], timeout: 1)
     let peer = try CredentialProtocolTestClient.forPrompt(controller)
-    XCTAssertEqual(peer.action(.back), .staleRoute)
+    XCTAssertEqual(peer.action(.back), .denied)
     XCTAssertThrowsError(try gate.reserveRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
     allowReturn.signal()
     wait(for: [terminal], timeout: 2)
