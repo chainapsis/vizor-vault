@@ -11,7 +11,8 @@ not establish that the integrated credential path passes.
 Cover PIN/password entry, set and confirmation, method selection/switching,
 checking, public waiting and lock-failure guidance. Exercise the shared forms
 through setup, unlock, signing, account-QR authorization, phrase authorization,
-account addition and credential change. Recovery-word display/input, backup quiz
+account addition, credential change, removal, biometric removal and signing-policy
+authorization. Recovery-word display/input, backup quiz
 and extra-word entry belong to a separate gate.
 
 Before runtime, record all of these against one integrated source SHA:
@@ -21,8 +22,9 @@ Before runtime, record all of these against one integrated source SHA:
   credential/waiting/guidance presentation paths have been deleted atomically.
 - Both platform owners identify the actual route entry points, native owner,
   closed action/status schema, revocation hooks and the real Flutter client
-  tests. Resolve their names from that revision; proposed API names are not
-  executable hooks.
+  tests. Use the credential presentation protocol in
+  [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) once it is included in that
+  revision; proposed or absent actors are not executable hooks.
 - Every affected target compiled: Flutter analysis/tests, iOS application,
   `RunnerTests`, `RunnerAppUITests`, Android E2E application and AndroidTest APK.
   Retain commands, exit codes, artifact hashes and target evidence. Missing or
@@ -30,7 +32,8 @@ Before runtime, record all of these against one integrated source SHA:
 - Native-owner and dedicated-client tests cover current-route binding, exact
   attempt accounting, interruption, original deadlines, duplicate/stale/wrong
   messages, missing ACKs, transport failure and late completion. Real platform
-  client tests cover input admission only after arming, clearing on revoke and
+  client tests cover empty disabled presentation, native frame-ACK acceptance and
+  recheck, exact `activateCredential` admission, clearing on revoke and
   disposal, stale successor rejection and owned response-buffer cleanup where
   applicable. Wrapper tests alone are insufficient.
 - A fresh owned Simulator/AVD is explicitly assigned. Physical-device-only cases
@@ -98,10 +101,10 @@ observer class, action sequence and exact coverage limits.
 | Order | Surface and action | Required observation and failure condition |
 | --- | --- | --- |
 | 1 | Cold launch, first credential frame and route replacement | Native protection precedes Flutter visibility/input. No old credential, transient private frame or stale successor appears. Start recording before launch; examine transitions, not only settled screenshots. |
-| 2 | PIN set/confirm/entry; password set/confirm/entry and reveal toggle | PIN is six ASCII digit bytes; password is 8–64 printable ASCII bytes without normalization. Verify set/confirm mismatch, keyboard Next/Done and reveal independently through the actual client. No per-key secret channel calls. Inputs remain fenced during checking; method switch clears old input and focus. Secret text/semantics are absent before arming and after revoke. |
+| 2 | PIN set/confirm/entry; password set/confirm/entry and reveal toggle | `presentCredential` paints empty disabled input. Its rendered ACK alone enables neither input nor focus: native must accept that exact ACK, recheck ownership/capture/lifecycle and issue exact `activateCredential`. Hold, omit, stale or reject activation and verify no input/focus; delayed feedback needs a new ready revision and activation. PIN is six ASCII digit bytes; password is 8–64 printable ASCII bytes without normalization. Verify set/confirm mismatch, keyboard Next/Done and reveal independently through the actual client. No per-key secret channel calls. Inputs remain fenced during checking; permitted unlock method switches clear old input/focus. Revoke removes secret text/semantics. |
 | 3 | Background/foreground, app switcher, system/edge Back, window/engine replacement | Native cover/revocation occurs before visual/input reuse. Dart clears controllers, selection and undo state on retirement; no cached secret state revives. Accepted native work drains under its original owner/deadline. |
 | 4 | Screenshot, screen recording and mirroring started before and during entry | Android retains window protection. iOS capture-state revocation/cover works on supported surfaces; ordinary screenshot notification is reactive and cannot retract an image. Any secret transition frame in recording, mirroring, switcher or cold start blocks cutover. Do not label ordinary iOS screenshots blocked. |
-| 5 | Successful credential-to-waiting-to-Home handoff | Checking stays on the initiating form. Native covers first; exact secret-hidden proof precedes the separate opaque waiting frame. Waiting ACK cannot authorize Home, release custody ownership or substitute for final context/readiness. |
+| 5 | Successful credential-to-waiting-to-Home handoff | Checking stays on the initiating form. Prove native cover/revoke → exact `concealCredential` hidden-frame ACK → separate waiting/guidance frame ACK → inert-barrier `releaseCredential` released-frame ACK → native safe-cover arbiter decision. A native successor must install its own opaque presentation before credential release. Hold/omit/mismatch/stale the release ACK: waiting ACK cannot substitute or remove the barrier. No visual ACK authorizes Home, releases custody ownership or substitutes for final context/readiness. |
 | 6 | Public failure/guidance, including lifecycle failure before listener readiness | Exact current ticket/revision only. Exercise result/ACK in both orders, old/duplicate/wrong/missing ACK, timeout, disposal and engine replacement. Guidance has no secret/input/metadata; its ACK leaves the native fault and protected-admission block latched. An old ACK cannot uncover a successor. |
 | 7 | Keyboard, autocomplete/learning, autofill and clipboard | Run the controlled matrix below on actual platform services. Settings/flags and synthetic text injection are not runtime observations of IME learning or provider participation. |
 | 8 | Accessibility and usable public controls | Run both observer classes and UiAutomation on Android, supported iOS accessibility paths and manual assistive interaction where authorized. Distinguish absence of raw values from ability to complete the task. No generated per-key event may disclose PIN order. |
