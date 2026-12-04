@@ -400,8 +400,10 @@ fixed field semantics always exclude the value. It mounts no EditableText or
 UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Its route-owned controller transfers bytes once and retires; interrupted entry
-requires a fresh controller. Native admission, validation and cleanup remain
-the route owner's responsibility. Recovery and extra-word UI remain native.
+requires a fresh controller. Its read-only `rules` record exposes live boolean
+format guidance without a credential value. Native admission, validation and
+cleanup remain the route owner's responsibility. Recovery and extra-word UI
+remain native.
 
 Keep PINs, passwords, all 24 words and extra words in the native views.
 The setup method and Extra security choices use the shared Flutter Lock page,

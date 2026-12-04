@@ -140,6 +140,89 @@ void main() {
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
+      '${platform.name} live rule guidance reads current input without transferring it',
+      (tester) async {
+        final input = VaultPasswordController();
+        const empty = (
+          length: false,
+          letter: false,
+          digit: false,
+          symbol: false,
+        );
+        var notified = empty;
+        var disposed = false;
+        try {
+          await mount(
+            tester,
+            platform,
+            VaultSecretTextField(
+              label: 'Password',
+              controller: input,
+              enabled: true,
+              onChanged: () => notified = input.rules,
+            ),
+          );
+          expect(input.rules, empty);
+          await type(tester, 'Public1');
+          expect(notified, (
+            length: false,
+            letter: true,
+            digit: true,
+            symbol: false,
+          ));
+          tester.testTextInput.enterText('Public1!');
+          await tester.pump();
+          expect(input.rules, (
+            length: true,
+            letter: true,
+            digit: true,
+            symbol: true,
+          ));
+          expect(notified, input.rules);
+          expect(input.length, 8);
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          tester.testTextInput.enterText('12345678');
+          await tester.pump();
+          expect(input.rules, (
+            length: true,
+            letter: false,
+            digit: true,
+            symbol: false,
+          ));
+          tester.testTextInput.enterText('!!!!!!!!');
+          await tester.pump();
+          expect(input.rules, (
+            length: true,
+            letter: false,
+            digit: false,
+            symbol: true,
+          ));
+          input.clear();
+          expect(input.rules, empty);
+          tester.testTextInput.enterText('A' * 64);
+          await tester.pump();
+          expect(input.rules, (
+            length: true,
+            letter: true,
+            digit: false,
+            symbol: false,
+          ));
+          final bytes = input.takeBytes();
+          expect(bytes.length, 64);
+          bytes.fillRange(0, bytes.length, 0);
+          expect(input.rules, empty);
+          input.dispose();
+          disposed = true;
+          expect(input.rules, empty);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          if (!disposed) input.dispose();
+        }
+      },
+    );
+
+    testWidgets(
       '${platform.name} deliberate Show/Hide preserves password input privacy',
       (tester) async {
         final input = VaultPasswordController();
