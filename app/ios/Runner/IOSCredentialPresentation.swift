@@ -159,6 +159,11 @@ final class IOSCredentialPresentationCoordinator {
 
   var hasPresentation: Bool { entry != nil }
 
+  func awaitsRevokedRelease(_ candidate: Entry) -> Bool {
+    self.entry === candidate && candidate.revoked && candidate.nativeSettled &&
+      !retiredBinding && candidate.phase != .fault && candidate.phase != .retired
+  }
+
   /// Native permanently conceals the exact retired engine hierarchy first.
   /// This visual successor never settles or abandons an accepted worker.
   @discardableResult

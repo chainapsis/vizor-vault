@@ -27,6 +27,10 @@ final class IOSCredentialPrompt {
   private var notice: ((@escaping () -> Void) -> Void)?
   private(set) var isAwaitingUnlockBiometrics = false
   var requiresCover: Bool { registry?.requiresCover == true }
+  var awaitsRevokedRelease: Bool {
+    guard nativeSettled, !released, let entry, let registry else { return false }
+    return registry.awaitsRevokedRelease(entry)
+  }
   #if DEBUG
   var testPurpose: IOSWalletPINPurpose { purpose }
   var testMethod: IOSWalletCredentialMethod { method }

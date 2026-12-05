@@ -359,6 +359,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var credentialPresentations: IOSCredentialPresentationCoordinator?
   private var credentialPublicSurface: IOSCredentialPublicSurface?
   private var credentialPrompt: IOSCredentialPrompt?
+  private weak var backgroundRetiredCredentialPrompt: IOSCredentialPrompt?
   private var credentialMessenger: FlutterBinaryMessenger?
   private var credentialBackgroundEpoch: UInt64 = 0
   private var retireCredentialBinding: ((UIViewController?) -> Bool)?
@@ -1784,6 +1785,70 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     startMultiWalletBackgroundLockAttemptIfIdle()
   }
 
+  private func lockVaultWallet(result: @escaping FlutterResult) {
+    guard let foreground = lifecycleGate.ticketIfActive() else {
+      result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
+    }
+    let epoch = credentialBackgroundEpoch
+    let deadline = IOSMonotonicClock.now() + 120
+    var reply: FlutterResult? = result
+    var expiry: DispatchWorkItem?
+    func finish(_ value: Any?) {
+      let callback = reply; reply = nil
+      expiry?.cancel(); expiry = nil
+      callback?(value)
+    }
+    func begin() {
+      guard reply != nil else { return }
+      guard self.lifecycleGate.isCurrent(foreground), self.credentialBackgroundEpoch == epoch else {
+        finish(Self.flutterError(code: "vault_inactive", message: "Wallet lock was interrupted.")); return
+      }
+      guard IOSMonotonicClock.now() < deadline else {
+        finish(Self.flutterError(code: "vault_expired", message: "Wallet lock expired.")); return
+      }
+      guard !self.custodyUnavailable, !self.hasPrivatePresentation, !self.cameraAdmissions.hasOwner,
+            self.walletAttempt == nil, self.walletPasscodeChange == nil,
+            self.responseDisplayId == nil else {
+        finish(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
+      }
+      func lockAfterDrain() {
+        self.rustQueue.async {
+          do {
+            try self.multiWallet.lock()
+            DispatchQueue.main.async { finish(["version": 1, "status": "locked"]) }
+          } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { lockAfterDrain() }
+          } catch {
+            let failure = (error as? IOSVaultFailure) ?? .storage
+            DispatchQueue.main.async {
+              finish(Self.flutterError(code: failure.channelCode, message: "Wallet lock did not complete."))
+            }
+          }
+        }
+      }
+      lockAfterDrain()
+    }
+    if let prompt = credentialPrompt, backgroundRetiredCredentialPrompt === prompt,
+       prompt.awaitsRevokedRelease, !custodyUnavailable, !cameraAdmissions.hasOwner,
+       walletAttempt == nil, walletPasscodeChange == nil, responseDisplayId == nil,
+       entryWaitingPresentation == nil, biometricSettings == nil, setupFlow?.isTerminal != false {
+      // Native setup/work has settled; only this background-retired visual
+      // owner remains. Join its actual release, then recheck the fresh Lock.
+      // This never resumes input, authentication or a retired operation.
+      let timeout = DispatchWorkItem {
+        finish(Self.flutterError(code: "vault_expired", message: "Wallet lock expired."))
+      }
+      expiry = timeout
+      DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - IOSMonotonicClock.now()), execute: timeout)
+      prompt.afterCredentialRelease { released in
+        guard released else {
+          finish(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+        }
+        begin()
+      }
+    } else { begin() }
+  }
+
   /// Retains the process-local selection admission fence until command 6
   /// actually drains. This command cannot publish custody files, so a timeout
   /// remains a retryable selection drain rather than a global storage fault.
@@ -2416,6 +2481,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       // fence both their callback and a not-yet-started handoff above.
       publicSurface.retireUnderOpaqueSuccessor(ticket)
     }
+    backgroundRetiredCredentialPrompt = credentialPrompt
     credentialPresentations?.revoke(.cancelled, reason: "background")
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
@@ -3143,30 +3209,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
       }
-      guard lifecycleGate.ticketIfActive() != nil, !custodyUnavailable,
-            !hasPrivatePresentation, !cameraAdmissions.hasOwner,
-            walletAttempt == nil, walletPasscodeChange == nil,
-            responseDisplayId == nil else {
-        result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
-      }
-      let deadline = IOSMonotonicClock.now() + 120
-      func lockAfterDrain() {
-        self.rustQueue.async {
-          do {
-            try self.multiWallet.lock()
-            DispatchQueue.main.async { result(["version": 1, "status": "locked"]) }
-          } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { lockAfterDrain() }
-          } catch {
-            let failure = (error as? IOSVaultFailure) ?? .storage
-            DispatchQueue.main.async {
-              result(Self.flutterError(
-                code: failure.channelCode, message: "Wallet lock did not complete."))
-            }
-          }
-        }
-      }
-      lockAfterDrain()
+      lockVaultWallet(result: result)
     case "startVaultAddressScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address scan.")); return
