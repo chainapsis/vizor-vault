@@ -251,8 +251,10 @@ transport, with one incoming credential/privacy handler:
 
 | Method | Exact fields |
 | --- | --- |
-| `wordDisplay.phrase.awaitTerminal|consume` | `version:1,id` |
-| `wordDisplay.setup.awaitTerminal|consume` | `version:1,id,generation,revision` |
+| `wordDisplay.phrase.awaitTerminal` | `version:1,id` |
+| `wordDisplay.phrase.consume` | `version:1,id` |
+| `wordDisplay.setup.awaitTerminal` | `version:1,id,generation,revision` |
+| `wordDisplay.setup.consume` | `version:1,id,generation,revision` |
 
 IDs are existing 64-lowercase-hex purpose IDs. Setup uses the exact positive
 int64 generation/revision of wordsReady. Every reply echoes those fields and

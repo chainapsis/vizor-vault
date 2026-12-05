@@ -30,6 +30,7 @@ final class SetupFlowController extends ChangeNotifier {
   bool cleanupUncertain = false;
   SetupCredentialMethod method = SetupCredentialMethod.pin;
   bool useBiometrics = false;
+  bool biometricReminder = false;
 
   bool get canContinue => canEdit;
   bool get canEdit =>
@@ -59,6 +60,7 @@ final class SetupFlowController extends ChangeNotifier {
     result.ignore();
     _terminal = terminal;
     _mode = mode;
+    biometricReminder = false;
     _owner = null;
     _publicFrame = null;
     _cancelRequested = false;
@@ -278,6 +280,9 @@ final class SetupFlowController extends ChangeNotifier {
       return;
     }
     _owner = frame;
+    if (frame.phase == SetupFlowPhase.backupIntroduction) {
+      biometricReminder = frame.biometricNotice == SetupBiometricNotice.later;
+    }
     switch (frame.phase) {
       case SetupFlowPhase.lockChoice:
         _publicFrame = frame;

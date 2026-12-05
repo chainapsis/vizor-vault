@@ -38,6 +38,12 @@ final class WordDisplayController extends ChangeNotifier
       unawaited(close());
     });
     try {
+      if (const {
+        PrivacyState.lockUnconfirmed,
+        PrivacyState.unavailable,
+      }.contains(client.wordPrivacy?.state)) {
+        throw const WordDisplayTerminationFailure('vault_storage', true);
+      }
       if (!isCurrent() ||
           WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
         throw const NativeFailure('vault_phrase_interrupted');

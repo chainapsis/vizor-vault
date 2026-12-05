@@ -96,6 +96,7 @@ class _PhraseScreenState extends State<PhraseScreen> {
     if (_words case final words?) {
       return WordDisplayScreen(
         controller: words,
+        vaultLabel: widget.accountName.signingLabel,
         onClose: () => unawaited(words.close()),
       );
     }

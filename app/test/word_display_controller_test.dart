@@ -37,6 +37,23 @@ void main() {
     await native.dispose();
   });
 
+  test('a known unavailable privacy fence prevents observation and consume before W starts', () async {
+    native.wordPrivacy = const PrivacyCover(2, 1, PrivacyState.unavailable);
+    await expectLater(
+      controller.run(),
+      throwsA(
+        isA<WordDisplayTerminationFailure>().having(
+          (e) => e.cleanupUncertain,
+          'fence',
+          isTrue,
+        ),
+      ),
+    );
+    expect(native.requests, isEmpty);
+    expect(native.reads, isEmpty);
+    expect(native.cancellations, 1);
+    expect(controller.words, isNull);
+  });
   test('observe before consume, one read, local clear before exact close, no reconstruction', () async {
     final run = controller.run();
     await flushWords();

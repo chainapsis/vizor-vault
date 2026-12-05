@@ -23,10 +23,14 @@ class WordDisplayScreen extends StatelessWidget {
     required this.controller,
     required this.onClose,
     this.onContinue,
+    this.vaultLabel,
+    this.showBiometricReminder = false,
   });
   final WordDisplayController controller;
   final VoidCallback onClose;
   final VoidCallback? onContinue;
+  final String? vaultLabel;
+  final bool showBiometricReminder;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -35,16 +39,34 @@ class WordDisplayScreen extends StatelessWidget {
       final words = controller.words;
       if (words == null || words.disposed) return const Scaffold();
       return StepScaffold(
-        progress: onContinue == null ? null : SetupStage.backup.at(.3),
+        progress: onContinue == null ? null : SetupStage.backup.at(.08),
+        eyebrow: vaultLabel,
         title: 'Your secret passphrase',
+        subtitle: onContinue == null
+            ? null
+            : 'Write these 24 words on paper, in order.',
         animateContent: false,
         handlesSystemBack: false,
         onBack: onClose,
+        navigationControl: onContinue == null
+            ? BackChevron(
+                onPressed: onClose,
+                identifier: 'vault.wordDisplay.close',
+                semanticLabel: 'Hide secret passphrase',
+              )
+            : null,
         content: [
           const Text(
             'Accessibility reads word positions only, never the words.',
           ),
           const SizedBox(height: 16),
+          if (showBiometricReminder) ...[
+            const BadgeNote(
+              icon: VaultIcons.shield,
+              text: 'You can turn this on later in Settings › Unlock method.',
+            ),
+            const SizedBox(height: 16),
+          ],
           DecoratedBox(
             decoration: BoxDecoration(
               color: context.colors.darkCard,
@@ -121,9 +143,11 @@ class WordDisplayScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          const BadgeNote(
+          BadgeNote(
             icon: VaultIcons.shield,
-            text: 'Anyone who sees these words can take your funds.',
+            text: onContinue == null
+                ? 'Anyone who sees these words can take your funds.'
+                : 'Never type these words into another phone or app.',
           ),
         ],
         actions: [
@@ -131,7 +155,7 @@ class WordDisplayScreen extends StatelessWidget {
             identifier: onContinue == null
                 ? 'vault.wordDisplay.done'
                 : 'vault.wordDisplay.continue',
-            label: onContinue == null ? 'Done viewing' : 'Continue',
+            label: onContinue == null ? 'Hide' : 'I wrote them down',
             onPressed: onContinue ?? onClose,
           ),
         ],
@@ -288,5 +312,6 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
     controller: _words,
     onClose: () => unawaited(_words.close()),
     onContinue: _continue,
+    showBiometricReminder: widget.flow.biometricReminder,
   );
 }

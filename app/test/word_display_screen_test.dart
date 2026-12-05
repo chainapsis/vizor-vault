@@ -93,7 +93,7 @@ void main() {
               ),
               findsOneWidget,
             );
-            final done = find.widgetWithText(VaultButton, 'Done viewing');
+            final done = find.widgetWithText(VaultButton, 'Hide');
             expect(tester.getRect(done).bottom, lessThanOrEqualTo(size.height));
             await tester.tap(done);
             expect(owner.disposed, isTrue);
