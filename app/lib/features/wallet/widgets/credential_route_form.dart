@@ -49,6 +49,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   final _confirmationFocus = FocusNode(debugLabel: 'CredentialConfirmation');
   final _primaryField = GlobalKey();
   final _confirmationField = GlobalKey();
+  final _passwordHeading = GlobalKey();
   final _passwordRules = GlobalKey();
   final _passwordInputGroup = Object();
   late final VoidCallback _unregister;
@@ -56,6 +57,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   bool _focused = false;
   bool _feedbackAnimated = false;
   bool _revealScheduled = false;
+  double _passwordRevealTail = 0;
   final _shake = GlobalKey<ShakerState>();
   Timer? _clock;
   final _elapsed = Stopwatch();
@@ -141,6 +143,20 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           rect = guidance;
         }
       }
+      final heading = frame.isSetup
+          ? _passwordHeading.currentContext?.findRenderObject()
+          : null;
+      if (heading is RenderBox && heading.attached) {
+        final withHeading = rect.expandToInclude(
+          MatrixUtils.transformRect(
+            heading.getTransformTo(field),
+            heading.paintBounds,
+          ).inflate(12),
+        );
+        if (withHeading.height <= scrollable.position.viewportDimension) {
+          rect = withHeading;
+        }
+      }
       final end = viewport
           .getOffsetToReveal(field, 1, rect: rect, axis: Axis.vertical)
           .offset;
@@ -151,6 +167,35 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       var target = position.pixels;
       if (target < end) target = end;
       if (target > start) target = start;
+      if (heading is RenderBox && heading.attached) {
+        final headingTop = viewport.getOffsetToReveal(heading, 0).offset;
+        final headingBottom = viewport
+            .getOffsetToReveal(
+              heading,
+              0,
+              rect: Rect.fromLTWH(
+                0,
+                heading.size.height,
+                heading.size.width,
+                0,
+              ),
+            )
+            .offset;
+        // If the title and required guidance cannot fit together, move the
+        // complete title past the pinned header instead of clipping a line.
+        if (headingTop < target && target < headingBottom) {
+          target = math.min(start, headingBottom);
+        }
+        final missingTail = target - position.maxScrollExtent;
+        if (missingTail > .01 &&
+            MediaQuery.viewInsetsOf(fieldContext).bottom > 0) {
+          // A short form needs only the measured tail that lets its complete
+          // title pass the header while keeping input and rules clear.
+          setState(() => _passwordRevealTail += missingTail);
+          _schedulePasswordReveal();
+          return;
+        }
+      }
       target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
       if (target != position.pixels) position.jumpTo(target);
     });
@@ -329,14 +374,27 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         ],
       );
     }
+    final compactCurrentPassword =
+        frame.flow == CredentialFlow.change &&
+        frame.purpose == CredentialPurpose.current &&
+        frame.method == CredentialMethod.password &&
+        MediaQuery.viewInsetsOf(context).bottom > 0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (!frame.isSetup || frame.method == CredentialMethod.pin) ...[
-          const ExcludeSemantics(
-            child: VaultLogoMetal(size: VaultLogoMetal.promptSize),
+          ExcludeSemantics(
+            child: VaultLogoMetal(
+              size: compactCurrentPassword ? 36 : VaultLogoMetal.promptSize,
+            ),
           ),
-          SizedBox(height: compact ? VaultSpace.xs : 28),
+          SizedBox(
+            height: compactCurrentPassword
+                ? 12
+                : compact
+                ? VaultSpace.xs
+                : 28,
+          ),
         ],
         CredentialTitle(_prompt, availableWidth: width),
         if (_detail case final detail?) ...[
@@ -629,7 +687,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                     24,
                     compact ? VaultSpace.xs : 16,
                     24,
-                    16,
+                    16 +
+                        (frame.isSetup &&
+                                MediaQuery.viewInsetsOf(context).bottom > 0
+                            ? _passwordRevealTail
+                            : 0),
                   ),
                   child: Align(
                     alignment: Alignment.topCenter,
@@ -639,13 +701,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _heading(
-                            context,
-                            math.min(
-                              520.0,
-                              math.max(0.0, bounds.maxWidth - 48),
+                          SizedBox(
+                            key: _passwordHeading,
+                            child: _heading(
+                              context,
+                              math.min(
+                                520.0,
+                                math.max(0.0, bounds.maxWidth - 48),
+                              ),
+                              compact: compact,
                             ),
-                            compact: compact,
                           ),
                           SizedBox(height: compact ? VaultSpace.xs : 28),
                           if (_enabled) ...[
