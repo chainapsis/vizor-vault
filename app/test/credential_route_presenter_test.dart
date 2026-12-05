@@ -107,6 +107,7 @@ void main() {
           '1'.padLeft(64, '0'),
           purpose: CredentialPurpose.values.byName(frame['purpose'] as String),
           method: CredentialMethod.values.byName(frame['method'] as String),
+          feedback: CredentialFeedback.values.byName(frame['feedback'] as String? ?? 'none'),
         ),
       ),
     );
@@ -115,6 +116,59 @@ void main() {
   }
 
   Future<void> activate(WidgetTester tester) => _paint(tester);
+
+  for (final height in [812.0, 568.0]) {
+    testWidgets(
+      'duplicate PIN feedback remains readable at 200 percent / height=$height',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(375, height);
+        tester.view.padding = const FakeViewPadding(top: 50, bottom: 34);
+        tester.view.viewPadding = const FakeViewPadding(top: 50, bottom: 34);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(() {
+          debugDefaultTargetPlatformOverride = null;
+          tester.view.resetDevicePixelRatio();
+          tester.view.resetPhysicalSize();
+          tester.view.resetPadding();
+          tester.view.resetViewPadding();
+          tester.platformDispatcher.clearTextScaleFactorTestValue();
+        });
+        await mount(tester);
+        await present(tester, {
+          ..._frame(
+            flow: 'setupCreate',
+            purpose: 'set',
+            actions: const ['back'],
+          ),
+          'feedback': 'duplicate',
+        });
+        await activate(tester);
+        await tester.pumpAndSettle();
+        final feedback = find.text(
+          'Another vault uses this PIN. Choose a different PIN.',
+        );
+        await tester.ensureVisible(feedback);
+        await tester.pumpAndSettle();
+        final scroll = find.descendant(
+          of: find.byType(CredentialRouteForm),
+          matching: find.byType(CustomScrollView),
+        );
+        final viewport = tester.getRect(scroll);
+        final message = tester.getRect(feedback);
+        expect(message.top, greaterThanOrEqualTo(viewport.top));
+        expect(message.bottom, lessThanOrEqualTo(viewport.bottom));
+        final zero = find.bySemanticsIdentifier('vault.credential.pin.key.0');
+        await tester.ensureVisible(zero);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(zero).shortestSide, greaterThanOrEqualTo(44));
+        expect(tester.getRect(zero).bottom, lessThanOrEqualTo(height - 34));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final scenario in [
     (name: 'unlock', frame: _frame()),
     (
