@@ -48,7 +48,6 @@ class StepScaffold extends StatelessWidget {
     this.handlesSystemBack = true,
     this.navigationControl,
     this.navigationAtEnd = false,
-    this.dockFollowsKeyboard = true,
   }) : assert(!close || onClose != null);
 
   final StepPosition? progress;
@@ -104,9 +103,8 @@ class StepScaffold extends StatelessWidget {
   final Widget? navigationControl;
   final bool navigationAtEnd;
 
-  /// If false, keep actions at the screen bottom behind the system keyboard.
-  /// The scrolling body still avoids the reported keyboard inset.
-  final bool dockFollowsKeyboard;
+  // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
+  static const _iosKeyboardDismissExtent = 48.0 + 16.0;
 
   /// Tasks without setup progress or an illustration use a navigation title.
   bool get titleInBar =>
@@ -189,109 +187,125 @@ class StepScaffold extends StatelessWidget {
     final barHeight = _TopBar.heightFor(context, barTitle);
     final under = topInset + barHeight;
     final contentRevealStart = revealIndex;
-    final page = AnnotatedRegion<SystemUiOverlayStyle>(
-      value: c.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-      child: Scaffold(
-        backgroundColor: c.canvas,
-        resizeToAvoidBottomInset: dockFollowsKeyboard,
-        body: SafeArea(
-          top: false,
-          bottom: false,
-          child: LayoutBuilder(
-            builder: (context, pageBounds) => Column(
-              children: [
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, bodyBounds) {
-                      final dockHeight =
-                          pageBounds.maxHeight - bodyBounds.maxHeight;
-                      final keyboardOverlap = dockFollowsKeyboard
-                          ? 0.0
-                          : math.max(
-                              0.0,
-                              MediaQuery.viewInsetsOf(context).bottom -
-                                  dockHeight,
-                            );
-                      return Padding(
-                        padding: EdgeInsets.only(bottom: keyboardOverlap),
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              // Scrolling pixels stop below the pinned title and controls.
-                              top: under,
-                              child: MediaQuery.removePadding(
-                                context: context,
-                                removeTop: true,
-                                child:
-                                    body ??
-                                    EdgeFade(
-                                      topExtent: 12,
-                                      bottom: actions.isNotEmpty,
-                                      child: SingleChildScrollView(
-                                        padding: EdgeInsets.fromLTRB(
-                                          VaultSpace.page,
-                                          16,
-                                          VaultSpace.page,
-                                          40,
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment: align,
-                                          children: [
-                                            ...header,
-                                            if (header.isNotEmpty &&
-                                                content.isNotEmpty)
-                                              SizedBox(height: headingGap),
-                                            for (final (index, child)
-                                                in content.indexed)
-                                              Reveal(
-                                                index:
-                                                    contentRevealStart + index,
-                                                enabled: animateContent,
-                                                child: child,
-                                              ),
-                                          ],
+    final page = Actions(
+      actions: <Type, Action<Intent>>{
+        EditableTextTapOutsideIntent:
+            CallbackAction<EditableTextTapOutsideIntent>(
+              onInvoke: (intent) {
+                intent.focusNode.unfocus();
+                return null;
+              },
+            ),
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: c.isDark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+        child: Scaffold(
+          backgroundColor: c.canvas,
+          resizeToAvoidBottomInset: false,
+          body: SafeArea(
+            top: false,
+            bottom: false,
+            child: LayoutBuilder(
+              builder: (context, pageBounds) => Column(
+                children: [
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, bodyBounds) {
+                        final dockHeight =
+                            pageBounds.maxHeight - bodyBounds.maxHeight;
+                        final keyboard = MediaQuery.viewInsetsOf(context)
+                            .bottom;
+                        final controlReserve =
+                            keyboard > 0 &&
+                                Theme.of(context).platform == TargetPlatform.iOS
+                            ? _iosKeyboardDismissExtent
+                            : 0;
+                        final keyboardOverlap = math.max(
+                          0.0,
+                          keyboard + controlReserve - dockHeight,
+                        );
+                        return Padding(
+                          padding: EdgeInsets.only(bottom: keyboardOverlap),
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                // Scrolling pixels stop below the pinned title and controls.
+                                top: under,
+                                child: MediaQuery.removePadding(
+                                  context: context,
+                                  removeTop: true,
+                                  child:
+                                      body ??
+                                      EdgeFade(
+                                        topExtent: 12,
+                                        bottom: actions.isNotEmpty,
+                                        child: SingleChildScrollView(
+                                          padding: EdgeInsets.fromLTRB(
+                                            VaultSpace.page,
+                                            16,
+                                            VaultSpace.page,
+                                            40,
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment: align,
+                                            children: [
+                                              ...header,
+                                              if (header.isNotEmpty &&
+                                                  content.isNotEmpty)
+                                                SizedBox(height: headingGap),
+                                              for (final (index, child)
+                                                  in content.indexed)
+                                                Reveal(
+                                                  index:
+                                                      contentRevealStart +
+                                                      index,
+                                                  enabled: animateContent,
+                                                  child: child,
+                                                ),
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                    ),
-                              ),
-                            ),
-                            Positioned(
-                              top: topInset,
-                              left: 0,
-                              right: 0,
-                              child: VaultToastAnchor(
-                                child: _TopBar(
-                                  height: barHeight,
-                                  title: barTitle,
-                                  showBack: showBack,
-                                  progress: progress,
-                                  close: close,
-                                  closeIdentifier: closeIdentifier,
-                                  onAction: close ? onClose : onBack,
-                                  backFenced: backFenced,
-                                  navigationControl: navigationControl,
-                                  navigationAtEnd: navigationAtEnd,
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                if (actions.isNotEmpty)
-                  dockFollowsKeyboard
-                      ? Dock(children: actions)
-                      : MediaQuery(
-                          data: MediaQuery.of(context).copyWith(
-                            padding: MediaQuery.paddingOf(context).copyWith(
-                              bottom: MediaQuery.viewPaddingOf(context).bottom,
-                            ),
+                              Positioned(
+                                top: topInset,
+                                left: 0,
+                                right: 0,
+                                child: VaultToastAnchor(
+                                  child: _TopBar(
+                                    height: barHeight,
+                                    title: barTitle,
+                                    showBack: showBack,
+                                    progress: progress,
+                                    close: close,
+                                    closeIdentifier: closeIdentifier,
+                                    onAction: close ? onClose : onBack,
+                                    backFenced: backFenced,
+                                    navigationControl: navigationControl,
+                                    navigationAtEnd: navigationAtEnd,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                          child: Dock(children: actions),
+                        );
+                      },
+                    ),
+                  ),
+                  if (actions.isNotEmpty)
+                    MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        padding: MediaQuery.paddingOf(context).copyWith(
+                          bottom: MediaQuery.viewPaddingOf(context).bottom,
                         ),
-              ],
+                      ),
+                      child: Dock(children: actions),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

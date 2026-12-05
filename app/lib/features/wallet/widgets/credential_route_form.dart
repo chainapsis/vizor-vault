@@ -50,6 +50,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   final _primaryField = GlobalKey();
   final _confirmationField = GlobalKey();
   final _passwordRules = GlobalKey();
+  final _passwordInputGroup = Object();
   late final VoidCallback _unregister;
   bool _retired = false;
   bool _focused = false;
@@ -465,6 +466,27 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     );
   }
 
+  Widget _passwordRegion(Widget child, {bool dismissOutside = false}) =>
+      TapRegion(
+        groupId: _passwordInputGroup,
+        onTapOutside: dismissOutside
+            ? (event) {
+                final fieldContext = _primaryField.currentContext;
+                if (fieldContext == null) return;
+                Actions.invoke(
+                  fieldContext,
+                  EditableTextTapOutsideIntent(
+                    focusNode: _confirmationFocus.hasFocus
+                        ? _confirmationFocus
+                        : _primaryFocus,
+                    pointerDownEvent: event,
+                  ),
+                );
+              }
+            : null,
+        child: child,
+      );
+
   Widget _pinBody(BuildContext context, BoxConstraints bounds) {
     final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
     final side = ((width - 48) / 3).clamp(44.0, 76.0);
@@ -627,46 +649,51 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                           ),
                           SizedBox(height: compact ? VaultSpace.xs : 28),
                           if (_enabled) ...[
-                            Shaker(
-                              key: confirmationError ? null : _shake,
-                              child: VaultSecretTextField(
-                                key: _primaryField,
-                                label: 'Password',
-                                controller: _password,
-                                identifier:
-                                    VaultSemanticIds.credentialPasswordPrimary,
-                                enabled: _enabled,
-                                error: passwordError,
-                                focusNode: _primaryFocus,
-                                textInputAction: frame.combinedPassword
-                                    ? TextInputAction.next
-                                    : TextInputAction.done,
-                                onChanged: () => setState(() {}),
-                                onSubmitted: frame.combinedPassword
-                                    ? () {
-                                        if (_enabled) {
-                                          _confirmationFocus.requestFocus();
+                            _passwordRegion(
+                              Shaker(
+                                key: confirmationError ? null : _shake,
+                                child: VaultSecretTextField(
+                                  key: _primaryField,
+                                  label: 'Password',
+                                  controller: _password,
+                                  identifier: VaultSemanticIds
+                                      .credentialPasswordPrimary,
+                                  enabled: _enabled,
+                                  error: passwordError,
+                                  focusNode: _primaryFocus,
+                                  textInputAction: frame.combinedPassword
+                                      ? TextInputAction.next
+                                      : TextInputAction.done,
+                                  onChanged: () => setState(() {}),
+                                  onSubmitted: frame.combinedPassword
+                                      ? () {
+                                          if (_enabled) {
+                                            _confirmationFocus.requestFocus();
+                                          }
                                         }
-                                      }
-                                    : _submitPassword,
+                                      : _submitPassword,
+                                ),
                               ),
+                              dismissOutside: true,
                             ),
                             if (frame.combinedPassword) ...[
                               const SizedBox(height: 10),
-                              Shaker(
-                                key: confirmationError ? _shake : null,
-                                child: VaultSecretTextField(
-                                  key: _confirmationField,
-                                  label: 'Enter it again',
-                                  semanticLabel: 'Confirm password',
-                                  controller: _confirmation,
-                                  identifier: VaultSemanticIds
-                                      .credentialPasswordConfirmation,
-                                  enabled: _enabled,
-                                  error: confirmationError,
-                                  focusNode: _confirmationFocus,
-                                  onChanged: () => setState(() {}),
-                                  onSubmitted: _submitPassword,
+                              _passwordRegion(
+                                Shaker(
+                                  key: confirmationError ? _shake : null,
+                                  child: VaultSecretTextField(
+                                    key: _confirmationField,
+                                    label: 'Enter it again',
+                                    semanticLabel: 'Confirm password',
+                                    controller: _confirmation,
+                                    identifier: VaultSemanticIds
+                                        .credentialPasswordConfirmation,
+                                    enabled: _enabled,
+                                    error: confirmationError,
+                                    focusNode: _confirmationFocus,
+                                    onChanged: () => setState(() {}),
+                                    onSubmitted: _submitPassword,
+                                  ),
                                 ),
                               ),
                             ],
@@ -745,18 +772,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           backFenced: !canNavigate,
           navigationControl: navigationControl,
           navigationAtEnd: trailingClose,
-          dockFollowsKeyboard: pin,
-          body: pin
-              ? body
-              : GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  excludeFromSemantics: true,
-                  onTap: () {
-                    _primaryFocus.unfocus();
-                    _confirmationFocus.unfocus();
-                  },
-                  child: body,
-                ),
+          body: body,
           actions: pin
               ? const []
               : [

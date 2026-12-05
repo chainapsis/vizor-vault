@@ -185,11 +185,13 @@ Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
 action dock reserves its controls, 12 points between actions and the greater of the
 bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
-actions remain legible and reachable while content moves. By default the dock
-resizes above the keyboard. Credential forms keep it at the original screen
-bottom, including the bottom safe area, behind the keyboard instead. Their
-scrolling body ends at the keyboard's reported top; closing the keyboard reveals
-the same full-width dock again.
+actions remain legible and reachable while content moves. The dock stays at the
+original screen bottom, including the bottom safe area, behind the keyboard.
+The body alone avoids the reported keyboard and, on iOS, the native dismiss
+control's 48-point height and 16-point gap. Closing the keyboard reveals the same
+full-width dock. A shared outside-tap action unfocuses editable input on touch
+as well as pointer devices; composite input regions preserve their hit groups
+without consuming navigation or submit actions.
 Use the compact layout where needed and preserve the reading order when
 columns or rows stack.
 
