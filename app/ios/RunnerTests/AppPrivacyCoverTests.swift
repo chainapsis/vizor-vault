@@ -110,7 +110,7 @@ final class AppPrivacyCoverTests: XCTestCase {
   }
 
   func testPendingCommitKeepsPrivacyResponsiveAndRevokesBeforeExactWorkerCleanup() throws {
-    for reason in ["background", "lock", "capture"] {
+    for reason in ["background", "lock", "capture", "detached"] {
       let h = PrivacyHarness()
       let gate = IOSVaultStorageGate()
       let root = try gate.reserveOwner(), use = try root.acquireUse()
@@ -164,6 +164,7 @@ final class AppPrivacyCoverTests: XCTestCase {
       XCTAssertNil(submission, "Privacy readiness is independent of the blocked commit")
       h.safe = false
       h.owner.require()
+      if reason == "detached" { h.owner.detach() }
       operation.revoke(reason: reason)
       try call("revoke", ["version": 1, "operation": id]) { revoked = $0 as? [String: Any] }
       XCTAssertTrue(operation.isRevoked)
@@ -183,6 +184,10 @@ final class AppPrivacyCoverTests: XCTestCase {
       XCTAssertEqual(value?["code"] as? String, code)
       XCTAssertEqual((revoked?["result"] as? [String: Any])?["outcome"] as? String, "completed")
       XCTAssertNoThrow(try gate.reserveRemoval().close())
+      if reason == "detached" {
+        h.safe = true
+        XCTAssertEqual(try h.ready(h.owner.fields)["status"] as? String, "unsafe")
+      }
     }
   }
 }

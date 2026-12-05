@@ -8697,6 +8697,80 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testEngineReplacementRetainsAcceptedWorkerUntilDrainForLiveAndDetachedRoots() throws {
+    for detached in [false, true] {
+      let (store, keychain, directory) = try actualMultiWalletStore()
+      defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+      try store.lock()
+      let admission = IOSRustAdmission()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+      let bridge = NativeBridge(testVault: coordinator, admission: admission,
+        testPresentationSafe: { true }, testMultiWallet: store)
+      let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
+      let context = try privacyWindow(bridge, old)
+      defer { onMain { context.close() } }
+      let entered = expectation(description: "accepted original credential worker held")
+      let ended = expectation(description: "original operation ends only after worker drain")
+      let release = DispatchSemaphore(value: 0)
+      defer { keychain.onCopy = nil; release.signal() }
+      var original: Any?, replied = false
+      onMain {
+        old.call("vaultInspect", arguments: ["version": 2]) {
+          original = $0; replied = true; ended.fulfill()
+        }
+      }
+      waitForWalletPIN(in: context.root)
+      let stale = try XCTUnwrap(onMainValue { old.credentialChallenge })
+      keychain.onCopy = { entered.fulfill(); _ = release.wait(timeout: .now() + 8) }
+      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+      wait(for: [entered], timeout: 3)
+      var successor: UIViewController!, window: UIWindow!, oldRoot: UIView!
+      try onMain {
+        let scene = try XCTUnwrap(context.window.windowScene)
+        oldRoot = context.root.view
+        if detached { context.window.rootViewController = nil }
+        successor = UIViewController(); window = UIWindow(windowScene: scene)
+        window.rootViewController = successor; window.makeKeyAndVisible()
+        next.configure(bridge, presenter: successor)
+        XCTAssertTrue(oldRoot.isHidden)
+        XCTAssertFalse(oldRoot.isUserInteractionEnabled)
+        XCTAssertTrue(oldRoot.accessibilityElementsHidden)
+        XCTAssertFalse(old.hasCredentialHandler)
+        XCTAssertTrue(next.hasCredentialHandler)
+        XCTAssertFalse(replied, "Actual configure cannot manufacture worker drain")
+        expectRemovalBlocked(coordinator.storageGate, by: .busy)
+        var blocked: Any?
+        next.call("vaultInspect", arguments: ["version": 2]) { blocked = $0 }
+        XCTAssertEqual((blocked as? FlutterError)?.code, "vault_busy")
+        XCTAssertEqual(next.secretCall("verify", arguments: [
+          "version": 1, "operation": stale["operation"]!, "token": stale["token"]!,
+          "method": "pin", "primary": FlutterStandardTypedData(bytes: Data("123456".utf8)),
+          "confirmation": NSNull()]), .staleRoute)
+      }
+      defer { onMain { window?.isHidden = true; window?.rootViewController = nil } }
+      keychain.onCopy = nil; release.signal()
+      wait(for: [ended], timeout: 8)
+      XCTAssertEqual((original as? [String: Any])?["status"] as? String, "cancelled")
+      XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+      XCTAssertEqual(store.observation().state, .locked)
+      let freshEnded = expectation(description: "successor requires a fresh credential and can cancel")
+      onMain {
+        next.call("vaultInspect", arguments: ["version": 2]) { value in
+          XCTAssertEqual((value as? [String: Any])?["status"] as? String, "cancelled")
+          freshEnded.fulfill()
+        }
+      }
+      waitForWalletPIN(in: successor)
+      onMain {
+        XCTAssertEqual(next.credentialChallenge?["purpose"] as? String, "unlock")
+        XCTAssertEqual(next.credentialAction(.cancel), .accepted)
+      }
+      wait(for: [freshEnded], timeout: 8)
+      onMain { XCTAssertTrue(oldRoot.isHidden); XCTAssertTrue(oldRoot.accessibilityElementsHidden) }
+    }
+  }
+
   func testEngineReplacementRevokesUnusedCapabilityAndPermanentlyConcealsOldRoot() throws {
     for detached in [false, true] {
       let (store, _, directory) = try actualMultiWalletStore()
@@ -8824,6 +8898,54 @@ final class VaultTests: XCTestCase {
     XCTAssertThrowsError(try coordinator.storageGate.reserveRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
     XCTAssertEqual((bridgeCall(peer, "cancelSetupFlow", owner) as? [String: Any])?["phase"] as? String, "cancelled")
     XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+  }
+
+  func testEngineReplacementRetiresPasscodeParentAfterConfirmBackWithoutActiveChild() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, old)
+    defer { onMain { context.close() } }
+    let id = String(repeating: "d", count: 64)
+    let rewound = expectation(description: "Confirm Back retains only the change parent")
+    onMain {
+      old.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": id]) {
+        XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "rewound")
+        rewound.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.root)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    let set = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { old.credentialChallenge?["purpose"] as? String == "set" }
+    }, evaluatedWith: nil)
+    wait(for: [set], timeout: 8)
+    onMain { enterWalletPIN([6, 5, 4, 3, 2, 1], in: context.root) }
+    let confirm = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { old.credentialChallenge?["purpose"] as? String == "confirm" }
+    }, evaluatedWith: nil)
+    wait(for: [confirm], timeout: 3)
+    onMain { XCTAssertEqual(old.credentialAction(.back), .accepted) }
+    wait(for: [rewound], timeout: 3)
+    onMain { XCTAssertNil(bridge.testCredentialPrompt) }
+    expectRemovalBlocked(coordinator.storageGate, by: .busy)
+    onMain {
+      next.automaticPrivacyReady = false
+      next.configure(bridge, presenter: context.root)
+    }
+    let drained = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !bridge.hasPrivatePresentation }
+    }, evaluatedWith: nil)
+    wait(for: [drained], timeout: 3)
+    XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+    XCTAssertEqual((bridgeCall(next, "launchVaultPasscodeChange", ["version": 1, "id": id]) as? FlutterError)?.code,
+      "vault_cancelled", "A replacement engine cannot resume the old authorization grant")
+    onMain { XCTAssertNil(bridge.testCredentialPrompt); XCTAssertTrue(bridge.requiresPrivacyCover) }
   }
 
   func testEngineReplacementRetiresIdleSetupParentBeforeReleasingStorage() throws {
