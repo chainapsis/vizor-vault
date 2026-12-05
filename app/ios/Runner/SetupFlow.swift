@@ -28,7 +28,7 @@ struct IOSSetupFlowRequest {
         keys = ["version", "id", "generation", "revision", "action"]
       } else { keys = ["version", "id", "generation", "revision", "method", "useBiometrics"] }
     case "readSetupFlow", "cancelSetupFlow", "awaitSetupTermination": keys = ["version", "id", "generation"]
-    case "acknowledgeSetupFrame", "awaitSetupCompletion": keys = ["version", "id", "generation", "revision"]
+    case "awaitSetupCompletion": keys = ["version", "id", "generation", "revision"]
     default: return nil
     }
     guard let source = arguments as? [String: Any], Set(source.keys) == keys,
@@ -93,7 +93,6 @@ final class IOSSetupFlowOwner {
     case completed, cancelled, cancelledAfterBackupExhaustion, failed
   }
   private enum NativeReturn { case credentials, words }
-  static let frameBudget: TimeInterval = 10
   let id: String
   let generation: Int64
   private let mode: IOSRecoverySession.Mode
@@ -103,9 +102,10 @@ final class IOSSetupFlowOwner {
   private var useBiometrics = false
   private let capability: IOSVaultBiometrics.SetupCapability
   private let start: Start
+  private let resumeCredential: Start
+  private var credentialSetCheckpoint = false
   private let continueBackup: (IOSSetupBackupAction) throws -> Void
   private let cancelPresentation: () -> Void
-  private let releaseFrameCover: () -> Bool
   private var pendingContinue: Reply?
   private var completionWaiter: Reply?
   private var terminationWaiter: Reply?
@@ -114,27 +114,23 @@ final class IOSSetupFlowOwner {
   private var backupActionInFlight = false
   private var nativeReturn: NativeReturn?
   private var biometricNoticeLater = false
-  private var frameExpired = false
   private var cancellationWaiters: [Reply] = []
   private var cancelling = false
-  private var acknowledged = false
   private var failure: IOSVaultFailure?
   private var interruptedFailure: IOSVaultFailure?
-  private var frameExpiry: DispatchWorkItem?
 
   init(id: String, generation: Int64, mode: IOSRecoverySession.Mode,
        capability: IOSVaultBiometrics.SetupCapability,
-       start: @escaping Start, continueBackup: @escaping (IOSSetupBackupAction) throws -> Void,
-       cancel: @escaping () -> Void,
-       releaseFrameCover: @escaping () -> Bool) {
+       start: @escaping Start, resumeCredential: @escaping Start = { _, _, _ in throw IOSVaultFailure.invalidInput },
+       continueBackup: @escaping (IOSSetupBackupAction) throws -> Void,
+       cancel: @escaping () -> Void) {
     precondition(generation > 0)
     self.id = id; self.generation = generation; self.mode = mode; self.capability = capability
     self.start = start; cancelPresentation = cancel
+    self.resumeCredential = resumeCredential
     self.continueBackup = continueBackup
-    self.releaseFrameCover = releaseFrameCover
   }
 
-  deinit { frameExpiry?.cancel() }
 
   var isTerminal: Bool {
     switch phase {
@@ -170,51 +166,32 @@ final class IOSSetupFlowOwner {
     return value
   }
 
-  func awaitPublicFrame() {
+  func proceed(_ request: IOSSetupFlowRequest, admitted: () -> Void = {}, reply: @escaping Reply) throws {
     precondition(Thread.isMainThread)
-    guard isPublicChoice, !acknowledged, !cancelling, !frameExpired else { return }
-    frameExpiry?.cancel()
-    let expected = revision
-    let work = DispatchWorkItem { [weak self] in self?.expirePublicFrame(revision: expected) }
-    frameExpiry = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.frameBudget, execute: work)
-  }
-
-  func expirePublicFrame(revision expected: Int64) {
-    guard isPublicChoice, revision == expected, !acknowledged, !cancelling, !frameExpired else { return }
-    frameExpired = true
-    frameExpiry?.cancel(); frameExpiry = nil
-    // Saving's visual deadline cannot cancel, retry or renew accepted work.
-    // Its exact opaque cover remains until the real terminal cleanup.
-    if phase == .saving { return }
-    interrupt(.expired)
-  }
-
-  func acknowledge(_ request: IOSSetupFlowRequest) throws -> Snapshot {
-    precondition(Thread.isMainThread)
-    guard matches(request), request.revision == revision,
-          isPublicChoice, !cancelling, !frameExpired else { throw IOSVaultFailure.invalidInput }
-    if !acknowledged {
-      guard releaseFrameCover() else { throw IOSVaultFailure.inactive }
-      acknowledged = true
-      frameExpiry?.cancel(); frameExpiry = nil
+    if credentialSetCheckpoint {
+      guard matches(request), request.revision == revision, !cancelling, pendingContinue == nil,
+            request.action == nil, request.method == method, request.useBiometrics == useBiometrics else {
+        throw IOSVaultFailure.invalidInput
+      }
+      admitted()
+      credentialSetCheckpoint = false
+      pendingContinue = reply
+      let expected = revision
+      do { try resumeCredential(method, useBiometrics) { [weak self] in self?.returnedToChoice(revision: expected) } }
+      catch { interrupt((error as? IOSVaultFailure) ?? .native) }
+      return
     }
-    return ["version": 1, "id": id, "generation": generation,
-      "revision": revision, "acknowledged": true]
-  }
-
-  func proceed(_ request: IOSSetupFlowRequest, reply: @escaping Reply) throws {
-    precondition(Thread.isMainThread)
     if let action = request.action {
       guard matches(request), request.revision == revision, mode == .create,
-            acknowledged, !frameExpired, !cancelling, !backupActionInFlight, pendingContinue == nil,
+            !cancelling, !backupActionInFlight, pendingContinue == nil,
             (phase == .backupIntroduction && action == .revealWords)
               || (phase == .backupExhausted && action == .showWordsAgain)
               || (phase == .backupConfirmed && action == .save) else { throw IOSVaultFailure.invalidInput }
+      admitted()
       pendingContinue = reply
       backupActionInFlight = true
       if action != .save {
-        phase = .nativeFlow; revision += 1; acknowledged = false
+        phase = .nativeFlow; revision += 1
         nativeReturn = .words
       }
       do { try continueBackup(action) }
@@ -222,13 +199,14 @@ final class IOSSetupFlowOwner {
       return
     }
     guard matches(request), request.revision == revision, phase == .lockChoice,
-          acknowledged, !frameExpired, !cancelling, pendingContinue == nil,
+          !cancelling, pendingContinue == nil,
           let method = request.method, let useBiometrics = request.useBiometrics,
           !useBiometrics || capability.availability == .available else {
       throw IOSVaultFailure.invalidInput
     }
+    admitted()
     self.method = method; self.useBiometrics = useBiometrics
-    phase = .nativeFlow; revision += 1; acknowledged = false
+    phase = .nativeFlow; revision += 1
     nativeReturn = .credentials
     pendingContinue = reply
     let expected = revision
@@ -243,11 +221,24 @@ final class IOSSetupFlowOwner {
     precondition(Thread.isMainThread)
     guard phase == .nativeFlow, nativeReturn == .credentials, revision == expected, !cancelling else { return }
     phase = .lockChoice; revision += 1
+    credentialSetCheckpoint = false
     nativeReturn = nil
-    acknowledged = false; frameExpired = false
     let reply = pendingContinue; pendingContinue = nil
-    awaitPublicFrame()
     reply?(snapshot)
+  }
+
+  var canRewindCredentialChild: Bool {
+    phase == .nativeFlow && nativeReturn == .credentials && pendingContinue != nil &&
+      !credentialSetCheckpoint && !cancelling && revision < Int64.max
+  }
+
+  func completeCredentialRewind() {
+    precondition(Thread.isMainThread)
+    guard canRewindCredentialChild else { return }
+    credentialSetCheckpoint = true
+    revision += 1
+    let reply = pendingContinue; pendingContinue = nil
+    reply?(["version": 1, "id": id, "generation": generation, "revision": revision, "status": "rewound"])
   }
 
   /// Only the accepted native submission reports this fact. It does not expose
@@ -280,9 +271,8 @@ final class IOSSetupFlowOwner {
     nativeReturn = nil
     if next == .saving { savingRevision = revision }
     self.biometricNoticeLater = biometricNoticeLater
-    acknowledged = false; frameExpired = false; backupActionInFlight = false
+    backupActionInFlight = false
     let reply = pendingContinue; pendingContinue = nil
-    awaitPublicFrame()
     reply?(snapshot)
   }
 
@@ -317,7 +307,6 @@ final class IOSSetupFlowOwner {
     cancellationWaiters.append(reply)
     guard !cancelling else { return }
     cancelling = true
-    frameExpiry?.cancel(); frameExpiry = nil
     cancelPresentation()
   }
 
@@ -333,7 +322,6 @@ final class IOSSetupFlowOwner {
   func settle(_ result: Result<Void, IOSVaultFailure>) {
     precondition(Thread.isMainThread)
     guard !isTerminal else { return }
-    frameExpiry?.cancel(); frameExpiry = nil
     revision += 1
     switch result {
     case .success: phase = .completed

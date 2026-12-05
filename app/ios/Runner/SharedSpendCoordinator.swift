@@ -1337,6 +1337,7 @@ final class IOSSigningRoundCoordinator {
   }
 
   func finish(id: String, reviewId: String, binding: String,
+              admitted: () -> Void = {},
               completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id, let stage = current.stage,
@@ -1357,6 +1358,7 @@ final class IOSSigningRoundCoordinator {
       diagnostics.fail("expired")
       completion(.failure(.expired)); terminateCurrent(.expired); return
     }
+    admitted()
     stage.phase = .authorizing
     finishProtected(reviewToken, review.binding, review.pinSigningDetail, actionDeadline, current.storageOwner, diagnostics) { result in
       guard self.operation === current, current.stage === stage, stage.phase == .authorizing else { return }

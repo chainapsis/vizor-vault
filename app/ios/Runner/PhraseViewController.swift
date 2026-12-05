@@ -2,7 +2,7 @@ import UIKit
 
 /// Native secret UI. No UITextInput, IME, clipboard, state restoration or
 /// complete-phrase String is used. Screen capture prevention is not promised.
-final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent {
+final class IOSPhraseViewController: UIViewController {
   enum CaptureState { case safe, captured, unknown }
   let id: String
   private let idle: IOSIdlePreferenceController
@@ -11,18 +11,12 @@ final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent
   private let storageOwner: IOSVaultStorageGate.Owner
   private let pinWallet: (session: IOSWalletSelectionSession, name: String)?
 
-  func pinWalletName(for session: IOSWalletSelectionSession) -> String? {
-    guard let pinWallet, pinWallet.session == session else { return nil }
-    return pinWallet.name
-  }
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var words: IOSPhraseWords?
   private var dictionary: [String] = []
   private var cleanupResult: Result<Void, IOSVaultFailure>?
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var closed = false
-  private var credentialOverlaySuspended = false
-  private var startScheduled = false
   private var started = false
   private var hasShownWords = false
   private(set) var cancelledByUser = false
@@ -139,72 +133,48 @@ final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent
       completeIfReady()
       return
     }
-    guard !started else { resumeWhenSafe(); return }
     attachedWindow = view.window
     attachedScene = view.window?.windowScene
     if #unavailable(iOS 17.0), let screen = view.window?.windowScene?.screen {
       observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
         object: screen, queue: .main) { [weak self] _ in self?.captureChanged() })
     }
-    scheduleStart()
+    guard started, words != nil else { finish(.failure(.inactive)); return }
+    resumeWhenSafe()
   }
 
-  private func scheduleStart() {
-    guard !closed, !started, !startScheduled else { return }
-    startScheduled = true
-    // viewDidAppear can still be inside UIKit's presentation transition. The
-    // selected-wallet PIN must be presented from the stable phrase owner.
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      self.startScheduled = false
-      self.startIfReady()
-    }
-  }
-
-  private func startIfReady() {
-    guard !closed, !started else { return }
-    guard attachedWindow === view.window, attachedScene === view.window?.windowScene,
-          storageOwner.isCurrent else {
-      finish(.failure(.cancelled)); return
-    }
-    let capture = captureState()
-    guard capture == .safe else {
-      diagnostics.fail("capture-unsafe")
-      finish(.failure(capture == .captured ? .screenCaptureActive : .unavailable)); return
-    }
-    guard UIApplication.shared.applicationState == .active,
-          attachedScene?.activationState == .foregroundActive else {
-      shield.isHidden = false
-      setPrivateAccessibilityHidden(true)
-      diagnostics.mark("phrase-waiting-display")
-      return
-    }
+  /// Authenticate before UIKit presents this word surface. No route cover handoff.
+  func prepare(completion prepared: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard !closed, !started, storageOwner.isCurrent else { prepared(.failure(.inactive)); return }
     do {
       try IOSRecoveryStyle.registerFonts()
-      let entryContent = shield.subviews
-      entryAppearance.prepare(entryContent, over: shield)
-      entryAppearance.reveal(entryContent)
       dictionary = try IOSRecoveryDictionary.load()
-      started = true
-      coordinator.withStorageOwner(storageOwner) { coordinator.revealPhrase(id: id, conceal: { [weak self] failure in
+    } catch { finish(.failure((error as? IOSVaultFailure) ?? .native)); prepared(.failure(.native)); return }
+    started = true
+    coordinator.withStorageOwner(storageOwner) {
+      coordinator.revealPhrase(id: id, conceal: { [weak self] failure in
         self?.finish(.failure(failure))
       }, diagnostics: diagnostics) { [weak self] result in
-        guard let self, !self.closed else { if case .success(let words) = result { words.close() }; return }
+        guard let self, !self.closed else {
+          if case .success(let words) = result { words.close() }
+          prepared(.failure(.cancelled)); return
+        }
         switch result {
-        case .failure(let failure): self.finish(.failure(failure))
+        case .failure(let failure):
+          self.finish(.failure(failure)); prepared(.failure(failure))
         case .success(let words):
           self.words = words
-          self.resumeWhenSafe()
+          prepared(.success(()))
         }
-      } }
-      guard !closed else { return }
-    } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
+      }
+    }
   }
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     dockBottom?.constant = -max(16 - view.safeAreaInsets.bottom, 0)
-    if started, !closed, attachedWindow !== view.window || attachedScene !== view.window?.windowScene {
+    if started, !closed, attachedWindow != nil, attachedWindow !== view.window || attachedScene !== view.window?.windowScene {
       finish(.failure(.unavailable))
     }
   }
@@ -229,7 +199,7 @@ final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent
     guard !closed else { return }
     cancelledByUser = true
   }
-  func interrupt() { precondition(Thread.isMainThread); finish(.failure(.phraseInterrupted)) }
+  func interrupt(_ failure: IOSVaultFailure = .phraseInterrupted) { precondition(Thread.isMainThread); finish(.failure(failure)) }
   func willResignActive() {
     precondition(Thread.isMainThread)
     guard !closed else { return }
@@ -240,9 +210,8 @@ final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent
   }
   func didBecomeActive() {
     precondition(Thread.isMainThread)
-    guard !closed else { return }
-    if !started { scheduleStart() }
-    else { resumeWhenSafe() }
+    guard !closed, viewIfLoaded?.window != nil else { return }
+    resumeWhenSafe()
   }
 
   private func captureState() -> CaptureState {
@@ -260,7 +229,10 @@ final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent
     }
     return scene.screen.isCaptured ? .captured : .safe
   }
-  func captureProtectionChanged() { captureChanged() }
+  func captureProtectionChanged() {
+    guard viewIfLoaded?.window != nil else { return }
+    captureChanged()
+  }
 
   private var canDeferPresentation: Bool {
     guard started, !hasShownWords else { return false }
@@ -294,11 +266,7 @@ final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent
       failPresentation(phase: "phrase-presentation"); return
     }
     if captureState() == .captured { failPresentation(phase: "phrase-presentation"); return }
-    if credentialOverlaySuspended {
-      shield.isHidden = false
-      setPrivateAccessibilityHidden(true)
-      return
-    }
+
     guard displayIsSafe() else {
       shield.isHidden = false
       setPrivateAccessibilityHidden(true)
@@ -315,38 +283,6 @@ final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent
         render()
       }
     }
-  }
-
-  var credentialSuccessorIsCurrent: Bool {
-    !closed && started && coordinator.phrasePresentationIsCurrent(id: id) &&
-      attachedWindow === viewIfLoaded?.window &&
-      attachedScene === viewIfLoaded?.window?.windowScene
-  }
-
-  func suspendForCredential() throws {
-    precondition(Thread.isMainThread)
-    guard credentialSuccessorIsCurrent, !credentialOverlaySuspended else { throw IOSVaultFailure.inactive }
-    credentialOverlaySuspended = true
-    view.endEditing(true)
-    shield.isHidden = false
-    setPrivateAccessibilityHidden(true)
-    entryAppearance.conceal()
-  }
-
-  func prepareCredentialSuccessor() -> Bool {
-    precondition(Thread.isMainThread)
-    guard credentialOverlaySuspended, credentialSuccessorIsCurrent else { return false }
-    shield.isHidden = false
-    setPrivateAccessibilityHidden(true)
-    view.layoutIfNeeded()
-    return shield.superview === view && shield.frame.contains(view.bounds) && !view.bounds.isEmpty
-  }
-
-  func resumeAfterCredential() {
-    precondition(Thread.isMainThread)
-    guard credentialOverlaySuspended else { return }
-    credentialOverlaySuspended = false
-    resumeWhenSafe()
   }
 
   private func screenshotTaken() {
@@ -380,7 +316,7 @@ final class IOSPhraseViewController: UIViewController, IOSCredentialNativeParent
     shield.isHidden = false
     setPrivateAccessibilityHidden(true)
     entryAppearance.conceal()
-    guard !closed, !credentialOverlaySuspended else { return }
+    guard !closed else { return }
     guard coordinator.phrasePresentationIsCurrent(id: id) else {
       finish(.failure(.cancelled)); return
     }

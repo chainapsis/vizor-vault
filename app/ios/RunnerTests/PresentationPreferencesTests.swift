@@ -1055,7 +1055,7 @@ final class SecurityLogTests: XCTestCase {
     }
     XCTAssertNil(event("launchRecovery", "completed"))
     XCTAssertNil(event("launchRecovery", "cancelled"))
-    for method in ["beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame"] {
+    for method in ["beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow"] {
       XCTAssertNil(event(method, "completed"), "Public receipts cannot create setup log events")
     }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"]), .signed)

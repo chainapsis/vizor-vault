@@ -6,6 +6,8 @@ protocol IOSRecoveryCommitter {
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func resumeSetupCredential() throws
+  func returnToSetupChoice() -> Bool
+  func rewindCredentialConfirmation() -> Bool
   func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
   func completeRestoredDraft(token: VaultNativeToken,
@@ -25,6 +27,8 @@ extension IOSRecoveryCommitter {
   }
 
   func resumeSetupCredential() throws { throw IOSVaultFailure.invalidInput }
+  func returnToSetupChoice() -> Bool { false }
+  func rewindCredentialConfirmation() -> Bool { false }
 }
 
 /// Credentials are checked before recovery entry. Duplicate credentials can be
@@ -171,16 +175,29 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     presentSetPIN(credentialMethod: setupMethod)
   }
 
-  func returnToSetupChoice() {
+  @discardableResult
+  func returnToSetupChoice() -> Bool {
     precondition(Thread.isMainThread)
     guard !closed, !running, !started, authorization == nil,
           setupReady != nil, lifetime.isCurrent, use?.isCurrent == true,
-          let setupMethodBack else { return }
+          let setupMethodBack else { return false }
     firstPIN?.erase(); firstPIN = nil
     let prompt = pinController
     pinController = nil
     setupMethodBack()
-    prompt?.finishPresentation()
+    prompt?.settle()
+    return true
+  }
+
+  func rewindCredentialConfirmation() -> Bool {
+    precondition(Thread.isMainThread)
+    guard !closed, !running, !started, authorization == nil, firstPIN != nil,
+          pinController?.purpose == .confirm, setupReady != nil,
+          lifetime.isCurrent, use?.isCurrent == true else { return false }
+    firstPIN?.erase(); firstPIN = nil
+    let prompt = pinController; pinController = nil
+    prompt?.settle()
+    return true
   }
 
   func protectRecovery(
@@ -282,13 +299,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     guard lifetime.isCurrent, let firstPIN else { finish(.failure(.cancelled)); return }
     do {
       let controller = try presentPINPhase(
-        .confirm, .none, credentialMethod: firstPIN.method,
-        phaseBackAction: { [weak self] in
-          guard let self, self.lifetime.isCurrent, !self.running else { return }
-          self.firstPIN?.erase()
-          self.firstPIN = nil
-          self.presentSetPIN()
-        }
+        .confirm, .none, credentialMethod: firstPIN.method
       ) { [weak self, weak firstPIN] result in
         guard let self else { return }
         switch result {
@@ -398,11 +409,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         }
       }
     }
-    pinController.concealForBiometrics { hidden in
-      guard hidden, current(), self.use?.isCurrent == true else {
-        self.running = false
-        self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
-      }
+    do {
+      try pinController.beginBiometrics()
+      guard current(), self.use?.isCurrent == true else { throw IOSVaultFailure.cancelled }
       #if DEBUG
       if let prepare = self.testPrepareBiometricEnrollment {
         prepare(current, completion)
@@ -410,6 +419,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       }
       #endif
       IOSVaultBiometrics.shared.prepareEnrollment(current: current, completion: completion)
+    } catch {
+      running = false
+      finish(.failure((error as? IOSVaultFailure) ?? .cancelled))
     }
   }
 
@@ -420,36 +432,28 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       running = false
       finish(.failure(.cancelled)); return
     }
-    // Publish the validated next setup state independently of secret release.
-    // The shared waiting frame remains opaque while Dart paints that successor.
+    // Native phase settlement is independent of Flutter presentation.
     running = false
     self.pinController = nil
     setupReady = nil
     ready(.success(()))
-    pinController.finishPresentation()
+    pinController.settle()
   }
 
   private func presentPINPhase(
     _ purpose: IOSWalletPINPurpose,
     _ feedback: IOSWalletPINFeedback,
     credentialMethod: IOSWalletCredentialMethod = .pin,
-    phaseBackAction: (() -> Void)? = nil,
     completion: @escaping IOSCredentialPrompt.Completion
   ) throws -> IOSCredentialPrompt {
     if let pinController {
       pinController.replace(
         purpose: purpose, feedback: feedback,
-        phaseBackAction: phaseBackAction, credentialMethod: credentialMethod,
+        credentialMethod: credentialMethod,
         completion: completion)
       return pinController
     }
     let controller = try presentPIN(purpose, feedback, credentialMethod, completion)
-    if phaseBackAction != nil {
-      controller.replace(
-        purpose: purpose, feedback: feedback,
-        phaseBackAction: phaseBackAction, credentialMethod: credentialMethod,
-        completion: completion)
-    }
     return controller
   }
 
@@ -516,7 +520,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         else { storageFailed = !cleanupOK }
         if storageFailed { use?.block() }
         use?.close()
-        departingPrompt?.finishPresentation()
+        departingPrompt?.settle()
         let final: Result<Void, IOSVaultFailure> = storageFailed ? .failure(.storage) : result
         let cleanupResult: Result<Void, IOSVaultFailure> = storageFailed
           ? .failure(.storage) : .success(())

@@ -2,155 +2,118 @@ import Flutter
 import XCTest
 @testable import Runner
 
-/// Model/codec peer only. Live Flutter controls and OS input are exercised by
-/// RunnerAppUITests; this fake peer makes no native screen/IME acceptance claim.
+/// A bounded operation peer for native flow tests; no route/paint ACK protocol.
 final class CredentialProtocolTestClient {
+  enum Submission: Equatable { case accepted, invalidRequest, staleRoute, denied, unavailable, cleanupUncertain, busy, inactive, expired }
+  enum Action: Equatable { case back, cancel, switchToPin, switchToPassword }
   var safe = true
   var clock: TimeInterval?
-  var holdConceal = false
-  var concealedReply: (() -> Void)?
-  var onFrame: (([String: Any]) -> Void)?
-  private(set) var lastFrame: [String: Any]?
-  private(set) var covers = 0
-  private(set) var faults = 0
+  var onChallenge: (([String: Any]) -> Void)?
+  private(set) var lastChallenge: [String: Any]?
   private(set) weak var prompt: IOSCredentialPrompt?
+  private var token: FlutterStandardTypedData?
+  private var method: IOSWalletCredentialMethod = .pin
+  private var offeredAt: TimeInterval = 0
+  private let operation = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() +
+    UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
   private static let clients = NSMapTable<AnyObject, CredentialProtocolTestClient>(
     keyOptions: .weakMemory, valueOptions: .strongMemory)
+  lazy var owner = IOSCredentialOperationOwner(safe: { [weak self] in self?.safe == true },
+    selectedSession: { nil }, now: { [weak self] in self?.clock ?? IOSMonotonicClock.now() },
+    sendRevoked: { _, _ in })
 
   static func forPrompt(_ prompt: IOSCredentialPrompt) throws -> CredentialProtocolTestClient {
     precondition(Thread.isMainThread)
     if let client = clients.object(forKey: prompt) { return client }
     let client = CredentialProtocolTestClient()
-    let flow: IOSCredentialFlow
-    switch prompt.testPurpose {
-    case .unlock: flow = .unlock
-    case .current: flow = .change
-    case .set, .confirm: flow = .setupCreate
-    case .delete: flow = .removal
-    case .authorize: flow = .signingPolicy
-    }
-    try client.present(prompt, flow: flow)
+    try client.present(prompt)
     clients.setObject(client, forKey: prompt)
     return client
   }
-  private var identity: [String: Any] = [:]
-  private let messenger = CredentialTestMessenger()
-  private lazy var channel: IOSCredentialChannel = IOSCredentialChannel(messenger: messenger,
-    handler: { [weak self] method, fields, packet in
-      self?.registry.handle(method, fields: fields, packet: packet) ?? .unavailable
-    }, didDetach: {})
-  lazy var registry: IOSCredentialPresentationCoordinator = IOSCredentialPresentationCoordinator(
-    generation: 1, safe: { [weak self] in self?.safe == true },
-    cover: { [weak self] in self?.covers += 1 }, coverChanged: {},
-    fault: { [weak self] in self?.faults += 1 },
-    now: { [weak self] in self?.clock ?? IOSMonotonicClock.now() },
-    send: { [weak self] method, fields, reply in
-      guard let self else { reply(nil); return }
-      self.channel.invoke(method, fields: fields, completion: reply)
-    })
 
-  init() {
-    precondition(Thread.isMainThread)
-    messenger.outbound = { [weak self] method, fields, reply in
-      guard let self else { reply(nil); return }
-      self.identity = fields.filter { ["version", "id", "generation", "revision"].contains($0.key) }
-      var response = self.identity
-      if method == "activateCredential" { response["accepted"] = true }
-      else {
-        response["surface"] = method == "presentCredential" ? fields["method"] :
-          method == "concealCredential" ? "hidden" : "released"
-        response["rendered"] = true
-      }
-      if method == "presentCredential" {
-        self.lastFrame = fields; self.onFrame?(fields)
-      }
-      let bytes = FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(response)
-      if method == "concealCredential", self.holdConceal {
-        self.concealedReply = { reply(bytes) }
-      } else { reply(bytes) }
-    }
-    _ = channel
-    XCTAssertEqual(call("attach", fields: ["version": 1]), .accepted)
-  }
-
-  func present(_ prompt: IOSCredentialPrompt, flow: IOSCredentialFlow,
-               vault: IOSCredentialVaultContext? = nil) throws {
+  func present(_ prompt: IOSCredentialPrompt) throws {
     precondition(Thread.isMainThread)
     self.prompt = prompt
     Self.clients.setObject(self, forKey: prompt)
-    try prompt.bind(registry: registry, flow: flow, vault: vault, current: { true },
-      handoff: { $0(true) }, notice: { $0() })
+    guard owner.begin(id: operation, current: { true }, cancel: { _, _ in false }, reply: { [weak self] in self?.received($0) }) else {
+      throw IOSVaultFailure.busy
+    }
+    try owner.bind(prompt, current: { true }) { [weak self] in
+      guard let self else { return }
+      self.owner.complete(id: self.operation, value: nil)
+    }
   }
 
-  var active: Bool { registry.hasPresentation && !registry.requiresCover }
+  private func received(_ value: Any?) {
+    guard let value = value as? [String: Any] else { return }
+    if value["next"] as? String == "needCredential" {
+      lastChallenge = value
+      token = value["token"] as? FlutterStandardTypedData
+      method = value["method"] as? String == "password" ? .password : .pin
+      offeredAt = clock ?? IOSMonotonicClock.now()
+      onChallenge?(value)
+    } else { token = nil }
+  }
+
+  var hasInputOffer: Bool { safe && token != nil && prompt?.isCurrent == true }
+
+  var active: Bool {
+    let delay = (lastChallenge?["remainingDelayMs"] as? Int ?? 0)
+    let elapsed = ((clock ?? IOSMonotonicClock.now()) - offeredAt) * 1000
+    return safe && token != nil && prompt?.isCurrent == true && (delay == 0 || elapsed >= Double(delay))
+  }
 
   @discardableResult
-  func submit(_ bytes: [UInt8], confirmation: [UInt8]? = nil) -> IOSCredentialControlStatus {
-    var fields = identity
-    fields["primary"] = FlutterStandardTypedData(bytes: Data(bytes))
-    fields["confirmation"] = confirmation.map { FlutterStandardTypedData(bytes: Data($0)) } ?? NSNull()
-    return call("submitCredential", fields: fields)
+  func submit(_ bytes: [UInt8], confirmation: [UInt8]? = nil) -> Submission {
+    guard active, let token else { return .busy }
+    self.token = nil
+    return call(method: prompt?.testPurpose == .set || prompt?.testPurpose == .confirm ? "commit" : "verify",
+      fields: ["version": 1, "operation": operation, "token": token,
+        "method": method == .pin ? "pin" : "password",
+        "primary": FlutterStandardTypedData(bytes: Data(bytes)),
+        "confirmation": confirmation.map { FlutterStandardTypedData(bytes: Data($0)) } ?? NSNull()])
   }
 
   @discardableResult
-  func action(_ action: IOSCredentialAction) -> IOSCredentialControlStatus {
-    var fields = identity; fields["action"] = action.rawValue
-    return call("credentialAction", fields: fields)
+  func action(_ action: Action) -> Submission {
+    switch action {
+    case .switchToPin, .switchToPassword:
+      let candidate: IOSWalletCredentialMethod = action == .switchToPin ? .pin : .password
+      guard prompt?.testPurpose == .unlock, prompt?.accepts(candidate) == true else { return .denied }
+      method = candidate
+      return .accepted
+    case .back, .cancel:
+      guard action != .back || (token != nil && prompt?.testPurpose != .unlock) else { return .denied }
+      return call(method: "revoke", fields: ["version": 1, "operation": operation])
+    }
   }
 
-  func resignActive() {
-    safe = false; registry.willResignActive()
-  }
-
-  func resume() {
-    safe = true
-    registry.didBecomeActive()
-    XCTAssertEqual(call("attach", fields: ["version": 1]), .accepted)
-  }
-
-  func revoke(_ failure: IOSVaultFailure, reason: String) {
-    registry.revoke(failure, reason: reason)
-  }
-
+  func resignActive() { safe = false }
+  func resume() { safe = true; owner.resume() }
+  func revoke(_ failure: IOSVaultFailure, reason: String) { owner.revoke(reason: reason) }
   func close() {
-    registry.revoke(.cancelled, reason: "cancelled")
+    owner.revoke(reason: nil)
     if let prompt { Self.clients.removeObject(forKey: prompt) }
     prompt = nil
   }
 
-  private func call(_ method: String, fields: [String: Any]) -> IOSCredentialControlStatus {
-    let data = FlutterStandardMethodCodec.sharedInstance().encode(
-      FlutterMethodCall(methodName: method, arguments: fields))
-    var raw: Data?
-    messenger.inbound?(data) { raw = $0 }
-    guard let raw, raw.count == 5, Array(raw.prefix(4)) == [0, 8, 2, 1],
-          let status = IOSCredentialControlStatus(rawValue: raw[4]) else {
-      XCTFail("The real native handler must return its fixed control envelope")
-      return .invalidRequest
+  private func call(method: String, fields: [String: Any]) -> Submission {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    guard let packet = IOSCredentialWirePacket(codec.encode(FlutterMethodCall(methodName: method, arguments: fields))),
+          let (_, parsed) = packet.methodCall() else { return .invalidRequest }
+    defer { packet.finish() }
+    var immediate: [String: Any]?
+    owner.handle(method, fields: parsed, packet: packet) { [weak self] value in
+      immediate = value as? [String: Any]
+      self?.received(value)
     }
-    return status
-  }
-}
-
-private final class CredentialTestMessenger: NSObject, FlutterBinaryMessenger {
-  var inbound: FlutterBinaryMessageHandler?
-  var outbound: ((String, [String: Any], @escaping (Data?) -> Void) -> Void)?
-  func send(onChannel channel: String, message: Data?) {
-    send(onChannel: channel, message: message, binaryReply: nil)
-  }
-  func send(onChannel channel: String, message: Data?, binaryReply: FlutterBinaryReply?) {
-    guard channel == IOSCredentialChannel.name, let message,
-          message.count <= IOSCredentialWirePacket.maximumBytes else { binaryReply?(nil); return }
-    let call = FlutterStandardMethodCodec.sharedInstance().decodeMethodCall(message)
-    guard let fields = call.arguments as? [String: Any] else { binaryReply?(nil); return }
-    outbound?(call.method, fields, { binaryReply?($0) })
-  }
-  func setMessageHandlerOnChannel(_ channel: String,
-    binaryMessageHandler handler: FlutterBinaryMessageHandler?) -> Int64 {
-    XCTAssertEqual(channel, IOSCredentialChannel.name)
-    inbound = handler; return 1
-  }
-  func cleanUpConnection(_ connection: Int64) {
-    XCTAssertEqual(connection, 1); inbound = nil
+    guard let code = immediate?["code"] as? String else { return .accepted }
+    switch code {
+    case "busy": return .busy
+    case "inactive": return .inactive
+    case "expired": return .expired
+    case "staleOperation": return .staleRoute
+    default: return .invalidRequest
+    }
   }
 }
