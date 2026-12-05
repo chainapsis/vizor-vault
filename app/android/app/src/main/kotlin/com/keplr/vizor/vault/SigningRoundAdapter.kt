@@ -1088,11 +1088,9 @@ internal fun verifiedRoundCredentialHeader(root: Map<*, *>): CredentialSigningHe
     val total = zat(content["total_leaving_zat"]) ?: return null
     val pools = content["pools"] as? List<*> ?: return null
     if (pools.isEmpty() || pools.size > 4) return null
-    val external = pools.map { zat((it as? Map<*, *>)?.get("external_output_zat")) ?: return null }
-    // A fee-only internal transfer has no external output. Do not describe its
-    // fee as a payment amount. Rust's pool projection already excludes owned
-    // and verified linked outputs; neither recipient count nor address is used.
-    if (external.none { it > 0 }) return CredentialSigningHeader.Request
+    pools.forEach { zat((it as? Map<*, *>)?.get("external_output_zat")) ?: return null }
+    // Always show Rust's verified Total leaving, including the fee alone for
+    // an internal-only move. Do not recompute a payment or moved amount here.
     val members = content["members"] as? List<*> ?: return null
     if (members.isEmpty() || members.size > MAX_SIGNING_ROUND_MEMBERS) return null
     val networks = members.map {

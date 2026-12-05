@@ -1243,6 +1243,43 @@ void main() {
     },
   );
 
+  for (final (label, signing, title) in const [
+    (
+      'ordinary payment',
+      {'kind': 'amount', 'display': '1.2501 ZEC'},
+      'To sign 1.2501 ZEC',
+    ),
+    (
+      'internal move fee',
+      {'kind': 'amount', 'display': '0.0001 ZEC'},
+      'To sign 0.0001 ZEC',
+    ),
+    ('vote', {'kind': 'vote'}, 'To sign the vote'),
+  ]) {
+    testWidgets('signing $label shows the verified native title', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await mount(tester);
+        await present(
+          tester,
+          _frame(
+            flow: 'signing',
+            purpose: 'authorize',
+            actions: const ['cancel'],
+            signing: signing,
+          ),
+        );
+        expect(find.text('Enter your PIN'), findsOneWidget);
+        expect(find.bySemanticsLabel(title), findsOneWidget);
+        expect(find.text('To sign this request'), findsNothing);
+      } finally {
+        semantics.dispose();
+      }
+    });
+  }
+
   testWidgets(
     'signing uses only the verified native amount and keeps long title scrollable',
     (tester) async {
