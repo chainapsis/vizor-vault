@@ -83,8 +83,5 @@ class CredentialWorkMessengerTest {
             mapOf("version" to 1, "id" to "a".repeat(64)))))) as ByteArray
         assertArrayEquals(response, account)
         assertEquals(1, failures)
-        assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("awaitPhraseViewTerminal",
-            mapOf("version" to 1, "id" to "a".repeat(64)))))))
-        assertEquals(2, failures)
     }
 }

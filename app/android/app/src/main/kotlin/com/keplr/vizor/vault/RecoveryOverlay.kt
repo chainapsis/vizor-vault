@@ -154,9 +154,6 @@ internal class AndroidRecoveryOverlay(
                 (current.phase == AndroidRecoverySession.Phase.ENTERING && restoreError)
         }
     private var imeVisible = false
-    private var revealHeading: TextView? = null
-    private var revealPage = 0
-    private var revealRange: TextView? = null
     private val wakeOwner = Any()
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private val wordPrivacyNotice = NativeWordPrivacyNotice()
@@ -202,8 +199,6 @@ internal class AndroidRecoveryOverlay(
     fun present(parent: ViewGroup, credential: CredentialOperationOwner? = null) {
         check(Looper.myLooper() == Looper.getMainLooper())
         check(!closed && this.parent == null)
-        val continuingPublicBackup = publicDetached && mode == AndroidRecoverySession.Mode.CREATE &&
-            recoverySession?.phase == AndroidRecoverySession.Phase.REVEALING
         presentationParent = parent
         if (credential != null) credentialOwner = credential
         publicDetached = false
@@ -222,19 +217,11 @@ internal class AndroidRecoveryOverlay(
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         updateKeepAwake()
         NativeEntryMotion.showContent(this)
-        if (continuingPublicBackup) {
-            // Public chrome already occupied these bounds; only words unmask.
-            NativeEntryMotion.cancel(this)
-            alpha = 1f
-            translationY = 0f
-        }
         requestApplyInsets()
         requestFocus()
         render()
         privateSurfaceReady = !closed && !publicDetached && this.parent === parent
         if (privateSurfaceReady) nativePresented()
-        if (!publicDetached && session.phase == AndroidRecoverySession.Phase.REVEALING)
-            requestAccessibilityFocus(revealHeading, session.phase)
     }
 
     /** Erase native word controls and detach them before publishing a public parent state. */
@@ -262,7 +249,7 @@ internal class AndroidRecoveryOverlay(
                     throw VaultFailure(VaultFailureCode.CANCELLED)
                 setupWordsRevealed = true
                 publicBackupPhase = null
-                present(checkNotNull(presentationParent))
+                render()
             }
             "showWordsAgain" -> {
                 if (publicBackupPhase != SetupBackupPhase.EXHAUSTED || session.phase != AndroidRecoverySession.Phase.EXHAUSTED)
@@ -270,6 +257,15 @@ internal class AndroidRecoveryOverlay(
                 session.returnToQuizWords()
                 setupWordsRevealed = true
                 restoreError = false
+                publicBackupPhase = null
+                render()
+            }
+            "beginQuiz" -> {
+                if (publicBackupPhase != SetupBackupPhase.WORDS_READY ||
+                    session.phase != AndroidRecoverySession.Phase.REVEALING)
+                    throw VaultFailure(VaultFailureCode.CANCELLED)
+                session.startQuiz()
+                setupWordsRevealed = false
                 publicBackupPhase = null
                 present(checkNotNull(presentationParent))
             }
@@ -281,6 +277,15 @@ internal class AndroidRecoveryOverlay(
             else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         }
     }
+
+    fun consumePublicWords(request: WordDisplayRequest): WordDisplayReply.Words {
+        if (closed || !isPubliclyDetached || publicBackupPhase != SetupBackupPhase.WORDS_READY)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        session.consumeDisplayWords()
+        return WordDisplayReply.Words(request, session.dictionary, session::wordIndex, session::clearDisplayWords)
+    }
+
+    fun clearPublicWords() { recoverySession?.clearDisplayWords() }
 
     override fun close() = finish(failure(if (recoverySession?.phase == AndroidRecoverySession.Phase.EXHAUSTED)
         VaultFailureCode.BACKUP_EXHAUSTED else VaultFailureCode.CANCELLED))
@@ -335,7 +340,8 @@ internal class AndroidRecoveryOverlay(
 
     private fun render() {
         val nextPublic = when {
-            mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.REVEALING && !setupWordsRevealed -> SetupBackupPhase.INTRODUCTION
+            mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.REVEALING ->
+                if (setupWordsRevealed) SetupBackupPhase.WORDS_READY else SetupBackupPhase.INTRODUCTION
             mode == AndroidRecoverySession.Mode.CREATE && session.quizVerified -> SetupBackupPhase.CONFIRMED
             mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.EXHAUSTED -> SetupBackupPhase.EXHAUSTED
             mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.COMMITTING && submission.hasAcceptedWork -> SetupBackupPhase.SAVING
@@ -356,7 +362,7 @@ internal class AndroidRecoveryOverlay(
         clearColumn()
         updateKeepAwake()
         when (session.phase) {
-            AndroidRecoverySession.Phase.REVEALING -> renderReveal()
+            AndroidRecoverySession.Phase.REVEALING -> Unit
             AndroidRecoverySession.Phase.ENTERING -> renderInput()
             AndroidRecoverySession.Phase.CONFIRMING ->
                 renderQuiz()
@@ -374,39 +380,6 @@ internal class AndroidRecoveryOverlay(
                 accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             }, rowParams(12))
         }
-    }
-
-    private fun renderReveal() {
-        column.setPadding(dp(24), dp(16), dp(24), dp(16))
-        mountBackupProgressBar(0.08f)
-        val intro = NativeSeedPhraseIntroduction(context, setup = true)
-        revealHeading = intro.title
-        intro.title.id = R.id.vault_native_recovery_title
-        column.addView(intro, rowParams(0))
-        if (setupBiometricNotice != null) {
-            column.addView(NativeDashedNotice(context,
-                text = R.string.native_biometric_setup_settings_later,
-                icon = NativeVizorGlyph.WARNING), rowParams(20))
-        }
-        check(setupWordsRevealed)
-        val cells = List(24) { position ->
-            WordView(position, inPhraseCard = true, readOnlyPhrase = true).apply {
-                cover()
-                post { if (!closed && isAttachedToWindow) reveal() }
-            }
-        }
-        column.addView(NativeSeedPhraseCard(activity, null, cells,
-            readOnlyPhrase = true, setupBackup = true), rowParams(if (setupBiometricNotice != null) 16 else 20))
-        column.addView(NativeDashedNotice(context, trackingScalesWithText = false), rowParams(16))
-        pinPrimary(button(resources.getString(R.string.native_recovery_write_done), true) {
-            if (!setupWordsRevealed || session.phase != AndroidRecoverySession.Phase.REVEALING) return@button
-            mutate {
-                session.startQuiz()
-                setupWordsRevealed = false
-                render()
-                scroll.scrollTo(0, 0)
-            }
-        }.apply { id = R.id.vault_native_recovery_primary })
     }
 
     private fun renderQuiz() {
@@ -1294,8 +1267,6 @@ internal class AndroidRecoveryOverlay(
             if (mode == AndroidRecoverySession.Mode.CREATE &&
                 session.phase == AndroidRecoverySession.Phase.REVEALING && !setupWordsRevealed) render()
             else present(checkNotNull(presentationParent))
-            if (session.phase == AndroidRecoverySession.Phase.REVEALING && parent != null)
-                requestAccessibilityFocus(revealHeading, session.phase)
         } catch (error: Exception) { finish(Result.failure(error)) }
     }
 
@@ -1439,8 +1410,6 @@ internal class AndroidRecoveryOverlay(
         wordInputRing = null; wordInputCard = null; wordInputNumber = null
         matches = null
         primary = null
-        revealHeading = null
-        revealRange = null
     }
 
     private class SecureRecoveryEditText(context: Context) : EditText(context) {

@@ -17,6 +17,8 @@ internal interface CredentialOperationEndpoint {
 internal class CredentialOperationChannel(
     private val messenger: BinaryMessenger,
     private val endpoint: CredentialOperationEndpoint,
+    private val wordInterrupted: () -> Unit = {},
+    private val wordDisplay: ((String, WordDisplayRequest, (WordDisplayReply) -> Unit) -> Unit)? = null,
 ) : AutoCloseable {
     private val codec = StandardMethodCodec.INSTANCE
     private var closed = false
@@ -32,12 +34,18 @@ internal class CredentialOperationChannel(
                 else {
                     val call = codec.decodeMethodCall(message!!.asReadOnlyBuffer())
                     decoded = call.arguments
-                    val command = CredentialOperationProtocol.parse(call.method, decoded)
-                    if (command == null) response.send(null)
-                    else endpoint.receive(command, response::send)
+                    if (call.method.startsWith("wordDisplay.")) {
+                        val request = WordDisplayRequest.parse(call.method, decoded)
+                        if (request == null || wordDisplay == null) response.send(null)
+                        else wordDisplay.invoke(call.method, request, response::sendWords)
+                    } else {
+                        val command = CredentialOperationProtocol.parse(call.method, decoded)
+                        if (command == null) response.send(null)
+                        else endpoint.receive(command, response::send)
+                    }
                 }
             } catch (_: Exception) {
-                runCatching(endpoint::transportFailed)
+                failTransport()
                 response.send(null)
             } finally {
                 CredentialOperationProtocol.erase(decoded)
@@ -47,6 +55,31 @@ internal class CredentialOperationChannel(
 
     private inner class PendingReply(private val binary: BinaryMessenger.BinaryReply) {
         private val sent = AtomicBoolean(false)
+        fun sendWords(reply: WordDisplayReply) {
+            var packet: ByteBuffer? = null
+            var attempted = false
+            try {
+                if (!sent.compareAndSet(false, true)) return
+                pending.remove(this)
+                packet = WordDisplayPacket.encode(if (closed)
+                    WordDisplayReply.Failed(reply.request, WordDisplayFailure.INACTIVE) else reply)
+                // Flutter 3.50.0: DartMessenger.Reply -> FlutterJNI -> JNI MallocMapping::Copy
+                // copies [0,position) synchronously before return; detach still reaches finally.
+                attempted = true
+                binary.reply(packet)
+            } catch (_: Exception) {
+                failTransport()
+                if (!attempted) {
+                    packet?.let(WordDisplayPacket::wipe)
+                    packet = WordDisplayPacket.encode(WordDisplayReply.Failed(reply.request, WordDisplayFailure.UNAVAILABLE))
+                    runCatching { binary.reply(packet) }
+                }
+            }
+            finally {
+                packet?.let(WordDisplayPacket::wipe)
+                if (reply is WordDisplayReply.Words) reply.erase()
+            }
+        }
         fun send(reply: CredentialOperationReply?) {
             if (!sent.compareAndSet(false, true)) return
             pending.remove(this)
@@ -60,11 +93,11 @@ internal class CredentialOperationChannel(
                 } catch (_: Exception) {
                     encoded?.let(::eraseEncoded)
                     encoded = codec.encodeSuccessEnvelope(null)
-                    runCatching(endpoint::transportFailed)
+                    failTransport()
                 }
                 binary.reply(encoded)
             } catch (_: Exception) {
-                runCatching(endpoint::transportFailed)
+                failTransport()
             } finally {
                 // Need.fields owns this capability copy. Purpose payloads retain their own owners.
                 if (reply is CredentialOperationReply.Step && reply.step is CredentialOperationStep.Need)
@@ -90,7 +123,7 @@ internal class CredentialOperationChannel(
             check(encoded.position() <= CredentialOperationProtocol.maxEnvelopeBytes)
             // No event response, visual ACK or subscriber can hold a native operation result.
             messenger.send(CredentialOperationProtocol.channel, encoded)
-        } catch (_: Exception) { runCatching(endpoint::transportFailed) }
+        } catch (_: Exception) { failTransport() }
         finally {
             // PlatformViewAndroid::DispatchPlatformMessage synchronously copies this buffer.
             encoded?.let(::eraseEncoded)
@@ -101,9 +134,15 @@ internal class CredentialOperationChannel(
         if (closed) return
         closed = true
         messenger.setMessageHandler(CredentialOperationProtocol.channel, null)
+        runCatching(wordInterrupted)
         runCatching(endpoint::engineDetached)
         pending.toList().forEach { it.send(null) }
         // Transport settlement never frees a native coordinator's accepted worker borrow.
+    }
+
+    private fun failTransport() {
+        runCatching(wordInterrupted)
+        runCatching(endpoint::transportFailed)
     }
 
     private fun eraseEncoded(buffer: ByteBuffer) {

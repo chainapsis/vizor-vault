@@ -48,8 +48,8 @@ internal class AppPrivacyCoverGate(
 
     /** Called only by the exact engine/window adapter after checking OS and native word shields. */
     fun ready(tuple: AppPrivacyTuple, engineCurrent: Boolean, osSafe: Boolean,
-        nativeSecretSurfacesSafe: Boolean): CredentialOperationReply.Privacy {
-        if (!engineCurrent || exhausted) return status(AppPrivacyReadyStatus.UNSAFE)
+        nativeSecretSurfacesSafe: Boolean, wordBorrowOpen: Boolean = false): CredentialOperationReply.Privacy {
+        if (!engineCurrent || exhausted || wordBorrowOpen) return status(AppPrivacyReadyStatus.UNSAFE)
         if (tuple != current) return stale()
         if (!osSafe || !nativeSecretSurfacesSafe) {
             if (!held) {

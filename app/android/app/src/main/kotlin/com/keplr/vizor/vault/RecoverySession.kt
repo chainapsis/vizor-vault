@@ -69,6 +69,7 @@ internal class AndroidRecoverySession(
     private var quizComplete = false
     private var token: ByteArray? = null
     private var cleanupFailed = false
+    private var wordDisplayConsumed = false
 
     init {
         val data = payload(native.dictionary(), null, 20 * 1024)
@@ -83,7 +84,6 @@ internal class AndroidRecoverySession(
         if (mode == Mode.CREATE) {
             try {
                 takeDraft { native.create() }
-                readWords()
             } catch (failure: Exception) {
                 val released = runCatching { close() }.isSuccess
                 throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
@@ -204,6 +204,19 @@ internal class AndroidRecoverySession(
         }
     }
 
+    fun consumeDisplayWords() {
+        requireLive()
+        if (mode != Mode.CREATE || phase != Phase.REVEALING || selectedCount != 0 || wordDisplayConsumed)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        wordDisplayConsumed = true
+        try { readWords() } catch (failure: Exception) {
+            val released = runCatching { close() }.isSuccess
+            throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
+        }
+    }
+
+    fun clearDisplayWords() { indices.fill(0); selectedCount = 0 }
+
     fun quizOption(position: Int): String? {
         if (phase != Phase.CONFIRMING || quizIndex == null || position !in 0..4) return null
         return dictionary[readIndex(quizOptions, position)]
@@ -229,7 +242,6 @@ internal class AndroidRecoverySession(
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try {
             if (native.returnQuiz(current) != 0) throw VaultFailure(VaultFailureCode.NATIVE)
-            readWords()
         } catch (failure: Exception) {
             val released = runCatching { close() }.isSuccess
             throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
@@ -239,6 +251,7 @@ internal class AndroidRecoverySession(
         quizTriesLeft = 3
         quizWrong = false
         phase = Phase.REVEALING
+        wordDisplayConsumed = false
     }
 
     private fun acceptQuiz(packet: ByteArray, previousIndex: Int?) {

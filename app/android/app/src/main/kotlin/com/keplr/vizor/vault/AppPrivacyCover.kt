@@ -14,6 +14,8 @@ internal class AppPrivacyCover(
     private val osSafe: () -> Boolean,
     private val secretSurfacesSafe: () -> Boolean,
     private val nativeSecretSurface: () -> View? = { null },
+    private val protectedWordBorrow: () -> Unit = {},
+    private val wordBorrowOpen: () -> Boolean = { false },
 ) {
     private val window = activity.window
     private val main = Handler(Looper.getMainLooper())
@@ -41,9 +43,13 @@ internal class AppPrivacyCover(
     }
 
     fun ready(engine: Any, tuple: AppPrivacyTuple): CredentialOperationReply = gate.ready(tuple,
-        current(engine), osSafe() && window.decorView.isAttachedToWindow, secretSurfacesSafe())
+        current(engine), osSafe() && window.decorView.isAttachedToWindow, secretSurfacesSafe(), wordBorrowOpen())
 
     fun protectForOsTransition() = gate.requireProtection()
+    fun wordBorrowSettled() {
+        // Queue after a possibly reentrant native protect/cleanup callback, not a polling loop.
+        main.post { if (!destroyed && gate.held) gate.requireProtection() }
+    }
     fun safeReturn() = gate.requireProtection()
     fun reconsiderSafety() {
         if (gate.held) gate.requireProtection()
@@ -81,7 +87,8 @@ internal class AppPrivacyCover(
 
     private fun protect() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val parent = window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
+        val parent = window.decorView.findViewById<ViewGroup>(android.R.id.content)
+        if (parent == null) { protectedWordBorrow(); return }
         val previous = cover
         val plate = if (previous?.parent === parent) checkNotNull(previous) else {
             // A content-view replacement removed our old plate; no old proof can release a new window.
@@ -104,6 +111,8 @@ internal class AppPrivacyCover(
             }
         }
         plate.bringToFront()
+        // The opaque plate is installed before native starts interrupting any in-flight W read.
+        protectedWordBorrow()
     }
 
     private fun release() {

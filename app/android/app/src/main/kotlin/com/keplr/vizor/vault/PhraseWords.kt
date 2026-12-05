@@ -8,7 +8,9 @@ internal class AndroidPhraseWords(
     private val packet: ByteArray,
 ) : AutoCloseable {
     private var closed = false
-    init { validate(packet) }
+    init {
+        try { validate(packet) } catch (failure: Exception) { packet.fill(0); throw failure }
+    }
     fun wordIndex(position: Int): Int? {
         if (closed || position !in 0..23) return null
         val offset = 4 + position * 2

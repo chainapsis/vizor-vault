@@ -45,6 +45,6 @@ internal class CredentialWorkMessenger(
         val starts = setOf("vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
             "launchVaultPasscodeChange", "launchPhraseView", "revealAccount", "revealReceiveAddress",
             "launchVaultRetirement", "finishSharedSpend", "continueSetupFlow")
-        private val bounded = starts + setOf("awaitPhraseViewTerminal", "readAccountReveal")
+        private val bounded = starts + setOf("readAccountReveal")
     }
 }

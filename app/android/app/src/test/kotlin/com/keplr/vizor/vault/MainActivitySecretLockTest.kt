@@ -147,17 +147,6 @@ class MainActivitySecretLockTest {
         assertEquals(1, completions)
     }
 
-    @Test fun phrasePinEntryDoesNotClaimThatAnOsAuthenticationPromptIsOpen() {
-        val f = Fixture()
-        val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-pin-test", f.coordinator, { true }) { Unit }
-        f.parent.addView(overlay)
-        val visibleCopy = descendants(overlay).filterIsInstance<android.widget.TextView>()
-            .filter { it.visibility == View.VISIBLE }.map { it.text.toString() }
-        assertFalse(visibleCopy.contains("Complete the system key-access prompt on this device."))
-        assertFalse(visibleCopy.contains("Unlock to view recovery words"))
-        assertTrue(descendants(overlay).any { it.contentDescription == "Cancel" })
-    }
-
     @Test @Config(sdk = [32], shadows = [RecoveryFlutterBackShadow::class]) fun legacyBackForwardsCredentialNavigationWithoutCancellingItsNativeOwner() {
         val f = Fixture()
         val walletId = ByteArray(16) { (it + 1).toByte() }
@@ -232,6 +221,24 @@ class MainActivitySecretLockTest {
                 assertEquals(0, native.aborts)
             } finally { overlay.close(); checkedSetup.close() }
         }
+    }
+
+    @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
+    fun wordDisplayBackLeavesSynchronousDisposalAndNavigationToFlutter() {
+        val f = Fixture()
+        val request = WordDisplayRequest("4".repeat(64))
+        val engine = Any()
+        var cancellations = 0
+        val display = WordDisplayOwner(request, engine, { null }, { error("No read requested") },
+            { _, done -> cancellations++; done(true) }, {})
+        set(f.activity, "wordDisplay", display)
+        try {
+            RecoveryFlutterBackShadow.forwarded = 0
+            f.activity.onBackPressed()
+            assertEquals(1, RecoveryFlutterBackShadow.forwarded)
+            assertEquals(0, cancellations)
+            assertFalse(display.isTerminal)
+        } finally { display.close(WordDisplayEnd.CANCELLED) }
     }
 
     @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
@@ -390,138 +397,6 @@ class MainActivitySecretLockTest {
                 f.scheduler.drain()
                 owner.close()
                 java.nio.file.Files.deleteIfExists(marker)
-                LockTestDictionaryBridge.selectedCredential?.fill(0)
-                LockTestDictionaryBridge.selectedCredential = null
-            }
-        }
-    }
-
-    @Test fun explicitPhraseBackAndProgrammaticCloseKeepDistinctCancellationOrigins() {
-        for (user in listOf(false, true)) {
-            val f = Fixture()
-            var result: Result<Unit>? = null
-            val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-origin", f.coordinator, { true }) {
-                result = it
-            }
-            f.parent.addView(overlay)
-            if (user) descendants(overlay).single { it.contentDescription == "Cancel" }.performClick()
-            else overlay.close()
-            f.scheduler.drain()
-            val failure = result!!.exceptionOrNull() as VaultFailure
-            assertEquals(VaultFailureCode.CANCELLED, failure.code)
-            assertEquals(user, failure.cancelledByUser)
-            assertNull(overlay.parent)
-        }
-    }
-
-    @Test fun phrasePinCancellationTravelsThroughConcealOverlayAndChannelResult() {
-        for (origin in listOf("credential-back", "programmatic", "background", "word-successor")) {
-            val f = Fixture()
-            if (origin == "word-successor") f.showWindow()
-            val gate = AndroidVaultStorageGate()
-            val owner = gate.reserveOwner()
-            var reads = 0
-            var preparedClosed = 0
-            var nativeCancels = 0
-            var foreground = true
-            val prepared = object : VaultSelectedRead {
-                override val cipher: Cipher get() = error("PIN cancellation cannot access a cipher")
-                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No secret read without PIN")
-                override fun finishWithPasscode(passcode: ByteArray, lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket): ByteArray {
-                    reads++
-                    if (origin == "word-successor") return ByteArray(52)
-                    error("This test never submits a PIN")
-                }
-                override fun close() { preparedClosed++ }
-            }
-            val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
-                arrayOf(VaultProtectedStore::class.java)) { _, method, _ ->
-                    check(method.name == "preparePhraseReveal")
-                    prepared
-                } as VaultProtectedStore
-            val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
-                    when (method.name) {
-                        "beginPhrase" -> ByteArray(32) { 23 }
-                        "beginPassphraseClose" -> ByteBuffer.allocate(36).putInt(15).array()
-                        "cancelHandle" -> { nativeCancels++; 0 }
-                        else -> error("Unexpected native call ${method.name}")
-                    }
-                } as VaultNativeSessions
-            val renderer = CredentialOperationTestDriver()
-            LockTestDictionaryBridge.selectedCredential = byteArrayOf(1) + ByteArray(16) { 7 }
-            // Attached view animations advance the platform test clock. Match
-            // production's one clock instead of freezing coordinator time
-            // before the overlay captures its original 120-second deadline.
-            val scheduler = if (origin == "word-successor") object : VaultScheduler by f.scheduler {
-                override fun now() = android.os.SystemClock.elapsedRealtime()
-            } else f.scheduler
-            val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), scheduler,
-                sessions, { owner }, {}, nativeAccess = SyntheticVaultNative(), passcodePresenter = AndroidWalletPasscodePresenter(),
-                credentialOwner = { renderer.owner })
-            var value: Any? = null
-            var code: String? = null
-            var replies = 0
-            val reply = object : io.flutter.plugin.common.MethodChannel.Result {
-                override fun success(result: Any?) { value = result; replies++ }
-                override fun error(error: String, message: String?, details: Any?) { code = error; replies++ }
-                override fun notImplemented() { fail("Phrase channel must exist") }
-            }
-            val id = "23".repeat(32)
-            val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
-            val overlay = AndroidPhraseOverlay(f.activity, id, coordinator, { foreground }) {
-                if (!renderer.owner.completedSuccessfully) renderer.complete(it)
-                deliverPhraseViewResult(id, it, reply)
-            }
-            renderer.cancelParent = overlay::close
-            set(f.activity, "phraseOverlay", overlay)
-            try {
-                f.scheduler.clock = android.os.SystemClock.elapsedRealtime()
-                coordinator.resume()
-                overlay.present(if (origin == "word-successor") content else f.parent)
-                f.scheduler.drain()
-                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                f.scheduler.drain()
-                assertEquals("pin", renderer.fields["method"])
-                assertNull("No native word screen before authentication", overlay.parent)
-                assertEquals(0, reads)
-                when (origin) {
-                    "credential-back" -> renderer.owner.revoke {
-                        assertEquals("cancelled", (it.fields()["result"] as Map<*, *>)["outcome"])
-                    }
-                    "programmatic" -> overlay.close()
-                    "word-successor" -> {
-                        assertNull(renderer.submit())
-                        repeat(6) {
-                            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                            f.scheduler.drain()
-                        }
-                        assertEquals(24, descendants(overlay).filterIsInstance<NativeSecretWordCell>().count())
-                        assertTrue(renderer.owner.completedSuccessfully)
-                        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.parent.importantForAccessibility)
-                        overlay.close()
-                    }
-                    else -> { foreground = false; coordinator.stop() }
-                }
-                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                f.scheduler.drain()
-                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                f.scheduler.drain()
-                assertEquals(1, replies)
-                assertNull(value)
-                assertEquals(if (origin == "background") "vault_phrase_interrupted" else "vault_cancelled", code)
-                assertEquals(if (origin == "word-successor") 1 else 0, reads)
-                assertEquals(1, preparedClosed)
-                assertEquals(1, nativeCancels)
-                assertFalse(coordinator.isBusy)
-                assertFalse(coordinator.hasCleanupFault)
-                assertNull(overlay.parent)
-                assertFalse(renderer.owner.hasPrivateWork)
-                if (origin == "word-successor") assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, f.parent.importantForAccessibility)
-            } finally {
-                overlay.close(); owner.close()
                 LockTestDictionaryBridge.selectedCredential?.fill(0)
                 LockTestDictionaryBridge.selectedCredential = null
             }
@@ -1088,56 +963,89 @@ class MainActivitySecretLockTest {
         }
     }
 
-    @Test @Config(sdk = [30, 35]) fun screenOffConcealsAndErasesDisplayedWordsWithoutActivityPause() {
+    @Test @Config(sdk = [30, 35]) fun screenOffInterruptsWordBorrowBeforeAnyFlutterCallbackAndJoinsNativeDrain() {
         val f = Fixture()
-        val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-test", f.coordinator, { true }) {
-            Unit
+        val request = WordDisplayRequest("3".repeat(64))
+        val engine = Any()
+        var nativeDrain: ((Boolean) -> Unit)? = null
+        var interrupted = 0
+        val terminal = mutableListOf<WordDisplayReply>()
+        val packet = ByteArray(52).also { it[51] = 1 }
+        val display = WordDisplayOwner(request, engine, { null }, { reply ->
+            val words = AndroidPhraseWords(packet)
+            reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
+        }, { _, done ->
+            assertTrue("Native cover is installed before borrow interruption", cover(f.activity).held)
+            interrupted++
+            nativeDrain = done
+        }, {})
+        set(f.activity, "wordDisplay", display)
+        try {
+            display.receive(engine, request, false, terminal::add)
+            display.receive(engine, request, true) { assertTrue(it is WordDisplayReply.Words) }
+            assertTrue(display.borrowed)
+            assertTrue(display.delivered)
+            assertTrue(packet.all { it == 0.toByte() })
+            f.lock()
+            assertTrue(cover(f.activity).held)
+            assertTrue(f.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertEquals(1, interrupted)
+            assertTrue(display.borrowed)
+            assertFalse(display.delivered)
+            assertTrue(terminal.isEmpty())
+            nativeDrain!!(true)
+            assertFalse(display.borrowed)
+            assertEquals(WordDisplayEnd.INTERRUPTED, (terminal.single() as WordDisplayReply.Ended).reason)
+            f.lock()
+            assertEquals(1, interrupted)
+        } finally {
+            display.interrupt()
+            nativeDrain?.invoke(true)
         }
-        val packet = ByteArray(52).also { it[51] = 102 }
-        AndroidPhraseOverlay::class.java.getDeclaredField("words").apply { isAccessible = true }
-            .set(overlay, AndroidPhraseWords(packet))
-        AndroidPhraseOverlay::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(overlay)
-        f.parent.addView(overlay)
-        set(f.activity, "phraseOverlay", overlay)
-        f.parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
-        f.parent.layout(0, 0, 375, 812)
-        val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
-        assertEquals((1..24).map { "Word $it" },
-            cells.map { it.createAccessibilityNodeInfo().contentDescription.toString() })
-        val grid = descendants(overlay).filterIsInstance<NativeSecretWordGrid>().single()
-        assertEquals(8, grid.childCount)
-        cells.forEach { cell ->
-            assertNull(cell.createAccessibilityNodeInfo().text)
-            assertFalse(cell.isSaveEnabled)
-            assertFalse(cell.isSaveFromParentEnabled)
-        }
-        assertEquals("Hide secret passphrase", overlay.findViewById<View>(R.id.vault_native_phrase_close).contentDescription)
-        val title = overlay.findViewById<android.widget.TextView>(R.id.vault_native_phrase_title)
-        assertEquals("Your Secret Passphrase", title.text.toString())
-        assertEquals(Int.MAX_VALUE, title.maxLines)
-        assertNull(title.ellipsize)
-        val cardHeaderLabels = descendants(overlay).filterIsInstance<android.widget.TextView>().filter {
-            it.text.toString() in setOf("Words 1–24", "of 24")
-        }
-        assertEquals(2, cardHeaderLabels.size)
-        cardHeaderLabels.forEach { label ->
-            assertEquals(Int.MAX_VALUE, label.maxLines)
-            assertNull(label.ellipsize)
-        }
-        assertTrue(title.isAccessibilityHeading)
-        assertFalse(descendants(overlay).filterIsInstance<android.widget.TextView>().any {
-            it.text.toString() == "Keep all 24 words in order on paper."
+    }
+
+    @Test fun uncertainWordCleanupRetainsActualMainCoverAndCustodyFenceAcrossFreshPublicProofs() {
+        val f = Fixture()
+        f.showWindow()
+        val engine = engineIdentity()
+        set(f.activity, "credentialFlutterEngine", engine)
+        val privacy = cover(f.activity)
+        var tuple: AppPrivacyTuple? = null
+        privacy.bind(engine) { tuple = it }
+        assertEquals(AppPrivacyReadyStatus.RELEASED,
+            (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
+        val request = WordDisplayRequest("c".repeat(64))
+        var drain: ((Boolean) -> Unit)? = null
+        val terminal = mutableListOf<WordDisplayReply>()
+        val display = WordDisplayOwner(request, engine, { null }, { reply ->
+            val words = AndroidPhraseWords(ByteArray(52).also { it[51] = 1 })
+            reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
+        }, { _, done -> drain = done }, { clean ->
+            ReflectionHelpers.callInstanceMethod<Void>(f.activity, "wordBorrowSettled",
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, clean))
         })
-        assertTrue(descendants(overlay).filterIsInstance<android.widget.TextView>().any {
-            it.text.toString() == "Anyone who sees these words can take your funds."
-        })
-        assertEquals("Hide", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_done).text)
-        f.lock()
-        assertTrue(packet.all { it == 0.toByte() })
-        f.scheduler.drain()
-        assertNull(overlay.parent)
-        f.lock()
+        set(f.activity, "wordDisplay", display)
+        display.receive(engine, request, false, terminal::add)
+        display.receive(engine, request, true) { assertTrue(it is WordDisplayReply.Words) }
+        privacy.protectForOsTransition()
+        display.close(WordDisplayEnd.EXPOSURE)
+        checkNotNull(drain)(false)
+        assertTrue(display.cleanupUncertain)
+        assertFalse(display.borrowed)
+        assertTrue(f.activity.recoveryCustodyFault())
+        val ended = terminal.single() as WordDisplayReply.Ended
+        assertEquals(WordDisplayEnd.EXPOSURE, ended.reason)
+        assertTrue(ended.uncertain)
+        val ready = MainActivity::class.java.getDeclaredMethod("readyAppPrivacy", Any::class.java,
+            AppPrivacyTuple::class.java).apply { isAccessible = true }
+        repeat(2) {
+            privacy.safeReturn()
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(AppPrivacyState.UNAVAILABLE, checkNotNull(tuple).state)
+            assertEquals(AppPrivacyReadyStatus.UNSAFE,
+                (ready.invoke(f.activity, engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
+            assertTrue(privacy.held)
+        }
     }
 }
 

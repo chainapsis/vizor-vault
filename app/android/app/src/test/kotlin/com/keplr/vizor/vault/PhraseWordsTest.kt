@@ -4,25 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhraseWordsTest {
-    @Test fun accessibilityFocusRequiresLiveWordsForegroundAndVisibleTarget() {
-        fun allowed(closing: Boolean = false, hasWords: Boolean = true, foreground: Boolean = true,
-                    attached: Boolean = true,
-                    visible: Boolean = true, focused: Boolean = true, targetAttached: Boolean = true,
-                    targetShown: Boolean = true) = NativePhraseAccessibility.canMoveFocus(
-            closing, hasWords, foreground, attached, visible, focused,
-            targetAttached, targetShown,
-        )
-        assertTrue(allowed())
-        assertFalse(allowed(closing = true))
-        assertFalse(allowed(hasWords = false))
-        assertFalse(allowed(foreground = false))
-        assertFalse(allowed(attached = false))
-        assertFalse(allowed(visible = false))
-        assertFalse(allowed(focused = false))
-        assertFalse(allowed(targetAttached = false))
-        assertFalse(allowed(targetShown = false))
-    }
-
     @Test fun onlyClosedOwnerHidesWordsAndErasesTheBorrowedPacket() {
         val packet = ByteArray(52).also { it[51] = 102 }
         val words = AndroidPhraseWords(packet)

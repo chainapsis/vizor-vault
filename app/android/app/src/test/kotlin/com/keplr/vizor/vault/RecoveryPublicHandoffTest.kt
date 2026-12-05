@@ -72,6 +72,12 @@ class RecoveryPublicHandoffTest {
             }
         }
         fun action(value: String) { overlay.continuePublicBackup(value); settle() }
+        fun beginQuiz() {
+            val words = overlay.consumePublicWords(WordDisplayRequest("1".repeat(64), 1, phases.size.toLong()))
+            val packet = WordDisplayPacket.encode(words)
+            WordDisplayPacket.wipe(packet); words.erase()
+            action("beginQuiz")
+        }
         fun answer(option: Int) {
             val button = descendants(overlay).filterIsInstance<Button>().single { it.tag == "backup-option-${option + 1}" }
             assertTrue(button.performClick())
@@ -86,38 +92,28 @@ class RecoveryPublicHandoffTest {
         }
     }
 
-    @Test fun publicRevealKeepsChromeVisibleAndCentersTheSameBoundedCardAndActionAfterResize() {
+    @Test fun revealPublishesWordsReadyWithoutNativeWordsOrAnAutomaticQuiz() {
         Fixture(AndroidRecoverySession.Mode.CREATE).use { f ->
             f.show()
+            assertEquals(0, f.native.wordReads)
+            f.action("revealWords")
+            assertEquals(listOf(SetupBackupPhase.INTRODUCTION, SetupBackupPhase.WORDS_READY), f.phases)
             assertTrue(f.overlay.isPubliclyDetached)
-            assertTrue(descendants(f.root).none { it is NativeSecretWordCell })
-            f.overlay.continuePublicBackup("revealWords")
-            // Check before advancing any animator clock: only the native cells
-            // unmask here, while the already visible public chrome stays put.
-            assertEquals(1f, f.overlay.alpha, 0f)
-            assertEquals(0f, f.overlay.translationY, 0f)
-            repeat(f.overlay.childCount) { index ->
-                val chrome = f.overlay.getChildAt(index)
-                assertEquals(1f, chrome.alpha, 0f)
-                assertEquals(0f, chrome.translationY, 0f)
-            }
-            for (width in listOf(393, 1024, 393)) {
-                f.settle(width)
-                assertEquals(width, f.root.width)
-                val views = descendants(f.overlay)
-                val card = views.filterIsInstance<NativeSeedPhraseCard>().single()
-                val action = f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
-                val cap = 520 * f.activity.resources.displayMetrics.density
-                assertTrue(card.width > 0 && card.width <= cap + 1)
-                assertEquals(card.width.toFloat(), action.width.toFloat(), 1f)
-                fun bounds(view: View) = Rect(0, 0, view.width, view.height).also {
-                    f.root.offsetDescendantRectToMyCoords(view, it)
-                }
-                assertEquals(width / 2f, bounds(card).exactCenterX(), 1f)
-                assertEquals(width / 2f, bounds(action).exactCenterX(), 1f)
-                assertEquals(24, views.filterIsInstance<NativeSecretWordCell>().size)
-                assertTrue(views.none { it is EditText })
-            }
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.flutter.importantForAccessibility)
+            assertTrue(descendants(f.root).none { it is NativeSecretWordCell || it is EditText })
+            assertEquals(0, f.native.wordReads)
+            assertEquals(0, f.native.challenges)
+            val words = f.overlay.consumePublicWords(WordDisplayRequest("1".repeat(64), 1, 2))
+            val packet = WordDisplayPacket.encode(words)
+            try { assertTrue(packet.isDirect && packet.position() <= 4096) }
+            finally { WordDisplayPacket.wipe(packet); words.erase() }
+            assertEquals(1, f.native.wordReads)
+            assertEquals(0, f.session.selectedCount)
+            assertEquals(0, f.native.challenges)
+            f.action("beginQuiz")
+            assertEquals(1, f.native.challenges)
+            assertEquals(AndroidRecoverySession.Phase.CONFIRMING, f.session.phase)
+            assertFalse(f.overlay.isPubliclyDetached)
             assertEquals(1, f.native.creates)
             assertTrue(f.results.isEmpty())
         }
@@ -133,17 +129,16 @@ class RecoveryPublicHandoffTest {
             assertTrue(descendants(f.root).none { it is NativeSecretWordCell || it is EditText })
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.flutter.importantForAccessibility)
             f.action("revealWords")
-            assertEquals(24, descendants(f.overlay).filterIsInstance<NativeSecretWordCell>().size)
-            assertTrue(f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick())
-            f.settle()
+            assertEquals(SetupBackupPhase.WORDS_READY, f.phases.last())
+            assertTrue(descendants(f.root).none { it is NativeSecretWordCell })
+            f.beginQuiz()
             repeat(3) { f.answer(1) }
             assertEquals(SetupBackupPhase.EXHAUSTED, f.phases.last())
             assertTrue(f.overlay.isPubliclyDetached)
             assertFalse(f.overlay.handleBack())
             assertEquals(0, f.native.aborts)
             f.action("showWordsAgain")
-            assertTrue(f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick())
-            f.settle()
+            f.beginQuiz()
             repeat(24) { f.answer(0) }
             assertEquals(SetupBackupPhase.CONFIRMED, f.phases.last())
             assertTrue(f.session.quizVerified)
@@ -159,8 +154,7 @@ class RecoveryPublicHandoffTest {
     @Test fun exhaustedExactCancellationKeepsItsDefinitelyUnsavedOutcome() {
         Fixture(AndroidRecoverySession.Mode.CREATE).use { f ->
             f.show(); f.action("revealWords")
-            f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
-            f.settle()
+            f.beginQuiz()
             repeat(3) { f.answer(1) }
             f.overlay.close()
             assertEquals(VaultFailureCode.BACKUP_EXHAUSTED, (f.results.single().exceptionOrNull() as VaultFailure).code)

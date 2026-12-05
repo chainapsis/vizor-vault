@@ -21,6 +21,7 @@ internal class SyntheticRecoveryNative : RecoveryNative {
     var resets = 0
     var restoreStatus = 0
     var tokenBytes = 32
+    var wordReads = 0
     var wordValue = 0
     var abortStatus = 0
     var resetSucceeds = true
@@ -43,6 +44,7 @@ internal class SyntheticRecoveryNative : RecoveryNative {
         return packet(ByteArray(tokenBytes) { 9 })
     }
     override fun words(token: ByteArray): ByteArray {
+        wordReads++
         tokenReferences.add(token)
         return packet(ByteBuffer.allocate(48).apply { repeat(24) { putShort(wordValue.toShort()) } }.array())
     }
@@ -164,11 +166,20 @@ class RecoverySessionTest {
 
     @Test fun exhaustedCreationReturnsToTheSameWordsThenStartsAtWordOne() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        assertEquals(0, f.native.wordReads)
+        f.session.consumeDisplayWords()
         val original = (0..23).map(f.session::wordIndex)
+        f.session.clearDisplayWords()
+        assertCode(VaultFailureCode.CANCELLED) { f.session.consumeDisplayWords() }
         f.exhaust()
         val previousGeneration = f.session.quizGeneration
         f.session.returnToQuizWords()
+        assertEquals(1, f.native.wordReads)
+        assertEquals(0, f.session.selectedCount)
+        f.session.consumeDisplayWords()
         assertEquals(original, (0..23).map(f.session::wordIndex))
+        assertEquals(2, f.native.wordReads)
+        f.session.clearDisplayWords()
         assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
         assertEquals(1, f.native.creates)
         assertEquals(0, f.native.aborts)
@@ -209,11 +220,13 @@ class RecoverySessionTest {
     }
 
 
-    @Test fun failedReturnToWordsRetiresItsDraft() {
+    @Test fun failedFreshWordConsumeAfterQuizReturnRetiresItsDraft() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.exhaust()
         f.native.wordValue = 2048
-        assertCode(VaultFailureCode.NATIVE) { f.session.returnToQuizWords() }
+        f.session.returnToQuizWords()
+        assertEquals(0, f.native.wordReads)
+        assertCode(VaultFailureCode.NATIVE) { f.session.consumeDisplayWords() }
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
         assertEquals(1, f.native.aborts)
         assertEquals(0, f.native.resets)
@@ -223,13 +236,14 @@ class RecoverySessionTest {
     }
 
 
-    @Test fun uncertainQuizReturnCleanupBlocksFurtherCreation() {
+    @Test fun uncertainFreshWordConsumeCleanupBlocksFurtherCreation() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.exhaust()
         f.native.wordValue = 2048
         f.native.abortStatus = 6
         f.native.resetSucceeds = false
-        assertCode(VaultFailureCode.STORAGE) { f.session.returnToQuizWords() }
+        f.session.returnToQuizWords()
+        assertCode(VaultFailureCode.STORAGE) { f.session.consumeDisplayWords() }
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
         assertCode(VaultFailureCode.STORAGE) { f.session.close() }
         assertEquals(1, f.native.resets)
@@ -256,7 +270,11 @@ class RecoverySessionTest {
 
     @Test fun creationKeepsExactDraftAndErasesEveryNativePacket() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        assertEquals(0, f.session.selectedCount)
+        assertEquals(0, f.native.wordReads)
+        f.session.consumeDisplayWords()
         assertEquals(24, f.session.selectedCount)
+        f.session.clearDisplayWords()
         f.exhaust()
         f.clock += 150_000
         f.session.returnToQuizWords()
@@ -500,9 +518,10 @@ class RecoverySessionTest {
 
     @Test fun malformedWordsOrChallengeAbortsRatherThanOfferingConfirmation() {
         val native = SyntheticRecoveryNative().also { it.wordValue = 2048 }
-        assertCode(VaultFailureCode.NATIVE) {
-            AndroidRecoverySession(native, { 0 }, AndroidRecoverySession.Mode.CREATE)
-        }
+        val pending = AndroidRecoverySession(native, { 0 }, AndroidRecoverySession.Mode.CREATE)
+        assertEquals(0, native.wordReads)
+        assertCode(VaultFailureCode.NATIVE) { pending.consumeDisplayWords() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, pending.phase)
         assertEquals(1, native.aborts)
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.native.invalidQuizOptions = true

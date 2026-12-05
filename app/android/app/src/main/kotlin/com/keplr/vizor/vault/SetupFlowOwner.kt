@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal enum class SetupBackupPhase(val wire: String, val action: String?) {
     INTRODUCTION("backupIntroduction", "revealWords"),
+    WORDS_READY("wordsReady", "beginQuiz"),
     EXHAUSTED("backupExhausted", "showWordsAgain"),
     CONFIRMED("backupConfirmed", "save"),
     SAVING("saving", null),
@@ -206,7 +207,8 @@ internal class SetupFlowOwner(
     }
 
     /** Called only after the native presenter proved concealment and exact detachment. */
-    fun publishPublic(next: SetupBackupPhase, biometricLater: Boolean = false) {
+    fun publishPublic(next: SetupBackupPhase, biometricLater: Boolean = false,
+        beforeReply: (Map<String, Any>) -> Unit = {}) {
         if (retiring || isTerminal) return
         if (phase != "nativeFlow" && !(phase == SetupBackupPhase.CONFIRMED.wire && actionInFlight && next == SetupBackupPhase.SAVING))
             throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -218,6 +220,7 @@ internal class SetupFlowOwner(
         actionInFlight = false
         if (next == SetupBackupPhase.SAVING) savingRevision = revision
         val callback = continuation
+        beforeReply(snapshot())
         continuation = null
         callback?.invoke(snapshot())
     }

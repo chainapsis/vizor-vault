@@ -1579,7 +1579,53 @@ class VaultCoordinatorTest {
 
     private val phraseId = "ef".repeat(32)
     private fun phrase(f: Fixture, conceal: (VaultFailure) -> Unit = {}) {
-        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, conceal) { f.results.add(it) }
+        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, conceal) { authorization ->
+            if (authorization.isFailure) f.results.add(authorization)
+            else f.coordinator.consumePhrase(phraseId, f.results::add)
+        }
+    }
+
+    @Test fun phraseAuthorizationContainsNoWordsAndOnlyTheExactLaterConsumeReadsOnce() {
+        val f = fixture(); f.existingVault()
+        var authorized: Result<ByteArray?>? = null
+        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}) { authorized = it }
+        f.scheduler.drain(); f.success()
+        assertTrue(authorized!!.isSuccess)
+        assertNull(authorized!!.getOrThrow())
+        assertEquals(0, f.native.phraseReveals)
+        assertTrue(f.coordinator.isBusy)
+        var wrong: Result<ByteArray?>? = null
+        f.coordinator.consumePhrase("01".repeat(32)) { wrong = it }
+        assertEquals(VaultFailureCode.CANCELLED, (wrong!!.exceptionOrNull() as VaultFailure).code)
+        var words: Result<ByteArray?>? = null
+        f.coordinator.consumePhrase(phraseId) { words = it }
+        f.scheduler.drain()
+        assertEquals(52, words!!.getOrThrow()!!.size)
+        assertEquals(1, f.native.phraseReveals)
+        f.coordinator.consumePhrase(phraseId) { wrong = it }
+        assertEquals(VaultFailureCode.CANCELLED, (wrong!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(1, f.native.phraseReveals)
+        f.coordinator.closePhrase(phraseId) {}; f.scheduler.drain()
+        assertTrue(words!!.getOrThrow()!!.all { it == 0.toByte() })
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun authorizedButUnconsumedPhraseRetainsItsOriginalDeadlineAndDrainsWithoutWords() {
+        val f = fixture(); f.existingVault()
+        val deadline = f.scheduler.now() + 120_000
+        var authorized = false
+        f.coordinator.revealPhrase(phraseId, deadline, {}) { authorized = it.isSuccess }
+        f.scheduler.drain(); f.success()
+        assertTrue(authorized)
+        assertEquals(0, f.native.phraseReveals)
+        f.scheduler.clock = deadline + 1
+        var failure: VaultFailureCode? = null
+        f.coordinator.consumePhrase(phraseId) { failure = (it.exceptionOrNull() as VaultFailure).code }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, failure)
+        assertEquals(0, f.native.phraseReveals)
+        assertFalse(f.coordinator.isBusy)
+        assertEquals(1, f.sessions.cancelledAddressHandles.size)
     }
 
     @Test fun phraseReadRequiresFreshCipherAndConcealsBeforeExactRetirement() {
@@ -1652,7 +1698,9 @@ class VaultCoordinatorTest {
     @Test fun phraseBackgroundAndThrowingReceiverEraseDeliveredWords() {
         for (throwing in listOf(false, true)) {
             val f = fixture(); f.existingVault()
-            if (throwing) f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}) { throw IllegalStateException() }
+            if (throwing) f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}) {
+                f.coordinator.consumePhrase(phraseId) { throw IllegalStateException() }
+            }
             else phrase(f)
             f.scheduler.drain(); f.success()
             if (!throwing) f.coordinator.stop()
@@ -2376,6 +2424,35 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
 
         override fun close() = read.close()
     }
+    fun words(read: VaultProtectedRead) = object : VaultWordRead {
+        override val cipher = read.cipher
+        private var authorized = false
+        private var consumed = false
+        override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No generic word read")
+        override fun finishWithPasscode(passcode: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): ByteArray = error("Word authorization and consumption are separate")
+        override fun prepareWithCredential(credential: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt {
+            lifetime.requireActive(ticket)
+            return object : VaultCredentialAttempt {
+                override val binding: WalletCredentialBinding? = null
+                override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    lifetime.requireActive(ticket)
+                    authorized = true
+                    return ByteArray(0)
+                }
+                override fun close() = Unit
+            }
+        }
+        override fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+            lifetime.requireActive(ticket)
+            check(authorized && !consumed)
+            consumed = true
+            return read.finish(read.cipher, lifetime, ticket)
+        }
+        override fun close() = read.close()
+    }
     fun lazySelected(
         begin: () -> ByteArray,
         prepare: (ByteArray) -> VaultProtectedRead,
@@ -2406,7 +2483,7 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
     }
     return object:VaultProtectedStore {
         override fun prepareCreation(profile:AndroidVaultProfile,passcode:ByteArray)=creation(record.prepareCreation(profile))
-        override fun preparePhraseReveal(handle:ByteArray)=selected(record.preparePhraseReveal(handle))
+        override fun preparePhraseReveal(handle:ByteArray)=words(record.preparePhraseReveal(handle))
         override fun prepareRoundSigning(lease:ByteArray,terminal:ByteArray,onPublished:()->Unit)=selected(record.prepareRoundSigning(lease,terminal,onPublished))
         override fun prepareNetworkEntry(token:ByteArray)=plain(record.prepareNetworkEntry(token))
         override fun preparePassphraseOpen(token:ByteArray)=plain(record.preparePassphraseOpen(token))
