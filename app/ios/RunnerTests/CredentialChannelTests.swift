@@ -430,13 +430,44 @@ final class WordDisplayTests: XCTestCase {
 
   func testCleanupUncertaintyRetainsExposureCauseAndDoesNotAdmitReplacement() throws {
     var uncertain = false, terminal: [String: Any]?
-    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
-      cleanup: { _, done in done(false) }, settled: { uncertain = !$0 }))
-    borrow.observe { terminal = $0 as? [String: Any] }
-    borrow.end("exposure")
+    var releases = 0
+    var borrow: IOSWordDisplayBorrow?
+    defer { borrow = nil }
+    let privacy = IOSAppPrivacyCover(
+      safe: { borrow?.isOpen != true && !uncertain },
+      state: { .unavailable }, install: {}, release: { releases += 1 }, send: { _ in })
+    func ready() -> String? {
+      guard let packet = IOSCredentialWirePacket(codec.encode(FlutterMethodCall(
+        methodName: "privacyReady", arguments: privacy.fields))) else {
+        XCTFail("Missing bounded Ready packet"); return nil
+      }
+      defer { packet.finish() }
+      guard let (_, fields) = packet.methodCall() else {
+        XCTFail("Malformed Ready packet"); return nil
+      }
+      return privacy.ready(fields: fields, packet: packet)["status"] as? String
+    }
+    privacy.attach()
+    borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+      cleanup: { _, done in done(false) }, settled: { confirmed in
+        uncertain = !confirmed
+        privacy.observeOperationSettlement()
+      }))
+    borrow?.observe {
+      terminal = $0 as? [String: Any]
+      XCTAssertTrue(uncertain, "Native cleanup fault must be latched before publishing its terminal")
+      XCTAssertEqual(ready(), "unsafe", "A reentrant Ready cannot release unavailable guidance during uncertain W cleanup")
+      XCTAssertTrue(privacy.requiresCover)
+      XCTAssertFalse(privacy.publicGuidanceReleased)
+      XCTAssertEqual(releases, 0)
+    }
+    borrow?.end("exposure")
     XCTAssertTrue(uncertain)
     XCTAssertEqual(terminal?["reason"] as? String, "exposure")
     XCTAssertEqual(terminal?["cleanup"] as? String, "uncertain")
+    XCTAssertEqual(ready(), "unsafe")
+    XCTAssertTrue(privacy.requiresCover)
+    XCTAssertEqual(releases, 0)
     XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
   }

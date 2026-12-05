@@ -164,9 +164,9 @@ final class IOSWordDisplayBorrow {
       value["cleanup"] = confirmed ? "settled" : "uncertain"
       terminal = value
       if confirmed, Self.active === self { Self.active = nil }
+      settled(confirmed)
       let reply = observer; observer = nil
       reply?(value)
-      settled(confirmed)
     }
   }
   func cancel() { end(delivered ? "closed" : "cancelled") }
