@@ -199,6 +199,83 @@ void main() {
     );
   }
 
+  test('background grace restores Home only after native context readback without a new credential', () async {
+    final r = rig();
+    await r.app.refreshInventory();
+    expect(r.app.stage, AppStage.shell);
+    final entries = r.vault.authenticatedInspections;
+    r.app.onLifecycle(AppLifecycleState.inactive);
+    r.app.onLifecycle(AppLifecycleState.paused);
+    expect(r.app.hasViewingContext, isFalse);
+    final context = Completer<WalletContextKind>();
+    r.passphrase.onContext = () => context.future;
+    r.app.onLifecycle(AppLifecycleState.resumed);
+    await _flush();
+    expect(r.app.hasViewingContext, isFalse);
+    expect(r.vault.authenticatedInspections, entries);
+    context.complete(WalletContextKind.base);
+    await _flush();
+    expect(r.app.stage, AppStage.shell);
+    expect(r.app.hasViewingContext, isTrue);
+    expect(r.vault.authenticatedInspections, entries);
+  });
+
+  test('native retirement during background grace still requires fresh credential entry', () async {
+    final r = rig();
+    await r.app.refreshInventory();
+    final entries = r.vault.authenticatedInspections;
+    r.app.onLifecycle(AppLifecycleState.paused);
+    r.selections.retire(1);
+    r.app.onLifecycle(AppLifecycleState.resumed);
+    await _flush();
+    expect(r.vault.authenticatedInspections, entries + 1);
+  });
+
+  test(
+    'unconfirmed grace readback uses confirmed Lock instead of cached Home',
+    () async {
+      final r = rig();
+      await r.app.refreshInventory();
+      final entries = r.vault.authenticatedInspections;
+      r.app.onLifecycle(AppLifecycleState.paused);
+      r.passphrase.selected = WalletContextKind.unavailable;
+      r.vault.onEntry = () async {
+        r.passphrase.selected = WalletContextKind.base;
+        return VaultEntryOpened(await r.vault.inventory());
+      };
+      r.app.onLifecycle(AppLifecycleState.resumed);
+      await _flush();
+      await _flush();
+      expect(r.vault.walletLocks, 1);
+      expect(r.vault.authenticatedInspections, entries + 1);
+      expect(r.app.hasViewingContext, isTrue);
+    },
+  );
+
+  test(
+    'late grace readback cannot restore a native-retired selection',
+    () async {
+      final r = rig();
+      await r.app.refreshInventory();
+      r.app.onLifecycle(AppLifecycleState.paused);
+      final context = Completer<WalletContextKind>();
+      r.passphrase.onContext = () => context.future;
+      r.app.onLifecycle(AppLifecycleState.resumed);
+      await _flush();
+      final newEntry = Completer<VaultEntryResult>();
+      r.vault.onEntry = () => newEntry.future;
+      r.selections.retire(1);
+      context.complete(WalletContextKind.base);
+      await _flush();
+      expect(r.app.hasViewingContext, isFalse);
+      expect(r.vault.walletLocks, 1);
+      r.passphrase.onContext = null;
+      newEntry.complete(VaultEntryOpened(await r.vault.inventory()));
+      await _flush();
+      expect(r.app.hasViewingContext, isTrue);
+    },
+  );
+
   test(
     'account waiting completes its reveal child while the QR owner stays live',
     () async {

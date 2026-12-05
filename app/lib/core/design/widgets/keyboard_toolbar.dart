@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'secret_text_field.dart';
+import 'keyboard_inset_motion.dart';
 
 /// Publishes focus and keyboard geometry only. Native owns the dismiss control;
 /// Flutter alone dismisses its input connection without submitting the draft.
@@ -23,6 +24,8 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     'com.keplr.vizor.vault/keyboard_toolbar',
   );
   late final bool _usesNative;
+  late final bool _usesGeometry;
+  KeyboardInsetMotion? _motion;
   bool _active = true;
   bool _updateScheduled = false;
   bool _inputFocused = false;
@@ -33,17 +36,46 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   void initState() {
     super.initState();
     _usesNative = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
-    if (!_usesNative) return;
+    _usesGeometry =
+        !kIsWeb &&
+        const {
+          TargetPlatform.iOS,
+          TargetPlatform.android,
+        }.contains(defaultTargetPlatform);
+    if (!_usesGeometry) return;
     _active =
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
-    FocusManager.instance.addListener(_focusChanged);
+    if (_usesNative) FocusManager.instance.addListener(_focusChanged);
     _channel.setMethodCallHandler((call) async {
       if (!mounted) return;
-      if (call.method == 'dismiss') {
+      if (call.method == 'keyboardFrame') {
+        final fields = call.arguments;
+        if (fields is! Map ||
+            fields.length != 2 ||
+            !fields.keys.every(const {'startInset', 'endInset'}.contains)) {
+          return;
+        }
+        final start = fields['startInset'], end = fields['endInset'];
+        if (start is! double ||
+            end is! double ||
+            !start.isFinite ||
+            !end.isFinite ||
+            start < 0 ||
+            end < 0) {
+          return;
+        }
+        setState(
+          () => _motion = KeyboardInsetMotion.retarget(
+            startInset: start,
+            endInset: end,
+            previous: _motion,
+          ),
+        );
+      } else if (_usesNative && call.method == 'dismiss') {
         _dismissInput();
-      } else if (call.method == 'visibility') {
+      } else if (_usesNative && call.method == 'visibility') {
         final fields = call.arguments;
         Rect? rect;
         if (fields is Map && fields.length == 5 && fields['visible'] == true) {
@@ -68,6 +100,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         setState(() => _nativeControlRect = rect);
       }
     });
+    unawaited(_channel.invokeMethod<void>('attachKeyboardFrame'));
   }
 
   @override
@@ -77,7 +110,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
       _nativeControlRect = null;
       if (_active) _nativeVisible = null;
     });
-    _focusChanged();
+    if (_usesNative) _focusChanged();
   }
 
   void _focusChanged() {
@@ -109,10 +142,12 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
 
   @override
   void dispose() {
-    if (_usesNative) {
+    if (_usesGeometry) {
       WidgetsBinding.instance.removeObserver(this);
-      FocusManager.instance.removeListener(_focusChanged);
-      _update(visible: false, dark: false);
+      if (_usesNative) {
+        FocusManager.instance.removeListener(_focusChanged);
+        _update(visible: false, dark: false);
+      }
       _channel.setMethodCallHandler(null);
     }
     super.dispose();
@@ -131,7 +166,12 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
 
   @override
   Widget build(BuildContext context) {
-    if (!_usesNative) return widget.child;
+    final body = KeyboardInsetScope(
+      progress:
+          _motion?.progressAt(MediaQuery.viewInsetsOf(context).bottom) ?? 0,
+      child: widget.child,
+    );
+    if (!_usesNative) return body;
     _focusChanged();
     final visible =
         _active && _inputFocused && MediaQuery.viewInsetsOf(context).bottom > 0;
@@ -151,7 +191,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     return Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
+        body,
         if (accessibleControl)
           Positioned.fromRect(
             rect: rect,

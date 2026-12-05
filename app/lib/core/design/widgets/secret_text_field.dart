@@ -6,8 +6,9 @@ import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'pressable.dart';
+import 'keyboard_inset_motion.dart';
 
-/// Current password input only: no restoration, editing history or comparison.
+/// Current password input only: no restoration or editing history.
 /// The route owns this controller and disposes it when its native owner retires.
 class VaultPasswordController extends ChangeNotifier {
   TextEditingValue _value = TextEditingValue.empty;
@@ -16,6 +17,15 @@ class VaultPasswordController extends ChangeNotifier {
 
   int get length => _value.text.length;
   bool get isEmpty => length == 0;
+
+  /// Nonempty equality for live guidance, never native credential validation.
+  bool matches(VaultPasswordController other) =>
+      !_disposed &&
+      !_sealed &&
+      !other._disposed &&
+      !other._sealed &&
+      !isEmpty &&
+      _value.text == other._value.text;
 
   /// Live format guidance only; native code validates admitted credentials.
   ({bool length, bool letter, bool digit, bool symbol}) get rules {
@@ -179,7 +189,6 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (_focusNode.hasFocus && _enabled) {
       _openInput();
     } else {
-      _revealed = false;
       _closeInput();
     }
     if (mounted) setState(() {});
@@ -388,6 +397,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final progress = KeyboardInsetScope.progressOf(context);
     final length = widget.controller.length;
     final caret = widget.controller._value.selection.extentOffset.clamp(
       0,
@@ -414,7 +424,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       behavior: HitTestBehavior.opaque,
       child: Container(
         key: _editorKey,
-        padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
+        constraints: BoxConstraints(minHeight: 76 - 12 * progress),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          10 - 2 * progress,
+          8,
+          7 - 5 * progress,
+        ),
         decoration: ShapeDecoration(
           color: c.surface,
           shadows: VaultShadows.raised(c),
@@ -469,7 +485,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          padding: EdgeInsets.symmetric(
+                            vertical: 4 - 3 * progress,
+                          ),
                           child: ClipRect(
                             key: _viewportKey,
                             child: SelectionContainer.disabled(

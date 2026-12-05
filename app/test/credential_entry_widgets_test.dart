@@ -337,12 +337,25 @@ void main() {
             shadow.toARGB32() == background.toARGB32(),
             brightness == Brightness.dark,
           );
-          final delete = tester.getRect(
-            find.ancestor(
-              of: find.text('⌫'),
-              matching: find.byType(InkResponse),
-            ),
+          final deleteKey = find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.identifier == 'vault.credential.pin.delete',
           );
+          final delete = tester.getRect(deleteKey);
+          expect(find.text('⌫'), findsNothing);
+          if (platform == TargetPlatform.iOS) {
+            final image = find.descendant(
+              of: deleteKey,
+              matching: find.byType(Image),
+            );
+            expect(tester.getSize(image), const Size(107 / 3, 88 / 3));
+          } else {
+            expect(
+              find.descendant(of: deleteKey, matching: find.byType(Image)),
+              findsNothing,
+            );
+          }
           expect(
             (await _pixel(
               tester,
@@ -1362,7 +1375,13 @@ void main() {
         ),
       );
       await tester.tap(find.text('1'));
-      await tester.tap(find.text('⌫'));
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.identifier == 'vault.credential.pin.delete',
+        ),
+      );
       expect(calls, 0);
       expect(tester.testTextInput.hasAnyClients, isFalse);
     });

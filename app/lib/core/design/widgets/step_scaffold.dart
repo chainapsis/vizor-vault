@@ -16,6 +16,7 @@ import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'vault_toast.dart';
+import 'keyboard_inset_motion.dart';
 import '../theme/vault_icons.dart';
 
 /// The frame every setup screen shares: a back button and progress at the
@@ -48,6 +49,7 @@ class StepScaffold extends StatelessWidget {
     this.handlesSystemBack = true,
     this.navigationControl,
     this.navigationAtEnd = false,
+    this.bodyTopOverlap = 0,
   }) : assert(!close || onClose != null);
 
   final StepPosition? progress;
@@ -102,6 +104,9 @@ class StepScaffold extends StatelessWidget {
   /// Presentation only; the caller retains the same action and semantics.
   final Widget? navigationControl;
   final bool navigationAtEnd;
+
+  /// A custom body may reuse empty top-bar space while the keyboard moves.
+  final double bodyTopOverlap;
 
   // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
   static const _iosKeyboardDismissExtent = 48.0 + 16.0;
@@ -203,108 +208,108 @@ class StepScaffold extends StatelessWidget {
             : SystemUiOverlayStyle.dark,
         child: Scaffold(
           backgroundColor: c.canvas,
-          resizeToAvoidBottomInset: false,
-          body: SafeArea(
-            top: false,
-            bottom: false,
-            child: LayoutBuilder(
-              builder: (context, pageBounds) => Column(
-                children: [
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, bodyBounds) {
-                        final dockHeight =
-                            pageBounds.maxHeight - bodyBounds.maxHeight;
-                        final keyboard = MediaQuery.viewInsetsOf(context)
-                            .bottom;
-                        final controlReserve =
-                            keyboard > 0 &&
-                                Theme.of(context).platform == TargetPlatform.iOS
-                            ? _iosKeyboardDismissExtent
-                            : 0;
-                        final keyboardOverlap = math.max(
-                          0.0,
-                          keyboard + controlReserve - dockHeight,
-                        );
-                        return Padding(
-                          padding: EdgeInsets.only(bottom: keyboardOverlap),
-                          child: Stack(
-                            children: [
-                              Positioned.fill(
-                                // Scrolling pixels stop below the pinned title and controls.
-                                top: under,
-                                child: MediaQuery.removePadding(
-                                  context: context,
-                                  removeTop: true,
-                                  child:
-                                      body ??
-                                      EdgeFade(
-                                        topExtent: 12,
-                                        bottom: actions.isNotEmpty,
-                                        child: SingleChildScrollView(
-                                          padding: EdgeInsets.fromLTRB(
-                                            VaultSpace.page,
-                                            16,
-                                            VaultSpace.page,
-                                            40,
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment: align,
-                                            children: [
-                                              ...header,
-                                              if (header.isNotEmpty &&
-                                                  content.isNotEmpty)
-                                                SizedBox(height: headingGap),
-                                              for (final (index, child)
-                                                  in content.indexed)
-                                                Reveal(
-                                                  index:
-                                                      contentRevealStart +
-                                                      index,
-                                                  enabled: animateContent,
-                                                  child: child,
-                                                ),
-                                            ],
+          resizeToAvoidBottomInset: true,
+          // Keep the reported IME metrics available to focus/reveal and dock
+          // policy after Scaffold has already resized its body constraints.
+          body: MediaQuery(
+            data: MediaQuery.of(context),
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              child: LayoutBuilder(
+                builder: (context, pageBounds) => Column(
+                  children: [
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, bodyBounds) {
+                          final dockHeight =
+                              pageBounds.maxHeight - bodyBounds.maxHeight;
+                          final keyboard = MediaQuery.viewInsetsOf(context)
+                              .bottom;
+                          final controlReserve =
+                              keyboard > 0 &&
+                                  Theme.of(context).platform ==
+                                      TargetPlatform.iOS
+                              ? _iosKeyboardDismissExtent
+                              : 0;
+                          // Scaffold already avoids the IME. Only reserve any
+                          // part of the iOS dismiss control above a short dock.
+                          final controlOverlap = math.max(
+                            0.0,
+                            controlReserve - dockHeight,
+                          );
+                          return Padding(
+                            padding: EdgeInsets.only(bottom: controlOverlap),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  // Scrolling pixels stop below the pinned title and controls.
+                                  top: math.max(0, under - bodyTopOverlap),
+                                  child: MediaQuery.removePadding(
+                                    context: context,
+                                    removeTop: true,
+                                    child:
+                                        body ??
+                                        EdgeFade(
+                                          topExtent: 12,
+                                          bottom: actions.isNotEmpty,
+                                          child: SingleChildScrollView(
+                                            padding: EdgeInsets.fromLTRB(
+                                              VaultSpace.page,
+                                              16,
+                                              VaultSpace.page,
+                                              40,
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment: align,
+                                              children: [
+                                                ...header,
+                                                if (header.isNotEmpty &&
+                                                    content.isNotEmpty)
+                                                  SizedBox(height: headingGap),
+                                                for (final (index, child)
+                                                    in content.indexed)
+                                                  Reveal(
+                                                    index:
+                                                        contentRevealStart +
+                                                        index,
+                                                    enabled: animateContent,
+                                                    child: child,
+                                                  ),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                ),
-                              ),
-                              Positioned(
-                                top: topInset,
-                                left: 0,
-                                right: 0,
-                                child: VaultToastAnchor(
-                                  child: _TopBar(
-                                    height: barHeight,
-                                    title: barTitle,
-                                    showBack: showBack,
-                                    progress: progress,
-                                    close: close,
-                                    closeIdentifier: closeIdentifier,
-                                    onAction: close ? onClose : onBack,
-                                    backFenced: backFenced,
-                                    navigationControl: navigationControl,
-                                    navigationAtEnd: navigationAtEnd,
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  if (actions.isNotEmpty)
-                    MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        padding: MediaQuery.paddingOf(context).copyWith(
-                          bottom: MediaQuery.viewPaddingOf(context).bottom,
-                        ),
+                                Positioned(
+                                  top: topInset,
+                                  left: 0,
+                                  right: 0,
+                                  child: VaultToastAnchor(
+                                    child: _TopBar(
+                                      height: barHeight,
+                                      title: barTitle,
+                                      showBack: showBack,
+                                      progress: progress,
+                                      close: close,
+                                      closeIdentifier: closeIdentifier,
+                                      onAction: close ? onClose : onBack,
+                                      backFenced: backFenced,
+                                      navigationControl: navigationControl,
+                                      navigationAtEnd: navigationAtEnd,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
-                      child: Dock(children: actions),
                     ),
-                ],
+                    if (actions.isNotEmpty) Dock(children: actions),
+                  ],
+                ),
               ),
             ),
           ),
@@ -336,13 +341,15 @@ class Dock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The safe-area padding shrinks to nothing as the keyboard rises over the
-    // home indicator. Taking the larger of the two keeps that one smooth
-    // move; switching at zero made the actions jump 16pt in a single frame.
-    final bottom = math.max(
-      MediaQuery.paddingOf(context).bottom,
+    // The resized scaffold places the last action 12pt above a docked IME,
+    // matching Vizor's mobile footer. At rest retain the home-indicator inset.
+    final restingBottom = math.max(
+      MediaQuery.viewPaddingOf(context).bottom,
       VaultSpace.md,
     );
+    final bottom =
+        restingBottom +
+        (12 - restingBottom) * KeyboardInsetScope.progressOf(context);
     return VaultToastAnchor(
       edge: VaultToastEdge.dock,
       child: Padding(

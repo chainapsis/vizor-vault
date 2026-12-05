@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/theme.dart';
@@ -24,10 +25,10 @@ class VaultPinDots extends StatelessWidget {
             height: 14,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: error
-                  ? context.colors.danger
-                  : i < length
-                  ? context.colors.ink
+              color: i < length
+                  ? error
+                        ? context.colors.danger
+                        : context.colors.ink
                   : context.colors.surfacePressed,
             ),
           ),
@@ -134,6 +135,34 @@ class VaultPinKeypad extends StatelessWidget {
     }
     final label = value == -1 ? 'Delete' : '$value';
     final action = value == -1 ? onDelete : () => onDigit(value);
+    final isDelete = value == -1;
+    final iosDelete =
+        isDelete && Theme.of(context).platform == TargetPlatform.iOS;
+    final ink = enabled ? context.colors.ink : context.colors.inkTertiary;
+    final key = Container(
+      width: side,
+      height: side,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: isDelete ? Colors.transparent : context.colors.surface,
+        boxShadow: isDelete ? null : VaultShadows.raised(context.colors),
+      ),
+      child: isDelete
+          ? iosDelete
+                // The native 28pt SF Symbol has a 107x88px natural 3x extent.
+                ? Image.asset(
+                    'assets/icons/pin-delete-ios-${Theme.of(context).brightness.name}.png',
+                    width: 107 / 3,
+                    height: 88 / 3,
+                    color: enabled ? null : ink,
+                  )
+                : CustomPaint(
+                    size: const Size.square(28),
+                    painter: _AndroidPinDeletePainter(ink),
+                  )
+          : Text(label, style: context.type.keypad.copyWith(color: ink)),
+    );
     return Semantics(
       identifier: value == -1
           ? 'vault.credential.pin.delete'
@@ -143,35 +172,68 @@ class VaultPinKeypad extends StatelessWidget {
       enabled: enabled,
       onTap: enabled ? action : null,
       excludeSemantics: true,
-      child: InkResponse(
-        enableFeedback: false,
-        canRequestFocus: false,
-        excludeFromSemantics: true,
-        splashFactory: NoSplash.splashFactory,
-        highlightColor: Colors.transparent,
-        hoverColor: Colors.transparent,
-        focusColor: Colors.transparent,
-        onTap: enabled ? action : null,
-        child: Container(
-          width: side,
-          height: side,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: context.colors.surface,
-            boxShadow: value == -1 ? null : VaultShadows.raised(context.colors),
-          ),
-          child: Text(
-            value == -1 ? '⌫' : label,
-            style: (value == -1 ? context.type.callout : context.type.keypad)
-                .copyWith(
-                  color: enabled
-                      ? context.colors.ink
-                      : context.colors.inkTertiary,
-                ),
-          ),
-        ),
-      ),
+      child: iosDelete
+          ? CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: Size.square(side),
+              onPressed: enabled ? action : null,
+              child: key,
+            )
+          : InkResponse(
+              enableFeedback: false,
+              canRequestFocus: false,
+              excludeFromSemantics: true,
+              splashFactory: NoSplash.splashFactory,
+              highlightColor: Colors.transparent,
+              hoverColor: Colors.transparent,
+              focusColor: Colors.transparent,
+              onTap: enabled ? action : null,
+              child: key,
+            ),
     );
   }
+}
+
+/// The existing Android native_pin_erase.xml path, without a new icon font.
+class _AndroidPinDeletePainter extends CustomPainter {
+  const _AndroidPinDeletePainter(this.ink);
+  final Color ink;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..fillType = PathFillType.evenOdd
+      ..moveTo(8, 4)
+      ..lineTo(21, 4)
+      ..arcToPoint(const Offset(23, 6), radius: const Radius.circular(2))
+      ..lineTo(23, 18)
+      ..arcToPoint(const Offset(21, 20), radius: const Radius.circular(2))
+      ..lineTo(8, 20)
+      ..arcToPoint(const Offset(6.4, 19.2), radius: const Radius.circular(2))
+      ..lineTo(1, 12)
+      ..lineTo(6.4, 4.8)
+      ..arcToPoint(const Offset(8, 4), radius: const Radius.circular(2))
+      ..close()
+      ..moveTo(10, 8.4)
+      ..lineTo(11.4, 7)
+      ..lineTo(15, 10.6)
+      ..lineTo(18.6, 7)
+      ..lineTo(20, 8.4)
+      ..lineTo(16.4, 12)
+      ..lineTo(20, 15.6)
+      ..lineTo(18.6, 17)
+      ..lineTo(15, 13.4)
+      ..lineTo(11.4, 17)
+      ..lineTo(10, 15.6)
+      ..lineTo(13.6, 12)
+      ..close();
+    canvas.save();
+    canvas.scale(size.width / 24, size.height / 24);
+    canvas.drawPath(path, Paint()..color = ink);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_AndroidPinDeletePainter oldDelegate) =>
+      oldDelegate.ink != ink;
 }

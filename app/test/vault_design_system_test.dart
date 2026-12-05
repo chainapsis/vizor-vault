@@ -170,6 +170,8 @@ void main() {
         'assets/brand/vizor_wallet_helmet.png',
         'assets/brand/vizor_shield.png',
         'assets/marks/vault-lock.webp',
+        'assets/icons/pin-delete-ios-light.png',
+        'assets/icons/pin-delete-ios-dark.png',
         for (final avatar in AccountAvatar.values) avatar.assetPath,
       ]),
     );

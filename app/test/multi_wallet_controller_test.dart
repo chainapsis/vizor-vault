@@ -368,11 +368,12 @@ void main() {
     },
   );
 
-  test('background on pre-action Welcome retires it and returns only to numeric entry', () async {
+  test('native lock on pre-action Welcome retires it and returns only to numeric entry', () async {
     await rig.app.refreshInventory();
     await rig.app.addWallet();
     rig.vault.onEntry = () async => const VaultEntryCancelled();
     rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.walletSelections.retire(1);
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await settle();
     await settle();
@@ -381,6 +382,24 @@ void main() {
     expect(rig.vault.walletAdditions, 0);
     expect(rig.app.hasLockedVault, isFalse);
   });
+
+  test(
+    'grace return discards pre-action Welcome without restarting setup',
+    () async {
+      await rig.app.refreshInventory();
+      await rig.app.addWallet();
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      expect(rig.app.stage, AppStage.loading);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      await settle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      expect(rig.vault.walletAdditions, 0);
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.vault.authenticatedInspections, 1);
+    },
+  );
 
   test(
     'actual background defeats a late successful addition transfer',
