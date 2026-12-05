@@ -409,6 +409,7 @@ void main() {
                 size: Size(width, 1000),
                 textScaler: TextScaler.linear(width == 320 ? 2 : 1),
                 padding: const EdgeInsets.only(bottom: 34),
+                viewPadding: const EdgeInsets.only(bottom: 34),
               ),
               child: Scaffold(
                 bottomNavigationBar: ReviewApprovalDock(
