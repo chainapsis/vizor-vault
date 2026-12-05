@@ -276,7 +276,7 @@ void main() {
   });
 
   testWidgets(
-    'fixed dock clears the native trailing control without losing viewport height',
+    'toolbar visibility preserves full-width actions and viewport height',
     (tester) async {
       await _mount(
         tester,
@@ -285,29 +285,38 @@ void main() {
             const TextField(),
             Dock(
               children: [
-                TextButton(
+                SizedBox(
                   key: const ValueKey('submit'),
-                  onPressed: () {},
-                  child: const Text('Continue'),
+                  width: double.infinity,
+                  child: TextButton(
+                    onPressed: () {},
+                    child: const Text('Continue'),
+                  ),
                 ),
               ],
             ),
           ],
         ),
       );
+      final before = tester.getRect(find.byKey(const ValueKey('submit')));
+      expect(before.left, 24);
+      expect(before.right, 375 - 24);
       await tester.enterText(find.byType(TextField), 'public');
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       await tester.pumpAndSettle();
-      final dock = tester.element(find.byType(Dock));
-      expect(VaultKeyboardToolbar.trailingSpaceOf(dock), 64);
-      expect(
-        tester.getRect(find.byKey(const ValueKey('submit'))).right,
-        lessThanOrEqualTo(375 - 11 - 48 - 12),
-      );
+      final visible = tester.getRect(find.byKey(const ValueKey('submit')));
+      expect(visible.left, before.left);
+      expect(visible.right, before.right);
+      expect(calls.last.arguments['visible'], true);
       expect(tester.getSize(find.byType(Scaffold)).height, 812);
       expect(
         MediaQuery.viewInsetsOf(tester.element(find.byType(Scaffold))).bottom,
         300,
+      );
+      await _dismiss(tester);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('submit'))).width,
+        before.width,
       );
     },
   );

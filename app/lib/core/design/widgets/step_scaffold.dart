@@ -1,8 +1,6 @@
 // Adapted from Nikita’s Vault UI: lib/core/widgets/step_scaffold.dart.
 import 'dart:math' as math;
 
-import 'keyboard_toolbar.dart';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -278,7 +276,6 @@ class Dock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final toolbarSpace = VaultKeyboardToolbar.trailingSpaceOf(context);
     // The safe-area padding shrinks to nothing as the keyboard rises over the
     // home indicator. Taking the larger of the two keeps that one smooth
     // move; switching at zero made the actions jump 16pt in a single frame.
@@ -289,10 +286,10 @@ class Dock extends StatelessWidget {
     return VaultToastAnchor(
       edge: VaultToastEdge.dock,
       child: Padding(
-        padding: EdgeInsetsDirectional.fromSTEB(
+        padding: EdgeInsets.fromLTRB(
           VaultSpace.page,
-          toolbarSpace > 0 ? 0 : 4,
-          VaultSpace.page + toolbarSpace,
+          4,
+          VaultSpace.page,
           bottom,
         ),
         child: Column(

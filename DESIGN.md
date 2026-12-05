@@ -438,9 +438,9 @@ the keyboard. Its accessible name is **Done**. Flutter hosts its value-free
 accessibility node at the native-reported visible control rectangle; hidden or
 offscreen native controls have no accessible proxy. It requests Flutter unfocus only,
 without submission, validation or reading input. Hide on native keyboard hide
-and inactivity. Fixed action docks reserve a 64-point trailing lane and drop
-their extra top spacer while it is visible, keeping actions clear without
-reducing input viewport height or changing the reported keyboard inset. PIN's own keypad and native word/extra-word
+and inactivity. The toolbar preserves the content's viewport, keyboard inset
+and action widths; screen layout owns scrolling and bottom action placement.
+PIN's own keypad and native word/extra-word
 screens are excluded.
 
 Credential automation roles are static public semantics identifiers. PIN keys

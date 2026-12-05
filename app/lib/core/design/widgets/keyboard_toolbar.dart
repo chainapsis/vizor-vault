@@ -13,15 +13,6 @@ class VaultKeyboardToolbar extends StatefulWidget {
 
   final Widget child;
 
-  /// Fixed action docks leave the floating control's trailing lane clear.
-  static double trailingSpaceOf(BuildContext context) =>
-      context
-              .dependOnInheritedWidgetOfExactType<_KeyboardToolbarVisibility>()
-              ?.visible ==
-          true
-      ? 64
-      : 0;
-
   @override
   State<VaultKeyboardToolbar> createState() => _VaultKeyboardToolbarState();
 }
@@ -157,40 +148,25 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         rect != null &&
         rect.right <= size.width &&
         rect.bottom <= size.height;
-    return _KeyboardToolbarVisibility(
-      visible: visible,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          widget.child,
-          if (accessibleControl)
-            Positioned.fromRect(
-              rect: rect,
-              child: ExcludeFocus(
-                child: Semantics(
-                  container: true,
-                  identifier: 'vault.keyboard.dismiss',
-                  label: 'Done',
-                  button: true,
-                  onTap: _dismissInput,
-                  child: const SizedBox.expand(),
-                ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        if (accessibleControl)
+          Positioned.fromRect(
+            rect: rect,
+            child: ExcludeFocus(
+              child: Semantics(
+                container: true,
+                identifier: 'vault.keyboard.dismiss',
+                label: 'Done',
+                button: true,
+                onTap: _dismissInput,
+                child: const SizedBox.expand(),
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
-}
-
-class _KeyboardToolbarVisibility extends InheritedWidget {
-  const _KeyboardToolbarVisibility({
-    required this.visible,
-    required super.child,
-  });
-  final bool visible;
-
-  @override
-  bool updateShouldNotify(_KeyboardToolbarVisibility oldWidget) =>
-      visible != oldWidget.visible;
 }
