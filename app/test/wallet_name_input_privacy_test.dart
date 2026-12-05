@@ -69,14 +69,14 @@ void main() {
         tester.view.viewInsets = const FakeViewPadding(bottom: 340);
         await tester.pumpAndSettle();
         expect(
-          tester.getRect(save),
-          before,
-          reason: 'Save stays behind IME at its full width',
+          tester.getRect(save).bottom,
+          812 - 340 - 12,
+          reason: 'Save follows the shared 12pt gap above IME',
         );
-        final reserve = platform == TargetPlatform.iOS ? 64 : 0;
+        expect(tester.getRect(save).width, before.width);
         expect(
           tester.getRect(input).bottom,
-          lessThanOrEqualTo(812 - 340 - reserve),
+          lessThanOrEqualTo(tester.getRect(save).top),
         );
         await tester.tap(find.text('Name and picture'));
         await tester.pumpAndSettle();
