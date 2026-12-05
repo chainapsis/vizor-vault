@@ -1387,7 +1387,7 @@ final class AppFlowUITests: XCTestCase {
       reveal("Tx fee")
       reveal("0.0002 TAZ")
       slideToApprove(identifier: "vault.review.approve", expectedLabel: "move 0.0198 TAZ")
-      enterSigningPIN(expectedPrompt: 2, headline: signingHeadline(totalLeaving: 20_000, fee: 20_000))
+      enterSigningPIN(expectedPrompt: 2, headline: "To sign \(semanticAmount(20_000))")
       captureCanonicalSigningRoundResponse(profile: "signing-round-ordinary", suffix: "sapling-response")
       reveal("Anyone who scans this can see this vault's Sapling activity.")
       tap(identifier: "vault.response.done")
@@ -1758,7 +1758,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Request 1 of 2")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
-    enterSigningPIN(expectedPrompt: 1, headline: signingHeadline(totalLeaving: 15_000, fee: 15_000))
+    enterSigningPIN(expectedPrompt: 1, headline: "To sign \(semanticAmount(15_000))")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-0-response")
 
@@ -6359,7 +6359,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func signingHeadline(totalLeaving: Int64, fee: Int64) -> String {
     XCTAssertGreaterThanOrEqual(totalLeaving, fee)
-    return totalLeaving == fee ? "To sign this request" : "To sign \(semanticAmount(totalLeaving))"
+    return "To sign \(semanticAmount(totalLeaving))"
   }
 
   private func prepareSigningPIN(expectedPrompt: Int, headline: String) {
