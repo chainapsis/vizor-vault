@@ -4562,9 +4562,20 @@ final class AppFlowUITests: XCTestCase {
 
   private func switchCredentialMethod() {
     XCTAssertTrue(element(identifier: "vault.screen.credential").exists)
+    dismissKeyboardThroughHeader("Vizor Vault")
     let control = credentialMethodSwitch()
     XCTAssertTrue(control.exists && control.isEnabled && control.isHittable)
     control.tap()
+  }
+
+  private func dismissKeyboardThroughHeader(_ title: String) {
+    let keyboard = app.keyboards.firstMatch
+    guard keyboard.exists else { return }
+    let header = app.staticTexts.matching(NSPredicate(format: "label == %@", title)).firstMatch
+    XCTAssertTrue(header.exists && header.isHittable)
+    header.tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5),
+      "An outside header tap must dismiss input before a fixed footer action")
   }
 
   private func leaveSetupLock() {
@@ -7104,6 +7115,9 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func tap(identifier: String) {
+    if identifier == "vault.settings.name.save" {
+      dismissKeyboardThroughHeader("Name and picture")
+    }
     if ["vault.action.scan_request", "vault.home.connect_wallet",
         "vault.home.show_my_address"].contains(identifier),
        handleHomeConnectionWarningIfPresent() {
