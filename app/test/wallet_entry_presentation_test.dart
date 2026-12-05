@@ -440,6 +440,12 @@ void main() {
     (true, 'cleanup'),
     (true, 'foreignAfterReceive'),
     (true, 'cleanupAfterReceive'),
+    (false, 'inactive'),
+    (false, 'stale'),
+    (false, 'foreign'),
+    (false, 'cleanup'),
+    (false, 'foreignAfterReceive'),
+    (false, 'cleanupAfterReceive'),
   ]) {
     testWidgets(
       'revoked unlock waiting preserves only hidden owner, early=$waitingBeforeInspect refusal=$refusal',
@@ -654,7 +660,7 @@ void main() {
           expect(freshPresented, isNull);
           expect(r.app.hasViewingContext, isFalse);
           expect(find.byType(HomeScreen), findsNothing);
-          locked.complete();
+          if (!locked.isCompleted) locked.complete();
           await tester.pumpWidget(const SizedBox());
           return;
         }
