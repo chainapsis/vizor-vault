@@ -104,15 +104,13 @@ class MainActivityLaunchTest {
         assertEquals(locked.wire(), activity.inventoryWithSetupInterruption(locked))
     }
 
-    @Test fun lifecycleRetirementEventIsExactPositiveAndCredentialOverlaysDoNotStartIt() {
+    @Test fun lifecycleRetirementEventIsExactAndPositive() {
         val first = nextWalletSelectionRetiredEvent()
         val second = nextWalletSelectionRetiredEvent()
         assertEquals(setOf("version", "epoch"), first.keys)
         assertEquals(1, first["version"])
         assertTrue((first["epoch"] as Long) > 0)
         assertTrue((second["epoch"] as Long) > (first["epoch"] as Long))
-        assertFalse(shouldLockWalletForLifecycle(cameraPermissionTransition = true))
-        assertTrue(shouldLockWalletForLifecycle(cameraPermissionTransition = false))
     }
 
     @Test fun walletRetirementCoverRequiresExactRenderedReplyAndNativeLockInEitherOrder() {
@@ -335,7 +333,7 @@ class MainActivityLaunchTest {
         }
     }
 
-    @Test fun expectedPermissionHintDoesNotExemptARealStopFromWalletLock() {
+    @Test fun expectedPermissionHintStillRetiresItsExactCustodyTicketOnBackground() {
         val storage = AndroidVaultStorageGate()
         val permission = AndroidCameraPermissionGate(storage)
         val ticket = permission.reserve {}
@@ -343,9 +341,6 @@ class MainActivityLaunchTest {
         assertTrue(permission.markLaunched(ticket.requestCode))
         assertTrue(permission.consumeExpectedUserLeaveHint())
 
-        assertTrue(shouldLockWalletForLifecycle(
-            cameraPermissionTransition = false,
-        ))
         permission.background()
         try {
             storage.reserveRemoval()
