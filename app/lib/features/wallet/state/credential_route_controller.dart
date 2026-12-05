@@ -74,6 +74,15 @@ final class CredentialRouteController extends ChangeNotifier {
       _phase == CredentialRoutePhase.active ||
       _phase == CredentialRoutePhase.checking;
 
+  /// Only an exact, safely concealed owner can hand off inert public chrome.
+  bool isHiddenOwner(SecretRouteTicket owner) =>
+      !_disposed &&
+      _foreground &&
+      !client.rendererCleanupUncertain &&
+      _phase == CredentialRoutePhase.hidden &&
+      _hiddenFrameAcknowledged &&
+      _ticket?.sameOwner(owner) == true;
+
   bool _owns(SecretRouteTicket ticket) => !_disposed && _ticket == ticket;
 
   /// Register only the current form's synchronous input retirement, not its data.

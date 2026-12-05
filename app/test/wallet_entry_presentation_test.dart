@@ -7,6 +7,7 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
@@ -93,7 +94,11 @@ class _Names implements AccountDisplayNameClient {
 }
 
 class _Rig {
-  _Rig({RecoveryClient? recovery, bool Function()? presentationBlocked}) {
+  _Rig({
+    RecoveryClient? recovery,
+    bool Function()? presentationBlocked,
+    bool Function(SecretRouteTicket)? credentialOwnerIsHidden,
+  }) {
     request.installChannel();
     app = AppController(
       signer,
@@ -108,6 +113,7 @@ class _Rig {
       phraseService: phrase,
       retirementService: retirement,
       credentialPresentationBlocked: presentationBlocked,
+      credentialOwnerIsHidden: credentialOwnerIsHidden,
       accountService: account,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
@@ -424,6 +430,277 @@ void main() {
       await tester.runAsync(() => running);
     },
   );
+
+  for (final (waitingBeforeInspect, refusal) in const [
+    (true, 'none'),
+    (false, 'none'),
+    (true, 'inactive'),
+    (true, 'stale'),
+    (true, 'foreign'),
+    (true, 'cleanup'),
+    (true, 'foreignAfterReceive'),
+    (true, 'cleanupAfterReceive'),
+  ]) {
+    testWidgets(
+      'revoked unlock waiting preserves only hidden owner, early=$waitingBeforeInspect refusal=$refusal',
+      (tester) async {
+        tester.view.physicalSize = const Size(393, 852);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        PadlockPreload.debugReset();
+        addTearDown(PadlockPreload.debugReset);
+        late CredentialRouteController credentials;
+        final r = _Rig(
+          credentialOwnerIsHidden: (owner) => credentials.isHiddenOwner(owner),
+        );
+        addTearDown(r.dispose);
+        const codec = StandardMethodCodec();
+        final engine = TestDefaultBinaryMessenger(
+          tester.binding.defaultBinaryMessenger,
+        );
+        final actions = <String>[];
+        engine.setMockMessageHandler(secretRouteChannelName, (packet) async {
+          final call = codec.decodeMethodCall(packet!);
+          actions.add(call.method);
+          return codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0]));
+        });
+        final client = PlatformSecretRouteClient(messenger: engine);
+        credentials = CredentialRouteController(client);
+        void forwardCredential() {
+          final frame = credentials.frame;
+          if (frame != null) r.app.bindCredentialPresentation(frame);
+          r.app.credentialPresentationChanged();
+        }
+
+        credentials.addListener(forwardCredential);
+        addTearDown(() {
+          credentials.removeListener(forwardCredential);
+          credentials.dispose();
+          client.dispose();
+          engine.setMockMessageHandler(secretRouteChannelName, null);
+        });
+        final nativeReleased = Completer<void>();
+        Future<Object?> event(String method, Map<String, Object?> value) {
+          final reply = Completer<Object?>();
+          unawaited(
+            engine.handlePlatformMessage(
+              secretRouteChannelName,
+              codec.encodeMethodCall(MethodCall(method, value)),
+              (bytes) {
+                final result = codec.decodeEnvelope(bytes!);
+                if (method == 'releaseCredential' &&
+                    (result as Map)['rendered'] == true) {
+                  nativeReleased.complete();
+                }
+                reply.complete(result);
+              },
+            ),
+          );
+          return reply.future;
+        }
+
+        Map<String, Object?> frame(int id, int revision, String method) => {
+          'version': 1,
+          'id': id,
+          'generation': 1,
+          'revision': revision,
+          'flow': 'unlock',
+          'purpose': 'unlock',
+          'method': method,
+          'actions': [method == 'pin' ? 'switchToPassword' : 'switchToPin'],
+          'feedback': 'none',
+          'remainingMs': 0,
+          'vault': null,
+          'signing': null,
+        };
+        Map<String, Object?> identity(int id, int revision) => {
+          'version': 1,
+          'id': id,
+          'generation': 1,
+          'revision': revision,
+        };
+
+        final initialEntry = Completer<VaultEntryResult>();
+        r.vault.onEntry = () => initialEntry.future;
+        unawaited(r.app.refreshInventory());
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => CredentialRoutePresenter(
+              credentials: credentials,
+              app: r.app,
+              child: child!,
+            ),
+            home: ProductShell(
+              controller: r.app,
+              acknowledgeEntryFrames: false,
+            ),
+          ),
+        );
+        await _paint(tester);
+        final pin = event('presentCredential', frame(1, 1, 'pin'));
+        await _paint(tester);
+        expect((await pin as Map)['rendered'], isTrue);
+        expect(
+          (await event('activateCredential', identity(1, 1))
+              as Map)['accepted'],
+          isTrue,
+        );
+        await _paint(tester);
+        await tester.tap(find.text('Use a password'));
+        await _paint(tester);
+        final switching = event('concealCredential', {
+          ...identity(1, 2),
+          'reason': 'replaced',
+        });
+        await _paint(tester);
+        expect((await switching as Map)['rendered'], isTrue);
+        final password = event('presentCredential', frame(1, 3, 'password'));
+        await _paint(tester);
+        expect((await password as Map)['rendered'], isTrue);
+        expect(
+          (await event('activateCredential', identity(1, 3))
+              as Map)['accepted'],
+          isTrue,
+        );
+        await _paint(tester);
+        await tester.tap(find.byType(VaultSecretTextField));
+        tester.testTextInput.enterText('Public1!example');
+        await _paint(tester);
+        expect(
+          tester
+              .widget<VaultSecretTextField>(find.byType(VaultSecretTextField))
+              .controller
+              .length,
+          15,
+        );
+        await tester.tap(find.text('Show'));
+        await _paint(tester);
+        expect(find.text('Hide'), findsOneWidget);
+        if (refusal == 'cleanup') {
+          credentials.registerInputRetirement(
+            credentials.ticket!,
+            () => throw StateError('public test cleanup failure'),
+          );
+        }
+        final locked = Completer<void>();
+        r.vault.onLock = () => locked.future;
+        final freshEntry = Completer<VaultEntryResult>();
+        Future<Object?>? freshPresented;
+        r.vault.onEntry = () async {
+          await nativeReleased.future;
+          freshPresented = event('presentCredential', frame(2, 1, 'password'));
+          return freshEntry.future;
+        };
+        credentials.setForeground(false);
+        r.app.onLifecycle(AppLifecycleState.paused);
+        r.selections.retire(1);
+        initialEntry.completeError(const NativeFailure('vault_inactive'));
+        await _paint(tester);
+        expect(find.byType(VaultSecretTextField), findsNothing);
+        credentials.setForeground(true);
+        r.app.onLifecycle(AppLifecycleState.resumed);
+        await _paint(tester);
+        final hidden = event('concealCredential', {
+          ...identity(1, 4),
+          'reason': 'background',
+        });
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], refusal != 'cleanup');
+        if (!waitingBeforeInspect) {
+          locked.complete();
+          await _paint(tester);
+        }
+        Future<void> replaceOwner() async {
+          final foreign = event('presentCredential', {
+            ...frame(2, 1, 'password'),
+            'flow': 'account',
+            'purpose': 'authorize',
+            'actions': ['cancel'],
+          });
+          await _paint(tester);
+          expect((await foreign as Map)['rendered'], isTrue);
+          final foreignHidden = event('concealCredential', {
+            ...identity(2, 2),
+            'reason': 'completed',
+          });
+          await _paint(tester);
+          expect((await foreignHidden as Map)['rendered'], isTrue);
+        }
+
+        if (refusal == 'inactive') {
+          credentials.setForeground(false);
+          r.app.onLifecycle(AppLifecycleState.inactive);
+        } else if (refusal == 'stale') {
+          r.entries.emit(501, surface: WalletEntrySurface.welcome);
+        } else if (refusal == 'foreign') {
+          await replaceOwner();
+        }
+        final waiting = r.entries.emit(
+          500,
+          surface: WalletEntrySurface.waiting,
+        );
+        if (refusal == 'foreignAfterReceive') {
+          await replaceOwner();
+        } else if (refusal == 'cleanupAfterReceive') {
+          client.markRendererCleanupUncertain();
+        }
+        await _paint(tester);
+        if (refusal != 'none') {
+          expect(waiting.completed, isTrue);
+          expect(waiting.surface, isNull);
+          expect(nativeReleased.isCompleted, isFalse);
+          expect(freshPresented, isNull);
+          expect(r.app.hasViewingContext, isFalse);
+          expect(find.byType(HomeScreen), findsNothing);
+          locked.complete();
+          await tester.pumpWidget(const SizedBox());
+          return;
+        }
+        expect(waiting.surface, WalletEntrySurface.waiting);
+        expect(r.app.canRetireCredentialWaiting, isFalse);
+        if (waitingBeforeInspect) {
+          locked.complete();
+          await _paint(tester);
+        }
+        expect(r.vault.authenticatedInspections, 2);
+        expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+        expect(nativeReleased.isCompleted, isFalse);
+        expect(freshPresented, isNull);
+        final prematureHome = r.entries.emit(502);
+        await _paint(tester);
+        expect(prematureHome.completed, isFalse);
+        expect(r.app.walletEntryPresentationSurface, isNull);
+        final released = event('releaseCredential', identity(1, 4));
+        await _paint(tester);
+        expect((await released as Map)['rendered'], isTrue);
+        await _paint(tester);
+        expect((await freshPresented as Map)['rendered'], isTrue);
+        expect(credentials.inputEnabled, isFalse);
+        expect(
+          (await event('activateCredential', identity(2, 1))
+              as Map)['accepted'],
+          isTrue,
+        );
+        await _paint(tester);
+        expect(credentials.inputEnabled, isTrue);
+        expect(
+          tester
+              .widget<VaultSecretTextField>(find.byType(VaultSecretTextField))
+              .controller
+              .isEmpty,
+          isTrue,
+        );
+        expect(actions.where((x) => x == 'credentialAction'), hasLength(1));
+        expect(actions, isNot(contains('submitCredential')));
+        expect(r.app.hasViewingContext, isFalse);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(prematureHome.completed, isFalse);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   for (final (holdLock, waitingFirst, cleanupFault) in const [
     (true, true, false),
