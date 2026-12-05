@@ -3,6 +3,22 @@ import UIKit
 
 /// A UIKit control above the system keyboard; Flutter owns editable-field focus.
 final class VaultKeyboardToolbarHandler {
+  static func flutterHostView(_ controller: UIViewController?) -> UIView? {
+    guard let controller, let view = controller.viewIfLoaded,
+          view.window?.windowScene?.activationState == .foregroundActive else { return nil }
+    if let presented = controller.presentedViewController {
+      // Word owners retain their exact UIKit presentation while Flutter owns
+      // credential input. Both private surfaces must already be suspended.
+      guard presented is IOSCredentialNativeParent,
+            let parent = presented.viewIfLoaded, parent.isHidden,
+            !parent.isUserInteractionEnabled,
+            let container = presented.presentationController?.containerView,
+            container.isHidden, !container.isUserInteractionEnabled,
+            container.accessibilityElementsHidden else { return nil }
+    }
+    return view
+  }
+
   private let channel: FlutterMethodChannel
   private let notificationCenter: NotificationCenter
   private let hostViewProvider: () -> UIView?

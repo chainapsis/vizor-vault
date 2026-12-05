@@ -148,6 +148,40 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     XCTAssertTrue(button.isHidden)
   }
 
+  func testSuspendedNativeWordParentAllowsOnlyTheFlutterHostControl() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let previous = scene.windows.first { $0.isKeyWindow }
+    let root = UIViewController(), parent = KeyboardToolbarNativeParent()
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = root; window.makeKeyAndVisible()
+    defer {
+      root.dismiss(animated: false)
+      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+    }
+    parent.modalPresentationStyle = .overFullScreen
+    root.present(parent, animated: false)
+    let container = try XCTUnwrap(parent.presentationController?.containerView)
+    let notifications = NotificationCenter(), messenger = KeyboardToolbarMessenger()
+    let handler = VaultKeyboardToolbarHandler(messenger: messenger, notificationCenter: notifications,
+      hostViewProvider: { VaultKeyboardToolbarHandler.flutterHostView(root) },
+      keyboardFrame: { view in CGRect(x: 0, y: view.bounds.height - 300,
+        width: view.bounds.width, height: 300) })
+    defer { withExtendedLifetime(handler) {} }
+    messenger.update(visible: true)
+    XCTAssertNil(root.view.subviews.compactMap { $0 as? UIButton }.first)
+    parent.view.isHidden = true; parent.view.isUserInteractionEnabled = false
+    container.isHidden = true; container.isUserInteractionEnabled = false
+    container.accessibilityElementsHidden = true
+    notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
+    let button = try XCTUnwrap(root.view.subviews.compactMap { $0 as? UIButton }.first)
+    XCTAssertFalse(button.isHidden)
+    XCTAssertTrue(root.presentedViewController === parent)
+    parent.view.isHidden = false; container.isHidden = false
+    notifications.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    XCTAssertTrue(button.isHidden, "The native word successor never receives a Flutter dismiss control")
+  }
+
 }
 
 @MainActor
@@ -223,4 +257,11 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
 private final class KeyboardToolbarHostView: UIView {
   var endEditingCalls = 0
   override func endEditing(_ force: Bool) -> Bool { endEditingCalls += 1; return true }
+}
+
+private final class KeyboardToolbarNativeParent: UIViewController, IOSCredentialNativeParent {
+  var credentialSuccessorIsCurrent: Bool { true }
+  func suspendForCredential() throws {}
+  func prepareCredentialSuccessor() -> Bool { true }
+  func resumeAfterCredential() {}
 }

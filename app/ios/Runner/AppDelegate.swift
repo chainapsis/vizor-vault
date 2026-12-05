@@ -23,11 +23,7 @@ import UIKit
     let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "VaultNativeRecovery")
     keyboardToolbarHandler = VaultKeyboardToolbarHandler(
       messenger: messenger, hostViewProvider: { [weak presentationRegistrar] in
-        guard let controller = presentationRegistrar?.viewController,
-              controller.presentedViewController == nil,
-              let view = controller.viewIfLoaded,
-              view.window?.windowScene?.activationState == .foregroundActive else { return nil }
-        return view
+        VaultKeyboardToolbarHandler.flutterHostView(presentationRegistrar?.viewController)
       })
     NativeBridge.shared.configure(messenger: messenger, presenter: { [weak presentationRegistrar] in
       presentationRegistrar?.viewController
