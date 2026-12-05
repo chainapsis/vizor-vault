@@ -2331,7 +2331,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     cameraPermission.didBecomeActive()
     if lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe {
       unifiedScans.didBecomeActive()
-      signingRounds.restoreKeepAwake(begin: requestKeepAwake.begin(id:))
+      unifiedScans.restoreSelectedRequestKeepAwake {
+        signingRounds.restoreKeepAwake(begin: requestKeepAwake.begin(id:))
+      }
     }
     NotificationCenter.default.post(name: Self.custodyResumed, object: nil)
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)

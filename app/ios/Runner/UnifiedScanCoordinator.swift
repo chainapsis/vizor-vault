@@ -1113,6 +1113,13 @@ final class IOSUnifiedScanCoordinator {
     keepAwake(current.id, true)
   }
 
+  /// A selected scanner may outlive its preview while retirement awaits hidden ACK.
+  func restoreSelectedRequestKeepAwake(_ restore: () -> Void) {
+    precondition(Thread.isMainThread)
+    guard operation == nil || ownsSelected(.request) else { return }
+    restore()
+  }
+
   func interrupt() {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
