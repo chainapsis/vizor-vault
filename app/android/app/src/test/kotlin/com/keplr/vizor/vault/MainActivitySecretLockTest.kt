@@ -88,6 +88,25 @@ class MainActivitySecretLockTest {
         }
     }
 
+    @Test fun screenOffReleasesQrAndScanWakeGrantsWithoutActivityPause() {
+        val f = Fixture()
+        val idle = MainActivity::class.java.getDeclaredField("idlePreferences")
+            .apply { isAccessible = true }.get(f.activity) as AndroidIdlePreferenceController
+        val request = AndroidRequestKeepAwakeController(idle)
+        MainActivity::class.java.getDeclaredField("requestKeepAwake\$delegate")
+            .apply { isAccessible = true }.set(f.activity, lazyOf(request))
+        val qr = QrPresentationController(AndroidWindowQrPresentationEffects(f.activity.window, idle))
+        MainActivity::class.java.getDeclaredField("qrPresentation\$delegate")
+            .apply { isAccessible = true }.set(f.activity, lazyOf(qr))
+        assertTrue(request.begin("public-scan"))
+        assertTrue(qr.begin("public-response", false) { true })
+        assertTrue(f.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+        f.lock()
+        assertFalse(f.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+        assertFalse(request.end("public-scan"))
+        assertFalse(qr.end("public-response"))
+    }
+
     @Test fun phrasePinEntryDoesNotClaimThatAnOsAuthenticationPromptIsOpen() {
         val f = Fixture()
         val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-pin-test", f.coordinator, { true }) { Unit }

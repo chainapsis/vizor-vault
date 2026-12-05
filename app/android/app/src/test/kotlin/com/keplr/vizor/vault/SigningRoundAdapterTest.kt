@@ -187,8 +187,12 @@ class SigningRoundAdapterTest {
         var foreground = true
         var cameraRegistrations = 0
         var presentationClear = true
+        var awake = false
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, scheduler)
+        val keepAwake = AndroidRequestKeepAwakeController(idle)
         val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { cameraRegistrations++; true }, {}, events::add, native::decode,
-            approvalPresentationClear = { presentationClear })
+            approvalPresentationClear = { presentationClear }, beginKeepAwake = keepAwake::begin,
+            endKeepAwake = { keepAwake.end(it) })
         val id = "ab".repeat(32)
         fun capture(id: String = this.id): String {
             val alias = coordinator.start(id).getOrThrow().handle
@@ -962,6 +966,38 @@ class SigningRoundAdapterTest {
         val redisplay = f.coordinator.redisplay(f.id).getOrThrow()
         assertNotEquals(display, redisplay["displayId"])
         assertEquals(1, f.protected.reads)
+    }
+
+    @Test fun `untimed multipart scan stays awake until its rendered hidden handoff`() {
+        val f = Fixture()
+        f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
+        f.native.remaining = 0
+        f.native.frameState = 1
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
+        f.scheduler.advance(121_000)
+        assertTrue(f.awake)
+        assertFalse(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        f.native.frameState = 3
+        assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        assertTrue(f.coordinator.cameraStopped(alias))
+        assertTrue(f.awake)
+        f.coordinator.acknowledgeHidden(f.id, alias) { assertTrue(it.isSuccess) }
+        assertFalse(f.awake)
+        f.scheduler.drain()
+        assertFalse(f.awake)
+    }
+
+    @Test fun `scan cancellation and background release keep awake before native drain`() {
+        for (background in listOf(false, true)) {
+            val f = Fixture()
+            f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG; f.native.remaining = 0
+            val alias = f.coordinator.start(f.id).getOrThrow().handle
+            f.scheduler.advance(121_000); assertTrue(f.awake)
+            if (background) { f.foreground = false; f.coordinator.interrupt() }
+            else f.coordinator.cancelScan(f.id, alias) {}
+            assertFalse(f.awake)
+            f.scheduler.drain()
+        }
     }
 
     @Test fun `untimed round presentation keeps signing action finite`() {

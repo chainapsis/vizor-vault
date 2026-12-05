@@ -216,7 +216,7 @@ internal class AndroidSigningRoundAdapter(
                 stage.phase = Phase.STOPPING
             }
             // Partial stays on the same paused physical capture; no new reservation or view.
-            if (!beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
+            if (!first.ready && !beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
             arm(current)
             SharedSpendAdoption(alias, stage.lifetime, false)
         } catch (failure: Exception) {
@@ -303,6 +303,8 @@ internal class AndroidSigningRoundAdapter(
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPED } ?: return completion(failure(VaultFailureCode.CANCELLED))
         if (stage.capture?.closedAndDrained == false) return completion(failure(VaultFailureCode.STORAGE))
         if (!live(current, stage.lifetime)) return completion(failure(VaultFailureCode.EXPIRED))
+        // The scanner is rendered hidden; review and signing own no scan grant.
+        endKeepAwake(id)
         stage.phase = Phase.PREPARING
         stage.workerRunning = true
         scheduler.worker {
@@ -646,6 +648,7 @@ internal class AndroidSigningRoundAdapter(
 
     private fun terminateCurrent(current: Operation) {
         val id = current.id
+        endKeepAwake(id)
         current.phase = Phase.CLOSING
         current.terminating = true
         current.timer?.close()
@@ -716,6 +719,7 @@ internal class AndroidSigningRoundAdapter(
         stage.cancelWaiters.add(completion)
         if (stage.phase == Phase.CLOSING) return
         stage.phase = Phase.CLOSING
+        endKeepAwake(current.id)
         scheduler.main {
             clearCamera(stage.alias)
             drain({ native.cancel(stage.scan) }) { closed ->

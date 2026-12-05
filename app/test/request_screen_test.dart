@@ -78,10 +78,6 @@ void main() {
         messenger.setMockMethodCallHandler(_sharedChannel, (call) async {
           channelCalls.add(call);
           final arguments = Map<String, dynamic>.from(call.arguments as Map);
-          if (call.method == 'notePresentationActivity') {
-            expect(arguments, {'version': 1});
-            return {'version': 1, 'status': 'noted'};
-          }
           final id = arguments['id'] as String;
           return switch (call.method) {
             'startSigningScan' => {

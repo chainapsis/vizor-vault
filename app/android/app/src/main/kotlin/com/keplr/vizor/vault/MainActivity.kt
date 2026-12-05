@@ -268,10 +268,6 @@ open class MainActivity : FlutterActivity() {
         val code = pendingSetupInterruption?.wireCode
         return if (code == null) inventory.wire() else inventory.wire() + ("setupInterruption" to code)
     }
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        if (isForeground) idlePreferences.noteUserActivity()
-    }
 
     private enum class ScopeKind { WALLET, NETWORK, RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, SHARED_SPEND, ADDRESS, UNIFIED, GENERIC }
     private class NativeScope(var kind: ScopeKind, var id: String, val owner: AndroidVaultStorageGate.Owner,
@@ -362,7 +358,11 @@ open class MainActivity : FlutterActivity() {
     private var screenOffReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_OFF) cancelCredentialForScreenOff()
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                requestKeepAwake.revokeAll()
+                qrPresentation.revokeAll()
+                cancelCredentialForScreenOff()
+            }
         }
     }
     private val walletLockDraining=java.util.concurrent.atomic.AtomicBoolean(false)
@@ -471,6 +471,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun lockWalletForLifecycle() {
+        requestKeepAwake.revokeAll()
+        qrPresentation.revokeAll()
         val admission = AndroidWalletLockAdmission.process
         val ticket = admission.begin() ?: return
         val retired = nextWalletSelectionRetiredEvent()
@@ -2338,9 +2340,6 @@ open class MainActivity : FlutterActivity() {
                         if (!PresentationRequest.slotRead(call.arguments)) result.error("invalid_argument", "Invalid presentation read.", null)
                         else readPresentation(result)
                     }
-                    "notePresentationActivity" -> {
-                        notePresentationActivity(call.arguments, isForeground, idlePreferences, result)
-                    }
                     "vaultSetupMetadataRead" -> {
                         if (!WalletSetupMetadataChannel.acceptsRead(call.arguments)) result.error("invalid_argument", "Invalid setup metadata read.", null)
                         else readSetupMetadata(result)
@@ -2672,6 +2671,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun interruptScanOwners(preserveShared: Boolean = false) {
+        requestKeepAwake.revokeAll()
         val passive = unifiedScans.passiveSelection(nativeScope?.id.orEmpty())
         unifiedScans.interrupt()
         if (!passive) {

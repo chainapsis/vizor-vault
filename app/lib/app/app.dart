@@ -20,7 +20,6 @@ import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
 import '../core/design/theme/app_theme.dart';
 import 'product_shell.dart';
-import 'navigation/presentation_activity_observer.dart';
 import '../features/scanning/widgets/qr_camera.dart';
 import '../core/design/widgets/scroll_affordance.dart';
 import 'vault_controller.dart';
@@ -156,7 +155,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       darkTheme: buildAppTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       scrollBehavior: const VaultScrollBehavior(),
-      builder: (context, child) => PresentationActivityObserver(child: child!),
       home: ProductShell(
         controller: _appController,
         connectionState: _connectionState,
