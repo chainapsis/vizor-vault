@@ -215,6 +215,7 @@ final class _CredentialSuccessorPaint {
   bool terminal = false;
   bool retired = false;
   bool requestWasBusy = false;
+  bool refreshWalletSummary = false;
   SecretRouteTicket? nativeOwner;
 }
 
@@ -999,10 +1000,12 @@ class AppController extends ChangeNotifier {
   void acknowledgeCredentialSuccessor(WalletEntryPresentation frame) {
     if (identical(frame, _publicWalletEntryFrame) &&
         canRetireCredentialWaiting) {
+      final refreshSummary = _credentialSuccessorPaint!.refreshWalletSummary;
       _publicWalletEntryFrame = null;
       _credentialSuccessorPaint = null;
       credentialPresentationChanged();
       notifyListeners();
+      if (refreshSummary) unawaited(_refreshWalletSummary());
     }
   }
 
@@ -2249,7 +2252,16 @@ class AppController extends ChangeNotifier {
         }
         if (isCurrent() && change == PasscodeChangeOutcome.changed) {
           walletSecurityMessage = AppMessage.vaultCredentialChanged;
-          unawaited(_refreshWalletSummary());
+          final paint = _credentialSuccessorPaint;
+          if (paint != null &&
+              identical(paint.lease, lease) &&
+              paint.nativeOwner != null) {
+            // A committed change advances the selection session. Refresh its
+            // metadata only after the exact terminal successor has painted.
+            paint.refreshWalletSummary = true;
+          } else {
+            unawaited(_refreshWalletSummary());
+          }
         }
       }
     } on NativeFailure catch (failure) {
