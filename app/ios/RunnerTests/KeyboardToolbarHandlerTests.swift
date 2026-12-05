@@ -153,6 +153,16 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     fixture.messenger.update(visible: true)
     let button = try XCTUnwrap(fixture.button)
     XCTAssertFalse(button.isAccessibilityElement)
+    XCTAssertEqual((fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])?["visible"] as? Bool,
+      false, "A synthetic keyboard hint cannot expose an offscreen control in an unattached host")
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let previous = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene), root = UIViewController()
+    root.view = fixture.view; window.rootViewController = root
+    window.makeKeyAndVisible(); window.layoutIfNeeded(); fixture.view.layoutIfNeeded()
+    defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    fixture.messenger.update(visible: true)
     let fields = try XCTUnwrap(fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])
     XCTAssertEqual(Set(fields.keys), ["visible", "left", "top", "width", "height"])
     XCTAssertEqual(fields["visible"] as? Bool, true)
