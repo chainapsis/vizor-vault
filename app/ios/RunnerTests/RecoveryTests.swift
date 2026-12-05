@@ -3842,8 +3842,6 @@ final class RecoveryTests: XCTestCase {
           guard valid else {
             controller.close(); XCTFail("Public restore fixture did not match \(name); no screenshot retained"); return false
           }
-          let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
-          attachment.name = "native-restore-\(profile)-\(name).png"; attachment.lifetime = .keepAlways; add(attachment)
           var scroll: UIScrollView?
           if enteredPreview {
             var ancestor = cells.first?.superview
@@ -3855,6 +3853,9 @@ final class RecoveryTests: XCTestCase {
             scroll = views.compactMap { $0 as? UIScrollView }.first
           }
           let surfaceScroll = try XCTUnwrap(scroll)
+          #if VAULT_NATIVE_POLISH_CAPTURE
+          let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
+          attachment.name = "native-restore-\(profile)-\(name).png"; attachment.lifetime = .keepAlways; add(attachment)
           let data = try JSONSerialization.data(withJSONObject: [
             "schema": "vault.native-word-grid-design.v1", "syntheticOnly": true,
             "surface": name, "surfaceRole": enteredPreview ? "read-only-entered-preview" : finalWord == nil ? "entry" : "completed-last-word",
@@ -3866,6 +3867,9 @@ final class RecoveryTests: XCTestCase {
           ], options: [.sortedKeys])
           let metrics = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
           metrics.name = "native-restore-\(profile)-\(name).json"; metrics.lifetime = .keepAlways; add(metrics)
+          #else
+          XCTAssertGreaterThan(surfaceScroll.bounds.height, 0)
+          #endif
           return true
         }
         guard try capture("empty", enteredCount: 0, prefix: "") else { return }

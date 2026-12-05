@@ -516,12 +516,31 @@ def parse_arguments(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--network", choices=("testnet", "mainnet"), default="mainnet",
                         help="fixture network (default: current cold-launch mainnet)")
+    parser.add_argument("--expect-no-recovery-design-attachments", action="store_true",
+                        help="require zero attachments from the mandatory recovery design test")
     parser.add_argument("xcresult", type=Path)
     return parser.parse_args(arguments)
 
 
 CAPTURE_ONLY_TEST = "RecoveryTests/testBackupConfirmationFailureCatalog()"
 CAPTURE_ONLY_SKIP_REASON = "Test skipped - Excluded public native capture harness is not enabled"
+RECOVERY_DESIGN_TEST = "RecoveryTests/testPublicNativeRecoveryDesignCaptures()"
+
+
+def verify_no_recovery_design_attachments(bundle: Path) -> int:
+    with tempfile.TemporaryDirectory(prefix="vault-ios-recovery-attachments-") as temporary:
+        destination = Path(temporary) / "attachments"
+        subprocess.run([
+            "xcrun", "xcresulttool", "export", "attachments", "--path", str(bundle),
+            "--test-id", RECOVERY_DESIGN_TEST, "--output-path", str(destination),
+        ], check=True, capture_output=True, text=True)
+        manifest = json.loads((destination / "manifest.json").read_text())
+        assert isinstance(manifest, list), "invalid recovery design attachment manifest"
+        assert len(manifest) <= 1, "duplicate recovery design attachment entries"
+        for entry in manifest:
+            assert entry["testIdentifier"] == RECOVERY_DESIGN_TEST
+            assert entry["attachments"] == [], "recovery design test retained attachments without capture enabled"
+        return 0
 
 
 def verify_skip_policy(summary: dict, bundle: Path) -> list[str]:
@@ -617,12 +636,17 @@ def main():
         ], text=True))
         assert details["testIdentifier"] == test and details["testResult"] == "Passed"
         assert details["testRuns"] and all(run["result"] == "Passed" for run in details["testRuns"])
+    recovery_design_attachment_count = (
+        verify_no_recovery_design_attachments(bundle)
+        if args.expect_no_recovery_design_attachments else None
+    )
     assert source_identity() == before, "source changed during native verification"
     common = {
         "schema": "vault.ios-native-round-verification.v1",
         "result": "passed", "source": before, "xcresult": str(bundle), "network": args.network,
         "passed_tests": summary["passedTests"], "suite_pass_counts": counts,
         "allowed_capture_only_skips": allowed_capture_skips,
+        "recovery_design_attachment_count": recovery_design_attachment_count,
         "devices": [item["device"] for item in devices],
         "original_pczt_verification": "separate mandatory signing-UI gate, eight exact executions",
         "test_substitutions": ["per-test synthetic Keychain and presentation adapters",
