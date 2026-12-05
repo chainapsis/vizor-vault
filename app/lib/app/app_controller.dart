@@ -812,6 +812,14 @@ class AppController extends ChangeNotifier {
       return;
     }
     final settings = _credentialSuccessorPaint;
+    // A fresh inspect waiting on old release cannot admit that owner's waiting
+    // through the ordinary entry path after its hidden/cleanup proof is lost.
+    if (frame.surface == WalletEntrySurface.waiting &&
+        _revokedUnlockCredentialOwner != null &&
+        !_hasRevokedUnlockHandoff) {
+      frame.acknowledgeFrame(surface: null);
+      return;
+    }
     if (frame.surface == WalletEntrySurface.waiting &&
         (_hasRevokedUnlockHandoff ||
             (settings != null &&
@@ -943,7 +951,6 @@ class AppController extends ChangeNotifier {
       }
       return;
     }
-    _revokedUnlockCredentialOwner = null;
     final lease = _privateOwner.current;
     if (lease == null ||
         !_operationIsCurrent(lease) ||
