@@ -19,7 +19,8 @@ void main() {
   test('phrase viewing exchanges only exact id and terminal status', () async {
     for (final outcome in PhraseOutcome.values) {
       mockCredentialMethods(messenger, channel, (call) async {
-        expect(call.method, 'launchPhraseView');
+        if (call.method == 'launchPhraseView') return null;
+        expect(call.method, 'awaitPhraseViewTerminal');
         expect(call.arguments, {'version': 1, 'id': id});
         return {'version': 1, 'id': id, 'status': outcome.name};
       });

@@ -158,6 +158,15 @@ cannot outlive concealment/expiry. Dart calls it only after completed/null and
 uses the existing `AccountDisplay.fromReply` decoder. Signing QR matrices stay
 in `sharedSpendResponseFrame`; bounded response metadata remains in done.value.
 
+Phrase viewing completes its credential child with completed/null, then awaits
+`awaitPhraseViewTerminal({version:1,id})` on the general channel once under the
+same live purpose/engine owner. The bounded reply is exactly
+`{version:1,id,status:closed|cancelled}`; fixed typed interruption, capture and
+screenshot-exposure failures retain their existing guidance. All replies are
+capped at 4 KiB before decoding; provider-message bytes are skipped. Terminal
+observation waits for actual purpose cleanup without holding the credential
+child, a secret-channel permit or a rendered-frame acknowledgement.
+
 Secret calls `verify` and `commit` have exactly
 `{version,operation,token,method,primary,confirmation}`. Primary is six ASCII PIN
 digit bytes or 8..64 visible-ASCII password bytes; confirmation is null except
