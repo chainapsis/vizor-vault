@@ -42,6 +42,68 @@ final class SetupFlowTests: XCTestCase {
     XCTAssertEqual(starts, 1)
   }
 
+  func testAllSetupCommandsRejectExpandedMissingAndWrongTypedIdentityFields() throws {
+    let identity: [String: Any] = ["version": 1, "id": id, "generation": Int64(1)]
+    let cases: [(String, [String: Any])] = [
+      ("beginSetupFlow", ["version": 1, "id": id, "mode": "create", "profile": "ios-keychain-device-passcode"]),
+      ("continueSetupFlow", identity.merging(["revision": 1, "method": "pin", "useBiometrics": true]) { _, new in new }),
+      ("readSetupFlow", identity), ("cancelSetupFlow", identity),
+      ("awaitSetupTermination", identity),
+      ("awaitSetupCompletion", identity.merging(["revision": 1]) { _, new in new }),
+    ] + ["revealWords", "showWordsAgain", "save"].map { action in
+      ("continueSetupFlow", identity.merging(["revision": 1, "action": action]) { _, new in new })
+    }
+    for (command, fields) in cases {
+      XCTAssertNotNil(IOSSetupFlowRequest.parse(command, fields), command)
+      for key in fields.keys {
+        var missing = fields; missing.removeValue(forKey: key)
+        XCTAssertNil(IOSSetupFlowRequest.parse(command, missing), command + " missing " + key)
+      }
+      for extra in [["words": Data()], ["method": "pin", "action": "save"], ["unknown": true]] as [[String: Any]] {
+        XCTAssertNil(IOSSetupFlowRequest.parse(command, fields.merging(extra) { _, new in new }), command)
+      }
+      for key in ["version", "generation", "revision"] where fields[key] != nil {
+        for invalid: Any in [true, 1.0, 0, -1, UInt64.max] {
+          var wrong = fields; wrong[key] = invalid
+          XCTAssertNil(IOSSetupFlowRequest.parse(command, wrong), command + " invalid " + key)
+        }
+      }
+      for invalid in ["", String(repeating: "A", count: 64), String(repeating: "a", count: 63)] {
+        var wrong = fields; wrong["id"] = invalid
+        XCTAssertNil(IOSSetupFlowRequest.parse(command, wrong), command)
+      }
+      XCTAssertNil(IOSSetupFlowRequest.parse("unknownSetupCommand", fields))
+    }
+    for change in [["mode": "unknown"], ["profile": "other-platform"], ["mode": true]] as [[String: Any]] {
+      XCTAssertNil(IOSSetupFlowRequest.parse("beginSetupFlow", cases[0].1.merging(change) { _, new in new }))
+    }
+  }
+
+  func testSetBackRetainsEnabledBiometricsAndMethodAcrossFreshContinuation() throws {
+    var returns: [() -> Void] = []
+    var admissions: [(IOSWalletCredentialMethod, Bool)] = []
+    var replies: [[String: Any]] = []
+    let flow = IOSSetupFlowOwner(id: id, generation: 1, mode: .create,
+      capability: .init(presentation: .init(displayName: "Face ID", systemImageName: "faceid"), availability: .available),
+      start: { method, biometrics, back in admissions.append((method, biometrics)); returns.append(back) },
+      continueBackup: { _ in XCTFail("Back cannot enter backup") }, cancel: { XCTFail("Back cannot end the parent") })
+    try flow.proceed(request(method: "password", biometrics: true)) { replies.append($0) }
+    returns[0]()
+    XCTAssertEqual(flow.snapshot["phase"] as? String, "lockChoice")
+    XCTAssertEqual(flow.snapshot["method"] as? String, "password")
+    XCTAssertEqual(flow.snapshot["useBiometrics"] as? Bool, true)
+    XCTAssertEqual(flow.snapshot["biometricAvailability"] as? String, "available")
+    try flow.proceed(request(revision: 3, method: "password", biometrics: true)) { replies.append($0) }
+    XCTAssertEqual(admissions.count, 2)
+    XCTAssertTrue(admissions.allSatisfy { $0.0 == .password && $0.1 })
+    returns[0]()
+    XCTAssertEqual(flow.revision, 4, "Earlier Set Back cannot mutate the new continuation")
+    returns[1]()
+    XCTAssertEqual(flow.revision, 5)
+    XCTAssertEqual(replies.count, 2)
+    XCTAssertEqual(replies.last?["useBiometrics"] as? Bool, true)
+  }
+
   func testSetBackRetainsOwnerAndChoicesAndRejectsEarlierNativeReturn() throws {
     var backs: [() -> Void] = [], replies: [[String: Any]] = []
     let flow = owner(start: { method, biometric, back in

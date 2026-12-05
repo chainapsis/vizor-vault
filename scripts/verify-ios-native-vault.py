@@ -39,16 +39,18 @@ MINIMUM_SUITE_PASSES = {
     "ScanPreviewPresentationTests": 14,
     "SecurityLogTests": 11,
     "SelectedScanStateTests": 15,
-    "SetupFlowTests": 9,
+    "SetupFlowTests": 11,
     "SharedSpendTests": 37,
     "UnifiedScanTests": 39,
     "VaultKeyboardToolbarHandlerTests": 15,
     "VaultLiquidMetalMarkTests": 16,
     "VaultStorageGateTests": 13,
-    "VaultTests": 274,
+    "VaultTests": 276,
 }
 
 SELECTED_PIN_TESTS = [
+    "VaultTests/testEngineReplacementRetainsAcceptedWorkerUntilDrainForLiveAndDetachedRoots()",
+    "VaultTests/testEngineReplacementRetiresPasscodeParentAfterConfirmBackWithoutActiveChild()",
     "VaultTests/testPhraseAuthorizationReleasesCredentialChildBeforeInactiveWordReadAndKeepsPurposeOutcome()",
     "AppPrivacyCoverTests/testUnsafeReadyCannotReleaseAndSafeResumeRepublishesANewTuple()",
     "AppPrivacyCoverTests/testPendingCommitKeepsPrivacyResponsiveAndRevokesBeforeExactWorkerCleanup()",
@@ -364,6 +366,8 @@ RETIREMENT_FLOW_TESTS = [
 ]
 
 SETUP_FLOW_TESTS = [
+    "SetupFlowTests/testAllSetupCommandsRejectExpandedMissingAndWrongTypedIdentityFields()",
+    "SetupFlowTests/testSetBackRetainsEnabledBiometricsAndMethodAcrossFreshContinuation()",
     "SetupFlowTests/testUnavailableBiometricAndExpandedRequestCannotEnterNativeWork()",
     "SetupFlowTests/testNativeContinueNeedsExactParentRevisionAndRunsOnlyOnceWithoutPaintAck()",
     "AppPrivacyCoverTests/testAttachPublishesOneAppTupleAndOnlyMatchingReadyReleases()",
