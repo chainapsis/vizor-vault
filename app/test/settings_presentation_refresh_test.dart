@@ -202,11 +202,14 @@ void main() {
 
             await capture('idle');
             expect(before.enabled, isTrue);
+            expect(properties(other).enabled, isTrue);
             await tester.tap(tile);
             await tester.pump();
             expect(app.busy, isTrue);
             final pending = properties(tile);
             expect(pending.enabled, isFalse);
+            expect(properties(other).enabled, isFalse);
+            expect(properties(other).onTap, isNull);
             expect(pending.onTap, isNull);
             expect(pending.selected, before.selected);
             expect(pending.toggled, before.toggled);
@@ -267,6 +270,7 @@ void main() {
             await tester.pumpAndSettle();
             final cancelled = properties(tile);
             expect(cancelled.enabled, isTrue);
+            expect(properties(other).enabled, isTrue);
             expect(cancelled.selected, before.selected);
             expect(cancelled.toggled, committed ? false : before.toggled);
             expect(app.busy, isFalse);

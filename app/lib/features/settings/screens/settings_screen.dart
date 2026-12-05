@@ -985,7 +985,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final row = Opacity(
-      opacity: onPressed == null ? .4 : 1,
+      opacity: onPressed == null && disabledReason != null ? .4 : 1,
       child: _buildRow(context),
     );
     if (onPressed != null || onDisabledPressed == null) return row;
