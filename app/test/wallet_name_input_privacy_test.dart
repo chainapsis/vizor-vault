@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'account_name_product_test.dart' as product;
 import 'support/vault_semantic_finders.dart';
 import 'support/visual_capture_helpers.dart';
+import 'support/keyboard_geometry_fixture.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -67,6 +68,7 @@ void main() {
         tester.testTextInput.enterText('Public renamed');
         tester.view.padding = const FakeViewPadding(top: 44);
         tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+        await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
         await tester.pumpAndSettle();
         expect(
           tester.getRect(save).bottom,
@@ -95,6 +97,7 @@ void main() {
         );
         expect(tester.testTextInput.hasAnyClients, isFalse);
         tester.view.viewInsets = const FakeViewPadding();
+        await announceKeyboardFrame(tester, startInset: 340, endInset: 0);
         tester.view.padding = const FakeViewPadding(top: 44, bottom: 34);
         await tester.pumpAndSettle();
         expect(tester.getRect(save), before);

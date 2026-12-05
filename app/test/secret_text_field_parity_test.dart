@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/theme/tokens.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 
@@ -61,9 +60,8 @@ void main() {
             expect(card, findsOneWidget);
             final bounds = tester.getRect(card);
             expect(bounds.width, 345);
-            // Design: 21 label + (24 input + 8 inset) + 18 card inset;
-            // the constant outline contributes padding in both states.
-            expect(bounds.height, closeTo(71 + 2 * VaultStroke.outline, .01));
+            // Resting fields keep the approved 76pt card with its outline inside.
+            expect(bounds.height, 76);
             expect(
               bounds.contains(tester.getCenter(find.text('Password'))),
               isTrue,

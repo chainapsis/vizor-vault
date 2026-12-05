@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/keyboard_inset_motion.dart';
 
 void main() {
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
@@ -28,6 +29,13 @@ void main() {
             await tester.pumpWidget(
               MaterialApp(
                 theme: buildAppTheme(Brightness.light, platform: platform),
+                builder: (context, child) => KeyboardInsetScope(
+                  progress: KeyboardInsetMotion.retarget(
+                    startInset: 0,
+                    endInset: 340,
+                  ).progressAt(MediaQuery.viewInsetsOf(context).bottom),
+                  child: child!,
+                ),
                 home: StepScaffold(
                   title: 'Enter your password',
                   showBack: false,

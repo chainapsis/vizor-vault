@@ -16,11 +16,13 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/secret_route_contract.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_heading_layout.dart';
 
 import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/keyboard_geometry_fixture.dart';
 
 const _codec = StandardMethodCodec();
 const _shared = MethodChannel('com.keplr.vizor.vault/native');
@@ -58,7 +60,13 @@ Future<Object?> _native(String method, Object? arguments) {
   return result.future;
 }
 
-Future<void> _paint(WidgetTester tester) async {
+Future<void> _paint(WidgetTester tester, {bool settleKeyboard = true}) async {
+  if (settleKeyboard) {
+    // Static viewport actors use a settled OS frame. Animation actors supply
+    // their own start/end frames and disable this fixture.
+    final inset = tester.view.viewInsets.bottom / tester.view.devicePixelRatio;
+    await announceKeyboardFrame(tester, startInset: inset, endInset: inset);
+  }
   for (var i = 0; i < 3; i++) {
     await tester.pump();
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -333,6 +341,84 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final setup in [false, true]) {
+      testWidgets(
+        '${platform.name} Option A shares keyboard progress across mark fields and dock setup=$setup',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = platform;
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = const Size(375, 812)
+            ..padding = const FakeViewPadding(top: 50, bottom: 34)
+            ..viewPadding = const FakeViewPadding(top: 50, bottom: 34);
+          addTearDown(() {
+            tester.view.reset();
+            debugDefaultTargetPlatformOverride = null;
+          });
+          await mount(tester);
+          await present(
+            tester,
+            _frame(
+              flow: setup ? 'setupCreate' : 'unlock',
+              purpose: setup ? 'set' : 'unlock',
+              method: 'password',
+              actions: setup ? const ['back'] : const ['switchToPin'],
+            ),
+          );
+          await activate(tester);
+          final title = find.byType(CredentialTitle);
+          final restingTitleTop = tester.getRect(title).top;
+          await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
+          for (final t in [0.0, .125, .25, .5, .75, .875, 1.0]) {
+            tester.view.viewInsets = FakeViewPadding(bottom: 340 * t);
+            await _paint(tester, settleKeyboard: false);
+            for (final field in find.byType(VaultSecretTextField).evaluate()) {
+              expect(
+                tester.getSize(find.byWidget(field.widget)).height,
+                closeTo(76 - 12 * t, .01),
+              );
+            }
+            if (!setup) {
+              expect(
+                tester
+                    .widget<VaultLogoMetal>(
+                      find.descendant(
+                        of: find.byType(CredentialRouteForm),
+                        matching: find.byType(VaultLogoMetal),
+                      ),
+                    )
+                    .size,
+                closeTo(56 - 20 * t, .01),
+              );
+            } else {
+              expect(tester.getRect(title).top, closeTo(restingTitleTop, .01));
+            }
+            expect(tester.takeException(), isNull);
+          }
+          if (setup) {
+            expect(find.text('Both entries match'), findsOneWidget);
+            final rule = tester.getRect(find.text('Both entries match'));
+            final action = tester.getRect(
+              find.descendant(
+                of: find.byType(CredentialRouteForm),
+                matching: find.byType(VaultButton),
+              ),
+            );
+            expect(rule.bottom, lessThanOrEqualTo(action.top - 12));
+          }
+          await announceKeyboardFrame(tester, startInset: 340, endInset: 0);
+          for (final t in [.875, .5, .25, 0.0]) {
+            tester.view.viewInsets = FakeViewPadding(bottom: 340 * t);
+            await _paint(tester, settleKeyboard: false);
+            expect(
+              tester.getSize(find.byType(VaultSecretTextField).first).height,
+              closeTo(76 - 12 * t, .01),
+            );
+          }
+          expect(tester.getRect(title).top, closeTo(restingTitleTop, .01));
+        },
+      );
+    }
     for (final scenario in [
       'rising keyboard',
       'initial inset',

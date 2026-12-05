@@ -16,6 +16,7 @@ import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'vault_toast.dart';
+import 'keyboard_inset_motion.dart';
 import '../theme/vault_icons.dart';
 
 /// The frame every setup screen shares: a back button and progress at the
@@ -48,6 +49,7 @@ class StepScaffold extends StatelessWidget {
     this.handlesSystemBack = true,
     this.navigationControl,
     this.navigationAtEnd = false,
+    this.bodyTopOverlap = 0,
   }) : assert(!close || onClose != null);
 
   final StepPosition? progress;
@@ -102,6 +104,9 @@ class StepScaffold extends StatelessWidget {
   /// Presentation only; the caller retains the same action and semantics.
   final Widget? navigationControl;
   final bool navigationAtEnd;
+
+  /// A custom body may reuse empty top-bar space while the keyboard moves.
+  final double bodyTopOverlap;
 
   // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
   static const _iosKeyboardDismissExtent = 48.0 + 16.0;
@@ -239,7 +244,7 @@ class StepScaffold extends StatelessWidget {
                               children: [
                                 Positioned.fill(
                                   // Scrolling pixels stop below the pinned title and controls.
-                                  top: under,
+                                  top: math.max(0, under - bodyTopOverlap),
                                   child: MediaQuery.removePadding(
                                     context: context,
                                     removeTop: true,
@@ -338,9 +343,13 @@ class Dock extends StatelessWidget {
   Widget build(BuildContext context) {
     // The resized scaffold places the last action 12pt above a docked IME,
     // matching Vizor's mobile footer. At rest retain the home-indicator inset.
-    final bottom = MediaQuery.viewInsetsOf(context).bottom > 0
-        ? 12.0
-        : math.max(MediaQuery.paddingOf(context).bottom, VaultSpace.md);
+    final restingBottom = math.max(
+      MediaQuery.viewPaddingOf(context).bottom,
+      VaultSpace.md,
+    );
+    final bottom =
+        restingBottom +
+        (12 - restingBottom) * KeyboardInsetScope.progressOf(context);
     return VaultToastAnchor(
       edge: VaultToastEdge.dock,
       child: Padding(

@@ -12,6 +12,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/motion/shaker.dart';
 import '../../../core/design/widgets/grouped.dart';
+import '../../../core/design/widgets/keyboard_inset_motion.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/step_progress.dart';
@@ -151,7 +152,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           MatrixUtils.transformRect(
             heading.getTransformTo(field),
             heading.paintBounds,
-          ).inflate(12),
+          ),
         );
         if (withHeading.height <= scrollable.position.viewportDimension) {
           rect = withHeading;
@@ -375,27 +376,19 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         ],
       );
     }
-    final compactCurrentPassword =
-        frame.flow == CredentialFlow.change &&
-        frame.purpose == CredentialPurpose.current &&
-        frame.method == CredentialMethod.password &&
-        MediaQuery.viewInsetsOf(context).bottom > 0;
+    final progress = frame.method == CredentialMethod.password
+        ? KeyboardInsetScope.progressOf(context)
+        : 0.0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (!frame.isSetup || frame.method == CredentialMethod.pin) ...[
           ExcludeSemantics(
             child: VaultLogoMetal(
-              size: compactCurrentPassword ? 36 : VaultLogoMetal.promptSize,
+              size: VaultLogoMetal.promptSize - 20 * progress,
             ),
           ),
-          SizedBox(
-            height: compactCurrentPassword
-                ? 12
-                : compact
-                ? VaultSpace.xs
-                : 28,
-          ),
+          SizedBox(height: compact ? VaultSpace.xs : 28 - 16 * progress),
         ],
         CredentialTitle(_prompt, availableWidth: width),
         if (_detail case final detail?) ...[
@@ -479,6 +472,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   Widget _rules(BuildContext context) {
     final rules = _password.rules;
+    final progress = KeyboardInsetScope.progressOf(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
@@ -496,7 +490,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
             ),
           ])
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
+              padding: EdgeInsets.symmetric(vertical: 5 * (1 - progress)),
               child: Row(
                 children: [
                   ExcludeSemantics(
@@ -730,9 +724,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         frame.feedback == CredentialFeedback.confirmationMismatch;
     final passwordError =
         !confirmationError && frame.feedback != CredentialFeedback.none;
-    final compact =
-        frame.purpose == CredentialPurpose.unlock &&
-        MediaQuery.viewInsetsOf(context).bottom > 0;
+    final progress = pin ? 0.0 : KeyboardInsetScope.progressOf(context);
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
         : LayoutBuilder(
@@ -742,7 +734,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
                     24,
-                    compact ? VaultSpace.xs : 16,
+                    16,
                     24,
                     16 +
                         (frame.isSetup &&
@@ -766,10 +758,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                                 520.0,
                                 math.max(0.0, bounds.maxWidth - 48),
                               ),
-                              compact: compact,
+                              compact: false,
                             ),
                           ),
-                          SizedBox(height: compact ? VaultSpace.xs : 28),
+                          SizedBox(
+                            height: 28 - (frame.isSetup ? 20 : 4) * progress,
+                          ),
                           if (_enabled) ...[
                             _passwordRegion(
                               Shaker(
@@ -895,6 +889,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           navigationControl: navigationControl,
           navigationAtEnd: trailingClose,
           body: body,
+          bodyTopOverlap: !pin && frame.purpose == CredentialPurpose.unlock
+              ? 43 * progress
+              : 0,
           actions: pin
               ? const []
               : [
@@ -952,59 +949,63 @@ class _RetiredPasswordField extends StatelessWidget {
   final bool error;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
-    decoration: ShapeDecoration(
-      color: context.colors.surface,
-      shadows: VaultShadows.raised(context.colors),
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.circular(VaultRadius.row),
-        side: BorderSide(
-          color: error ? context.colors.danger : Colors.transparent,
-          width: VaultStroke.outline,
+  Widget build(BuildContext context) {
+    final progress = KeyboardInsetScope.progressOf(context);
+    return Container(
+      constraints: BoxConstraints(minHeight: 76 - 12 * progress),
+      padding: EdgeInsets.fromLTRB(16, 10 - 2 * progress, 8, 7 - 5 * progress),
+      decoration: ShapeDecoration(
+        color: context.colors.surface,
+        shadows: VaultShadows.raised(context.colors),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(VaultRadius.row),
+          side: BorderSide(
+            color: error ? context.colors.danger : Colors.transparent,
+            width: VaultStroke.outline,
+          ),
         ),
       ),
-    ),
-    child: Row(
-      children: [
-        Expanded(
-          child: Semantics(
-            label: semanticLabel ?? label,
-            enabled: false,
-            excludeSemantics: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  label,
-                  style: context.type.footnote.copyWith(
-                    color: context.colors.inkSecondary,
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              label: semanticLabel ?? label,
+              enabled: false,
+              excludeSemantics: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: context.type.footnote.copyWith(
+                      color: context.colors.inkSecondary,
+                    ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Text('\u200b', style: context.type.body),
-                ),
-              ],
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4 - 3 * progress),
+                    child: Text('\u200b', style: context.type.body),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        Semantics(
-          button: true,
-          enabled: false,
-          label: 'Show ${(semanticLabel ?? label).toLowerCase()}',
-          excludeSemantics: true,
-          child: SizedBox.square(
-            dimension: 48,
-            child: Icon(
-              VaultIcons.eye,
-              size: 22,
-              color: context.colors.inkSecondary,
+          Semantics(
+            button: true,
+            enabled: false,
+            label: 'Show ${(semanticLabel ?? label).toLowerCase()}',
+            excludeSemantics: true,
+            child: SizedBox.square(
+              dimension: 48,
+              child: Icon(
+                VaultIcons.eye,
+                size: 22,
+                color: context.colors.inkSecondary,
+              ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
