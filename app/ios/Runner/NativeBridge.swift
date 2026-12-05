@@ -2329,6 +2329,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     biometricSettings?.resume()
     phrasePresenter?.didBecomeActive()
     cameraPermission.didBecomeActive()
+    if lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe {
+      unifiedScans.didBecomeActive()
+      signingRounds.restoreKeepAwake(begin: requestKeepAwake.begin(id:))
+    }
     NotificationCenter.default.post(name: Self.custodyResumed, object: nil)
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     IOSAppE2E.verifySigningRoundBackgroundDrainOnForeground()

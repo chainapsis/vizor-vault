@@ -1056,6 +1056,9 @@ final class SharedSpendTests: XCTestCase {
       ).get()
       XCTAssertTrue(coordinator.activateKeepAwake(id: id, begin: wake.begin(id:)))
       XCTAssertTrue(awake)
+      XCTAssertTrue(wake.revokeAll()); XCTAssertFalse(awake)
+      coordinator.restoreKeepAwake(begin: wake.begin(id:))
+      XCTAssertTrue(awake, "A surviving partial request scanner restores its exact grant")
       _ = coordinator.acceptFrame(
         roundScan(10, state: 3, unique: 1, expected: 1), handle: first.handle
       )
@@ -1065,6 +1068,8 @@ final class SharedSpendTests: XCTestCase {
       var reviewed: [String: Any]?
       coordinator.acknowledgeHidden(id: id, handle: first.handle) { reviewed = try? $0.get() }
       XCTAssertFalse(awake, "Rendered-hidden scanner releases wake before review preparation")
+      coordinator.restoreKeepAwake(begin: wake.begin(id:))
+      XCTAssertFalse(awake, "Review preparation cannot reacquire a scanner grant")
       acknowledgement?(roundReviewed(12))
       XCTAssertEqual(acknowledged, 1)
       XCTAssertEqual(reviewed?["outcome"] as? String, "reviewed")

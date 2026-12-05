@@ -831,6 +831,13 @@ final class IOSSigningRoundCoordinator {
     guard current.stage?.phase == .scanning else { return true }
     return begin(id)
   }
+
+  func restoreKeepAwake(begin: (String) -> Bool) {
+    precondition(Thread.isMainThread)
+    guard !hasCleanupFault, let current = operation, let stage = current.stage,
+          allowsCamera(stage.alias), stage.lifetime.failure(now: now()) == nil else { return }
+    _ = begin(current.id)
+  }
   var hasPrivatePresentation: Bool {
     guard let current = operation else { return false }
     return current.stage != nil || current.response?.metadata != nil || current.response?.framePending == true

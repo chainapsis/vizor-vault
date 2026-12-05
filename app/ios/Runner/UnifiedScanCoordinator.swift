@@ -1101,7 +1101,17 @@ final class IOSUnifiedScanCoordinator {
   }
 
   /// Transient inactive keeps the exact owner and original deadline.
-  func didBecomeInactive() { precondition(Thread.isMainThread) }
+  func didBecomeInactive() {
+    precondition(Thread.isMainThread)
+    if let current = operation { keepAwake(current.id, false) }
+  }
+
+  func didBecomeActive() {
+    precondition(Thread.isMainThread)
+    guard !hasCleanupFault, let current = operation, current.phase == .scanning,
+          current.storageOwner.isCurrent, current.lifetime.failure(now: now()) == nil else { return }
+    keepAwake(current.id, true)
+  }
 
   func interrupt() {
     precondition(Thread.isMainThread)
