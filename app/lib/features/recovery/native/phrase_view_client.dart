@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_outcome.dart';
 import '../../../core/native/privacy_event_client.dart';
+import '../../../core/native/credential_admission_failure.dart';
 
 enum PhraseOutcome { closed, cancelled }
 
@@ -40,6 +41,31 @@ class PlatformPhraseViewClient implements PhraseViewClient {
     }
   }
 
+  Future<Map<String, dynamic>?> _awaitTerminal(String id) async {
+    const codec = StandardMethodCodec();
+    final packet = codec.encodeMethodCall(
+      MethodCall('awaitPhraseViewTerminal', _arguments(id)),
+    );
+    try {
+      final reply = await _channel.binaryMessenger.send(_channel.name, packet);
+      if (reply == null ||
+          reply.lengthInBytes < 2 ||
+          reply.lengthInBytes > credentialEnvelopeLimit) {
+        throw const NativeFailure('invalid_phrase_result');
+      }
+      if (reply.getUint8(0) != 0) throw credentialAdmissionFailure(reply);
+      final value = codec.decodeEnvelope(reply);
+      if (value is! Map || value.keys.any((key) => key is! String)) {
+        throw const NativeFailure('invalid_phrase_result');
+      }
+      return Map<String, dynamic>.from(value);
+    } finally {
+      packet.buffer
+          .asUint8List(packet.offsetInBytes, packet.lengthInBytes)
+          .fillRange(0, packet.lengthInBytes, 0);
+    }
+  }
+
   @override
   Future<PhraseOutcome> launch(String id) async {
     try {
@@ -53,7 +79,11 @@ class PlatformPhraseViewClient implements PhraseViewClient {
           receipt.value == null) {
         return PhraseOutcome.cancelled;
       }
-      final value = credentialPurposeValue(receipt);
+      if (receipt.outcome != CredentialOutcome.completed ||
+          receipt.value != null) {
+        throw const NativeFailure('invalid_phrase_result');
+      }
+      final value = await _awaitTerminal(id);
       _validate(value, id);
       return switch (value!['status']) {
         'closed' => PhraseOutcome.closed,
