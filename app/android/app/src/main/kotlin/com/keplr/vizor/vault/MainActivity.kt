@@ -1215,6 +1215,7 @@ open class MainActivity : FlutterActivity() {
             return
         }
         val previous = walletFlow
+        val engine = credentialFlutterEngine
         val retained = nativeScope?.takeIf { it.kind == ScopeKind.WALLET && it.id == id }
         fun finish(flow: AndroidWalletFlow, scope: NativeScope, outcome: Result<Unit>) {
             if (walletFlow === flow) {
@@ -1229,7 +1230,7 @@ open class MainActivity : FlutterActivity() {
             }
             try {
                 val child = admission.admit(
-                    { nativeScope === retained && retained.owner.isCurrent && !isDestroyed },
+                    { nativeScope === retained && retained.owner.isCurrent && !isDestroyed && credentialFlutterEngine === engine },
                     { if (walletFlow === previous) previous.close() })
                 retained.credential = child
                 previous.resume(child) { finish(previous, retained, it) }
@@ -1244,12 +1245,12 @@ open class MainActivity : FlutterActivity() {
             catch (error: Exception) { completion(Result.failure(error)); return }
         lateinit var flow: AndroidWalletFlow
         val child = try { admission.admit(
-            { nativeScope === scope && scope.owner.isCurrent && !isDestroyed },
+            { nativeScope === scope && scope.owner.isCurrent && !isDestroyed && credentialFlutterEngine === engine },
             { if (walletFlowId == id && walletFlowKind == kind) walletFlow?.close() })
         } catch (error: Exception) { finishScope(scope, true) { completion(Result.failure(error)) }; return }
         scope.credential = child
         flow = AndroidWalletFlow(this, nativeVault, probeExecutor, kind, id, child,
-            ownerCurrent = { nativeScope === scope && scope.owner.isCurrent && !isDestroyed }) {
+            ownerCurrent = { nativeScope === scope && scope.owner.isCurrent && !isDestroyed && credentialFlutterEngine === engine }) {
             finish(flow, scope, it)
         }
         walletFlow = flow; walletFlowId = id; walletFlowKind = kind
@@ -1395,6 +1396,7 @@ open class MainActivity : FlutterActivity() {
 
     /** Admission and its exact storage owner survive the public Flutter Lock page. */
     internal open fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) {
+        val engine = credentialFlutterEngine
         when {
             !isForeground -> { setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE)); return }
             recoveryCustodyFault() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE)); return }
@@ -1472,6 +1474,7 @@ open class MainActivity : FlutterActivity() {
             val accepted = SetupFlowOwner(request.id, setupBiometricName(), setupBiometricAvailability(),
                 startNative = start@{ method, biometrics ->
                     try {
+                        if (credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
                         if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
                         presented?.let {
                             it.restartCredential(checkNotNull(scope.credential), method, biometrics)
@@ -1524,6 +1527,7 @@ open class MainActivity : FlutterActivity() {
                 mode = mode,
                 backupAction = { action ->
                     try {
+                        if (credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
                         if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
                         if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
                         val overlay = checkNotNull(presented)
@@ -1540,6 +1544,7 @@ open class MainActivity : FlutterActivity() {
                 },
                 resumeCredential = {
                     try {
+                        if (credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
                         if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
                         checkNotNull(presented).resumeCredential(checkNotNull(scope.credential))
                     } catch (failure: Exception) {
@@ -1612,6 +1617,7 @@ open class MainActivity : FlutterActivity() {
             }
         }
         setupBeginPending = true
+        val engine = credentialFlutterEngine
         val ticket = rustAdmission.ticket()
         val storageTicket = AndroidVaultStorageGate.process.observationTicket()
         probeExecutor.execute {
@@ -1620,6 +1626,7 @@ open class MainActivity : FlutterActivity() {
                 setupBeginPending = false
                 when {
                     recoveryCustodyFault() -> setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE))
+                    credentialFlutterEngine !== engine -> setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE))
                     !isForeground || !rustAdmission.isCurrent(ticket) || storageTicket == null ||
                         !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ->
                         setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE))
@@ -1842,9 +1849,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        credentialFlutterEngine?.let(::retireCredentialEngine)
         super.configureFlutterEngine(flutterEngine)
-        credentialFlutterEngine?.let { phraseTerminal?.detach(it) }
-        credentialOperationChannel?.close()
         credentialFlutterEngine = flutterEngine
         lateinit var operationTransport: CredentialOperationChannel
         val registry = CredentialOperationRegistry(
@@ -2473,15 +2479,24 @@ open class MainActivity : FlutterActivity() {
         )
     }
 
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+    private fun retireCredentialEngine(flutterEngine: FlutterEngine) {
         if (credentialFlutterEngine === flutterEngine) {
+            appPrivacyCover.protectForOsTransition()
+            // Terminal children no longer reserve registry work, but their exact parent may still
+            // retain a Current grant or an idle setup draft. Engine replacement must retire both.
+            credentialFlutterEngine = null
+            walletFlow?.close()
+            interruptSetupFlow()
             phraseTerminal?.detach(flutterEngine)
             credentialOperationChannel?.close()
             credentialOperationChannel = null
             credentialOperations = null
             appPrivacyCover.detach(flutterEngine)
-                    credentialFlutterEngine = null
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        retireCredentialEngine(flutterEngine)
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

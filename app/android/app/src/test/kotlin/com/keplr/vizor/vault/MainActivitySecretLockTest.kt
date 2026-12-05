@@ -1,6 +1,7 @@
 package com.keplr.vizor.vault
 
 import android.os.Looper
+import io.flutter.embedding.engine.FlutterEngine
 
 import android.content.BroadcastReceiver
 import android.content.Intent
@@ -580,8 +581,16 @@ class MainActivitySecretLockTest {
     @Test fun actualStopCancelsTheRetainedCheckpointAfterInactiveAndFreshChildResume() =
         checkRetainedCredentialCheckpoint(stop = true)
 
-    private fun checkRetainedCredentialCheckpoint(stop: Boolean, resume: Boolean = true) {
+    @Test fun engineDetachCancelsTheRetainedCheckpointWithoutALiveCredentialChild() =
+        checkRetainedCredentialCheckpoint(stop = false, resume = false, engineBoundary = "detach")
+
+    @Test fun engineReplacementCannotReuseTheOldRetainedCredentialGrant() =
+        checkRetainedCredentialCheckpoint(stop = false, resume = false, engineBoundary = "replace")
+
+    private fun checkRetainedCredentialCheckpoint(stop: Boolean, resume: Boolean = true, engineBoundary: String? = null) {
         val f = Fixture()
+        val engine = engineIdentity()
+        set(f.activity, "credentialFlutterEngine", engine)
         // No unrelated generic Rust session exists in this synthetic phrase/credential fixture.
         set(f.activity, "phraseStarting", true)
         org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
@@ -702,7 +711,35 @@ class MainActivitySecretLockTest {
                 assertTrue(flow.hasRetainedCredentialCheckpoint)
                 assertEquals(grant, deadline())
             }
-            if (stop) ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onStop")
+            if (engineBoundary != null) {
+                val ownedGrant = AndroidWalletFlow::class.java.getDeclaredField("authorization").apply {
+                    isAccessible = true
+                }.get(flow) as ByteArray
+                assertTrue(ownedGrant.any { it != 0.toByte() })
+                // A stale detach cannot retire the current engine's retained parent.
+                f.activity.cleanUpFlutterEngine(engineIdentity()); drain()
+                assertTrue(flow.hasRetainedCredentialCheckpoint)
+                assertEquals(0, completions)
+                if (engineBoundary == "detach") f.activity.cleanUpFlutterEngine(engine)
+                else {
+                    // The exact production replacement boundary, before attaching the new engine.
+                    ReflectionHelpers.callInstanceMethod<Void>(f.activity, "retireCredentialEngine",
+                        ReflectionHelpers.ClassParameter.from(FlutterEngine::class.java, engine))
+                    set(f.activity, "credentialFlutterEngine", engineIdentity())
+                }
+                drain()
+                assertTrue(cover(f.activity).held)
+                assertTrue(ownedGrant.all { it == 0.toByte() })
+                assertFalse(flow.hasRetainedCredentialCheckpoint)
+                val fresh = CredentialOperationTestDriver("9".repeat(64))
+                assertEquals(VaultFailureCode.EXPIRED, (runCatching {
+                    flow.resume(fresh.owner) { error("Old parent must not resume") }
+                }.exceptionOrNull() as? VaultFailure)?.code)
+                // The rejected synthetic child never acquired native work.
+                fresh.owner.settledFailure(CredentialOperationFailure.STALE_OPERATION)
+                fresh.owner.close()
+                f.activity.cleanUpFlutterEngine(engine); drain()
+            } else if (stop) ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onStop")
             else {
                 val remaining = grant - android.os.SystemClock.elapsedRealtime()
                 assertTrue(remaining > 0)
@@ -710,7 +747,7 @@ class MainActivitySecretLockTest {
             }
             drain()
             assertEquals(1, completions)
-            assertEquals(if (stop) VaultFailureCode.CANCELLED else VaultFailureCode.EXPIRED,
+            assertEquals(if (stop || engineBoundary != null) VaultFailureCode.CANCELLED else VaultFailureCode.EXPIRED,
                 (terminal?.exceptionOrNull() as? VaultFailure)?.code)
             assertFalse(renderer.owner.hasPrivateWork)
             assertFalse(coordinator.isBusy)
@@ -724,15 +761,46 @@ class MainActivitySecretLockTest {
         }
     }
 
-    @Test fun inactivePreservesALiveSetupParentWithoutAChildButActualStopCancelsIt() {
+    private fun engineIdentity(): FlutterEngine {
+        // Identity-only fixture: do not load the native engine or start an unrelated Dart isolate.
+        val type = Class.forName("sun.misc.Unsafe")
+        val access = type.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        return type.getMethod("allocateInstance", Class::class.java).invoke(access, FlutterEngine::class.java) as FlutterEngine
+    }
+
+    private fun cover(activity: MainActivity) =
+        (MainActivity::class.java.getDeclaredField("appPrivacyCover\$delegate").apply { isAccessible = true }
+            .get(activity) as Lazy<*>).value as AppPrivacyCover
+
+    @Test fun inactivePreservesALiveSetupParentWithoutAChildButActualStopCancelsIt() =
+        checkIdleSetupEngineBoundary()
+
+    @Test fun engineDetachCancelsIdleSetupLockChoiceWithoutAChild() =
+        checkIdleSetupEngineBoundary(engineBoundary = "detach")
+
+    @Test fun engineReplacementCancelsIdleSetupBackupWithoutAChild() =
+        checkIdleSetupEngineBoundary(engineBoundary = "replace", backup = true)
+
+    private fun checkIdleSetupEngineBoundary(engineBoundary: String? = null, backup: Boolean = false) {
         val f = Fixture()
+        val engine = engineIdentity()
+        set(f.activity, "credentialFlutterEngine", engine)
         org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
         org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
         var cancellations = 0
         val parent = SetupFlowOwner("a".repeat(64), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            { _, _ -> error("No credential child was started") }, { cancellations++ })
+            { _, _ -> check(backup) }, {
+                if (engineBoundary != null) assertTrue("Cover precedes native parent cancellation", cover(f.activity).held)
+                cancellations++
+            })
+        if (backup) {
+            parent.continueFlow(SetupFlowRequest(parent.id, parent.generation, 1,
+                method = WalletCredentialMethod.PIN)) {}
+            parent.credentialAccepted()
+            parent.publishPublic(SetupBackupPhase.INTRODUCTION)
+        }
         val snapshot = parent.snapshot()
         val kindClass = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         val kind = kindClass.enumConstants!!.single { (it as Enum<*>).name == "RECOVERY" }
@@ -743,7 +811,26 @@ class MainActivitySecretLockTest {
         set(f.activity, "setupScope", scope)
         set(f.activity, "setupFlow", parent)
         try {
-            ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onPause")
+            if (engineBoundary != null) {
+                f.activity.cleanUpFlutterEngine(engineIdentity())
+                assertEquals(0, cancellations)
+                assertEquals(snapshot, parent.snapshot())
+                if (engineBoundary == "detach") f.activity.cleanUpFlutterEngine(engine)
+                else {
+                    ReflectionHelpers.callInstanceMethod<Void>(f.activity, "retireCredentialEngine",
+                        ReflectionHelpers.ClassParameter.from(FlutterEngine::class.java, engine))
+                    set(f.activity, "credentialFlutterEngine", engineIdentity())
+                }
+                assertEquals(1, cancellations)
+                assertEquals(VaultFailureCode.CANCELLED, (runCatching {
+                    parent.continueFlow(SetupFlowRequest(parent.id, parent.generation, snapshot["revision"] as Long,
+                        method = if (backup) null else WalletCredentialMethod.PIN,
+                        action = if (backup) "revealWords" else null)) {}
+                }.exceptionOrNull() as? VaultFailure)?.code)
+                f.activity.cleanUpFlutterEngine(engine)
+                assertEquals(1, cancellations)
+            } else {
+                ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onPause")
             org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals(0, cancellations)
             assertEquals(snapshot, parent.snapshot())
@@ -755,6 +842,7 @@ class MainActivitySecretLockTest {
             f.scheduler.drain()
             org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, cancellations)
+            }
             parent.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
         } finally {
             for (field in listOf("setupFlow", "setupScope", "nativeScope"))
