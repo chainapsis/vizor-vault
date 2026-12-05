@@ -545,70 +545,122 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         child: child,
       );
 
+  double _pinSwitchHeight(BuildContext context, double width) {
+    final style = context.type.caption.copyWith(
+      fontSize: 14,
+      height: 16 / 14,
+      fontWeight: FontWeight.w500,
+    );
+    var height = 0.0;
+    for (final action in frame.actions) {
+      if (action != CredentialAction.switchToPassword &&
+          action != CredentialAction.switchToPin) {
+        continue;
+      }
+      final text = TextPainter(
+        text: TextSpan(
+          text: action == CredentialAction.switchToPassword
+              ? 'Use a password'
+              : 'Use a 6-digit PIN',
+          style: style,
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: math.max(1, width - 24 - 16 - 4));
+      height += math.max(44, text.height + 8);
+      text.dispose();
+    }
+    return height;
+  }
+
   Widget _pinBody(BuildContext context, BoxConstraints bounds) {
     final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
-    final side = ((width - 48) / 3).clamp(44.0, 76.0);
-    return SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: bounds.maxHeight),
-        child: IntrinsicHeight(
+    final widthSide = ((width - 48) / 3).clamp(44.0, 76.0);
+    final bottom = math.max(MediaQuery.paddingOf(context).bottom, 16.0);
+    final switchHeight = _pinSwitchHeight(context, width);
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
           child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              24,
-              16,
-              24,
-              math.max(MediaQuery.paddingOf(context).bottom, 16),
-            ),
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: SizedBox(
-                width: width,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _heading(context, width),
-                    Expanded(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 96),
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Shaker(
-                                key: _shake,
-                                child: VaultPinDots(
-                                  length: _count,
-                                  error:
-                                      frame.feedback != CredentialFeedback.none,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              _status(context),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Tight outer height makes the keypad's LayoutBuilder compatible
-                    // with the scrollable intrinsic composition at enlarged text.
-                    SizedBox(
-                      height: side * 4 + 16 * 3 + 32,
-                      child: VaultPinKeypad(
-                        onDigit: _digit,
-                        onDelete: _delete,
-                        enabled: _enabled,
-                        canDelete: _enabled && _count > 0,
-                        focusNode: _primaryFocus,
-                      ),
-                    ),
-                    ..._switches(context),
-                  ],
-                ),
-              ),
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+            child: Center(
+              child: SizedBox(width: width, child: _heading(context, width)),
             ),
           ),
         ),
-      ),
+        SliverLayoutBuilder(
+          builder: (context, constraints) {
+            // Like the native keypad, fit keys into the actual space left
+            // after the rendered heading. Keep scrolling when even 44pt keys
+            // and full-size guidance cannot fit at enlarged text or short height.
+            final remaining = math.max(
+              0.0,
+              constraints.viewportMainAxisExtent -
+                  constraints.precedingScrollExtent,
+            );
+            final heightSide =
+                (remaining - bottom - switchHeight - 96 - 48 - 32) / 4;
+            final side = math.min(widthSide, math.max(44.0, heightSide));
+            final keypadHeight = side * 4 + 48 + 32;
+            final height = math.max(
+              remaining,
+              96 + keypadHeight + switchHeight + bottom,
+            );
+            return SliverToBoxAdapter(
+              child: SizedBox(
+                height: height,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, bottom),
+                  child: Center(
+                    child: SizedBox(
+                      width: width,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Shaker(
+                                    key: _shake,
+                                    child: VaultPinDots(
+                                      length: _count,
+                                      error:
+                                          frame.feedback !=
+                                          CredentialFeedback.none,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _status(context),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Center(
+                            child: SizedBox(
+                              width: side * 3 + 48,
+                              height: keypadHeight,
+                              child: VaultPinKeypad(
+                                onDigit: _digit,
+                                onDelete: _delete,
+                                enabled: _enabled,
+                                canDelete: _enabled && _count > 0,
+                                focusNode: _primaryFocus,
+                              ),
+                            ),
+                          ),
+                          ..._switches(context),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 

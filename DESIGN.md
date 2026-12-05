@@ -412,7 +412,11 @@ The shared PIN/password components render through the global credential route;
 native code owns admission and authorization. `VaultPinKeypad` emits
 digit indices with key feedback disabled and static, value-free semantics;
 it never opens system text input. Empty dots use `surfacePressed`; digit keys
-retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
+retain the shared raised shadow in light mode. Fit PIN keys to both the available
+width and the remaining height after the rendered heading and method action,
+within 44–76 points. Ordinary 375×812 PIN entry has no vertical overflow;
+shorter windows and enlarged text keep scrolling with full-size guidance and
+at least 44-point targets. `VaultSecretTextField` uses a
 bounded password input client, obscured by default, with its persistent public
 label above the input inside the raised card and a trailing eye/eye-off reveal
 button. Use row-radius geometry, 16/10/8/8 card padding, the footnote label and

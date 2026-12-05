@@ -149,6 +149,108 @@ void main() {
     await _paint(tester);
   }
 
+  for (final scenario in [
+    (name: 'unlock', frame: _frame()),
+    (
+      name: 'set',
+      frame: _frame(
+        flow: 'setupCreate',
+        purpose: 'set',
+        actions: const ['back'],
+      ),
+    ),
+    (
+      name: 'confirm',
+      frame: _frame(
+        flow: 'setupRestore',
+        purpose: 'confirm',
+        actions: const ['back'],
+      ),
+    ),
+    (
+      name: 'current',
+      frame: _frame(
+        flow: 'change',
+        purpose: 'current',
+        actions: const ['back'],
+      ),
+    ),
+    (
+      name: 'remove',
+      frame: _frame(
+        flow: 'removal',
+        purpose: 'delete',
+        actions: const ['cancel'],
+      ),
+    ),
+    (
+      name: 'sign',
+      frame: _frame(
+        flow: 'signing',
+        purpose: 'authorize',
+        actions: const ['cancel'],
+        signing: {'kind': 'amount', 'display': '0.0003 ZEC'},
+      ),
+    ),
+  ]) {
+    for (final largeText in [false, true]) {
+      testWidgets(
+        '12 mini PIN fits or retains accessible scrolling: ${scenario.name} / large=$largeText',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = largeText
+              ? const Size(375, 568)
+              : const Size(375, 812);
+          tester.view.padding = const FakeViewPadding(top: 50, bottom: 34);
+          tester.view.viewPadding = const FakeViewPadding(top: 50, bottom: 34);
+          if (largeText) tester.platformDispatcher.textScaleFactorTestValue = 2;
+          addTearDown(() {
+            debugDefaultTargetPlatformOverride = null;
+            tester.view.resetDevicePixelRatio();
+            tester.view.resetPhysicalSize();
+            tester.view.resetPadding();
+            tester.view.resetViewPadding();
+            tester.platformDispatcher.clearTextScaleFactorTestValue();
+          });
+          await mount(tester);
+          await present(tester, scenario.frame);
+          await activate(tester);
+          await tester.pumpAndSettle();
+          final scroll = find.descendant(
+            of: find.byType(CredentialRouteForm),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  axisDirectionToAxis(widget.axisDirection) == Axis.vertical,
+            ),
+          );
+          final position = tester.state<ScrollableState>(scroll).position;
+          if (largeText) {
+            expect(position.maxScrollExtent, greaterThan(0));
+            await tester.drag(scroll, const Offset(0, -1200));
+            await tester.pumpAndSettle();
+          } else {
+            expect(
+              position.maxScrollExtent,
+              closeTo(0, .01),
+              reason:
+                  'viewport=${position.viewportDimension}, '
+                  'keypad=${tester.getSize(find.byType(VaultPinKeypad)).height}',
+            );
+          }
+          final key = find.bySemanticsIdentifier('vault.credential.pin.key.0');
+          expect(tester.getSize(key).shortestSide, greaterThanOrEqualTo(44));
+          expect(
+            tester.getRect(key).bottom,
+            lessThanOrEqualTo(largeText ? 568 - 34 : 812 - 34),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final scenario in [
       'rising keyboard',
