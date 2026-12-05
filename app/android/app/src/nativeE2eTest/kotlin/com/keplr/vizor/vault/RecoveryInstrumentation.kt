@@ -2190,7 +2190,12 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(!retainedResponseCard(checkNotNull(uiAutomation.rootInActiveWindow)))
         } else if (completeResponse) {
-            awaitFlutter("Scan next request")
+            val continuingAction = if (fixture.case in setOf("voting-single", "voting-multi")) {
+                "Sign next round"
+            } else {
+                "Scan next request"
+            }
+            awaitFlutter(continuingAction)
             mainNow { check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == 1) }
         }
         val readDelta = E2EVaultKeys.protectedReads.get() - reads
@@ -4254,8 +4259,6 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "protected action requires a fresh password"
         openFlutterSettings()
         clickFlutter(FlutterControlId.PHRASE_ENTRY)
-        awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
-        activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
         await { descendants(window).filterIsInstance<WalletPasswordOverlay>().any { it.isShown } }
         check(descendants(window).filterIsInstance<TextView>().any {
             it.isShown && it.text.toString() == "Enter your password"
@@ -6033,8 +6036,6 @@ class RecoveryInstrumentation : Instrumentation() {
         await { flutterNode(FlutterControlId.PASSPHRASE_ENTRY, action = true) != null }
         if (settingsCapture) {
             clickFlutter(FlutterControlId.PHRASE_ENTRY)
-            awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
-            activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
             await { descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
             captureNativeFile(activity, report, "settingsPhrasePIN")
             enterPublicTestWalletPasscode(activity, setPasscode = false)
@@ -7475,25 +7476,24 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
-        stage = "Flutter phrase warning and denied authentication"
+        stage = "Flutter phrase entry and denied authentication"
         openFlutterSettings()
         revealFlutter("Show secret passphrase")
-        clickFlutter(FlutterControlId.PHRASE_ENTRY)
-        awaitFlutter("View in private")
-        mainNow {
-            check(descendants(activity.window.decorView).none { it is AndroidPhraseOverlay })
-            check(activity.testAuth.overlay == null)
-        }
         fun launch() {
             if (flutterScreenNode(FlutterScreenId.SETTINGS)?.isVisibleToUser == true) {
                 revealFlutter("Show secret passphrase")
                 clickFlutter(FlutterControlId.PHRASE_ENTRY)
-                awaitFlutter("View in private")
+            } else {
+                // Only a stopped attempt needs explicit retry consent.
+                awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
+                activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
             }
-            activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
         }
         launch()
         await { activity.testAuth.overlay?.isShown == true }
+        mainNow {
+            check(descendants(activity.window.decorView).none { it is AndroidPhraseOverlay })
+        }
         deny(activity)
         awaitFlutter("Device authentication was denied. Your recovery words were not shown.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
@@ -7610,7 +7610,6 @@ class RecoveryInstrumentation : Instrumentation() {
         java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.WRITE).use { it.force(true) }
         mainNow { check(activity.inspectNativeInventory().state == VaultInventoryState.LOCKED) }
         clickFlutter(FlutterControlId.PHRASE_ENTRY)
-        activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
         allow(activity)
         awaitFlutter("Your wallet data didn't pass its check")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
@@ -7862,7 +7861,7 @@ class RecoveryInstrumentation : Instrumentation() {
             "Review payment", "Review transactions", "Review shielding", "Review migration", "Review internal move",
             "Review transfer", "Show response",
             "Delegate voting power", "Continue voting delegation", "Show to your wallet app",
-            "View in private", "View secret passphrase", "Secret passphrase hidden.",
+            "Viewing stopped", "Show secret passphrase", "Secret passphrase hidden.",
             "Secret passphrase viewing cancelled.", "Secret passphrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your secret passphrase and inspect this device before retrying.",
             "The account could not be revealed. Try again while this app is active.",
@@ -9033,8 +9032,6 @@ class RecoveryInstrumentation : Instrumentation() {
             catalogSettingsOpen = true
             revealFlutter("Show secret passphrase")
             clickFlutter(FlutterControlId.PHRASE_ENTRY)
-            awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
-            activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
             if (activity.multiWalletStoreMode) {
                 await { descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
                 if (polishNativeFollowup && !publicPhraseReshow) record("phrase-unlock")

@@ -1,4 +1,3 @@
-import '../features/connectivity/native/connection_state_client.dart';
 import '../features/home/state/home_attention.dart';
 import '../features/connectivity/widgets/home_connection_warning.dart';
 import '../core/copy/screen_copy.dart';
@@ -745,10 +744,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               controller.showingReceiveAddress
                   ? ReceiveAddressScreen(controller: controller)
                   : AccountScreen(controller: controller),
-            AppStage.phraseView => PhraseScreen(
-              controller: controller,
-              accountName: controller.accountDisplayName,
-            ),
+            AppStage.phraseView => PhraseScreen(controller: controller),
             AppStage.recoveryGuide => RecoveryGuide(controller: controller),
             AppStage.retirement => RetirementScreen(
               controller: controller,
@@ -760,6 +756,13 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             ),
             AppStage.shell => _mainShell(),
             AppStage.unifiedScan => UnifiedScanScreen(
+              connectionOnline:
+                  controller
+                      .connections
+                      ?.observation
+                      .homeBlockingCauses
+                      .isNotEmpty ??
+                  false,
               controller: controller.unified,
               cameraBuilder: widget.cameraBuilder,
               onExit: _closeUnifiedScan,
@@ -786,6 +789,13 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 when _closingScan ||
                     controller.requests.showsUnifiedScanPresentation =>
               UnifiedScanScreen(
+                connectionOnline:
+                    controller
+                        .connections
+                        ?.observation
+                        .homeBlockingCauses
+                        .isNotEmpty ??
+                    false,
                 controller: controller.unified,
                 selectedController: controller.requests,
                 cameraBuilder: widget.cameraBuilder,
@@ -796,12 +806,25 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                     : VaultSemanticIds.actionClose,
               ),
             AppStage.requestReview => SharedRequestScreen(
+              connectionOnline:
+                  controller
+                      .connections
+                      ?.observation
+                      .homeBlockingCauses
+                      .isNotEmpty ??
+                  false,
               controller: controller.requests,
-              connectionWarning: controller.connections == null
-                  ? null
-                  : HomeConnectionWarningStrip(
+              connectionWarning:
+                  controller
+                          .connections
+                          ?.observation
+                          .homeBlockingCauses
+                          .isNotEmpty ==
+                      true
+                  ? HomeConnectionWarningStrip(
                       connections: controller.connections!,
-                    ),
+                    )
+                  : null,
               accountName: controller.accountDisplayName,
               walletName: controller.homeWalletName,
               accountAvatar: controller.hasPassphraseWallet
@@ -1360,7 +1383,6 @@ class _HomeScreenState extends State<HomeScreen> {
         final observation = controller.connections?.observation;
         final showsWarning =
             (observation?.homeBlockingCauses.isNotEmpty ?? false) &&
-            !controller.ignoredOfflineRisk &&
             !controller.homeAccessUnavailable;
         final passphrase = controller.homeShowsPassphraseBadge;
         final animateEntrance = _animateHomeEntrance ??= !scannerOwnsForeground;
@@ -1446,10 +1468,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 passphraseClose: closePassphrase,
                 warning: warning,
                 admittedWithRisk: showsWarning && !connectionBlocked,
-                hasNetworkPath:
-                    observation?.networkStatus ==
-                        NetworkConnectionStatus.detected ||
-                    observation?.wifi == ConnectionSetting.on,
                 unavailable: controller.homeAccessUnavailable
                     ? HomeAccessPanel(
                         title: ShellCopy.checkThisWallet,

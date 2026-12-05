@@ -672,7 +672,13 @@ allowed. No forensic-erasure claim follows deletion.
 
 Connection advice checks network path, Airplane Mode, Wi-Fi, Bluetooth,
 Location Services and USB debugging separately. Unknown remains unknown and is
-reported as incomplete; advice is memory-only and never gates use. Android
+reported as incomplete. Observed blocking causes prevent new Scan, Connect,
+receive-address and recovery-phrase entry until the user explicitly ignores
+the warning for the opened-vault session. Keep the current status visible on
+Home and scans after that choice; clear the choice on offline observation or
+Lock. Existing native authorization, protected-read and cleanup requirements
+still apply, and a connection change does not retire an admitted review.
+Connection observations and the ignore choice are memory-only. Android
 reads settings and Location Services but reports network path unknown because
 release has no network-state permission. iOS uses a foreground `NWPathMonitor`
 without opening a connection and reads Location Services without creating a

@@ -22,6 +22,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     required this.onExit,
     this.cameraBuilder,
     this.selectedController,
+    this.connectionOnline = false,
     this.cancelIdentifier = VaultSemanticIds.requestCancel,
     this.onOpenApplicationSettings,
   });
@@ -30,6 +31,7 @@ final class UnifiedScanScreen extends StatelessWidget {
   final Future<void> Function() onExit;
   final CameraBuilder? cameraBuilder;
   final SharedRequestController? selectedController;
+  final bool connectionOnline;
   final String cancelIdentifier;
   final Future<void> Function()? onOpenApplicationSettings;
 
@@ -66,6 +68,7 @@ final class UnifiedScanScreen extends StatelessWidget {
           ControllerMessageCode.cameraPermissionRequired;
       final cameraRetry = isScanPermissionNotice(controller.message?.code);
       return SharedScanPresentation(
+        connectionOnline: connectionOnline,
         permissionPending: controller.phase == UnifiedScanPhase.permission,
         permissionRequired: cameraRetry,
         cameraDenied: permissionDenied,
@@ -146,6 +149,7 @@ final class UnifiedScanScreen extends StatelessWidget {
         ? 'Request ${roundIndex + 1} of $roundCount'
         : null;
     return SharedScanPresentation(
+      connectionOnline: connectionOnline,
       requestViewfinder: true,
       camera: receiving
           ? _EntryCamera(

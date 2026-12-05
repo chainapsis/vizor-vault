@@ -21,6 +21,8 @@ import '../../connectivity/state/connection_state_controller.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
+import '../../../core/copy/screen_copy.dart';
+import '../../connectivity/widgets/home_connection_warning.dart';
 import '../../wallet/screens/wallet_name_screen.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
@@ -67,6 +69,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
   bool _pushing = false;
+  HomeConnectionWarningPresentation? _connectionWarning;
   ({int epoch, int revision, Object token})? _unlockRead;
   ({int epoch, int revision, VaultUnlockSettings? value, bool failed})?
   _unlockSettings;
@@ -233,6 +236,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     controller.removeListener(_loadUnlockSettingsWhenAvailable);
+    _connectionWarning?.retire();
     super.dispose();
   }
 
@@ -396,6 +400,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _loadUnlockSettingsWhenAvailable();
   }
 
+  Future<void> _showConnectionWarning() async {
+    if (!mounted ||
+        controller.busy ||
+        !controller.homeConnectionBlocked ||
+        _connectionWarning != null) {
+      return;
+    }
+    final presentation = HomeConnectionWarningPresentation();
+    _connectionWarning = presentation;
+    try {
+      await showHomeConnectionWarning(
+        context,
+        controller,
+        presentation: presentation,
+      );
+    } finally {
+      if (identical(_connectionWarning, presentation)) {
+        _connectionWarning = null;
+      }
+    }
+  }
+
   Future<void> _push(Widget screen) async {
     if (!mounted || _pushing || controller.busy) return;
     _pushing = true;
@@ -449,6 +475,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final count = controller.savedWalletCount;
       final signal = connections?.observation;
       final activeConnections = signal?.homeBlockingCauses.isNotEmpty ?? false;
+      final connectionBlocked = controller.homeConnectionBlocked;
+      final VoidCallback? explainConnection =
+          connectionBlocked && !controller.busy
+          ? () => unawaited(_showConnectionWarning())
+          : null;
       final ios = Theme.of(context).platform == TargetPlatform.iOS;
       final offlineChecked =
           !ios &&
@@ -497,6 +528,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: VaultIcons.qrCode,
                     title: 'Connect Vizor Wallet',
                     identifier: VaultSemanticIds.settingsConnectWallet,
+                    onDisabledPressed: explainConnection,
+                    disabledReason: connectionBlocked
+                        ? ScreenCopy.connectedToNetwork
+                        : null,
                     onPressed: controller.canOpenAccountReveal
                         ? controller.openAccountReveal
                         : null,
@@ -505,6 +540,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: VaultIcons.key,
                     title: 'Show secret passphrase',
                     identifier: VaultSemanticIds.phraseEntry,
+                    onDisabledPressed: explainConnection,
+                    disabledReason: connectionBlocked
+                        ? ScreenCopy.connectedToNetwork
+                        : null,
                     onPressed: controller.canViewRecoveryWords
                         ? controller.openPhraseView
                         : null,
@@ -923,6 +962,8 @@ class _Row extends StatelessWidget {
     this.valueWeight,
     this.chevron = true,
     this.onPressed,
+    this.onDisabledPressed,
+    this.disabledReason,
   });
   final String title;
   final String? identifier;
@@ -938,13 +979,41 @@ class _Row extends StatelessWidget {
   final FontWeight? valueWeight;
   final bool chevron;
   final VoidCallback? onPressed;
+  final VoidCallback? onDisabledPressed;
+  final String? disabledReason;
 
   @override
   Widget build(BuildContext context) {
+    final row = Opacity(
+      opacity: onPressed == null ? .4 : 1,
+      child: _buildRow(context),
+    );
+    if (onPressed != null || onDisabledPressed == null) return row;
+    return Semantics(
+      identifier: identifier,
+      label: title,
+      hint: disabledReason,
+      button: true,
+      enabled: false,
+      onTap: onDisabledPressed,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: onDisabledPressed,
+        child: row,
+      ),
+    );
+  }
+
+  Widget _buildRow(BuildContext context) {
+    final controlIdentifier = onPressed == null && onDisabledPressed != null
+        ? null
+        : identifier;
     if (_SettingsLayout.usesCurrent(context)) {
       return _CurrentSettingsRow(
         title: title,
-        identifier: identifier,
+        identifier: controlIdentifier,
         icon: icon,
         value: value,
         valueMaxWidth: valueMaxWidth,
@@ -960,7 +1029,7 @@ class _Row extends StatelessWidget {
     final c = context.colors;
     final t = context.type;
     return Pressable(
-      identifier: identifier,
+      identifier: controlIdentifier,
       semanticLabel: value == null ? title : '$title, $value',
       scale: 1,
       onPressed: onPressed,

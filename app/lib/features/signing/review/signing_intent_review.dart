@@ -57,12 +57,14 @@ class SigningIntentReview extends StatelessWidget {
     this.isPassphraseWallet = false,
     this.onOpenDetails,
     this.walletName,
+    this.connectionWarning,
   });
   final int amountZat;
   final String action;
   final AccountDisplayName accountName;
   final NativeSigningRoundReview? roundReview;
   final String? walletName;
+  final Widget? connectionWarning;
   final SpendReview? review;
   final Widget detailsContent;
   final bool detailsIncludeAccount;
@@ -263,7 +265,8 @@ class SigningIntentReview extends StatelessWidget {
             ),
           ),
           if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
-          const SizedBox(height: 24),
+          ?connectionWarning,
+          if (connectionWarning == null) const SizedBox(height: 24),
           if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
             VaultCautionCard(text: recipientPrivacyCaution ?? privacy),
             sectionGap,
@@ -339,6 +342,7 @@ class SigningIntentReview extends StatelessWidget {
                   : null,
             ),
           ),
+          ?connectionWarning,
           if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
           if (recipientPrivacyCaution != null ||
               internalOnly ||
@@ -699,6 +703,7 @@ class SigningIntentReview extends StatelessWidget {
             },
           ),
         ),
+        ?connectionWarning,
         if (!singlePayment && !paymentCollection && effect == null) ...[
           const SizedBox(height: 6),
           const Align(

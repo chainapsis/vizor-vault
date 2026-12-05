@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
@@ -31,7 +32,7 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final ignored in [false, true]) {
       testWidgets(
-        'status Home warning ignores prior choice $ignored $brightness',
+        'status Home keeps connection state after choice $ignored $brightness',
         (tester) async {
           var warnings = 0;
           await tester.pumpWidget(
@@ -47,24 +48,25 @@ void main() {
                 animateEntrance: false,
                 warning: () => warnings++,
                 admittedWithRisk: ignored,
-                hasNetworkPath: true,
               ),
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.textContaining('Until Vault locks'), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.homeConnectionNotice),
-            findsNothing,
+            ignored ? findsOneWidget : findsNothing,
           );
           final warning = vaultControl(VaultSemanticIds.homeConnectionWarning);
           if (ignored) {
             expect(warning, findsNothing);
-            expect(find.textContaining('Connected to a network'), findsNothing);
+            expect(
+              find.textContaining(ScreenCopy.connectedUntilVaultLocks),
+              findsOneWidget,
+            );
           } else {
             expect(warning.hitTestable(), findsOneWidget);
             expect(
-              find.textContaining('This phone is connected to a network'),
+              find.textContaining(ScreenCopy.connectedToNetwork),
               findsOneWidget,
             );
             await tester.tap(warning);
@@ -134,7 +136,7 @@ void main() {
             expect(scroll.pixels, closeTo(0, .01));
             expect(
               vaultControl(VaultSemanticIds.homeConnectionNotice),
-              findsNothing,
+              ignored ? findsOneWidget : findsNothing,
             );
             final slot = ignored
                 ? vaultControl(VaultSemanticIds.actionScanRequest)

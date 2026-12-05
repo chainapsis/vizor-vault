@@ -10,6 +10,7 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/balanced_title.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart' show VaultColors;
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
@@ -22,6 +23,7 @@ import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/widgets/warn_mark.dart';
 
 /// Supplies a live, noninteractive Home behind the scan card, never a snapshot
 /// or an outgoing copy of a private route/platform camera.
@@ -58,6 +60,7 @@ class SharedScanPresentation extends StatelessWidget {
     this.progress,
     this.fragmentCounts,
     this.verifying = false,
+    this.connectionOnline = false,
     this.mutedCorners = false,
     this.progressStrokeWidth = 4,
     this.onProgressComplete,
@@ -85,6 +88,7 @@ class SharedScanPresentation extends StatelessWidget {
   final ({int received, int expected})? fragmentCounts;
   final bool verifying, mutedCorners, cancelEnabled, permissionRequired;
   final bool permissionPending;
+  final bool connectionOnline;
   final bool requestViewfinder,
       addressViewfinder,
       viewfinderNotice,
@@ -177,6 +181,7 @@ class SharedScanPresentation extends StatelessWidget {
                   value: SystemUiOverlayStyle.light,
                   child: LayoutBuilder(
                     builder: (context, bounds) => SharedScanViewport(
+                      connectionOnline: connectionOnline,
                       fullScreen: true,
                       addressViewfinder: addressViewfinder,
                       viewfinderNotice: viewfinderNotice,
@@ -250,6 +255,7 @@ class SharedScanPresentation extends StatelessWidget {
                                         ),
                                   )
                                 : SharedScanViewport(
+                                    connectionOnline: connectionOnline,
                                     maxSide: bounds.maxWidth,
                                     maxHeight: bounds.maxHeight,
                                     camera: cameraReady
@@ -323,6 +329,7 @@ class SharedScanViewport extends StatelessWidget {
     this.fullScreen = false,
     this.addressViewfinder = false,
     this.viewfinderNotice = false,
+    this.connectionOnline = false,
   });
   final Widget camera;
   final String message, title;
@@ -336,6 +343,7 @@ class SharedScanViewport extends StatelessWidget {
   final double maxSide, maxHeight;
   final Widget? closeControl, torchControl, extraActions;
   final bool fullScreen, addressViewfinder, viewfinderNotice;
+  final bool connectionOnline;
   double? get effectiveProgress =>
       verifying || completionVisual?.received == true ? 1 : progress;
 
@@ -391,7 +399,20 @@ class SharedScanViewport extends StatelessWidget {
     final insets = fullScreen
         ? MediaQuery.viewPaddingOf(context)
         : EdgeInsets.zero;
-    final titleTop = height >= 650 ? 84.0 : 24.0;
+    final warningStyle = context.type.callout.copyWith(
+      color: Colors.white,
+      fontWeight: FontWeight.w500,
+    );
+    final warningHeight = connectionOnline
+        ? 24 +
+              _height(
+                context,
+                ScreenCopy.connectedToNetwork,
+                warningStyle,
+                math.max(1, width - 106),
+              )
+        : 0.0;
+    final titleTop = math.max(height >= 650 ? 84.0 : 24.0, 24 + warningHeight);
     final scaler = MediaQuery.textScalerOf(context);
     final headingInset = fullScreen ? 24.0 : 32.0;
     final headingWidth = width - 2 * headingInset;
@@ -443,7 +464,7 @@ class SharedScanViewport extends StatelessWidget {
         : height - 72;
     final statusBottom =
         controlsTop - 16 - (fullScreen ? safetyHeight + 16 : 0);
-    final fullScreenMinTop = insets.top + 12;
+    final fullScreenMinTop = insets.top + 12 + warningHeight;
     final viewfinderStatusBudget = scaler.scale(22) + 22;
     final fullScreenSide = math.min(
       math.min(width * .65, 300.0),
@@ -522,6 +543,13 @@ class SharedScanViewport extends StatelessWidget {
             if (completionVisual == null && verifying)
               const IgnorePointer(
                 child: ColoredBox(color: AppColors.cameraBusyShade),
+              ),
+            if (connectionOnline)
+              Positioned(
+                top: insets.top + 12,
+                left: 24,
+                right: 24,
+                child: _ViewfinderConnectionNote(style: warningStyle),
               ),
             Positioned(
               top: fullScreen ? window.center.dy - titleHeight / 2 : titleTop,
@@ -994,6 +1022,41 @@ class _RequestViewfinderMotionState extends State<_RequestViewfinderMotion>
     _lock.dispose();
     super.dispose();
   }
+}
+
+class _ViewfinderConnectionNote extends StatelessWidget {
+  const _ViewfinderConnectionNote({required this.style});
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Container(
+      key: const ValueKey('scan-connection-warning'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: ShapeDecoration(
+        color: Colors.white.withValues(alpha: .14),
+        shape: const RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.all(Radius.circular(18)),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const ExcludeSemantics(
+            child: SizedBox.square(
+              dimension: 20,
+              child: Center(
+                child: WarnMark(size: 17, colors: VaultColors.dark),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(ScreenCopy.connectedToNetwork, style: style)),
+        ],
+      ),
+    ),
+  );
 }
 
 class _ScanCardShade extends CustomPainter {

@@ -23,7 +23,6 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/widgets/vault_components.dart';
 
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/note.dart';
@@ -562,29 +561,16 @@ class HomeConnectionWarningStrip extends StatelessWidget {
     listenable: connections,
     builder: (context, _) {
       final observation = connections.observation;
-      final text = _activeConnectionWarning(observation);
-      if (text.isEmpty) return const SizedBox.shrink();
+      if (observation.homeBlockingCauses.isEmpty) {
+        return const SizedBox.shrink();
+      }
       return Semantics(
         liveRegion: true,
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: VaultCautionCard(text: text),
+          padding: const EdgeInsets.only(top: 24, bottom: 16),
+          child: const Note(ScreenCopy.connectedToNetwork, tone: NoteTone.warn),
         ),
       );
     },
   );
-}
-
-String _activeConnectionWarning(ConnectionObservation observation) {
-  final causes = observation.homeBlockingCauses;
-  return [
-    if (causes.contains(ConnectionWarningCause.networkDetected))
-      ModelCopy.connectionPath(observation)!,
-    if (causes.contains(ConnectionWarningCause.wifiOn))
-      ShellCopy.turnOffWiFiBeforeSigning,
-    if (causes.contains(ConnectionWarningCause.bluetoothOn))
-      ShellCopy.turnOffBluetoothBeforeSigning,
-    if (causes.contains(ConnectionWarningCause.locationServicesOn))
-      ScreenCopy.turnOffLocationServices,
-  ].join(' ');
 }

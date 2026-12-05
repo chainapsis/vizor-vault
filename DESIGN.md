@@ -261,11 +261,13 @@ radius and a 3-point stroke.
   and neutral outcomes. Pair the icon ink and fill from the same status role.
   A caller may supply an outcome glyph while retaining that role's palette;
   existing neutral ownership marks keep their own glyph. Full-screen results
-  share ResultScaffold, announce their outcome heading, and have no top X.
-  Their measured Dock ends in a single
-  secondary Close action; system Back keeps the same exit owner. Show Back only
-  for a real previous step. Quiet result actions use 16/22 semibold text and
-  at least 44-point targets, growing when words wrap. Optional sanitized support
+  share ResultScaffold and announce their outcome heading. Ordinary results
+  have no top X and their measured Dock ends in a single secondary Close.
+  The other-vault, wrong-network, update-needed and one-time-disabled refusals
+  instead use a top X, primary action and plain Back to home. Unreadable QR
+  retains the ordinary result layout. System Back keeps the same exit owner.
+  Elsewhere, show Back only for a real previous step. Quiet result actions use
+  16/22 semibold text and at least 44-point targets, growing when words wrap. Optional sanitized support
   uses the existing floating sheet and its unchanged header, with Close at the
   end of the body. ResultSupportContents supplies the shared diagnostic body
   and final Close for result and Home-attention support routes; its caller
@@ -606,8 +608,7 @@ design and keep their recovery presentation.
   with a soft ring. Consume that arrival only after visible completion;
   concealment pauses it and native lock or retirement takes priority. At 375 × 812 and normal text, both tiles
   and their labels fit with the connection notice. Keep current event
-  guidance. Disabled shortcuts use secondary ink on a sunken surface with at
-  least 4.5:1 contrast.
+  guidance. Disabled shortcuts retain their normal surface and ink at 0.4 opacity.
 - Scan first raises the key over 560 ms. Dragging seats it at 60 percent
   travel or an upward fling of 800 pt/s; cancel and Back return the same
   lock to rest. The key turns 30 degrees and the shackle rises over 900 ms,
@@ -633,16 +634,23 @@ design and keep their recovery presentation.
   blocking action slot at 54 pt during first Home, with no strip,
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
-  occupies Scan's place. **Ignore until Vizor Vault locks** restores Scan and
-  hides the Online badge for that opened-vault session; Lock resets the choice.
-  Do not add a receipt strip or status note that repeats this choice on Home,
-  scanners or subsequent tasks. Preserve blocking connection facts, corrective
-  actions and security-log history.
+  occupies Scan's place and reads **Connected to a network**.
+  **Ignore until Vizor Vault locks** restores Scan and keeps the status below
+  it as **Connected to a network · Until Vizor Vault locks**. Clear the choice
+  on offline observation or Lock. Give the persistent status room from the
+  decorative lock so default-size Home at 375×812 does not scroll. Large text
+  keeps deliberate, stable scrolling. An online scanner shows **Connected to
+  a network**; admitted reviews put that one-line note directly below their
+  amount. Corrective instructions stay in the connection sheet. Preserve
+  blocking connection facts and security-log history.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed
   or disclosed.
-- Gate Scan, Connect and My address on observed offline risks. Android can
+- Gate Scan, Connect, My address and Show secret passphrase on observed offline
+  risks until the warning is explicitly ignored. Disabled Settings actions use
+  0.4 opacity and retain their disabled semantics with the connection reason;
+  tapping them opens the existing connection sheet. Android can
   report enabled Wi-Fi, Bluetooth and Location Services. iOS can report a
   detected network path and enabled Location Services. Keep unobservable
   checks unknown and show the manual checks. The connection sheet shows the
@@ -812,15 +820,17 @@ even when every personal checkbox is checked.
   Report the verified pool direction and keep the applicable warning with
   the response QR.
 - Pair each typed refusal with its own heading, detail and action. A request
-  for another vault offers Lock, a network or setting mismatch offers
-  Settings, an update requirement offers the offline guide, and unreadable
-  QR input offers **Scan again**. Keep **Details for support** when available,
+  for another vault offers Lock, a wrong network offers Scan again, a disabled
+  one-time setting offers Settings, an update requirement offers the offline
+  guide, and unreadable QR input offers **Scan again**. Keep **Details for
+  support** when available,
   **Back to Home**, and **Nothing was signed.** for unsigned refusals.
   Name a service-specific payment only when Vault can verify its purpose.
 - Deliberate approval leads to fresh native authorization and then **Show to
   Vizor Wallet**. Give the response its step or round label. Keep the QR
   whole at large text and place the heading below it when space is limited.
-  A continuing round offers **Scan next request** and **Done**. **Done**
+  A continuing vote offers **Sign next round** and **Done**; other continuing
+  requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.
 
 ### Page, card and warning roles

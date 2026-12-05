@@ -1025,7 +1025,14 @@ void main() {
           retry ? findsOneWidget : findsNothing,
         );
         expect(find.text(ScreenCopy.tryAgain), findsNothing);
-        expect(find.text(ScreenCopy.close), findsOneWidget);
+        expect(
+          find.text(
+            const {'binding_mismatch', 'unsupported_version'}.contains(code)
+                ? ScreenCopy.backToHome
+                : ScreenCopy.close,
+          ),
+          findsOneWidget,
+        );
         expect(find.text("Request could not be opened"), findsNothing);
         expect(find.text(ScreenCopy.scanNewRequest), findsNothing);
         expect(
@@ -4043,9 +4050,7 @@ void main() {
             final scroll = tester.getRect(find.byType(Scrollable).first);
             expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
             expect(plate.top, greaterThanOrEqualTo(scroll.top));
-            final exitLabel = more
-                ? ScreenCopy.scanNextRequest
-                : ScreenCopy.done;
+            final exitLabel = more ? ScreenCopy.signNextRound : ScreenCopy.done;
             expect(find.text(exitLabel).hitTestable(), findsOneWidget);
             expect(find.text(ScreenCopy.done).hitTestable(), findsOneWidget);
             expect(
@@ -4053,7 +4058,7 @@ void main() {
               more ? findsOneWidget : findsNothing,
             );
             expect(
-              find.text(ScreenCopy.scanNextRequest),
+              find.text(ScreenCopy.signNextRound),
               more ? findsOneWidget : findsNothing,
             );
             await captureDesignSurface(

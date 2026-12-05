@@ -178,7 +178,7 @@ void main() {
           );
           expect(
             vaultControl(VaultSemanticIds.homeConnectionNotice),
-            findsNothing,
+            findsOneWidget,
           );
           expect(
             vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
@@ -298,7 +298,7 @@ void main() {
   });
 
   testWidgets(
-    'overridden scanner omits the choice receipt and closes normally',
+    'overridden scanner keeps the connection banner and closes normally',
     (tester) async {
       final service = ConnectionFake()..result = mixedSettings;
       final boundary = GlobalKey();
@@ -317,9 +317,15 @@ void main() {
       );
       expect(
         find.byKey(const ValueKey('scan-connection-warning')),
-        findsNothing,
+        findsOneWidget,
       );
-      expect(find.text('Connected to a network'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('scan-connection-warning')),
+          matching: find.text(ScreenCopy.connectedToNetwork),
+        ),
+        findsOneWidget,
+      );
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -357,9 +363,12 @@ void main() {
       service.result = mixedSettings;
       await rig.app.connections!.refresh();
       await tester.pumpAndSettle();
+      expect(find.text(ScreenCopy.connectedToNetwork), findsOneWidget);
       expect(
-        find.textContaining(ShellCopy.turnOffWiFiBeforeSigning),
-        findsOneWidget,
+        tester.getRect(find.text(ScreenCopy.connectedToNetwork)).top,
+        greaterThan(
+          tester.getRect(vaultControl(VaultSemanticIds.reviewSource)).bottom,
+        ),
       );
       expect(rig.app.requests.review, same(frozen));
       expect(rig.app.requests.canApprove, couldApprove);

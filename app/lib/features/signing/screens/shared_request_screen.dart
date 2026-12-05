@@ -72,6 +72,7 @@ class SharedRequestScreen extends StatefulWidget {
     this.onOpenVaultSettings,
     this.onLockWallet,
     this.connectionWarning,
+    this.connectionOnline = false,
     this.onOpenApplicationSettings,
   });
 
@@ -80,6 +81,7 @@ class SharedRequestScreen extends StatefulWidget {
   final Future<void> Function()? onResponseDone;
   final Key? responsePlateKey;
   final Widget? connectionWarning;
+  final bool connectionOnline;
   final AccountDisplayName accountName;
   final String? walletName;
   final Widget? accountAvatar;
@@ -377,6 +379,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         phase: controller.phase,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
+          connectionOnline: widget.connectionOnline,
           permissionRequired: true,
           requestViewfinder: true,
           cameraDenied: cameraSettings,
@@ -428,6 +431,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         phase: completing ? RequestPhase.verifying : controller.phase,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
+          connectionOnline: widget.connectionOnline,
           requestViewfinder: true,
           permissionPending: controller.phase == RequestPhase.permission,
           key: ValueKey(visual?.owner ?? id),
@@ -1140,7 +1144,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             ),
                                             const SizedBox(height: 8),
                                           ],
-                                          ?widget.connectionWarning,
                                           if (roundReview?.isPayment == true &&
                                               roundReview!
                                                   .intermediates
@@ -1198,6 +1201,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           ],
                                           if (specialReview != null)
                                             SpecialRequestReview(
+                                              connectionWarning:
+                                                  widget.connectionWarning,
                                               kind: specialReview,
                                               round: roundReview!,
                                               walletName: _reviewWalletName,
@@ -1213,6 +1218,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             )
                                           else if (collection != null)
                                             PaymentCollectionReview(
+                                              connectionWarning:
+                                                  widget.connectionWarning,
                                               round: roundReview!,
                                               kind: collection,
                                               openPage: (page) => unawaited(
@@ -1271,6 +1278,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 'shared-bound-review',
                                               ),
                                               child: SigningIntentReview(
+                                                connectionWarning:
+                                                    widget.connectionWarning,
                                                 key: ValueKey(contentIdentity),
                                                 isPassphraseWallet:
                                                     widget.isPassphraseWallet,
@@ -1398,7 +1407,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       children: [
                         if (controller.responseHasNextRound) ...[
                           foundation.VaultButton(
-                            label: ScreenCopy.scanNextRequest,
+                            label: votingRound != null
+                                ? ScreenCopy.signNextRound
+                                : ScreenCopy.scanNextRequest,
                             identifier: VaultSemanticIds.actionScanNextRequest,
                             onPressed: widget.onResponseDone ?? widget.onExit,
                           ),

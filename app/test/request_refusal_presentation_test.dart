@@ -7,7 +7,40 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
 
+import 'support/vault_semantic_finders.dart';
+
 void main() {
+  testWidgets('refusal header and Home retain the same terminal exit', (
+    tester,
+  ) async {
+    var exits = 0;
+    var updates = 0;
+    final presentation = requestRefusalPresentation(
+      const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
+      ios: true,
+    )!;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: RequestRefusalPage(
+          presentation: presentation,
+          detail: presentation.detail,
+          close: () => exits++,
+          closeIdentifier: 'test.close',
+          homeIdentifier: 'test.home',
+          onUpdate: () => updates++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(ScreenCopy.howToUpdate));
+    expect(updates, 1);
+    expect(exits, 0);
+    await tester.tap(vaultControl('test.close'));
+    expect(exits, 1);
+    await tester.tap(vaultControl('test.home'));
+    expect(exits, 2);
+  });
   const explained = {
     ControllerMessageCode.requestAccountMismatch,
     ControllerMessageCode.unifiedScanNetworkMismatch,
@@ -56,8 +89,18 @@ void main() {
               : findsNothing,
         );
         expect(find.byType(ResultScaffold), findsOneWidget);
-        expect(find.byType(CloseButtonRound), findsNothing);
-        expect(find.text(ScreenCopy.close), findsOneWidget);
+        expect(
+          find.byType(CloseButtonRound),
+          presentation.homeActions ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text(ScreenCopy.close),
+          presentation.homeActions ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.text(ScreenCopy.backToHome),
+          presentation.homeActions ? findsOneWidget : findsNothing,
+        );
         expect(find.text(presentation.title), findsOneWidget);
         expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -124,17 +167,19 @@ void main() {
   }
 
   for (final ios in [false, true]) {
-    test('update-needed draft copy is shared on ios=$ios', () {
+    test('update-needed copy follows the platform guide on ios=$ios', () {
       final presentation = requestRefusalPresentation(
         const ControllerMessage(
           ControllerMessageCode.unsupportedRequestVersion,
         ),
         ios: ios,
       )!;
-      expect(presentation.title, "Vizor Vault can't read this request");
+      expect(presentation.title, 'Update Vizor Vault to read this request');
       expect(
         presentation.detail,
-        "This version of Vizor Vault doesn't support this request type. If Vizor Wallet was updated recently, check whether a newer Vizor Vault is available, then create a new request.",
+        ios
+            ? "This request uses a format this version can't check. Update through the App Store."
+            : "This request uses a format this version can't check. Install the new APK from a USB drive or SD card.",
       );
       expect(presentation.action, RefusalAction.update);
       expect(presentation.showSupport, isFalse);

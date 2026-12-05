@@ -71,12 +71,14 @@ class SpecialRequestReview extends StatelessWidget {
     required this.walletName,
     required this.openDetails,
     this.accountAvatar,
+    this.connectionWarning,
   });
 
   final SpecialRequestKind kind;
   final NativeSigningRoundReview round;
   final String walletName;
   final Widget? accountAvatar;
+  final Widget? connectionWarning;
   final VoidCallback openDetails;
 
   @override
@@ -97,7 +99,8 @@ class SpecialRequestReview extends StatelessWidget {
               unit: unit,
             ),
           ),
-          const SizedBox(height: 24),
+          ?connectionWarning,
+          if (connectionWarning == null) const SizedBox(height: 24),
           Section(
             children: [
               DetailRow(
@@ -231,7 +234,11 @@ class SpecialRequestReview extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24),
+        ?connectionWarning,
+        if (connectionWarning == null)
+          SizedBox(
+            height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24,
+          ),
         if (kind == SpecialRequestKind.saplingToIronwood) ...[
           const Note(ScreenCopy.saplingToIronwoodPrivacy, tone: NoteTone.warn),
           const SizedBox(height: 16),

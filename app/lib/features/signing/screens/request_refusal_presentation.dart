@@ -23,6 +23,7 @@ typedef RequestRefusalPresentation = ({
   String? detail,
   RefusalAction? action,
   bool showSupport,
+  bool homeActions,
 });
 
 RequestRefusalPresentation _refusal(
@@ -31,12 +32,14 @@ RequestRefusalPresentation _refusal(
   String? detail,
   RefusalAction? action,
   bool showSupport = false,
+  bool homeActions = false,
 }) => (
   title: title,
   tone: tone,
   detail: detail,
   action: action,
   showSupport: showSupport,
+  homeActions: homeActions,
 );
 
 RequestRefusalPresentation? requestRefusalPresentation(
@@ -50,6 +53,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.danger,
     detail: ScreenCopy.otherWalletRefusalDetail,
     action: RefusalAction.lock,
+    homeActions: true,
     showSupport: false,
   ),
   ControllerMessageCode.signingNetworkUnverified => _refusal(
@@ -69,6 +73,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
           )
         : null,
     action: RefusalAction.scanAgain,
+    homeActions: true,
     showSupport: false,
   ),
   ControllerMessageCode.unsupportedRequestVersion => _refusal(
@@ -78,6 +83,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
         ? ScreenCopy.iosUpdateRequestRefusalDetail
         : ScreenCopy.androidUpdateRequestRefusalDetail,
     action: RefusalAction.update,
+    homeActions: true,
     showSupport: false,
   ),
   ControllerMessageCode.oneTimeAddressVerificationDisabled => _refusal(
@@ -85,6 +91,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.warn,
     detail: ScreenCopy.oneTimeOffRefusalDetail,
     action: RefusalAction.settings,
+    homeActions: true,
     showSupport: false,
   ),
   ControllerMessageCode.requestMalformed => _refusal(
@@ -168,6 +175,8 @@ class RequestRefusalPage extends StatelessWidget {
         ? null
         : ResultSupportAction(support: support, onOpen: onOpenSupport);
     return ResultScaffold(
+      close: presentation.homeActions,
+      closeIdentifier: closeIdentifier,
       onClose: close,
       handlesSystemBack: !shellHandlesBack,
       hero: action == RefusalAction.update
@@ -194,11 +203,18 @@ class RequestRefusalPage extends StatelessWidget {
             },
             onPressed: primary,
           ),
-        VaultButton.secondary(
-          label: ScreenCopy.close,
-          identifier: homeIdentifier,
-          onPressed: close,
-        ),
+        if (presentation.homeActions)
+          VaultButton.plain(
+            label: ScreenCopy.backToHome,
+            identifier: homeIdentifier,
+            onPressed: close,
+          )
+        else
+          VaultButton.secondary(
+            label: ScreenCopy.close,
+            identifier: homeIdentifier,
+            onPressed: close,
+          ),
       ],
     );
   }
