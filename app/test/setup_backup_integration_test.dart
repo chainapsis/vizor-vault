@@ -24,7 +24,7 @@ void main() {
   tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   testWidgets(
-    'real public frames ACK before their actions and saving keeps the same disabled ground',
+    'native public facts enable local actions and saving keeps the same disabled ground',
     (tester) async {
       final rig = RetirementRig(
         recoveryClient: PlatformRecoveryClient(
@@ -39,7 +39,6 @@ void main() {
       late String id;
       Map? terminationArguments;
       var revision = 1, phase = 'lockChoice', waits = 0, cancels = 0;
-      final acknowledged = <int>{};
       final nativeQuiz = Completer<Map<String, Object>>();
       final terminal = Completer<Map<String, Object>>();
       final acceptedSave = Completer<Map<String, Object>>();
@@ -70,7 +69,6 @@ void main() {
             terminationArguments = Map<Object?, Object?>.from(args);
             return terminal.future;
           case 'continueSetupFlow':
-            expect(acknowledged, contains(args['revision']));
             if (args.containsKey('method')) {
               phase = 'backupIntroduction';
               revision = 3;

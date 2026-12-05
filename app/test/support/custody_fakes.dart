@@ -266,8 +266,6 @@ class RecordingRecoveryService implements RecoveryClient {
     return _receipts[frame.generation] = result;
   }
 
-
-
   @override
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner) async {
     if (_receipts[owner.generation] case final receipt?) return receipt;

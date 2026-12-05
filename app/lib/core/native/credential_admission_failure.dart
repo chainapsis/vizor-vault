@@ -25,6 +25,7 @@ const credentialAdmissionCodes = {
   'vault_missing',
   'vault_corrupt',
   'vault_not_empty',
+  'vault_wallet_full',
   'vault_phrase_interrupted',
   'vault_screen_capture_active',
   'vault_recovery_screenshot_exposure',

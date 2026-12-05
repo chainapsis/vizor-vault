@@ -108,10 +108,7 @@ void main() {
         expect(find.byType(SetupLockScreen), findsOneWidget);
         expect(rig.app.recoveryBusy, isTrue);
         expect(rig.app.nativePresentationCovered, isFalse);
-        expect(commands, [
-          'beginSetupFlow',
-          'awaitSetupTermination',
-        ]);
+        expect(commands, ['beginSetupFlow', 'awaitSetupTermination']);
         if (interrupted) {
           terminal.complete(frame(phase: 'failed', revision: 2));
           await tester.pumpAndSettle();

@@ -376,8 +376,8 @@ occurred, failure or a missing ACK preserves the required factor; retire it only
 after proof that publication did not occur. Home opens only after durable
 storage proof, a fresh native open and inventory check. Pending setup has no
 wall-clock expiry, but explicit exit, actual background/lock, selection
-replacement or process death revokes it. Only an exactly acknowledged charged
-duplicate-credential result returns authority to that same admitted flow.
+replacement or process death revokes it. A charged duplicate-credential result continues only within that same
+admitted flow using a fresh one-use token.
 Finite native action/drain budgets and the shared attempt budget still apply.
 
 Capacity is checked at Welcome, under native transfer ownership and again at

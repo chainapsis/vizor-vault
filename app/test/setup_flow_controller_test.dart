@@ -49,7 +49,6 @@ final class ControlledSetupClient implements RecoveryClient {
             : null,
       );
 
-
   @override
   Future<SetupFlowSnapshot> continueFlow(
     SetupFlowSnapshot frame,
@@ -176,28 +175,22 @@ void main() {
     },
   );
 
-  test(
-    'retained native owner enables the local public Continue without a visual ACK',
-    () async {
-      final native = ControlledSetupClient();
-      final flow = SetupFlowController(native);
-      addTearDown(flow.dispose);
-      final running = flow.run(
-        RecoveryMode.create,
-        RecoveryProfile.iosKeychain,
-      );
-      await nextMicrotasks();
-      expect(flow.active, isTrue);
-      expect(flow.nativeCovered, isFalse);
-      expect(flow.canContinue, isTrue);
-      flow.selectMethod(SetupCredentialMethod.password);
-      flow.selectBiometrics(true);
-      await flow.continueFlow();
-      expect(await running, RecoveryOutcome.completed);
-      expect(native.continues, 1);
-      expect(flow.active, isFalse);
-    },
-  );
+  test('retained native owner enables the local public Continue without a visual ACK', () async {
+    final native = ControlledSetupClient();
+    final flow = SetupFlowController(native);
+    addTearDown(flow.dispose);
+    final running = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
+    await nextMicrotasks();
+    expect(flow.active, isTrue);
+    expect(flow.nativeCovered, isFalse);
+    expect(flow.canContinue, isTrue);
+    flow.selectMethod(SetupCredentialMethod.password);
+    flow.selectBiometrics(true);
+    await flow.continueFlow();
+    expect(await running, RecoveryOutcome.completed);
+    expect(native.continues, 1);
+    expect(flow.active, isFalse);
+  });
 
   test(
     'Set Back retains the parent and immediately enables its new local form',

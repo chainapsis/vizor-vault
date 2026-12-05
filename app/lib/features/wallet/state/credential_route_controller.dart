@@ -100,8 +100,7 @@ final class CredentialRouteController extends ChangeNotifier
     try {
       retire?.call();
     } catch (_) {
-      _cleanupUncertain = true;
-      _phase = CredentialRoutePhase.faulted;
+      markInputCleanupUncertain();
     }
     return !_cleanupUncertain;
   }

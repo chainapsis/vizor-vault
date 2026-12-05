@@ -24,6 +24,35 @@ void main() {
     await flush();
     await native.dispose();
   });
+  test('inactive input cleanup failure drains the exact owner and never restores input', () async {
+    final result = controller.run(
+      id(10),
+      CredentialFlow.unlock,
+      () async => native.need(id(10)),
+    );
+    final assertion = expectLater(
+      result,
+      throwsA(
+        isA<CredentialFailure>().having(
+          (error) => error.code,
+          'code',
+          CredentialFailureCode.cleanupUncertain,
+        ),
+      ),
+    );
+    await flush();
+    controller.registerInputRetirement(
+      controller.frame!.identity,
+      () => throw StateError('synthetic cleanup'),
+    );
+    controller.setForeground(false);
+    await assertion;
+    controller.setForeground(true);
+    expect(controller.frame, isNull);
+    expect(controller.phase, CredentialRoutePhase.faulted);
+    expect(native.revokes, 1);
+    expect(native.comparisons, 0);
+  });
 
   test('method choice clears input locally without a native round trip or new token', () async {
     final result = controller.run(

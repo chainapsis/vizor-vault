@@ -119,7 +119,7 @@ authority. The secret channel continues to reject every error envelope.
 
 | Pre-admission code group | Allowed codes |
 | --- | --- |
-| Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty` |
+| Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
 | Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
 | Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
@@ -174,6 +174,15 @@ setup/restoration parent and returns cancelled with the exact lockChoice snapsho
 as value. Background/capture/selection retirement still cancels the parent;
 explicit whole-parent cancellation remains `cancelSetupFlow`. No phase-back
 wire action or native navigation command is introduced.
+Confirm-phase revoke is candidate-only rewind: the parent grant/Use, original
+deadline and attempts remain unchanged. PIN-change returns cancelled with exact
+`{version:1,id,status:rewound}`; Setup Confirm returns cancelled with exact
+`{version:1,id,generation,revision,status:rewound}` and increasing parent revision.
+Dart validates the purpose receipt and advances the same parent through its
+existing launch/continue API with a fresh child operation. It never replays old
+input or tokens. Native permits this only at the retained credential-Set
+checkpoint. Change Current/Set use Cancel for whole-change cancellation;
+Change Confirm uses Back. Setup Set Back returns lockChoice as above.
 
 #### One global privacy host
 

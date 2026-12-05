@@ -261,21 +261,30 @@ class PlatformRecoveryClient implements RecoveryClient {
   }
 
   Future<Map<String, dynamic>?> _credentialAdvance(
-    SetupFlowSnapshot frame, Map<String, Object> choices,
+    SetupFlowSnapshot frame,
+    Map<String, Object> choices,
   ) async {
     var revision = frame.revision!;
     while (true) {
       final receipt = await runCredentialOperation(
-        credentialOperations, _credentialFlow, 'continueSetupFlow',
+        credentialOperations,
+        _credentialFlow,
+        'continueSetupFlow',
         {..._owner(frame), 'revision': revision, ...choices},
       );
       final value = credentialPurposeValue(receipt);
       if (value == null || value['status'] != 'rewound') return value;
       final nextRevision = value['revision'];
-      if (receipt.outcome != CredentialOutcome.cancelled || value.length != 5 ||
-          value['version'] is! int || value['version'] != 1 || value['id'] != frame.id ||
-          value['generation'] is! int || value['generation'] != frame.generation ||
-          nextRevision is! int || nextRevision <= revision || nextRevision > 0x7fffffffffffffff) {
+      if (receipt.outcome != CredentialOutcome.cancelled ||
+          value.length != 5 ||
+          value['version'] is! int ||
+          value['version'] != 1 ||
+          value['id'] != frame.id ||
+          value['generation'] is! int ||
+          value['generation'] != frame.generation ||
+          nextRevision is! int ||
+          nextRevision <= revision ||
+          nextRevision > 0x7fffffffffffffff) {
         throw const NativeFailure('invalid_recovery_result');
       }
       revision = nextRevision;
@@ -289,7 +298,10 @@ class PlatformRecoveryClient implements RecoveryClient {
     bool useBiometrics,
   ) async {
     final result = SetupFlowSnapshot.parse(
-      await _credentialAdvance(frame, {'method': method.name, 'useBiometrics': useBiometrics}),
+      await _credentialAdvance(frame, {
+        'method': method.name,
+        'useBiometrics': useBiometrics,
+      }),
       frame.id,
       generation: frame.generation,
     );
@@ -397,5 +409,4 @@ class PlatformRecoveryClient implements RecoveryClient {
     }
     return result;
   }
-
 }

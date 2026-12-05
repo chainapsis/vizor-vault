@@ -107,7 +107,9 @@ void main() {
           '1'.padLeft(64, '0'),
           purpose: CredentialPurpose.values.byName(frame['purpose'] as String),
           method: CredentialMethod.values.byName(frame['method'] as String),
-          feedback: CredentialFeedback.values.byName(frame['feedback'] as String? ?? 'none'),
+          feedback: CredentialFeedback.values.byName(
+            frame['feedback'] as String? ?? 'none',
+          ),
         ),
       ),
     );

@@ -440,8 +440,9 @@ class PlatformVaultClient implements VaultClient {
         const {'version': 1},
       );
       if (receipt.outcome == CredentialOutcome.cancelled &&
-          receipt.value == null)
+          receipt.value == null) {
         return;
+      }
       final result = credentialPurposeValue(receipt);
       if (result == null ||
           result.length != 2 ||

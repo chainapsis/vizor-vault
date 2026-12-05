@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -10,6 +11,26 @@ import 'retirement_controller_test.dart' show RetirementRig, settle;
 
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+
+import 'support/credential_operation_actor.dart';
+
+String sessionAfter(String? value) {
+  final previous = value ?? '0000000000000000';
+  final bigEndian = List.generate(
+    8,
+    (i) => previous.substring((7 - i) * 2, (8 - i) * 2),
+  ).join();
+  final next = (BigInt.parse(bigEndian, radix: 16) + BigInt.one)
+      .toRadixString(16)
+      .padLeft(16, '0');
+  return List.generate(
+    8,
+    (i) => next.substring((7 - i) * 2, (8 - i) * 2),
+  ).join();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -17,34 +38,33 @@ void main() {
     final r = RetirementRig();
     addTearDown(r.dispose);
     await r.app.refreshInventory();
-    WalletSelectionController.observe('0100000000000000');
+    final initial = sessionAfter(WalletSelectionController.latest);
+    final committed = sessionAfter(initial),
+        foreign = sessionAfter(committed),
+        staleSession = sessionAfter(foreign);
+    WalletSelectionController.observe(initial);
     final current = r.app.credentialContext(CredentialFlow.unlock);
     expect(
       current.accept!(
-        const CredentialResult(
-          CredentialOutcome.completed,
-          '0200000000000000',
-          false,
-          null,
-        ),
+        CredentialResult(CredentialOutcome.completed, committed, false, null),
       ),
       isTrue,
     );
-    expect(WalletSelectionController.latest, '0200000000000000');
+    expect(WalletSelectionController.latest, committed);
     final stale = r.app.credentialContext(CredentialFlow.unlock);
-    WalletSelectionController.observe('0300000000000000');
+    WalletSelectionController.observe(foreign);
     expect(
       stale.accept!(
-        const CredentialResult(
+        CredentialResult(
           CredentialOutcome.completed,
-          '0400000000000000',
+          staleSession,
           false,
           null,
         ),
       ),
       isFalse,
     );
-    expect(WalletSelectionController.latest, '0300000000000000');
+    expect(WalletSelectionController.latest, foreign);
     WalletSelectionController.observe(null);
   });
 
@@ -151,4 +171,67 @@ void main() {
       expect(r.app.hasViewingContext, isTrue);
     },
   );
+  test('PIN terminal and later summary session reach Settings success without a frame ACK', () async {
+    final r = RetirementRig();
+    addTearDown(r.dispose);
+    await r.app.refreshInventory();
+    r.app.selectSection(AppSection.settings);
+    final initial = sessionAfter(WalletSelectionController.latest),
+        committed = sessionAfter(initial);
+    WalletSelectionController.observe(initial);
+    final native = CredentialOperationActor();
+    final credentials = CredentialRouteController(
+      native,
+      contextFor: r.app.credentialContext,
+    );
+    addTearDown(() async {
+      credentials.dispose();
+      await native.dispose();
+    });
+    final capture = Completer<Object?>();
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'walletSelectionSession') return capture.future;
+      if (call.method == 'selectedWalletSummary') {
+        return {'version': 2, 'number': 1, 'count': 1};
+      }
+      return null;
+    });
+    native.terminal = CredentialResult(
+      CredentialOutcome.completed,
+      committed,
+      false,
+      null,
+    );
+    r.vault.onChangePasscode = (_) async {
+      final operation = 'b' * 64;
+      await credentials.run(
+        operation,
+        CredentialFlow.change,
+        () async => native.need(operation, purpose: CredentialPurpose.current),
+      );
+      return PasscodeChangeOutcome.changed;
+    };
+    final changing = r.app.changeVaultCredential();
+    await settle();
+    expect(credentials.frame, isNotNull);
+    await credentials.submit(
+      SecretPayload.pin(Uint8List.fromList(List.filled(6, 49))),
+    );
+    await changing;
+    expect(credentials.frame, isNull);
+    expect(r.app.busy, isFalse);
+    expect(r.app.stage, AppStage.shell);
+    expect(r.app.section, AppSection.settings);
+    expect(r.app.walletSecurityMessage, AppMessage.vaultCredentialChanged);
+    expect(WalletSelectionController.latest, committed);
+    capture.complete({'version': 1, 'session': committed});
+    await settle();
+    expect(credentials.frame, isNull);
+    expect(r.app.busy, isFalse);
+    expect(native.readyCalls, isEmpty);
+    expect(native.revokes, 0);
+  });
 }

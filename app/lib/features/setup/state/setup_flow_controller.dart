@@ -39,8 +39,7 @@ final class SetupFlowController extends ChangeNotifier {
       _publicFrame!.phase != SetupFlowPhase.saving &&
       !_cancelRequested;
   bool get canActOnBackup =>
-      canGoBack &&
-      _publicFrame!.phase != SetupFlowPhase.lockChoice;
+      canGoBack && _publicFrame!.phase != SetupFlowPhase.lockChoice;
 
   void _notify() {
     if (!_disposed) notifyListeners();
