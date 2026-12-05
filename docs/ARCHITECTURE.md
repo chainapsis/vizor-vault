@@ -167,6 +167,14 @@ capped at 4 KiB before decoding; provider-message bytes are skipped. Terminal
 observation waits for actual purpose cleanup without holding the credential
 child, a secret-channel permit or a rendered-frame acknowledgement.
 
+After a confirmed Setup/Phrase parent terminal receipt, its purpose client
+joins the captured exact credential child through local runner revoke before
+returning. Idle Set/Confirm/Authorize input cannot survive parent cancellation.
+The parent settles first so Setup revoke reads its retained terminal result
+instead of requesting a Back rewind. Concurrent terminal observers join one
+revoke; late parent receipts never revoke a successor child. This adds no wire
+method or operationRevoked reason.
+
 Secret calls `verify` and `commit` have exactly
 `{version,operation,token,method,primary,confirmation}`. Primary is six ASCII PIN
 digit bytes or 8..64 visible-ASCII password bytes; confirmation is null except

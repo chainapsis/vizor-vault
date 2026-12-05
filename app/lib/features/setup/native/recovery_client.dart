@@ -207,6 +207,25 @@ abstract interface class RecoveryClient {
 class PlatformRecoveryClient implements RecoveryClient {
   PlatformRecoveryClient({this.credentialOperations});
   final CredentialOperationRunner? credentialOperations;
+  ({String parent, int generation, String operation})? _child;
+
+  Future<void> _joinChild(SetupFlowSnapshot terminal) async {
+    if (!terminal.phase.terminal && terminal.phase != SetupFlowPhase.absent) {
+      return;
+    }
+    final child = _child;
+    if (child == null ||
+        child.parent != terminal.id ||
+        child.generation != terminal.generation) {
+      return;
+    }
+    try {
+      await credentialOperations!.revoke(child.operation);
+    } catch (_) {
+      throw const NativeFailure('vault_storage');
+    }
+  }
+
   RecoveryMode? _mode;
   CredentialFlow get _credentialFlow => _mode == RecoveryMode.restore
       ? CredentialFlow.setupRestore
@@ -269,30 +288,43 @@ class PlatformRecoveryClient implements RecoveryClient {
     SetupFlowSnapshot frame,
     Map<String, Object> choices,
   ) => _withSetupFailures(() async {
-    var revision = frame.revision!;
-    while (true) {
-      final receipt = await runCredentialOperation(
-        credentialOperations,
-        _credentialFlow,
-        'continueSetupFlow',
-        {..._owner(frame), 'revision': revision, ...choices},
-      );
-      final value = credentialPurposeValue(receipt);
-      if (value == null || value['status'] != 'rewound') return value;
-      final nextRevision = value['revision'];
-      if (receipt.outcome != CredentialOutcome.cancelled ||
-          value.length != 5 ||
-          value['version'] is! int ||
-          value['version'] != 1 ||
-          value['id'] != frame.id ||
-          value['generation'] is! int ||
-          value['generation'] != frame.generation ||
-          nextRevision is! int ||
-          nextRevision <= revision ||
-          nextRevision > 0x7fffffffffffffff) {
-        throw const NativeFailure('invalid_recovery_result');
+    String? operation;
+    try {
+      var revision = frame.revision!;
+      while (true) {
+        final receipt = await runCredentialOperation(
+          credentialOperations,
+          _credentialFlow,
+          'continueSetupFlow',
+          {..._owner(frame), 'revision': revision, ...choices},
+          onOperation: (id) {
+            operation = id;
+            _child = (
+              parent: frame.id,
+              generation: frame.generation,
+              operation: id,
+            );
+          },
+        );
+        final value = credentialPurposeValue(receipt);
+        if (value == null || value['status'] != 'rewound') return value;
+        final nextRevision = value['revision'];
+        if (receipt.outcome != CredentialOutcome.cancelled ||
+            value.length != 5 ||
+            value['version'] is! int ||
+            value['version'] != 1 ||
+            value['id'] != frame.id ||
+            value['generation'] is! int ||
+            value['generation'] != frame.generation ||
+            nextRevision is! int ||
+            nextRevision <= revision ||
+            nextRevision > 0x7fffffffffffffff) {
+          throw const NativeFailure('invalid_recovery_result');
+        }
+        revision = nextRevision;
       }
-      revision = nextRevision;
+    } finally {
+      if (_child?.operation == operation) _child = null;
     }
   });
 
@@ -371,6 +403,7 @@ class PlatformRecoveryClient implements RecoveryClient {
         (!result.phase.terminal || result.revision! <= saving.revision!)) {
       throw const NativeFailure('invalid_recovery_result');
     }
+    await _joinChild(result);
     return result;
   }
 
@@ -384,6 +417,7 @@ class PlatformRecoveryClient implements RecoveryClient {
     if (!result.phase.terminal || result.revision! <= owner.revision!) {
       throw const NativeFailure('invalid_recovery_result');
     }
+    await _joinChild(result);
     return result;
   }
 
@@ -399,6 +433,7 @@ class PlatformRecoveryClient implements RecoveryClient {
     if (result.revision != null && result.revision! < owner.revision!) {
       throw const NativeFailure('invalid_recovery_result');
     }
+    await _joinChild(result);
     return result;
   }
 

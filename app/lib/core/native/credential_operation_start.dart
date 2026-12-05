@@ -13,11 +13,13 @@ Future<CredentialResult> runCredentialOperation(
   String method,
   Map<String, Object> arguments, {
   void Function(Object?)? checkPurposeFailure,
+  void Function(String)? onOperation,
 }) async {
   if (runner == null) throw const NativeFailure('vault_unavailable');
   final operation = newPrivateOperationId();
   try {
     return await runner.run(operation, flow, () async {
+      onOperation?.call(operation);
       const codec = StandardMethodCodec();
       final packet = codec.encodeMethodCall(
         MethodCall(method, {...arguments, 'operation': operation}),

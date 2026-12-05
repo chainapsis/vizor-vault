@@ -10,6 +10,8 @@ import 'credential_operation_actor.dart';
 class TerminalCredentialRunner implements CredentialOperationRunner {
   const TerminalCredentialRunner();
   @override
+  Future<void> revoke(String operation) async {}
+  @override
   Future<CredentialResult> run(
     String operation,
     CredentialFlow flow,

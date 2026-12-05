@@ -312,6 +312,14 @@ final class CredentialRouteController extends ChangeNotifier
     _show(run, step);
   }
 
+  @override
+  Future<void> revoke(String operation) async {
+    final run = _current;
+    if (run == null || run.operation != operation) return;
+    await _revoke(run);
+    await run.terminal.future;
+  }
+
   Future<void> _revoke(_CredentialRun run) async {
     if (!_owns(run) || run.revoking) return;
     run.revoked = true;

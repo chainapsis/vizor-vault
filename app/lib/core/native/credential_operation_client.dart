@@ -6,6 +6,7 @@ import 'credential_operation_contract.dart';
 import 'secret_payload.dart';
 
 abstract interface class CredentialOperationRunner {
+  Future<void> revoke(String operation);
   Future<CredentialResult> run(
     String operation,
     CredentialFlow flow,
