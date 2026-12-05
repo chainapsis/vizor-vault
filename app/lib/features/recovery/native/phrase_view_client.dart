@@ -20,6 +20,7 @@ abstract interface class PhraseViewClient {
 class PlatformPhraseViewClient implements PhraseViewClient {
   PlatformPhraseViewClient({this.credentialOperations});
   final CredentialOperationRunner? credentialOperations;
+  ({String parent, String operation})? _child;
   static const _channel = PlatformCapabilityClient.channel;
 
   Map<String, Object> _arguments(String id) {
@@ -42,12 +43,17 @@ class PlatformPhraseViewClient implements PhraseViewClient {
 
   @override
   Future<PhraseOutcome> launch(String id) async {
+    String? operation;
     try {
       final receipt = await runCredentialOperation(
         credentialOperations,
         CredentialFlow.phrase,
         'launchPhraseView',
         _arguments(id),
+        onOperation: (child) {
+          operation = child;
+          _child = (parent: id, operation: child);
+        },
       );
       if (receipt.outcome == CredentialOutcome.cancelled &&
           receipt.value == null) {
@@ -79,6 +85,8 @@ class PlatformPhraseViewClient implements PhraseViewClient {
       throw NativeFailureInfo.fromPlatform(error, NativeOperation.phrase);
     } catch (_) {
       throw const NativeFailure('phrase_unavailable');
+    } finally {
+      if (_child?.operation == operation) _child = null;
     }
   }
 
@@ -92,6 +100,10 @@ class PlatformPhraseViewClient implements PhraseViewClient {
       _validate(value, id);
       if (!const {'closed', 'absent'}.contains(value!['status'])) {
         throw const NativeFailure('invalid_phrase_result');
+      }
+      final child = _child;
+      if (child != null && child.parent == id) {
+        await credentialOperations!.revoke(child.operation);
       }
     } catch (_) {
       throw const NativeFailure('vault_storage');

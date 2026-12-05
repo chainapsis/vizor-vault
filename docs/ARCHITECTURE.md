@@ -160,6 +160,14 @@ cannot outlive concealment/expiry. Dart calls it only after completed/null and
 uses the existing `AccountDisplay.fromReply` decoder. Signing QR matrices stay
 in `sharedSpendResponseFrame`; bounded response metadata remains in done.value.
 
+After a confirmed Setup/Phrase parent terminal receipt, its purpose client
+joins the captured exact credential child through local runner revoke before
+returning. Idle Set/Confirm/Authorize input cannot survive parent cancellation.
+The parent settles first so Setup revoke reads its retained terminal result
+instead of requesting a Back rewind. Concurrent terminal observers join one
+revoke; late parent receipts never revoke a successor child. This adds no wire
+method or operationRevoked reason.
+
 Secret calls `verify` and `commit` have exactly
 `{version,operation,token,method,primary,confirmation}`. Primary is six ASCII PIN
 digit bytes or 8..64 visible-ASCII password bytes; confirmation is null except
