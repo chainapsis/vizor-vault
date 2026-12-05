@@ -65,6 +65,14 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   bool get _checking =>
       widget.controller.phase == CredentialRoutePhase.checking;
 
+  // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
+  static const _iosKeyboardDismissExtent = 48.0 + 16.0;
+  double get _keyboardControlReserve =>
+      Theme.of(context).platform == TargetPlatform.iOS &&
+          MediaQuery.viewInsetsOf(context).bottom > 0
+      ? _iosKeyboardDismissExtent
+      : 0;
+
   @override
   void initState() {
     super.initState();
@@ -126,14 +134,22 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       }
       // The custom input client has no EditableText reveal behavior. Keep the
       // label, entire input and reveal control clear of the visible body edge.
-      var rect = field.paintBounds.inflate(12);
+      Rect withClearance(Rect bounds) => Rect.fromLTRB(
+        bounds.left - 12,
+        bounds.top - 12,
+        bounds.right + 12,
+        bounds.bottom + 12 + _keyboardControlReserve,
+      );
+      var rect = withClearance(field.paintBounds);
       final rules = _passwordRules.currentContext?.findRenderObject();
       if (rules is RenderBox && rules.attached) {
         final guidance = rect.expandToInclude(
-          MatrixUtils.transformRect(
-            rules.getTransformTo(field),
-            rules.paintBounds,
-          ).inflate(12),
+          withClearance(
+            MatrixUtils.transformRect(
+              rules.getTransformTo(field),
+              rules.paintBounds,
+            ),
+          ),
         );
         // Keep guidance beside the focused input when both fit. At enlarged
         // text sizes the whole form remains scrollable without hiding input.
@@ -620,7 +636,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                     24,
                     compact ? VaultSpace.xs : 16,
                     24,
-                    16,
+                    16 + _keyboardControlReserve,
                   ),
                   child: Align(
                     alignment: Alignment.topCenter,

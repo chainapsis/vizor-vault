@@ -237,6 +237,8 @@ void main() {
               axis: Axis.vertical,
             );
             final viewport = tester.getRect(find.byWidget(scrollable.widget));
+            final lowerClearance =
+                12.0 + (platform == TargetPlatform.iOS ? 64 : 0);
             final dock = tester.getRect(
               find.descendant(
                 of: find.byType(CredentialRouteForm),
@@ -244,7 +246,10 @@ void main() {
               ),
             );
             expect(field.top, greaterThanOrEqualTo(viewport.top));
-            expect(field.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+            expect(
+              field.bottom,
+              lessThanOrEqualTo(viewport.bottom - lowerClearance),
+            );
             expect(
               dock.top,
               greaterThanOrEqualTo(tester.view.physicalSize.height - 340),
@@ -254,7 +259,10 @@ void main() {
                 find.text('English letters, numbers and symbols'),
               );
               expect(rule.top, greaterThan(field.bottom));
-              expect(rule.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+              expect(
+                rule.bottom,
+                lessThanOrEqualTo(viewport.bottom - lowerClearance),
+              );
             }
             if (scenario == 'rising keyboard' ||
                 scenario == 'initial inset' ||
@@ -279,7 +287,10 @@ void main() {
                 find.text('English letters, numbers and symbols'),
               );
               expect(rule.top, greaterThanOrEqualTo(viewport.top));
-              expect(rule.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+              expect(
+                rule.bottom,
+                lessThanOrEqualTo(viewport.bottom - lowerClearance),
+              );
               expect(
                 tester
                     .widget<VaultSecretTextField>(focusedField)
