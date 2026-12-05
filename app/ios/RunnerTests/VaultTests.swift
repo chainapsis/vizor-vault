@@ -9014,6 +9014,86 @@ final class VaultTests: XCTestCase {
     onMain { XCTAssertNil(bridge.testCredentialPrompt); XCTAssertTrue(bridge.requiresPrivacyCover) }
   }
 
+  func testCaptureRetiresPasscodeParentAfterConfirmBackBeforeItCanResume() throws {
+    for captureKind in ["sceneRecording", "directRecording", "screenshot"] {
+      let (store, _, directory) = try actualMultiWalletStore()
+      defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+      let admission = IOSRustAdmission()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+      var safe = true
+      let bridge = NativeBridge(testVault: coordinator, admission: admission,
+        testPresentationSafe: { safe }, testMultiWallet: store)
+      let peer = NativeBridgeTestMessenger()
+      let context = try privacyWindow(bridge, peer)
+      defer { onMain { context.close() } }
+      let id = String(repeating: "b", count: 64)
+      let rewound = expectation(description: "old credential grant retained after Confirm Back")
+      onMain {
+        peer.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": id]) {
+          XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "rewound")
+          rewound.fulfill()
+        }
+      }
+      waitForWalletPIN(in: context.root)
+      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+      let set = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "set" }
+      }, evaluatedWith: nil)
+      wait(for: [set], timeout: 8)
+      onMain { enterWalletPIN([6, 5, 4, 3, 2, 1], in: context.root) }
+      let confirm = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "confirm" }
+      }, evaluatedWith: nil)
+      wait(for: [confirm], timeout: 3)
+      onMain { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
+      wait(for: [rewound], timeout: 3)
+      let cleanupHeld = expectation(description: "exact native grant cleanup is held")
+      let release = DispatchSemaphore(value: 0)
+      defer { release.signal() }
+      onMain { bridge.testEnqueueRustWork { cleanupHeld.fulfill(); _ = release.wait(timeout: .now() + 8) } }
+      wait(for: [cleanupHeld], timeout: 2)
+      onMain {
+        XCTAssertNil(bridge.testCredentialPrompt)
+        XCTAssertTrue(bridge.hasPrivatePresentation, "The retained parent must reach the scene capture guard")
+        peer.automaticPrivacyReady = false
+        safe = captureKind == "screenshot"
+        if captureKind == "sceneRecording" {
+          if bridge.hasPrivatePresentation { bridge.captureProtectionChanged() }
+        } else if captureKind == "directRecording" { bridge.captureProtectionChanged() }
+        else { bridge.revokePrivatePresentation() }
+        XCTAssertTrue(bridge.requiresPrivacyCover, "Capture covers before retained grant cleanup")
+        expectRemovalBlocked(coordinator.storageGate, by: .busy)
+        safe = true
+        bridge.captureProtectionChanged()
+        bridge.resumeCredentialVisualProtectionIfSafe()
+      }
+      release.signal()
+      let drained = expectation(for: NSPredicate { _, _ in
+        guard let removal = try? coordinator.storageGate.reserveRemoval() else { return false }
+        removal.close(); return true
+      }, evaluatedWith: nil)
+      wait(for: [drained], timeout: 3)
+      var reuse: Any?, returned = false
+      onMain {
+        peer.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": id]) {
+          reuse = $0; returned = true
+        }
+      }
+      let checked = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { returned || peer.credentialChallenge != nil }
+      }, evaluatedWith: nil)
+      wait(for: [checked], timeout: 3)
+      onMain {
+        XCTAssertEqual((reuse as? FlutterError)?.code, "vault_cancelled", captureKind)
+        XCTAssertNil(bridge.testCredentialPrompt, "Capture stop cannot resume the old grant")
+      }
+      // Also retire the intentionally reusable parent when this test runs on unfixed source.
+      _ = bridgeCall(peer, "cancelVaultPasscodeChange", ["version": 1, "id": id])
+      XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+    }
+  }
+
   func testEngineReplacementRetiresIdleSetupParentBeforeReleasingStorage() throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }

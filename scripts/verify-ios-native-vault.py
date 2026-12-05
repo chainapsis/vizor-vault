@@ -45,10 +45,11 @@ MINIMUM_SUITE_PASSES = {
     "VaultKeyboardToolbarHandlerTests": 15,
     "VaultLiquidMetalMarkTests": 16,
     "VaultStorageGateTests": 13,
-    "VaultTests": 277,
+    "VaultTests": 278,
 }
 
 SELECTED_PIN_TESTS = [
+    "VaultTests/testCaptureRetiresPasscodeParentAfterConfirmBackBeforeItCanResume()",
     "VaultTests/testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations()",
     "VaultTests/testEngineReplacementRetainsAcceptedWorkerUntilDrainForLiveAndDetachedRoots()",
     "VaultTests/testEngineReplacementRetiresPasscodeParentAfterConfirmBackWithoutActiveChild()",
