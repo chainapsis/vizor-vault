@@ -67,9 +67,40 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_cli_defaults_to_cold_mainnet_and_preserves_explicit_testnet(self):
         self.assertEqual(MODULE.parse_arguments(["result.xcresult"]).network, "mainnet")
+        self.assertFalse(MODULE.parse_arguments(["result.xcresult"]).expect_no_recovery_design_attachments)
+        self.assertTrue(MODULE.parse_arguments([
+            "--expect-no-recovery-design-attachments", "result.xcresult",
+        ]).expect_no_recovery_design_attachments)
         self.assertEqual(MODULE.parse_arguments([
             "--network", "testnet", "result.xcresult",
         ]).network, "testnet")
+
+    def test_disabled_recovery_capture_accepts_only_empty_attachment_manifests(self):
+        for manifest in [[], [{"testIdentifier": MODULE.RECOVERY_DESIGN_TEST, "attachments": []}]]:
+            def export(command, **kwargs):
+                destination = Path(command[command.index("--output-path") + 1])
+                destination.mkdir()
+                (destination / "manifest.json").write_text(json.dumps(manifest))
+                self.assertNotIn("--filter", command)
+                self.assertEqual(command[command.index("--test-id") + 1], MODULE.RECOVERY_DESIGN_TEST)
+            with self.subTest(manifest=manifest), mock.patch.object(MODULE.subprocess, "run", side_effect=export):
+                self.assertEqual(MODULE.verify_no_recovery_design_attachments(Path("result")), 0)
+
+    def test_disabled_recovery_capture_rejects_retained_or_unrelated_attachments(self):
+        for manifest in [
+            [{"testIdentifier": MODULE.RECOVERY_DESIGN_TEST, "attachments": [{"exportedFileName": "public.png"}]}],
+            [{"testIdentifier": MODULE.RECOVERY_DESIGN_TEST, "attachments": [{"exportedFileName": "public.json"}]}],
+            [{"testIdentifier": "RecoveryTests/testOther()", "attachments": []}],
+            [{"testIdentifier": MODULE.RECOVERY_DESIGN_TEST, "attachments": []}] * 2,
+            {},
+        ]:
+            def export(command, **kwargs):
+                destination = Path(command[command.index("--output-path") + 1])
+                destination.mkdir()
+                (destination / "manifest.json").write_text(json.dumps(manifest))
+            with self.subTest(manifest=manifest), mock.patch.object(MODULE.subprocess, "run", side_effect=export):
+                with self.assertRaises(AssertionError):
+                    MODULE.verify_no_recovery_design_attachments(Path("result"))
 
     @staticmethod
     def inventory():
@@ -175,7 +206,8 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
             if bad_run: runs += [{"result": "Failed"}]
             return json.dumps({"testIdentifier": identifier, "testResult": "Passed", "testRuns": runs})
         with mock.patch.object(MODULE, "ROOT", root), \
-             mock.patch.object(MODULE, "parse_arguments", return_value=SimpleNamespace(network="mainnet", xcresult=root)), \
+             mock.patch.object(MODULE, "parse_arguments", return_value=SimpleNamespace(
+                 network="mainnet", xcresult=root, expect_no_recovery_design_attachments=False)), \
              mock.patch.object(MODULE, "source_identity", side_effect=[source, {**source, "tree": "changed"} if changed else source]), \
              mock.patch.object(MODULE.subprocess, "check_output", side_effect=result):
             MODULE.main()
