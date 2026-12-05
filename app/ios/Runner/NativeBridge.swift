@@ -742,7 +742,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
     let guidance = privacyCover.publicGuidanceReleased
     return !protectedDataAvailable || privacyCover.requiresCover ||
@@ -2452,6 +2452,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func revokePrivatePresentation() {
     privacyCover.require()
     credentialOperations.revoke(reason: "capture")
+    walletPasscodeChange?.cancel()
     if setupFlow?.isPublicChoice == true { setupFlow?.interrupt(.screenCaptureActive) }
     revokePrivatePresentation(closePhrase: true)
     biometricSettings?.revoke()
@@ -2463,6 +2464,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if !accountDisplayIsSafe {
       privacyCover.require()
       credentialOperations.revoke(reason: "capture")
+      walletPasscodeChange?.cancel()
     }
     // Secret editors retain their own OS-prompt inactivity handling. Public
     // Lock still owns admission, and active capture revokes that exact owner.
