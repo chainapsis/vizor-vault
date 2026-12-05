@@ -631,22 +631,6 @@ class AppController extends ChangeNotifier {
   bool get setupBackupCanAct => _active && setupFlow.canActOnBackup;
   bool get setupFlowCanGoBack => _active && setupFlow.canGoBack;
 
-  Future<void> acknowledgeSetupFrame(SetupFlowSnapshot frame) async {
-    while (!_disposed && identical(setupFlow.publicFrame, frame)) {
-      if (!_active) {
-        _resume ??= Completer<void>();
-        await _resume!.future;
-        continue;
-      }
-      await WidgetsBinding.instance.endOfFrame;
-      if (_disposed || !identical(setupFlow.publicFrame, frame)) return;
-      if (_active) {
-        await setupFlow.acknowledgeFrame(frame);
-        return;
-      }
-    }
-  }
-
   final PhraseViewClient _phrase;
   final PassphraseClient _passphrase;
   WalletContextKind _walletContext = WalletContextKind.unavailable;
@@ -710,14 +694,17 @@ class AppController extends ChangeNotifier {
             walletEpoch != _walletEntryEpoch ||
             (flow == CredentialFlow.unlock
                 ? inventoryEpoch != _inventoryEpoch
-                : lease != null && !_operationIsCurrent(lease)) ||
+                : lease == null || !_operationIsCurrent(lease)) ||
             (WalletSelectionController.latest != selection &&
-                WalletSelectionController.latest != result.selectionSession))
+                WalletSelectionController.latest != result.selectionSession)) {
           return false;
+        }
         if (result.outcome == CredentialOutcome.completed) {
           // One checked native terminal receipt publishes the session together
           // with its result, before the purpose caller can render completion.
-          WalletSelectionController.observe(result.selectionSession);
+          if (result.selectionSession case final session?) {
+            WalletSelectionController.observe(session);
+          }
           if (result.biometricEnrollmentRetired) {
             walletSecurityMessage = AppMessage.biometricPolicyChangedBiometrics;
           }
@@ -731,7 +718,9 @@ class AppController extends ChangeNotifier {
   void onNativePrivacyCover(PrivacyCover cover) {
     if (_disposed || cover.selectionEpoch < _privacySelectionEpoch) return;
     if (cover.selectionEpoch > _privacySelectionEpoch) {
-      final replace = _privacySelectionEpoch != 0 || hasViewingContext;
+      final replace =
+          _privacySelectionEpoch != 0 ||
+          (hasViewingContext && cover.state != PrivacyState.open);
       _privacySelectionEpoch = cover.selectionEpoch;
       if (replace && !hasWalletAdditionRoute && !setupFlow.active) {
         _retirePrivateContextForBackground();
@@ -1876,7 +1865,7 @@ class AppController extends ChangeNotifier {
           change = await _vault.cancelPasscodeChange(operationId);
         }
         if (isCurrent() && change == PasscodeChangeOutcome.changed) {
-          walletSecurityMessage = AppMessage.vaultCredentialChanged;
+          walletSecurityMessage ??= AppMessage.vaultCredentialChanged;
           unawaited(_refreshWalletSummary());
         }
       }
@@ -3325,7 +3314,6 @@ class AppController extends ChangeNotifier {
         !removedTerminal) {
       // Retire private work immediately. Only native decides whether the
       // already-open selected session survives its background deadline.
-      _retireWalletEntryPaint();
       _backgroundSelectionPending = true;
       ++_walletEntryEpoch;
       ++_navigationEpoch;
@@ -4224,7 +4212,7 @@ class AppController extends ChangeNotifier {
     // slots are not queried or exposed by the completion surface.
     requests.acceptVerifiedVaultRetirement();
     addresses.acceptVerifiedVaultRetirement();
-    _retireWalletPresentation(preserveCredentialHandoff: true);
+    _retireWalletPresentation();
     _ownCustodyFault = null;
     _retirementAttempt = null;
     _retirementDiagnostic = null;

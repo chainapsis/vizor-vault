@@ -181,18 +181,22 @@ input presentation and a bounded submission, not Dart authorization or custody.
   decoded/worker buffers until their last borrow ends and zeroizes them on
   every exit.
 
-Before Flutter can collect input, native code must register the private
-presentation and confirm safe foreground/capture state under its exact owner.
+Before Flutter can collect input, native code must admit the exact credential
+operation and confirm safe foreground/capture state under its existing owner.
 Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
-cover in place before the first Flutter frame. Only the exact safe-frame
-handoff and a native recheck may uncover credential entry. Native lifecycle and
+cover in place before the first Flutter frame. The one global privacy tuple,
+matching opaque app frame and native recheck control that cover. Ordinary
+unlock and same-vault credential changes add no new rendered-frame dependency.
+Native lifecycle and
 capture handlers cover and revoke first, independently of Dart callbacks;
 background or capture never restores an old input or authorization on resume.
-When a Dart non-resumed event disposes input before any native hidden proof,
-the identity-only retirement control asks native to cover/revoke that exact
-presentation and drain its existing owner. An acknowledged empty hidden OS
-prompt remains valid. A resumed readiness signal cannot revive retired input
-or authorization; unlock re-entry follows native selection retirement.
+Temporary inactive disposes input while preserving the admitted operation and
+unused token. Actual background revokes both even during Auto-lock grace.
+Operation revocation drains the existing owner and observes truthful terminal
+state; it cannot undo a durable commit. A resumed readiness signal cannot revive
+retired input or authorization; unlock re-entry follows native selection
+retirement. The exact operation and global-cover schemas live in
+[Architecture](ARCHITECTURE.md#exact-operation-wire).
 
 Flutter may compare the two active password entries for live match guidance
 and submission readiness. This exposes only a boolean, keeps no comparison

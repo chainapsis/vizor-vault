@@ -73,8 +73,7 @@ class PrivacyRevocation {
 
 /// The sole incoming handler for the shared native channel. Services subscribe
 /// by purpose and controllers match the exact current operation before hiding.
-class PlatformPrivacyEventClient
-    implements WalletSelectionEventClient {
+class PlatformPrivacyEventClient implements WalletSelectionEventClient {
   PlatformPrivacyEventClient._() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'cameraPermissionTicketArmed') {

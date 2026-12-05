@@ -97,6 +97,37 @@ authentication flow. The Dart parser and synthetic interoperability fixtures are
 `app/lib/core/native/credential_operation_contract.dart` and
 `fixtures/app/credential_operation_v1.json`.
 
+Every credential-capable start/advance supplies a fresh child `operation` in
+addition to the existing arguments below. Parent IDs and immutable intent bindings
+retain their existing lifetime; read/cancel/await APIs retain their typed replies.
+
+| Start/advance | Existing arguments retained |
+| --- | --- |
+| `vaultInspect` | `version:2` |
+| `configureVaultBiometrics` | `version:1` |
+| `configureVaultSigningSettings` | `version:1,policy` |
+| `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `launchVaultRetirement` | `version:1,id` |
+| `finishSharedSpend` | `version:1,id,reviewId,binding`; a fresh child for every round |
+| credential-capable `continueSetupFlow` | `version:1,id,generation,revision` and `method,useBiometrics` or `action` |
+
+Before admission, general-purpose start calls retain their existing typed errors.
+The bounded reader matches only `credentialAdmissionCodes` in
+`credential_admission_failure.dart`, skips the provider message as bytes, and
+accepts only a flat map of fixed diagnostic fields. Existing purpose decoders
+validate those fields and normalize the error; unknown codes/details confer no
+authority. The secret channel continues to reject every error envelope.
+
+| Pre-admission code group | Allowed codes |
+| --- | --- |
+| Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty` |
+| Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
+| Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
+| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
+
+`finishSharedSpend` also retains its exact pre-admission sharedSpend error map
+in a success envelope; its existing closed purpose error decoder runs before
+the operation-step decoder. Neither form of pre-admission error admits an owner.
+
 | next | Additional fields beside version/operation/next |
 | --- | --- |
 | `needCredential` | `purpose`, `method`, `remainingDelayMs`, `token`, `feedback` |
@@ -120,6 +151,12 @@ is introduced. A successful unlock/credential mutation includes its new Rust
 selection session, which Dart adopts atomically with that exact operation result.
 Payloads exceeding the secret reply cap, including QR data, remain in their
 existing purpose API final observation; the credential child done.value is null.
+For account reveal, `readAccountReveal({version:1,id})` returns the original full
+account/receive-address reply only after that same engine and reveal owner has
+settled successfully. It performs no new authentication, replay or restart and
+cannot outlive concealment/expiry. Dart calls it only after completed/null and
+uses the existing `AccountDisplay.fromReply` decoder. Signing QR matrices stay
+in `sharedSpendResponseFrame`; bounded response metadata remains in done.value.
 
 Secret calls `verify` and `commit` have exactly
 `{version,operation,token,method,primary,confirmation}`. Primary is six ASCII PIN
@@ -131,6 +168,12 @@ token consumption and original deadline. Replies are the same closed step union.
 `revoke` has exactly `{version,operation}` and returns that operation's observable
 terminal step after real settlement. Revocation cannot undo an already durable
 commit and never starts a replacement operation or restores old input.
+Explicit Setup Back cancels only the credential child: native uses its existing
+`returnToSetupChoice` security cleanup, erases the candidate, retains the valid
+setup/restoration parent and returns cancelled with the exact lockChoice snapshot
+as value. Background/capture/selection retirement still cancels the parent;
+explicit whole-parent cancellation remains `cancelSetupFlow`. No phase-back
+wire action or native navigation command is introduced.
 
 #### One global privacy host
 
@@ -166,6 +209,13 @@ state. Method switch replaces empty local input without native navigation/token
 renewal. Public waiting/Home/failure/Welcome derive from operation/inventory facts;
 selection-retirement events retain native authority but return no rendered ACK.
 Only the global privacyReady handshake can acknowledge the app privacy frame.
+
+The future recovery-word borrow stage reserves a purpose-owned pending terminal
+observation for `interrupted|capture|exposure|expired` after credential-child
+completion. While a borrow is open, native refuses privacyReady release. Its
+consume command belongs to the bounded `/secret` namespace with owned-buffer
+wiping and detach revocation. Method names, borrow schema and handlers belong
+to that later stage; this credential protocol adds none of them.
 
 ## Validation and signing
 

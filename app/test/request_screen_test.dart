@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 
 import 'dart:async';
@@ -75,7 +77,7 @@ void main() {
         final acknowledgement = Completer<Map<String, dynamic>>();
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(_sharedChannel, (call) async {
+        mockCredentialMethods(messenger, _sharedChannel, (call) async {
           channelCalls.add(call);
           final arguments = Map<String, dynamic>.from(call.arguments as Map);
           if (call.method == 'notePresentationActivity') {
@@ -143,7 +145,7 @@ void main() {
           };
         });
         addTearDown(
-          () => messenger.setMockMethodCallHandler(_sharedChannel, null),
+          () => mockCredentialMethods(messenger, _sharedChannel, null),
         );
 
         final unified = RecordingUnifiedScanService();
@@ -160,6 +162,7 @@ void main() {
           RepaintBoundary(
             key: boundary,
             child: VaultApp(
+              credentialClient: appCredentialClient(),
               passphraseService: PassphraseFake(),
               controller: signer,
               vaultService: vault,

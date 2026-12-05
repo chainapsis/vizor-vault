@@ -1,3 +1,4 @@
+import 'support/credential_terminal_fixture.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 
 import 'dart:io';
@@ -125,6 +126,7 @@ void main() {
       RepaintBoundary(
         key: boundary,
         child: VaultApp(
+          credentialClient: appCredentialClient(),
           passphraseService: PassphraseFake(),
           controller: controller,
           vaultService: MemoryVaultService(

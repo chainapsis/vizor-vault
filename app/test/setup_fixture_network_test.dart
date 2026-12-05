@@ -40,8 +40,6 @@ void main() {
     expect(rig.app.selectedProfile, RecoveryProfile.androidStrongBox);
     expect(rig.recovery.calls, isEmpty);
     expect(rig.app.setupFlow.canContinue, isFalse);
-    final frame = rig.app.setupFlow.publicFrame!;
-    await rig.app.setupFlow.acknowledgeFrame(frame);
     await rig.app.setupFlow.continueFlow();
     expect(await pending, {'status': 'cancelled'});
     expect(rig.recovery.calls, [

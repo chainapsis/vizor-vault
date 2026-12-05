@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
@@ -33,6 +35,7 @@ void main() {
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           VaultApp(
+            credentialClient: appCredentialClient(),
             passphraseService: PassphraseFake(),
             controller: signer,
             vaultService: MemoryVaultService(
@@ -152,6 +155,7 @@ void main() {
           addTearDown(signer.dispose);
           await tester.pumpWidget(
             VaultApp(
+              credentialClient: appCredentialClient(),
               passphraseService: PassphraseFake(),
               controller: signer,
               vaultService: MemoryVaultService(

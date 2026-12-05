@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/copy/shell_copy.dart';
-import '../core/native/privacy_event_client.dart';
 import '../core/native/credential_operation_client.dart';
 import 'privacy_cover_controller.dart';
 import 'app_privacy_host.dart';
@@ -58,6 +57,7 @@ class VaultApp extends StatefulWidget {
     this.unifiedScanService,
     this.unifiedCameraService,
     this.connectionStateService,
+    this.credentialClient,
   });
 
   final VaultController controller;
@@ -80,6 +80,7 @@ class VaultApp extends StatefulWidget {
   final UnifiedScanClient? unifiedScanService;
   final CameraPermissionClient? unifiedCameraService;
   final ConnectionStateClient? connectionStateService;
+  final CredentialOperationClient? credentialClient;
 
   @override
   State<VaultApp> createState() => _VaultAppState();
@@ -87,7 +88,7 @@ class VaultApp extends StatefulWidget {
 
 class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   bool _holdingInitialFrame = true;
-  late final PlatformCredentialOperationClient _secretClient;
+  late final CredentialOperationClient _secretClient;
   late final PrivacyCoverController _privacy;
   late final CredentialRouteController _credentials;
   int _presentationReadinessEpoch = 0;
@@ -120,7 +121,8 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    _secretClient = PlatformCredentialOperationClient();
+    _secretClient =
+        widget.credentialClient ?? PlatformCredentialOperationClient();
     _credentials = CredentialRouteController(
       _secretClient,
       contextFor: (flow) => _appController.credentialContext(flow),
@@ -219,7 +221,9 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     _privacy.removeListener(_privacyChanged);
     _privacy.dispose();
     _credentials.dispose();
-    _secretClient.dispose();
+    if (widget.credentialClient == null) {
+      (_secretClient as PlatformCredentialOperationClient).dispose();
+    }
     if (_holdingInitialFrame) {
       _holdingInitialFrame = false;
       WidgetsBinding.instance.allowFirstFrame();

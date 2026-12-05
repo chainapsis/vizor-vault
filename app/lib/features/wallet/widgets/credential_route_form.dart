@@ -223,7 +223,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       }
     }
     if (uncertain) {
-      widget.controller.client.markRendererCleanupUncertain();
+      widget.controller.markInputCleanupUncertain();
       throw const CredentialFailure(CredentialFailureCode.cleanupUncertain);
     }
   }
@@ -930,7 +930,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     try {
       _retire();
     } catch (_) {
-      widget.controller.client.markRendererCleanupUncertain();
+      widget.controller.markInputCleanupUncertain();
     }
     _clock?.cancel();
     _elapsed.stop();

@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -38,12 +40,12 @@ void main() {
   const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger = binding.defaultBinaryMessenger;
   setUpAll(loadCaptureFonts);
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test(
     'the pad entry retains capture refusal and its strict diagnostic',
     () async {
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         expect(call.method, 'vaultInspect');
         expect(call.arguments, {'version': 2});
         throw PlatformException(
@@ -52,7 +54,9 @@ void main() {
         );
       });
       await expectLater(
-        PlatformVaultClient().inspect(),
+        PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inspect(),
         throwsA(
           isA<NativeFailure>()
               .having(
@@ -73,7 +77,7 @@ void main() {
   test(
     'capture is not a new generic terminal or passive inventory outcome',
     () async {
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         expect(call.method, 'vaultInventory');
         throw PlatformException(
           code: 'vault_screen_capture_active',
@@ -81,7 +85,9 @@ void main() {
         );
       });
       await expectLater(
-        PlatformVaultClient().inventory(),
+        PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inventory(),
         throwsA(
           isA<NativeFailure>().having(
             (failure) => failure.code,
@@ -108,11 +114,13 @@ void main() {
     test(
       'other entry refusal keeps its existing channel contract: $code',
       () async {
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           throw PlatformException(code: code);
         });
         await expectLater(
-          PlatformVaultClient().inspect(),
+          PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).inspect(),
           throwsA(
             isA<NativeFailure>().having(
               (failure) => failure.code,
@@ -158,7 +166,7 @@ void main() {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         configureCaptureViewport(tester, viewport, safeArea: true);
         final calls = <String>[];
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           calls.add(call.method);
           switch (call.method) {
             case 'networkState':
@@ -186,7 +194,9 @@ void main() {
         final signer = VaultController(CustodyObservationNative());
         final app = AppController(
           signer,
-          vaultService: PlatformVaultClient(),
+          vaultService: PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ),
           passphraseService: PassphraseFake(),
         );
         addTearDown(() {

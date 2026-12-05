@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -87,15 +89,18 @@ void main() {
       const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      final service = PlatformRetirementClient();
+      addTearDown(() => mockCredentialMethods(messenger, channel, null));
+      final service = PlatformRetirementClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      );
       for (final code in [
         'vault_storage',
         'vault_cancelled',
         'vault_busy',
         'provider-private',
       ]) {
-        messenger.setMockMethodCallHandler(
+        mockCredentialMethods(
+          messenger,
           channel,
           (_) async => throw PlatformException(
             code: code,
@@ -116,7 +121,8 @@ void main() {
           ),
         );
       }
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => throw PlatformException(
           code: 'vault_storage',

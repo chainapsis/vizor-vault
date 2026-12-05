@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -19,20 +21,23 @@ void main() {
   const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   for (final action in ['continue', 'back', 'nativeInterrupt']) {
     final back = action == 'back';
     final interrupted = action == 'nativeInterrupt';
     testWidgets(
-      'actual Lock frame precedes native ACK and ${interrupted
+      'local Lock frame needs no native visual ACK and ${interrupted
           ? 'native interruption settles without user action'
           : back
           ? 'Back drains owner'
           : 'Continue records exact choices'}',
       (tester) async {
-        final rig = RetirementRig(recoveryClient: PlatformRecoveryClient())
-          ..empty();
+        final rig = RetirementRig(
+          recoveryClient: PlatformRecoveryClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ),
+        )..empty();
         addTearDown(rig.dispose);
         await rig.app.refreshInventory();
         await rig.app.begin();
@@ -59,12 +64,13 @@ void main() {
             'biometricAvailability': 'available',
           },
         };
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           if (call.method == 'readScreenLockAdvice') {
             return {'version': 1, 'state': 'set'};
           }
           commands.add(call.method);
-          final arguments = call.arguments as Map;
+          final arguments = Map<Object?, Object?>.from(call.arguments as Map)
+            ..remove('operation');
           if (call.method == 'beginSetupFlow') {
             id = arguments['id'] as String;
             return frame();
@@ -72,19 +78,6 @@ void main() {
           if (call.method == 'awaitSetupTermination') {
             terminationArguments = Map<Object?, Object?>.from(arguments);
             return terminal.future;
-          }
-          if (call.method == 'acknowledgeSetupFrame') {
-            expect(find.byType(SetupLockScreen), findsOneWidget);
-            expect(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget is Semantics &&
-                    widget.properties.label == 'Step 2 of 3: Lock',
-              ),
-              findsOneWidget,
-            );
-            expect(commands.where((c) => c == 'continueSetupFlow'), isEmpty);
-            return {...arguments, 'acknowledged': true};
           }
           if (call.method == 'continueSetupFlow') {
             expect(arguments['method'], 'password');
@@ -109,7 +102,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(commands, ['beginSetupFlow', 'awaitSetupTermination']);
         expect(terminationArguments, {'version': 1, 'id': id, 'generation': 9});
-        expect(rig.app.setupFlow.canContinue, isFalse);
+        expect(rig.app.setupLockCanContinue, isFalse);
         rig.app.onLifecycle(AppLifecycleState.resumed);
         await tester.pumpAndSettle();
         expect(find.byType(SetupLockScreen), findsOneWidget);
@@ -118,7 +111,6 @@ void main() {
         expect(commands, [
           'beginSetupFlow',
           'awaitSetupTermination',
-          'acknowledgeSetupFrame',
         ]);
         if (interrupted) {
           terminal.complete(frame(phase: 'failed', revision: 2));

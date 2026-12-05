@@ -201,7 +201,6 @@ abstract interface class RecoveryClient {
   Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner);
   Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner);
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner);
-  Future<void> acknowledgeFrame(SetupFlowSnapshot frame);
 }
 
 /// The bounded native setup seam; no credential, words or native token crosses it.
@@ -261,6 +260,28 @@ class PlatformRecoveryClient implements RecoveryClient {
     return frame;
   }
 
+  Future<Map<String, dynamic>?> _credentialAdvance(
+    SetupFlowSnapshot frame, Map<String, Object> choices,
+  ) async {
+    var revision = frame.revision!;
+    while (true) {
+      final receipt = await runCredentialOperation(
+        credentialOperations, _credentialFlow, 'continueSetupFlow',
+        {..._owner(frame), 'revision': revision, ...choices},
+      );
+      final value = credentialPurposeValue(receipt);
+      if (value == null || value['status'] != 'rewound') return value;
+      final nextRevision = value['revision'];
+      if (receipt.outcome != CredentialOutcome.cancelled || value.length != 5 ||
+          value['version'] is! int || value['version'] != 1 || value['id'] != frame.id ||
+          value['generation'] is! int || value['generation'] != frame.generation ||
+          nextRevision is! int || nextRevision <= revision || nextRevision > 0x7fffffffffffffff) {
+        throw const NativeFailure('invalid_recovery_result');
+      }
+      revision = nextRevision;
+    }
+  }
+
   @override
   Future<SetupFlowSnapshot> continueFlow(
     SetupFlowSnapshot frame,
@@ -268,19 +289,7 @@ class PlatformRecoveryClient implements RecoveryClient {
     bool useBiometrics,
   ) async {
     final result = SetupFlowSnapshot.parse(
-      credentialPurposeValue(
-        await runCredentialOperation(
-          credentialOperations,
-          _credentialFlow,
-          'continueSetupFlow',
-          {
-            ..._owner(frame),
-            'revision': frame.revision!,
-            'method': method.name,
-            'useBiometrics': useBiometrics,
-          },
-        ),
-      ),
+      await _credentialAdvance(frame, {'method': method.name, 'useBiometrics': useBiometrics}),
       frame.id,
       generation: frame.generation,
     );
@@ -303,18 +312,7 @@ class PlatformRecoveryClient implements RecoveryClient {
       throw const NativeFailure('invalid_argument');
     }
     final result = SetupFlowSnapshot.parse(
-      credentialPurposeValue(
-        await runCredentialOperation(
-          credentialOperations,
-          _credentialFlow,
-          'continueSetupFlow',
-          {
-            ..._owner(frame),
-            'revision': frame.revision!,
-            'action': action.name,
-          },
-        ),
-      ),
+      await _credentialAdvance(frame, {'action': action.name}),
       frame.id,
       generation: frame.generation,
     );
@@ -400,32 +398,4 @@ class PlatformRecoveryClient implements RecoveryClient {
     return result;
   }
 
-  @override
-  Future<void> acknowledgeFrame(SetupFlowSnapshot frame) async {
-    final result = await _invoke('acknowledgeSetupFrame', {
-      ..._owner(frame),
-      'revision': frame.revision!,
-    });
-    if (result is! Map ||
-        result.length != 5 ||
-        !result.keys.every(
-          const {
-            'version',
-            'id',
-            'generation',
-            'revision',
-            'acknowledged',
-          }.contains,
-        ) ||
-        result['version'] is! int ||
-        result['version'] != 1 ||
-        result['id'] != frame.id ||
-        result['generation'] is! int ||
-        result['generation'] != frame.generation ||
-        result['revision'] is! int ||
-        result['revision'] != frame.revision ||
-        result['acknowledged'] != true) {
-      throw const NativeFailure('invalid_recovery_result');
-    }
-  }
 }

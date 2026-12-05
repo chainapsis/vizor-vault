@@ -14,21 +14,25 @@ class AppPrivacyHost extends StatefulWidget {
 }
 
 class _AppPrivacyHostState extends State<AppPrivacyHost> {
-  PrivacyCover? _queued;
+  int? _queuedGeneration;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.privacy,
     builder: (context, _) {
       final privacy = widget.privacy;
       final tuple = privacy.current;
-      if (privacy.covered && tuple != null && _queued != tuple) {
-        _queued = tuple;
+      if (privacy.covered &&
+          tuple != null &&
+          _queuedGeneration != privacy.frameGeneration) {
+        final generation = privacy.frameGeneration;
+        _queuedGeneration = generation;
         WidgetsBinding.instance.addPostFrameCallback((_) async {
           WidgetsBinding.instance.scheduleFrame();
           await WidgetsBinding.instance.endOfFrame;
           if (mounted &&
               identical(widget.privacy, privacy) &&
-              privacy.current == tuple) {
+              privacy.current == tuple &&
+              privacy.frameGeneration == generation) {
             await privacy.acknowledgeFrame(tuple);
           }
         });

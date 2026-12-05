@@ -479,18 +479,29 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
     if (binding is! SharedRoundBinding) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
-    final receipt = await runCredentialOperation(
-      credentialOperations,
-      CredentialFlow.signing,
-      'finishSharedSpend',
-      {'version': 1, 'id': id, ...binding.toChannelValue()},
-    );
-    final value = credentialPurposeValue(receipt);
-    _throwMethodError(value, id);
     try {
-      return _response(id, value, signingRound: true);
-    } catch (_) {
-      throw const NativeFailure('invalid_shared_spend_response');
+      final receipt = await runCredentialOperation(
+        credentialOperations,
+        CredentialFlow.signing,
+        'finishSharedSpend',
+        {'version': 1, 'id': id, ...binding.toChannelValue()},
+        checkPurposeFailure: (value) {
+          if (value is Map) _throwMethodError(value, id);
+        },
+      );
+      if (receipt.outcome == CredentialOutcome.cancelled &&
+          receipt.value == null) {
+        throw const NativeFailure('cancelled');
+      }
+      final value = credentialPurposeValue(receipt);
+      _throwMethodError(value, id);
+      try {
+        return _response(id, value, signingRound: true);
+      } catch (_) {
+        throw const NativeFailure('invalid_shared_spend_response');
+      }
+    } on PlatformException catch (failure) {
+      throw _platformFailure(failure);
     }
   }
 
@@ -678,6 +689,15 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
     }
   }
 
+  NativeFailure _platformFailure(PlatformException failure) {
+    final diagnostic = NativeSupportDiagnostic.tryParse(failure.details);
+    return CustodyFault.fromCode(failure.code, diagnostic: diagnostic) ??
+        NativeFailure(
+          _platformErrorCode(failure.code) ?? 'shared_spend_unavailable',
+          diagnostic: diagnostic,
+        );
+  }
+
   Future<Map<dynamic, dynamic>?> _invoke(
     String method,
     Map<String, dynamic> arguments,
@@ -688,17 +708,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
         arguments,
       );
     } on PlatformException catch (failure) {
-      final diagnostic = NativeSupportDiagnostic.tryParse(failure.details);
-      final custody = CustodyFault.fromCode(
-        failure.code,
-        diagnostic: diagnostic,
-      );
-      if (custody != null) throw custody;
-      final code = _platformErrorCode(failure.code);
-      throw NativeFailure(
-        code ?? 'shared_spend_unavailable',
-        diagnostic: diagnostic,
-      );
+      throw _platformFailure(failure);
     } catch (failure) {
       if (failure is NativeFailure) rethrow;
       throw const NativeFailure('shared_spend_unavailable');

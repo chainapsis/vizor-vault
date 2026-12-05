@@ -1,3 +1,4 @@
+import 'support/credential_terminal_fixture.dart';
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -654,6 +655,7 @@ void main() {
 
   test('VaultApp accepts an injected account display-name store', () {
     final widget = VaultApp(
+      credentialClient: appCredentialClient(),
       passphraseService: PassphraseFake(),
       controller: signer,
       accountDisplayNameStore: names,

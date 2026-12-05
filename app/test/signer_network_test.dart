@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
@@ -159,6 +161,7 @@ void main() {
     addTearDown(signer.dispose);
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(

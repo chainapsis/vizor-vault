@@ -33,8 +33,9 @@ final class PlatformCredentialOperationClient
   PlatformCredentialOperationClient({BinaryMessenger? messenger})
     : _messenger =
           messenger ?? ServicesBinding.instance.defaultBinaryMessenger {
-    if (_owners[_messenger] != null)
+    if (_owners[_messenger] != null) {
       throw const CredentialFailure(CredentialFailureCode.busy);
+    }
     _owners[_messenger] = this;
     _messenger.setMessageHandler(credentialChannelName, _receive);
   }
@@ -66,8 +67,9 @@ final class PlatformCredentialOperationClient
     final value = PrivacyReadyResult.parse(
       await _call('privacyReady', cover.fields),
     );
-    if (value == null)
+    if (value == null) {
       throw const CredentialFailure(CredentialFailureCode.transport);
+    }
     return value;
   }
 
@@ -106,8 +108,9 @@ final class PlatformCredentialOperationClient
 
   @override
   Future<CredentialStep> revoke(String operation) {
-    if (!credentialOperationId(operation))
+    if (!credentialOperationId(operation)) {
       throw const CredentialFailure(CredentialFailureCode.invalidRequest);
+    }
     return _step(
       _call('revoke', {'version': 1, 'operation': operation}),
       operation,

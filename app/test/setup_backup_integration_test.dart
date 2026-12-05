@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -19,13 +21,16 @@ void main() {
   const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   testWidgets(
     'real public frames ACK before their actions and saving keeps the same disabled ground',
     (tester) async {
-      final rig = RetirementRig(recoveryClient: PlatformRecoveryClient())
-        ..empty();
+      final rig = RetirementRig(
+        recoveryClient: PlatformRecoveryClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ),
+      )..empty();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
       await rig.app.begin();
@@ -52,7 +57,7 @@ void main() {
         },
         if (value == 'backupIntroduction') 'biometricNotice': 'later',
       };
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         if (call.method == 'readScreenLockAdvice') {
           return {'version': 1, 'state': 'set'};
         }
@@ -64,20 +69,6 @@ void main() {
           case 'awaitSetupTermination':
             terminationArguments = Map<Object?, Object?>.from(args);
             return terminal.future;
-          case 'acknowledgeSetupFrame':
-            expect(args['revision'], revision);
-            expect(rig.app.setupFlow.publicFrame!.phase.name, phase);
-            if (phase == 'backupIntroduction') {
-              expect(
-                find.byType(SetupBackupIntroductionScreen),
-                findsOneWidget,
-              );
-            }
-            if (phase == 'backupConfirmed' || phase == 'saving') {
-              expect(find.byType(SetupBackupConfirmedScreen), findsOneWidget);
-            }
-            acknowledged.add(revision);
-            return {...args, 'acknowledged': true};
           case 'continueSetupFlow':
             expect(acknowledged, contains(args['revision']));
             if (args.containsKey('method')) {

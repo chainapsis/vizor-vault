@@ -49,6 +49,10 @@ class PlatformPhraseViewClient implements PhraseViewClient {
         'launchPhraseView',
         _arguments(id),
       );
+      if (receipt.outcome == CredentialOutcome.cancelled &&
+          receipt.value == null) {
+        return PhraseOutcome.cancelled;
+      }
       final value = credentialPurposeValue(receipt);
       _validate(value, id);
       return switch (value!['status']) {

@@ -27,19 +27,27 @@ class PlatformRetirementClient implements RetirementClient {
       throw const NativeFailure('invalid_retirement_id');
     }
     try {
-      final value = method == 'launchVaultRetirement'
-          ? credentialPurposeValue(
-              await runCredentialOperation(
-                credentialOperations,
-                CredentialFlow.removal,
-                method,
-                {'version': 1, 'id': id},
-              ),
-            )
-          : await _channel.invokeMapMethod<String, dynamic>(method, {
-              'version': 1,
-              'id': id,
-            });
+      Map<String, dynamic>? value;
+      if (method == 'launchVaultRetirement') {
+        final receipt = await runCredentialOperation(
+          credentialOperations,
+          CredentialFlow.removal,
+          method,
+          {'version': 1, 'id': id},
+        );
+        if (receipt.value == null &&
+            receipt.outcome != CredentialOutcome.completed) {
+          return receipt.outcome == CredentialOutcome.absent
+              ? RetirementStatus.absent
+              : RetirementStatus.cancelled;
+        }
+        value = credentialPurposeValue(receipt);
+      } else {
+        value = await _channel.invokeMapMethod<String, dynamic>(method, {
+          'version': 1,
+          'id': id,
+        });
+      }
       if (value == null ||
           value.length != 3 ||
           !value.keys.every(const {'version', 'id', 'status'}.contains) ||

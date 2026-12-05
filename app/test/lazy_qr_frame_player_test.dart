@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -632,7 +634,7 @@ void main() {
         };
       }
 
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         if (call.method == 'finishSharedSpend') {
           return {
             'version': 1,
@@ -654,9 +656,11 @@ void main() {
         }
         throw PlatformException(code: 'unavailable');
       });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(() => mockCredentialMethods(messenger, channel, null));
 
-      final service = PlatformSigningRoundClient();
+      final service = PlatformSigningRoundClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      );
       final response = await service.finish(id, binding);
       final source = SharedResponseFrameSource(
         service: service,

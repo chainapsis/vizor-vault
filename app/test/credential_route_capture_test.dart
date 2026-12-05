@@ -1,26 +1,27 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vizor_vault/app/app.dart';
-import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/native/secret_route_contract.dart';
-import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_heading_layout.dart';
 
-import 'support/connection_state_fake.dart';
-import 'support/custody_fakes.dart';
-import 'support/passphrase_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/material_symbols_test_font.dart';
 
-const _codec = StandardMethodCodec();
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
+
+import 'support/credential_operation_actor.dart';
+
 const _capture = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
 const _scenarios = [
   (name: 'public-waiting', flow: 'unlock', purpose: 'unlock', method: 'pin'),
@@ -158,24 +159,6 @@ Future<void> _paint(WidgetTester tester) async {
   }
 }
 
-Future<Object?> _native(
-  WidgetTester tester,
-  String channel,
-  String method,
-  Map<String, Object?> value,
-) {
-  final result = Completer<Object?>();
-  unawaited(
-    tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      channel,
-      _codec.encodeMethodCall(MethodCall(method, value)),
-      (reply) =>
-          result.complete(reply == null ? null : _codec.decodeEnvelope(reply)),
-    ),
-  );
-  return result.future;
-}
-
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -283,79 +266,21 @@ void main() {
                 binding.handleAppLifecycleStateChanged(
                   AppLifecycleState.resumed,
                 );
-                final messenger = binding.defaultBinaryMessenger;
-                messenger.setMockMessageHandler(
-                  secretRouteChannelName,
-                  (_) async =>
-                      _codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0])),
-                );
-                const shared = MethodChannel('com.keplr.vizor.vault/native');
-                messenger.setMockMethodCallHandler(
-                  shared,
-                  (call) async =>
-                      call.method == 'attachPublicPresentationClient'
-                      ? {'version': 2, 'attached': true}
-                      : null,
-                );
-                final signer = VaultController(CustodyObservationNative());
-                final entry = Completer<VaultEntryResult>();
-                final isPublic = scenario.name.startsWith('public-');
-                final vault = isPublic
-                    ? (MemoryVaultService(
-                        state: VaultState.locked,
-                        profile: 'android-strongbox',
-                      )..onEntry = () => entry.future)
-                    : MemoryVaultService();
-                addTearDown(() async {
-                  await tester.pumpWidget(const SizedBox.shrink());
-                  if (isPublic && !entry.isCompleted) {
-                    entry.complete(const VaultEntryCancelled());
-                  }
-                  await _paint(tester);
-                  signer.dispose();
-                  messenger.setMockMessageHandler(secretRouteChannelName, null);
-                  messenger.setMockMethodCallHandler(shared, null);
-                });
-                final boundary = GlobalKey();
-                await tester.pumpWidget(
-                  RepaintBoundary(
-                    key: boundary,
-                    child: VaultApp(
-                      controller: signer,
-                      vaultService: vault,
-                      passphraseService: PassphraseFake(),
-                      connectionStateService: ConnectionFake(),
-                    ),
-                  ),
-                );
-                await _paint(tester);
-                final identity = {
-                  'version': 1,
-                  'id': 1,
-                  'generation': 1,
-                  'revision': 1,
-                };
-                final presented = _native(
-                  tester,
-                  secretRouteChannelName,
-                  'presentCredential',
-                  {
-                    ...identity,
-                    'flow': scenario.flow,
-                    'purpose': scenario.purpose,
-                    'method': scenario.method,
-                    'actions': variant == 'delayedCancel'
-                        ? ['cancel']
-                        : scenario.flow == 'unlock'
-                        ? [
-                            scenario.method == 'pin'
-                                ? 'switchToPassword'
-                                : 'switchToPin',
-                          ]
-                        : ['back'],
-                    'feedback': variant == 'checking' ? 'none' : feedback,
-                    'remainingMs': feedback == 'delayed' ? 60000 : 0,
-                    'vault':
+                final native = CredentialOperationActor();
+                native.onSubmit = (_, _) => Completer<CredentialStep>().future;
+                final flow = CredentialFlow.values.byName(scenario.flow);
+                final controller = CredentialRouteController(
+                  native,
+                  contextFor: (_) => CredentialContext(
+                    flow,
+                    signing: flow == CredentialFlow.signing
+                        ? CredentialSigningHeader.amount(
+                            layout.name == '393'
+                                ? '1.25 ZEC'
+                                : '20999999.12345678 ZEC',
+                          )
+                        : null,
+                    vault:
                         [
                           'unlock',
                           'setupCreate',
@@ -363,33 +288,63 @@ void main() {
                           'signing',
                         ].contains(scenario.flow)
                         ? null
-                        : {
-                            'name': layout.name == '393'
+                        : CredentialVaultLabel(
+                            layout.name == '393'
                                 ? 'Public fixture vault'
                                 : 'Public fixture vault with a long name',
-                            'number': 1,
-                          },
-                    'signing': scenario.flow == 'signing'
-                        ? {
-                            'kind': 'amount',
-                            'display': layout.name == '393'
-                                ? '1.25 ZEC'
-                                : '20999999.12345678 ZEC',
-                          }
-                        : null,
-                  },
+                            1,
+                          ),
+                  ),
                 );
-                await _paint(tester);
-                expect((await presented as Map)['rendered'], isTrue);
-                expect(
-                  (await _native(
-                    tester,
-                    secretRouteChannelName,
-                    'activateCredential',
-                    identity,
-                  ) as Map)['accepted'],
-                  feedback != 'delayed',
+                addTearDown(() async {
+                  await tester.pumpWidget(const SizedBox.shrink());
+                  controller.dispose();
+                  await _paint(tester);
+                  await native.dispose();
+                });
+                final isPublic = scenario.name.startsWith('public-');
+                final boundary = GlobalKey();
+                await tester.pumpWidget(
+                  MaterialApp(
+                    theme: buildAppTheme(brightness),
+                    builder: (context, child) => RepaintBoundary(
+                      key: boundary,
+                      child: VaultKeyboardToolbar(
+                        child: CredentialRoutePresenter(
+                          credentials: controller,
+                          child: child!,
+                        ),
+                      ),
+                    ),
+                    home: isPublic
+                        ? WalletEntryPublicScreen(
+                            state: scenario.name == 'public-waiting'
+                                ? WalletEntryPublicState.waiting
+                                : WalletEntryPublicState.lockFailure,
+                          )
+                        : const Scaffold(body: SizedBox.expand()),
+                  ),
                 );
+                if (!isPublic) {
+                  unawaited(
+                    controller.run(
+                      '1'.padLeft(64, '0'),
+                      flow,
+                      () async => native.need(
+                        '1'.padLeft(64, '0'),
+                        purpose: CredentialPurpose.values.byName(
+                          scenario.purpose,
+                        ),
+                        method: CredentialMethod.values.byName(scenario.method),
+                        delay: feedback == 'delayed' ? 60000 : 0,
+                        feedback:
+                            ['none', 'delayed', 'checking'].contains(feedback)
+                            ? CredentialFeedback.none
+                            : CredentialFeedback.values.byName(feedback),
+                      ),
+                    ),
+                  );
+                }
                 await _paint(tester);
                 if (variant == 'invalidFormat') {
                   tester.testTextInput.enterText('12345678');
@@ -422,39 +377,6 @@ void main() {
                   }
                   await _paint(tester);
                 }
-                if (isPublic) {
-                  final hidden = _native(
-                    tester,
-                    secretRouteChannelName,
-                    'concealCredential',
-                    {...identity, 'revision': 2, 'reason': 'completed'},
-                  );
-                  await _paint(tester);
-                  expect((await hidden as Map)['rendered'], isTrue);
-                  final shown = _native(
-                    tester,
-                    'com.keplr.vizor.vault/native',
-                    'walletEntryPresentation',
-                    {
-                      'version': 2,
-                      'epoch': 1,
-                      'revision': 1,
-                      'surface': scenario.name == 'public-waiting'
-                          ? 'waiting'
-                          : 'lockFailure',
-                    },
-                  );
-                  await _paint(tester);
-                  expect((await shown as Map)['rendered'], isTrue);
-                  final released = _native(
-                    tester,
-                    secretRouteChannelName,
-                    'releaseCredential',
-                    {...identity, 'revision': 2},
-                  );
-                  await _paint(tester);
-                  expect((await released as Map)['rendered'], isTrue);
-                }
                 await captureDesignSurface(
                   tester,
                   boundaryKey: boundary,
@@ -468,12 +390,10 @@ void main() {
                     'inputPresentation': variant == 'invalidFormat'
                         ? 'masked public invalid-format fixture'
                         : 'empty or fixed post-submission checking chrome',
-                    'nativeFrameState': feedback,
-                    'navigationVariant': variant == 'delayedCancel'
-                        ? 'advertised cancel'
-                        : 'default',
+                    'localFormFeedback': feedback,
+                    'navigationVariant': 'local route action',
                     'shadowRendering': 'enabled (debugDisableShadows=false)',
-                    'scope': 'Actual VaultApp global form via synthetic native channel events; empty input or checking chrome after synthetic submission; host render, not native/OS protection acceptance',
+                    'scope': 'Actual shared credential form driven by synthetic operation steps; empty input or checking chrome after synthetic submission; host render, not native/OS protection acceptance',
                   },
                 );
                 if (layout.name == '320-200' &&

@@ -26,12 +26,19 @@ final class PrivacyCoverController extends ChangeNotifier {
   int _generation = 0;
   PrivacyCover? get current => _current;
   bool get covered => _covered;
+  int get frameGeneration => _generation;
 
   void _receive(PrivacyCover next) {
     if (_disposed) return;
     final previous = _current;
     if (previous != null) {
-      if (next == previous) return;
+      if (next == previous) {
+        if (_covered) {
+          ++_generation;
+          notifyListeners();
+        }
+        return;
+      }
       if (next.coverEpoch == previous.coverEpoch &&
           next.selectionEpoch == previous.selectionEpoch &&
           previous.state == PrivacyState.locked &&
@@ -76,16 +83,18 @@ final class PrivacyCoverController extends ChangeNotifier {
         _cleanupUncertain ||
         !_foreground ||
         !_covered ||
-        _current != painted)
+        _current != painted) {
       return;
+    }
     final generation = _generation;
     try {
       final reply = await client.ready(painted);
       if (_disposed ||
           !_foreground ||
           generation != _generation ||
-          _current != painted)
+          _current != painted) {
         return;
+      }
       switch (reply) {
         case PrivacyReleased():
           _covered = false;

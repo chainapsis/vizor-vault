@@ -13,7 +13,6 @@ final class BackupClient implements RecoveryClient {
   final actions = <SetupBackupAction>[];
   SetupFlowSnapshot? next, cancellation;
   Completer<SetupFlowSnapshot> completion = Completer();
-  bool failSavingAck = false;
   final terminations = <int, Completer<SetupFlowSnapshot>>{};
 
   @override
@@ -49,12 +48,7 @@ final class BackupClient implements RecoveryClient {
     biometricAvailability: SetupBiometricAvailability.available,
   );
 
-  @override
-  Future<void> acknowledgeFrame(SetupFlowSnapshot frame) async {
-    if (failSavingAck && frame.phase == SetupFlowPhase.saving) {
-      throw const NativeFailure('vault_expired');
-    }
-  }
+
 
   @override
   Future<SetupFlowSnapshot> continueFlow(
@@ -121,10 +115,8 @@ void main() {
         ),
       );
       await flush();
-      await flow.acknowledgeFrame(flow.publicFrame!);
       client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
       await flow.continueFlow();
-      await flow.acknowledgeFrame(flow.publicFrame!);
       client.terminations
           .putIfAbsent(
             client.owner.generation,
@@ -214,29 +206,21 @@ void main() {
   });
 
   test(
-    'public backup actions require their own exact frame ACK and phase',
+    'public backup actions require their exact native phase without a visual ACK',
     () async {
       final client = BackupClient();
       final flow = SetupFlowController(client);
       addTearDown(flow.dispose);
       final run = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
       await flush();
-      await flow.acknowledgeFrame(flow.publicFrame!);
       client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
       await flow.continueFlow();
-      final intro = flow.publicFrame!;
       expect(flow.canEdit, isFalse);
-      await flow.continueBackup(SetupBackupAction.revealWords);
-      expect(client.actions, isEmpty);
-      await flow.acknowledgeFrame(intro);
       await flow.continueBackup(SetupBackupAction.save);
       expect(client.actions, isEmpty);
       client.next = client.receipt(SetupFlowPhase.backupExhausted, 5);
       await flow.continueBackup(SetupBackupAction.revealWords);
-      expect(flow.canActOnBackup, isFalse);
-      await flow.acknowledgeFrame(intro);
-      expect(flow.canActOnBackup, isFalse);
-      await flow.acknowledgeFrame(flow.publicFrame!);
+      expect(flow.canActOnBackup, isTrue);
       client.next = client.receipt(SetupFlowPhase.backupConfirmed, 7);
       await flow.continueBackup(SetupBackupAction.showWordsAgain);
       expect(client.actions, [
@@ -248,29 +232,24 @@ void main() {
     },
   );
 
-  for (final failAck in [false, true]) {
+  for (final _ in [false]) {
     test(
-      'accepted saving waits once and completes without a visual ACK; failed ACK=$failAck',
+      'accepted saving waits once and completes without a visual ACK',
       () async {
-        final client = BackupClient()..failSavingAck = failAck;
+        final client = BackupClient();
         final flow = SetupFlowController(client);
         addTearDown(flow.dispose);
         final run = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
         await flush();
-        await flow.acknowledgeFrame(flow.publicFrame!);
         client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
         await flow.continueFlow();
-        await flow.acknowledgeFrame(flow.publicFrame!);
         client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
         await flow.continueBackup(SetupBackupAction.revealWords);
-        await flow.acknowledgeFrame(flow.publicFrame!);
         client.next = client.receipt(SetupFlowPhase.saving, 6);
         await flow.continueBackup(SetupBackupAction.save);
-        final saving = flow.publicFrame!;
         expect(flow.canGoBack, isFalse);
         expect(flow.canActOnBackup, isFalse);
         expect(client.waits, 1);
-        if (failAck) await flow.acknowledgeFrame(saving);
         expect(client.cancellations, 0);
         await flow.continueBackup(SetupBackupAction.save);
         expect(
@@ -279,7 +258,6 @@ void main() {
         );
         client.completion.complete(client.receipt(SetupFlowPhase.completed, 7));
         expect(await run, RecoveryOutcome.completed);
-        await flow.acknowledgeFrame(saving);
         expect(client.cancellations, 0);
         expect(flow.cleanupUncertain, isFalse);
       },
@@ -295,7 +273,6 @@ void main() {
       final run = flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain);
       final failed = expectLater(run, throwsA(isA<NativeFailure>()));
       await flush();
-      await flow.acknowledgeFrame(flow.publicFrame!);
       client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
       await flow.continueFlow();
       await failed;
@@ -311,13 +288,10 @@ void main() {
     addTearDown(flow.dispose);
     final first = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
     await flush();
-    await flow.acknowledgeFrame(flow.publicFrame!);
     client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
     await flow.continueFlow();
-    await flow.acknowledgeFrame(flow.publicFrame!);
     client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
     await flow.continueBackup(SetupBackupAction.revealWords);
-    await flow.acknowledgeFrame(flow.publicFrame!);
     client.next = client.receipt(SetupFlowPhase.saving, 6);
     await flow.continueBackup(SetupBackupAction.save);
     final completed = client.receipt(SetupFlowPhase.completed, 7);
@@ -349,13 +323,10 @@ void main() {
       ),
     );
     await flush();
-    await flow.acknowledgeFrame(flow.publicFrame!);
     client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
     await flow.continueFlow();
-    await flow.acknowledgeFrame(flow.publicFrame!);
     client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
     await flow.continueBackup(SetupBackupAction.revealWords);
-    await flow.acknowledgeFrame(flow.publicFrame!);
     client.next = client.receipt(SetupFlowPhase.saving, 6);
     await flow.continueBackup(SetupBackupAction.save);
     client.cancellation = SetupFlowSnapshot(

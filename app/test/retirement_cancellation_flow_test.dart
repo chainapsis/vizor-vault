@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,27 +30,33 @@ void main() {
         await rig.app.refreshInventory();
         rig.app.selectSection(AppSection.settings);
         final calls = <String>[];
-        final client = PlatformRetirementClient();
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(PlatformCapabilityClient.channel, (
-              call,
-            ) async {
-              calls.add(call.method);
-              final id = (call.arguments as Map)['id'];
-              if (call.method == 'launchVaultRetirement') {
-                if (!confirmedCancellation) {
-                  throw PlatformException(code: 'retirement_unconfirmed');
-                }
-                return {'version': 1, 'id': id, 'status': 'cancelled'};
+        final client = PlatformRetirementClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        );
+        mockCredentialMethods(
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+          PlatformCapabilityClient.channel,
+          (call) async {
+            calls.add(call.method);
+            final id = (call.arguments as Map)['id'];
+            if (call.method == 'launchVaultRetirement') {
+              if (!confirmedCancellation) {
+                throw PlatformException(code: 'retirement_unconfirmed');
               }
-              if (call.method == 'cancelVaultRetirement') {
-                return {'version': 1, 'id': id, 'status': 'absent'};
-              }
-              throw MissingPluginException(call.method);
-            });
+              return {'version': 1, 'id': id, 'status': 'cancelled'};
+            }
+            if (call.method == 'cancelVaultRetirement') {
+              return {'version': 1, 'id': id, 'status': 'absent'};
+            }
+            throw MissingPluginException(call.method);
+          },
+        );
         addTearDown(() {
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-              .setMockMethodCallHandler(PlatformCapabilityClient.channel, null);
+          mockCredentialMethods(
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+            PlatformCapabilityClient.channel,
+            null,
+          );
         });
         rig.retirement.onLaunch = client.launch;
         rig.retirement.onCancel = client.cancel;

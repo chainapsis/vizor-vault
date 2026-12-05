@@ -1,3 +1,4 @@
+import 'support/credential_terminal_fixture.dart';
 import 'support/setup_test_steps.dart';
 
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
@@ -244,6 +245,7 @@ void main() {
 
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: controller,
@@ -311,6 +313,7 @@ void main() {
 
       await tester.pumpWidget(
         VaultApp(
+          credentialClient: appCredentialClient(),
           connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           controller: controller,
@@ -361,6 +364,7 @@ void main() {
     });
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: controller,
@@ -402,6 +406,7 @@ void main() {
       });
       await tester.pumpWidget(
         VaultApp(
+          credentialClient: appCredentialClient(),
           connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           controller: controller,
@@ -439,6 +444,7 @@ void main() {
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           VaultApp(
+            credentialClient: appCredentialClient(),
             connectionStateService: ConnectionFake(),
             passphraseService: PassphraseFake(),
             controller: signer,
@@ -482,6 +488,7 @@ void main() {
     });
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: controller,
@@ -517,6 +524,7 @@ void main() {
           ..onLaunch = () => nativeResult.future;
         await tester.pumpWidget(
           VaultApp(
+            credentialClient: appCredentialClient(),
             connectionStateService: ConnectionFake(),
             passphraseService: PassphraseFake(),
             controller: signer,
@@ -602,6 +610,7 @@ void main() {
             ..onLaunch = () => result.future;
           await tester.pumpWidget(
             VaultApp(
+              credentialClient: appCredentialClient(),
               connectionStateService: ConnectionFake(),
               passphraseService: PassphraseFake(),
               controller: signer,
@@ -683,6 +692,7 @@ void main() {
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           VaultApp(
+            credentialClient: appCredentialClient(),
             connectionStateService: ConnectionFake(),
             passphraseService: PassphraseFake(),
             controller: signer,
@@ -778,6 +788,7 @@ void main() {
     );
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         key: const ValueKey('locked'),
@@ -820,6 +831,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         key: const ValueKey('inconsistent'),
@@ -837,6 +849,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         key: const ValueKey('missing'),
@@ -966,6 +979,7 @@ void main() {
       });
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
@@ -1079,6 +1093,7 @@ void main() {
           RepaintBoundary(
             key: boundary,
             child: VaultApp(
+              credentialClient: appCredentialClient(),
               connectionStateService: ConnectionFake(),
               passphraseService: PassphraseFake(),
               controller: signer,
@@ -1141,6 +1156,7 @@ void main() {
           RepaintBoundary(
             key: boundary,
             child: VaultApp(
+              credentialClient: appCredentialClient(),
               connectionStateService: ConnectionFake(),
               passphraseService: PassphraseFake(),
               controller: signer,
@@ -1209,6 +1225,7 @@ void main() {
       });
       await tester.pumpWidget(
         VaultApp(
+          credentialClient: appCredentialClient(),
           connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           controller: signer,
@@ -1242,6 +1259,7 @@ void main() {
     addTearDown(signer.dispose);
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
@@ -1306,6 +1324,7 @@ void main() {
     addTearDown(signer.dispose);
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
@@ -1364,6 +1383,7 @@ void main() {
       final signer = _controller(ProductNative());
       addTearDown(signer.dispose);
       final app = VaultApp(
+        credentialClient: appCredentialClient(),
         accountService: RecordingAccountService()
           ..onReceiveAddressReveal = deferReceive
               ? () async => throw const NativeFailure('vault_busy')
@@ -1596,6 +1616,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         VaultApp(
+          credentialClient: appCredentialClient(),
           connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           controller: signer,
@@ -2146,6 +2167,7 @@ void main() {
         RepaintBoundary(
           key: boundaryKey,
           child: VaultApp(
+            credentialClient: appCredentialClient(),
             controller: signer,
             connectionStateService: service,
             vaultService: vault,
@@ -2597,6 +2619,7 @@ void _homeEntryRouteTests() {
       final mounts = <String>[];
       await tester.pumpWidget(
         VaultApp(
+          credentialClient: appCredentialClient(),
           controller: signer,
           accountService: RecordingAccountService()
             ..onReceiveAddressReveal = deferReceive

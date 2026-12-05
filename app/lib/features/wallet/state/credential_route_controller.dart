@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/secret_payload.dart';
+import '../../../core/native/native_client.dart';
 import 'credential_form_state.dart';
 
 enum CredentialRoutePhase { absent, active, checking, faulted }
@@ -75,7 +77,7 @@ final class CredentialRouteController extends ChangeNotifier
     final run = _current = _CredentialRun(operation, _contextFor(flow));
     _phase = CredentialRoutePhase.checking;
     _changed();
-    unawaited(_observe(run, Future.sync(start)));
+    unawaited(_observe(run, Future.sync(start), admission: true));
     return run.terminal.future;
   }
 
@@ -152,8 +154,9 @@ final class CredentialRouteController extends ChangeNotifier
 
   Future<void> _observe(
     _CredentialRun run,
-    Future<CredentialStep> pending,
-  ) async {
+    Future<CredentialStep> pending, {
+    bool admission = false,
+  }) async {
     try {
       final step = await pending;
       if (!_owns(run) || step.operation != run.operation) {
@@ -177,6 +180,18 @@ final class CredentialRouteController extends ChangeNotifier
           _finish(run, step.result);
         case CredentialFailed():
           _fail(run, step.code);
+      }
+    } on NativeFailure catch (failure) {
+      if (_owns(run) && admission) {
+        _failWith(run, failure);
+      } else if (_owns(run)) {
+        await _revoke(run);
+      }
+    } on PlatformException catch (failure) {
+      if (_owns(run) && admission) {
+        _failWith(run, failure);
+      } else if (_owns(run)) {
+        await _revoke(run);
       }
     } catch (_) {
       // Resolve an ambiguous submission by exact cancellation/terminal read,
@@ -224,7 +239,10 @@ final class CredentialRouteController extends ChangeNotifier
     _changed();
   }
 
-  void _fail(_CredentialRun run, CredentialFailureCode code) {
+  void _fail(_CredentialRun run, CredentialFailureCode code) =>
+      _failWith(run, CredentialFailure(code));
+
+  void _failWith(_CredentialRun run, Object failure) {
     if (!_owns(run)) return;
     _clearInput();
     run.challenge?.token.dispose();
@@ -234,9 +252,9 @@ final class CredentialRouteController extends ChangeNotifier
         ? CredentialRoutePhase.faulted
         : CredentialRoutePhase.absent;
     run.terminal.completeError(
-      CredentialFailure(
-        _cleanupUncertain ? CredentialFailureCode.cleanupUncertain : code,
-      ),
+      _cleanupUncertain
+          ? const CredentialFailure(CredentialFailureCode.cleanupUncertain)
+          : failure,
     );
     _changed();
   }
@@ -344,8 +362,21 @@ final class CredentialRouteController extends ChangeNotifier
     _changed();
   }
 
+  void markInputCleanupUncertain() {
+    _cleanupUncertain = true;
+    _phase = CredentialRoutePhase.faulted;
+    _frame = null;
+    final run = _current;
+    scheduleMicrotask(() {
+      if (run != null && _owns(run)) unawaited(_revoke(run));
+      _changed();
+    });
+  }
+
   void clearForPrivacy() {
-    _clearInput();
+    if (!_clearInput()) {
+      throw const CredentialFailure(CredentialFailureCode.cleanupUncertain);
+    }
     _frame = null;
     _changed();
   }

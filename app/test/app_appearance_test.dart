@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +34,7 @@ void main() {
     addTearDown(signer.dispose);
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: appCredentialClient(),
         controller: signer,
         vaultService: MemoryVaultService(
           state: VaultState.locked,

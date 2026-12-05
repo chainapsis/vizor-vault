@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
@@ -63,6 +65,7 @@ Future<void> pumpLockedProduct(
   addTearDown(signer.dispose);
   await tester.pumpWidget(
     VaultApp(
+      credentialClient: appCredentialClient(),
       passphraseService: passphrase ?? PassphraseFake(),
       controller: signer,
       vaultService: MemoryVaultService(

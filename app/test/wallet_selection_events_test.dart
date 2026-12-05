@@ -52,12 +52,7 @@ void main() {
       final replies = <Object?>[];
       unawaited(send({'version': 1, 'epoch': 2}, replies.add));
       await Future<void>.delayed(Duration.zero);
-      expect(replies, isEmpty);
-      events.single.acknowledgeFrame(rendered: true);
-      await Future<void>.delayed(Duration.zero);
-      expect(replies, [
-        {'version': 1, 'epoch': 2, 'rendered': true},
-      ]);
+      expect(replies, [null]);
       await send({'version': 1, 'epoch': 3, 'wallet': 'unexpected'}, (_) {});
       expect(events.map((event) => event.epoch), [2]);
       unawaited(
@@ -78,35 +73,28 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(events.last.forAddition, isTrue);
       expect(events.last.epoch, 4);
-      events.last.acknowledgeFrame(rendered: true);
-      await Future<void>.delayed(Duration.zero);
-      expect(replies.last, {'version': 1, 'epoch': 4, 'rendered': true});
+      expect(replies.last, isNull);
     },
   );
 
   for (final method in ['walletSelectionRetired', 'walletAdditionRetired']) {
-    test(
-      '$method rejects an unrendered retirement without a listener',
-      () async {
-        const codec = StandardMethodCodec();
-        final replies = <Object?>[];
-        unawaited(
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-              .handlePlatformMessage(
-                'com.keplr.vizor.vault/native',
-                codec.encodeMethodCall(
-                  MethodCall(method, {'version': 1, 'epoch': 5}),
-                ),
-                (value) => replies.add(
-                  value == null ? null : codec.decodeEnvelope(value),
-                ),
+    test('$method acknowledges native authority without a renderer', () async {
+      const codec = StandardMethodCodec();
+      final replies = <Object?>[];
+      unawaited(
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              'com.keplr.vizor.vault/native',
+              codec.encodeMethodCall(
+                MethodCall(method, {'version': 1, 'epoch': 5}),
               ),
-        );
-        await Future<void>.delayed(Duration.zero);
-        expect(replies, [
-          {'version': 1, 'epoch': 5, 'rendered': false},
-        ]);
-      },
-    );
+              (value) => replies.add(
+                value == null ? null : codec.decodeEnvelope(value),
+              ),
+            ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(replies, [null]);
+    });
   }
 }

@@ -94,7 +94,7 @@ void main() {
             retired = rig.walletSelections.retire(1);
           }
           await tester.pumpAndSettle();
-          expect(await retired!.rendered, isTrue);
+          expect(retired!.epoch, 1);
           expect(rig.app.stage, AppStage.checklist);
           expect(rig.app.setupIntroductionPending, isFalse);
           expect(rig.app.setupMode, mode);

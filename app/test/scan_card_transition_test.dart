@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -99,6 +101,7 @@ void main() {
             var mounts = 0;
             await tester.pumpWidget(
               VaultApp(
+                credentialClient: appCredentialClient(),
                 controller: signer,
                 connectionStateService: ConnectionFake(),
                 accountService: account,

@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
@@ -280,6 +282,7 @@ void main() {
             RepaintBoundary(
               key: captureKey,
               child: VaultApp(
+                credentialClient: appCredentialClient(),
                 passphraseService: PassphraseFake(),
                 controller: signer,
                 accountService: account,

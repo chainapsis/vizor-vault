@@ -611,13 +611,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       ),
       _ => throw StateError('Not a public setup frame'),
     };
-    return ScanPresentationCommit(
-      binding: frame,
-      onRendered: () => controller.acknowledgeSetupFrame(frame),
-      child: frame.phase == SetupFlowPhase.lockChoice
-          ? screen
-          : Semantics(identifier: identifier, child: screen),
-    );
+    return frame.phase == SetupFlowPhase.lockChoice
+        ? screen : Semantics(identifier: identifier, child: screen);
   }
 
   Widget _mainShell() => VaultEntryTransition(
