@@ -148,19 +148,22 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     XCTAssertTrue(button.isHidden)
   }
 
-  func testSuspendedNativeWordParentAllowsOnlyTheFlutterHostControl() throws {
+  func testSuspendedNativeWordParentAllowsOnlyTheFlutterHostControl() async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
       .first { $0.activationState == .foregroundActive })
     let previous = scene.windows.first { $0.isKeyWindow }
     let root = UIViewController(), parent = KeyboardToolbarNativeParent()
     let window = UIWindow(windowScene: scene)
     window.rootViewController = root; window.makeKeyAndVisible()
+    root.loadViewIfNeeded(); window.layoutIfNeeded()
     defer {
       root.dismiss(animated: false)
       window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
     }
     parent.modalPresentationStyle = .overFullScreen
-    root.present(parent, animated: false)
+    await withCheckedContinuation { continuation in
+      root.present(parent, animated: false) { continuation.resume() }
+    }
     let container = try XCTUnwrap(parent.presentationController?.containerView)
     let notifications = NotificationCenter(), messenger = KeyboardToolbarMessenger()
     let handler = VaultKeyboardToolbarHandler(messenger: messenger, notificationCenter: notifications,
