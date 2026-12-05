@@ -585,6 +585,33 @@ class FlutterCredentialPresentationTest {
         } finally { f.stop() }
     }
 
+    @Test fun publicGuidanceCannotUncoverLiveUnhiddenOrInactiveCredentialOwners() {
+        val f = Fixture()
+        try {
+            f.begin()
+            f.host.publicGuidanceAccepted()
+            assertEquals(2, f.parent.childCount)
+            f.activate()
+            f.route.interrupt(VaultFailure(VaultFailureCode.STORAGE)); idle()
+            f.host.publicGuidanceAccepted()
+            assertEquals(2, f.parent.childCount)
+            f.messenger.last("concealCredential").rendered("hidden")
+            f.foreground = false
+            f.host.publicGuidanceAccepted()
+            assertEquals(2, f.parent.childCount)
+            f.foreground = true
+            f.host.publicGuidanceAccepted()
+            assertEquals(1, f.parent.childCount)
+            assertTrue(f.route.isCurrentPresentation())
+            assertFalse(f.messenger.calls.any { it.call.method == "releaseCredential" })
+            assertFalse(f.host.awaitRevokedRelease { fail("Guidance cannot invent native drain") })
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.submit())
+            f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            assertEquals("A later lifecycle cover cannot reuse old guidance", 2, f.parent.childCount)
+            assertEquals(0, f.nativeAttempts)
+        } finally { f.stop() }
+    }
+
     @Test fun pendingReleaseAdmissionFailsOnceAndLateAckCannotReviveIt() {
         for (change in listOf("malformed", "close", "transport", "detach", "interrupt")) {
             val f = Fixture()

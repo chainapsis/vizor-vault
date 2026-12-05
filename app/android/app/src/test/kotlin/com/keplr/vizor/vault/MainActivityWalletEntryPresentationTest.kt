@@ -280,6 +280,41 @@ class MainActivityWalletEntryPresentationTest {
         } finally { f.close() }
     }
 
+    @Test fun acknowledgedLockFailureUncoversGuidanceWithoutReleasingFailedCredentialCleanup() {
+        val messenger = Messenger()
+        val f = Fixture(messenger)
+        try {
+            f.call("retireWalletEntryWaiting")
+            messenger.calls.clear()
+            val credential = f.renderer.present(FlutterCredentialRequest(
+                CredentialFlow.UNLOCK, WalletPasscodePurpose.UNLOCK, WalletCredentialMethod.PASSWORD,
+                setOf(CredentialAction.BACK), deadline = { null }, current = { true },
+                attempt = { _, _ -> error("Fault guidance cannot authenticate") },
+                cancel = { done -> done(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) },
+                completed = { assertTrue(it.isFailure) },
+            ))
+            f.renderer.idle()
+            assertTrue(f.renderer.inputActive)
+            f.call("beginWalletRetirementCover", 100L)
+            f.set("recoveryFault", true)
+            f.call("showWalletLockFailureGuidance")
+            f.renderer.idle()
+            assertEquals("lockFailure", (messenger.calls.single().arguments as Map<*, *>)["surface"])
+            assertEquals(3, f.parent.childCount)
+            assertFalse(f.renderer.inputActive)
+            messenger.replySurface()
+            assertEquals("The exact opaque guidance must be visible after its ACK", 1, f.parent.childCount)
+            assertTrue(f.activity.recoveryCustodyFault())
+            assertTrue(credential.isCurrentPresentation())
+            assertTrue(credential.blocksUserBack)
+            assertFalse(f.renderer.host.awaitRevokedRelease { fail("Failed cleanup cannot admit an inspection") })
+            assertFalse(f.renderer.calls.any { it.method == "releaseCredential" })
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.renderer.submit())
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.renderer.action(CredentialAction.BACK))
+            assertEquals("vault_storage", inspect(f).error)
+        } finally { f.close() }
+    }
+
     @Test fun openInspectionWithoutOldLeaseDoesNotInventAFrameAndNonReadyInventoryCannotAdoptOne() {
         val messenger = Messenger()
         val f = Fixture(messenger)

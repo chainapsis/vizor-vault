@@ -239,7 +239,7 @@ No v1 compatibility decoder. Install its subscriber before the shared-channel
 is idempotent for the same engine binding and is repeated only after an actual
 mounted Dart resume. It grants no storage, authentication or visual release.
 
-The required order is native cover/revoke → secret hidden ACK → public waiting
+The normal handoff order is native cover/revoke → secret hidden ACK → public waiting
 or guidance frame ACK → credential-barrier release ACK → native safe-cover
 decision. One arbiter composes these surfaces, so waiting/guidance never exposes
 old input or a second live credential renderer. A native successor can instead
@@ -252,8 +252,14 @@ Waiting and final Home/failure are separate revisions. The native entry result
 and the final rendered frame may arrive in either order. Existing AppController
 inventory/context proof must agree before final Home/failure ACK; a waiting ACK
 cannot substitute. Guidance/replacement supersedes any pending old ACK. Native
-keeps the cover on missing listener, bad ACK or uncertain cleanup; no timer,
-frame acknowledgement or public signal grants a protected action.
+keeps the cover on missing listener, bad ACK or uncertain cleanup. On Android,
+an exact acknowledged opaque `lockFailure` frame may uncover public guidance
+after the exact secret-hidden ACK even when native cleanup failed. This removes
+only the current window's visual cover: the hidden credential owner, pending
+native drain, custody fault and blocked credential admission remain in place;
+it does not release the credential barrier or acknowledge native handoff. A
+later lifecycle cover requires fresh guidance proof. No timer, frame
+acknowledgement or public signal grants a protected action.
 
 Non-entry credential operations do not reinterpret their public successor as
 `home`. Waiting is bound to the existing caller lease, native credential owner,

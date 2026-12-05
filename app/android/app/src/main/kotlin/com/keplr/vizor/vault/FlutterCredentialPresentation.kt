@@ -305,7 +305,7 @@ internal class FlutterCredentialHost(
 
     fun publicGuidanceAccepted() {
         requireMain()
-        route?.publicOpaqueFrameAccepted() ?: publicSuccessorAccepted()
+        route?.publicGuidanceAccepted() ?: publicSuccessorAccepted()
     }
 
     fun canPublishPublicOpaque(): Boolean = route?.isReadyForPublicOpaque() ?: true
@@ -744,6 +744,17 @@ internal class FlutterCredentialHost(
 
         /** Exact v2 opaque waiting/guidance ACK; it grants no native authority. */
         fun publicOpaqueFrameAccepted() { requireMain(); if (route === this && ending) { publicOpaque = true; releaseIfReady() } }
+
+        /** Exact fault-guidance ACK uncovers only public pixels, not the native owner. */
+        fun publicGuidanceAccepted() {
+            requireMain()
+            if (!isReadyForPublicOpaque() || !currentWindow() || visualFault) return
+            publicOpaque = true
+            removeOwnCover()
+            // Failed cleanup retains the hidden route and pending native drain.
+            // Only an actual handoff can release the credential barrier.
+            releaseIfReady()
+        }
 
         /** Native words/OS successor must already be opaque and mounted. */
         fun nativeOpaqueSuccessorInstalled(view: View) {
