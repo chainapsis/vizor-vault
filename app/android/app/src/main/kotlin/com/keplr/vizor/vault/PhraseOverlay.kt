@@ -34,6 +34,7 @@ internal class AndroidPhraseOverlay(
     private val coordinator: AndroidVaultCoordinator,
     private val foreground: () -> Boolean,
     private val idle: AndroidIdlePreferenceController? = null,
+    private val nativePresented: () -> Unit = {},
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable, NativeAppearanceSurface {
     private val dictionary = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
@@ -48,10 +49,6 @@ internal class AndroidPhraseOverlay(
     }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
-    private var credentialSurface: CredentialNativeSurface? = null
-    fun credentialSurface(): CredentialNativeSurface = credentialSurface
-        ?: CredentialNativeSurface(this, hiddenSiblings.toList()) { !closing && finished == null }
-            .also { credentialSurface = it }
     private val wordPrivacyNotice = NativeWordPrivacyNotice()
     private val scroll = NativeEdgeFadeScrollView(context)
     private var words: AndroidPhraseWords? = null
@@ -61,6 +58,9 @@ internal class AndroidPhraseOverlay(
     private val primaryButtons = mutableListOf<Button>()
     private val wakeOwner = Any()
     private var closing = false
+    private var detaching = false
+    private var privateSurfaceReady = false
+    internal val privacyReady get() = privateSurfaceReady && !closing && parent != null
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
 
@@ -100,16 +100,7 @@ internal class AndroidPhraseOverlay(
 
     fun present(parent: ViewGroup) {
         check(Looper.myLooper() == Looper.getMainLooper())
-        repeat(parent.childCount) { index ->
-            val child = parent.getChildAt(index)
-            hiddenSiblings.add(child to child.importantForAccessibility)
-            child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        }
-        wordPrivacyNotice.beforeReveal(parent)
-        parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        NativeEntryMotion.showContent(this)
-        requestApplyInsets()
-        requestFocus()
+        check(this.parent == null && !closing)
         coordinator.revealPhrase(id, SystemClock.elapsedRealtime() + 120_000, { failure ->
             val reason = if (!foreground() && failure.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.INACTIVE))
                 VaultFailure(VaultFailureCode.PHRASE_INTERRUPTED) else failure
@@ -121,8 +112,18 @@ internal class AndroidPhraseOverlay(
             try {
                 if (!foreground()) throw VaultFailure(VaultFailureCode.INACTIVE)
                 words = AndroidPhraseWords(result.getOrThrow() ?: throw VaultFailure(VaultFailureCode.NATIVE))
+                repeat(parent.childCount) { index ->
+                    val child = parent.getChildAt(index)
+                    hiddenSiblings.add(child to child.importantForAccessibility)
+                    child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+                wordPrivacyNotice.beforeReveal(parent)
+                parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 render()
-                (activity as? MainActivity)?.resumeNativeCredentialSuccessor(CredentialFlow.PHRASE)
+                privateSurfaceReady = !closing && words != null
+                requestApplyInsets()
+                requestFocus()
+                nativePresented()
                 requestAccessibilityFocus(phraseHeading)
             } catch (error: Exception) { finish(Result.failure(error as? VaultFailure ?: VaultFailure(VaultFailureCode.NATIVE))) }
         }
@@ -145,8 +146,9 @@ internal class AndroidPhraseOverlay(
     fun interrupt() = finish(Result.failure(VaultFailure(VaultFailureCode.PHRASE_INTERRUPTED)))
 
     override fun onDetachedFromWindow() {
-        if (!closing) close()
-        super.onDetachedFromWindow()
+        detaching = true
+        try { if (!closing) close() }
+        finally { detaching = false; super.onDetachedFromWindow() }
     }
 
     private fun render() {
@@ -230,6 +232,7 @@ internal class AndroidPhraseOverlay(
     private fun finish(result: Result<Unit>) {
         if (closing) return
         closing = true
+        privateSurfaceReady = false
         NativeEntryMotion.cancel(this)
         // Conceal before erasure/retirement. Keep the opaque modal mounted
         // until exact Rust cancellation and serial protected-read cleanup join.
@@ -241,21 +244,23 @@ internal class AndroidPhraseOverlay(
         words = null
         idle?.endSecret(wakeOwner)
         coordinator.closePhrase(id) { cleanup ->
-            val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
-            finished = cleanup
-            val returnCover = NativeEntryMotion.installFlutterReturnCover(this)
-            (parent as? ViewGroup)?.removeView(this)
-            hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
-            hiddenSiblings.clear()
-            NativeEntryMotion.revealFlutter(returnCover)
-            val callback = completion
-            completion = null
-            val waiters = closeWaiters.toList()
-            closeWaiters.clear()
-            // An engine completion may throw during detach. It must not strand
-            // another exact cancellation waiting for the same terminal cleanup.
-            runCatching { callback?.invoke(outcome) }
-            waiters.forEach { waiter -> runCatching { waiter(cleanup) } }
+            val delivered = {
+                val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
+                finished = cleanup
+                (parent as? ViewGroup)?.removeView(this)
+                hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
+                hiddenSiblings.clear()
+                val callback = completion
+                completion = null
+                val waiters = closeWaiters.toList()
+                closeWaiters.clear()
+                // An engine completion may throw during detach. It must not strand
+                // another exact cancellation waiting for the same terminal cleanup.
+                runCatching { callback?.invoke(outcome) }
+                waiters.forEach { waiter -> runCatching { waiter(cleanup) } }
+            }
+            if (detaching) android.os.Handler(Looper.getMainLooper()).post { delivered() }
+            else delivered()
         }
     }
 

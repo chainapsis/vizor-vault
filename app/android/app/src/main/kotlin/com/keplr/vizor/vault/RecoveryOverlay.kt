@@ -54,13 +54,13 @@ internal class AndroidRecoveryOverlay(
     private val coordinator: AndroidVaultCoordinator,
     private val idle: AndroidIdlePreferenceController? = null,
     private val mode: AndroidRecoverySession.Mode,
-    private val setupMethod: WalletCredentialMethod = WalletCredentialMethod.PIN,
+    private var setupMethod: WalletCredentialMethod = WalletCredentialMethod.PIN,
     private val setupUseBiometrics: Boolean = false,
     private val publicPhase: (SetupBackupPhase, Boolean) -> Unit,
-    private val presentCredential: (FlutterCredentialRequest) -> FlutterCredentialHost.Presentation = {
-        (activity as? MainActivity)?.presentFlutterCredential(it)
-            ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-    },
+    private val credentialAccepted: () -> Unit = {},
+    private val credentialRewound: () -> Unit = {},
+    private val credentialCancelled: () -> Unit = {},
+    private val nativePresented: () -> Unit = {},
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable, NativeAppearanceSurface {
     private var recoverySession: AndroidRecoverySession? = null
@@ -69,6 +69,9 @@ internal class AndroidRecoveryOverlay(
     private var cancelSetupCheck: (() -> Unit)? = null
     private var setupCheckPending = false
     private var retirementAfterCheck: (() -> Unit)? = null
+    private val checkWaiters = mutableListOf<() -> Unit>()
+    private var credentialOwner: CredentialOperationOwner? = null
+    private var returningToChoice = false
 
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val style = NativeVizorStyle(context)
@@ -93,15 +96,16 @@ internal class AndroidRecoveryOverlay(
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var closeControl: View? = null
     private var closed = false
+    private var detaching = false
+    private var privateSurfaceReady = false
+    internal val privacyReady get() = privateSurfaceReady && !closed && parent != null
     private var publicDetached = false
     private var publicBackupPhase: SetupBackupPhase? = null
     private var presentationParent: ViewGroup? = null
     val isPubliclyDetached get() = publicDetached && parent == null && passcodeOverlay == null &&
         biometricPrompt == null && !setupCheckPending && enteredWords == null && column.childCount == 0
     private var setupWordsRevealed = false
-    private var passcodeOverlay: FlutterCredentialHost.Presentation? = null
-    private var credentialPresentation: FlutterCredentialHost.Presentation? = null
-    private var credentialSurface: CredentialNativeSurface? = null
+    private var passcodeOverlay: CredentialSecurityOwner? = null
     private var setupBiometricNotice: String? = null
     private var wantsBiometrics = false
     private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
@@ -195,13 +199,19 @@ internal class AndroidRecoveryOverlay(
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    fun present(parent: ViewGroup) {
+    fun present(parent: ViewGroup, credential: CredentialOperationOwner? = null) {
         check(Looper.myLooper() == Looper.getMainLooper())
         check(!closed && this.parent == null)
         val continuingPublicBackup = publicDetached && mode == AndroidRecoverySession.Mode.CREATE &&
             recoverySession?.phase == AndroidRecoverySession.Phase.REVEALING
         presentationParent = parent
+        if (credential != null) credentialOwner = credential
         publicDetached = false
+        if (recoverySession == null) {
+            wantsBiometrics = setupUseBiometrics
+            presentSetupCredential(parent, setupMethod)
+            return
+        }
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
         repeat(parent.childCount) { index ->
             val child = parent.getChildAt(index)
@@ -220,24 +230,21 @@ internal class AndroidRecoveryOverlay(
         }
         requestApplyInsets()
         requestFocus()
-        if (recoverySession == null) {
-            wantsBiometrics = setupUseBiometrics
-            presentSetupCredential(parent, setupMethod)
-        }
-        else {
-            render()
-            if (!publicDetached && session.phase == AndroidRecoverySession.Phase.REVEALING)
-                requestAccessibilityFocus(revealHeading, session.phase)
-        }
+        render()
+        privateSurfaceReady = !closed && !publicDetached && this.parent === parent
+        if (privateSurfaceReady) nativePresented()
+        if (!publicDetached && session.phase == AndroidRecoverySession.Phase.REVEALING)
+            requestAccessibilityFocus(revealHeading, session.phase)
     }
 
-    /** Called beneath an already installed opaque public-frame cover, never terminal close. */
+    /** Erase native word controls and detach them before publishing a public parent state. */
     fun detachForPublic(): Boolean {
         if (closed || passcodeOverlay != null || biometricPrompt != null || setupCheckPending) return false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         clearFocus()
         clearColumn()
         publicDetached = true
+        privateSurfaceReady = false
         (parent as? ViewGroup)?.removeView(this)
         hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
         hiddenSiblings.clear()
@@ -280,7 +287,7 @@ internal class AndroidRecoveryOverlay(
 
     fun handleBack(): Boolean {
         if (closed || publicDetached) return false
-        passcodeOverlay?.let { return it.handleBack() }
+        if (passcodeOverlay != null) return false
         if (commitSurfaceBusy) return true
         if (enteredWords != null) { hideEnteredWords(); return true }
         if (imeVisible) {
@@ -321,8 +328,9 @@ internal class AndroidRecoveryOverlay(
     }
 
     override fun onDetachedFromWindow() {
-        if (!closed && !publicDetached) close()
-        super.onDetachedFromWindow()
+        detaching = true
+        try { if (!closed && !publicDetached) close() }
+        finally { detaching = false; super.onDetachedFromWindow() }
     }
 
     private fun render() {
@@ -1168,7 +1176,8 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun presentSetupCredential(parent: ViewGroup, method: WalletCredentialMethod) {
-        lateinit var credentialOverlay: FlutterCredentialHost.Presentation
+        val operation = credentialOwner ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        returningToChoice = false
         val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
             setupCheckPending = true
             cancelSetupCheck = coordinator.checkRecoveryPIN(profile, credential) { result ->
@@ -1176,39 +1185,74 @@ internal class AndroidRecoveryOverlay(
                 cancelSetupCheck = null
                 setupAuthorization = result.getOrNull()
                 if (closed) retirementAfterCheck?.invoke() else reply(result.map { ByteArray(0) })
+                val waiters = checkWaiters.toList()
+                checkWaiters.clear()
+                waiters.forEach { it() }
             }.takeIf { setupCheckPending }
         }
         val completed: (Result<ByteArray?>) -> Unit = { result ->
             passcodeOverlay = null
             if (!closed) {
-                if (result.isSuccess && setupAuthorization != null) {
-                    credentialOverlay.afterSecretHidden {
-                        if (!closed) {
-                            if (wantsBiometrics) presentSetupBiometric() else continueAfterSetupLock()
-                        }
-                    }
+                if (returningToChoice) {
+                    returningToChoice = false
+                    publicDetached = true
+        privateSurfaceReady = false
+                    clearColumn()
+                    updateKeepAwake()
+                    credentialCancelled()
+                } else if (result.isSuccess && setupAuthorization != null) {
+                    credentialAccepted()
+                    if (wantsBiometrics) presentSetupBiometric() else continueAfterSetupLock()
                 } else finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.STORAGE)))
             }
         }
-        val surface = CredentialNativeSurface(this, hiddenSiblings.toList()) {
-            !closed && !publicDetached && this.parent === parent
-        }.also { credentialSurface = it }
-        credentialOverlay = presentCredential(FlutterCredentialRequest(
-            if (mode == AndroidRecoverySession.Mode.CREATE) CredentialFlow.CREATE else CredentialFlow.RESTORE,
-            WalletPasscodePurpose.SET, method, setOf(CredentialAction.BACK),
-            deadline = { null }, current = { !closed && !publicDetached && this.parent === parent },
-            nativeSurface = surface, attempt = attempt,
-            cancel = { done -> done(Result.success(Unit)) }, completed = completed,
+        passcodeOverlay = operation.credential(CredentialSecurityRequest(
+            operation.operation, WalletPasscodePurpose.SET, method,
+            deadline = { null },
+            current = { !closed && !publicDetached && recoverySession == null && presentationParent === parent },
+            attempt = attempt,
+            cancel = { done ->
+                returningToChoice = !closed && recoverySession == null && operation.isExplicitRevoke
+                cancelCredentialCheck(done)
+            },
+            rewound = {
+                check(!closed && recoverySession == null && !setupCheckPending && setupAuthorization == null)
+                passcodeOverlay = null
+                credentialRewound()
+            },
+            completed = completed,
         ))
-        passcodeOverlay = credentialOverlay
-        credentialPresentation = credentialOverlay
+    }
+
+    private fun cancelCredentialCheck(done: (Result<Unit>) -> Unit) {
+        val release = {
+            val token = setupAuthorization
+            setupAuthorization = null
+            if (token == null) done(Result.success(Unit)) else coordinator.releaseRecoveryPIN(token, done)
+        }
+        if (setupCheckPending) {
+            checkWaiters += release
+            cancelSetupCheck?.invoke()
+        } else release()
+    }
+
+    fun resumeCredential(operation: CredentialOperationOwner) {
+        check(!closed && recoverySession == null && passcodeOverlay == null && !setupCheckPending && setupAuthorization == null)
+        credentialOwner = operation
+        publicDetached = false
+        presentSetupCredential(checkNotNull(presentationParent), setupMethod)
+    }
+
+    fun restartCredential(operation: CredentialOperationOwner, method: WalletCredentialMethod, biometrics: Boolean) {
+        check(isPubliclyDetached && recoverySession == null && setupAuthorization == null)
+        setupMethod = method
+        wantsBiometrics = biometrics
+        resumeCredential(operation)
     }
 
     private fun presentSetupBiometric() {
         // Consent was collected on the method page. Keep the same checked
         // credential, native owner, enrollment operation and durable binding.
-        clearColumn()
-        mountSetupProgressBar(NativeSetupProgress.Step.LOCK, SetupProgressModel.biometrics)
         var promptAvailability = AndroidVaultBiometrics.Availability.UNAVAILABLE
         biometricPrompt = AndroidVaultBiometrics.beginEnrollment(activity, setupMethod,
             setupPromptError = { code -> promptAvailability = AndroidVaultBiometrics.classifySetupPromptError(code) },
@@ -1247,14 +1291,11 @@ internal class AndroidRecoveryOverlay(
     private fun continueAfterSetupLock() {
         try {
             recoverySession = newSession()
-            render()
-            if (!publicDetached) credentialSurface?.resume()?.let {
-                credentialPresentation?.nativeOpaqueSuccessorInstalled(it)
-            }
-            credentialPresentation?.nativeHandoffCompleted()
-            if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
+            if (mode == AndroidRecoverySession.Mode.CREATE &&
+                session.phase == AndroidRecoverySession.Phase.REVEALING && !setupWordsRevealed) render()
+            else present(checkNotNull(presentationParent))
+            if (session.phase == AndroidRecoverySession.Phase.REVEALING && parent != null)
                 requestAccessibilityFocus(revealHeading, session.phase)
-            }
         } catch (error: Exception) { finish(Result.failure(error)) }
     }
 
@@ -1277,6 +1318,7 @@ internal class AndroidRecoveryOverlay(
     private fun finish(result: Result<Unit>) {
         if (closed) return
         closed = true
+        privateSurfaceReady = false
         val prompt = biometricPrompt.also { biometricPrompt = null }
         val enrollment = biometricEnrollment.also { biometricEnrollment = null }
         val promptClean = runCatching { prompt?.close() }.isSuccess
@@ -1291,20 +1333,21 @@ internal class AndroidRecoveryOverlay(
         clearColumn()
         updateKeepAwake()
         val retired: (Result<Unit>) -> Unit = { cleanup ->
-            val returnCover = NativeEntryMotion.installFlutterReturnCover(this)
-            (parent as? ViewGroup)?.removeView(this)
-            hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
-            hiddenSiblings.clear()
-            NativeEntryMotion.revealFlutter(returnCover)
-            val committed = if (recoverySession != null) submission.terminalOutcome else null
-            val outcome = when {
-                cleanup.isFailure || !biometricClean -> failure(VaultFailureCode.STORAGE)
-                committed?.isSuccess == true -> committed
-                (committed?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE -> committed
-                else -> terminalResult
+            val delivered = {
+                (parent as? ViewGroup)?.removeView(this)
+                hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
+                hiddenSiblings.clear()
+                val committed = if (recoverySession != null) submission.terminalOutcome else null
+                val outcome = when {
+                    cleanup.isFailure || !biometricClean -> failure(VaultFailureCode.STORAGE)
+                    committed?.isSuccess == true -> committed
+                    (committed?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE -> committed
+                    else -> terminalResult
+                }
+                callback?.invoke(outcome)
             }
-            try { callback?.invoke(outcome) }
-            finally { if (cleanup.isSuccess && biometricClean) credentialPresentation?.nativeHandoffCompleted() }
+            if (detaching) android.os.Handler(Looper.getMainLooper()).post { delivered() }
+            else delivered()
         }
         val retire: () -> Unit = {
             retirementAfterCheck = null

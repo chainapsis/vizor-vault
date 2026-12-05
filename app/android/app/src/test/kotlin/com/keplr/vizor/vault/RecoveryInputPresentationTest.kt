@@ -240,7 +240,7 @@ class RecoveryInputPresentationTest {
                 val recoverySession = AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
                     AndroidRecoverySession.Mode.RESTORE)
                 val recovery = AndroidRecoveryOverlay(activity, { recoverySession }, AndroidVaultProfile.entries.first(),
-                    checkedSetup.coordinator, mode = AndroidRecoverySession.Mode.RESTORE, presentCredential = CredentialTestRenderer.forActivity(activity)::present, publicPhase = { _, _ -> }) {}
+                    checkedSetup.coordinator, mode = AndroidRecoverySession.Mode.RESTORE, publicPhase = { _, _ -> }) {}
                 try {
                     checkedSetup.present(recovery, root)
                     val recoveryInput = recovery.findViewById<EditText>(R.id.vault_native_recovery_word_input)
@@ -828,33 +828,6 @@ class RecoveryInputPresentationTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun nativeExitRemovesThePrivateSurfaceBeforeThePublicGroundCoverRevealsFlutter() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        try {
-            val activity = controller.get()
-            val parent = FrameLayout(activity)
-            val privateSurface = FrameLayout(activity).apply {
-                setBackgroundColor(NativeVizorStyle(activity).ground)
-                addView(View(activity))
-            }
-            parent.addView(privateSurface)
-            activity.setContentView(parent)
-            withAnimatorScale(1f) {
-                val returnCover = NativeEntryMotion.installFlutterReturnCover(privateSurface)
-                assertNotNull(returnCover)
-                assertSame(parent, returnCover?.parent)
-                assertEquals(0f, privateSurface.getChildAt(0).alpha)
-                parent.removeView(privateSurface)
-                assertNull(privateSurface.parent)
-                assertSame(parent, returnCover?.parent)
-                NativeEntryMotion.revealFlutter(returnCover)
-                assertEquals(220L, returnCover?.animate()?.duration)
-                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
-                assertNull(returnCover?.parent)
-            }
-        } finally { controller.pause().stop().destroy() }
-    }
-
     @Test fun reducedMotionShowsNativeContentImmediatelyWithoutFadingTheOpaqueRoot() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {
@@ -970,7 +943,7 @@ class RecoveryInputPresentationTest {
                     AndroidRecoverySession.Mode.CREATE)
             },
             AndroidVaultProfile.entries.first(), coordinator, null, AndroidRecoverySession.Mode.CREATE,
-            setupUseBiometrics = true, presentCredential = CredentialTestRenderer.forActivity(activity)::present, publicPhase = { phase, later -> publicNotices.add(phase to later) },
+            setupUseBiometrics = true, publicPhase = { phase, later -> publicNotices.add(phase to later) },
         ) {}
         try {
             org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
@@ -1027,7 +1000,7 @@ class RecoveryInputPresentationTest {
             val coordinator = checkedSetup.coordinator
             val completions = mutableListOf<Result<Unit>>()
             val overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.STRONGBOX, coordinator,
-                mode = mode, presentCredential = CredentialTestRenderer.forActivity(activity)::present, publicPhase = { _, _ -> }) {
+                mode = mode, publicPhase = { _, _ -> }) {
                 completions.add(it)
             }
             val root = FrameLayout(activity)
@@ -1079,7 +1052,7 @@ class RecoveryInputPresentationTest {
                     overlay.cancelSetup(failureCode)
                     shadowOf(Looper.getMainLooper()).idle()
                     assertNull(overlay.parent)
-                    assertTrue(descendants(root).none { it is WalletCredentialOverlay })
+                    assertTrue(descendants(root).none { it is NativeSecretWordCell || it is EditText })
                     assertEquals(failureCode, (completions.single().exceptionOrNull() as VaultFailure).code)
                     assertEquals(1, native.aborts)
                     assertEquals(1, checkedSetup.releases)
@@ -1134,13 +1107,11 @@ class RecoveryInputPresentationTest {
                 else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }, RoundScheduler())
         val parent = activity.findViewById<ViewGroup>(android.R.id.content)
         val publicPhases = mutableListOf<SetupBackupPhase>()
-        var publicCover: SetupFrameCover? = null
         lateinit var overlay: AndroidRecoveryOverlay
         overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.entries.first(), coordinator, idle = idle,
             mode = mode,
-            presentCredential = CredentialTestRenderer.forActivity(activity)::present, publicPhase = { phase, _ ->
-                publicCover?.close()
-                publicCover = SetupFrameCover(parent) { overlay.detachForPublic() }
+            publicPhase = { phase, _ ->
+                assertTrue(overlay.detachForPublic())
                 publicPhases.add(phase)
             }) { completions.add(it) }
         if (keepAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1169,7 +1140,9 @@ class RecoveryInputPresentationTest {
             parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
             parent.layout(0, 0, 375, 812)
-            assertEquals(listOf("This screen hides your secret passphrase from TalkBack."), privacyAnnouncements)
+            val initiallyPublic = mode == AndroidRecoverySession.Mode.CREATE && !confirmed
+            assertEquals(if (initiallyPublic) emptyList<String>() else
+                listOf("This screen hides your secret passphrase from TalkBack."), privacyAnnouncements)
             assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == activity.getString(R.string.native_phrase_talkback_warning)
             })
@@ -1177,9 +1150,9 @@ class RecoveryInputPresentationTest {
                 assertEquals(listOf(SetupBackupPhase.INTRODUCTION), publicPhases)
                 assertTrue(overlay.isPubliclyDetached)
                 assertEquals(0, native.aborts)
-                assertTrue(checkNotNull(publicCover).acknowledge())
                 overlay.continuePublicBackup("revealWords")
                 settle(parent, 375, 812)
+                assertEquals(listOf("This screen hides your secret passphrase from TalkBack."), privacyAnnouncements)
             }
             assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             if (confirmed) {
@@ -1236,8 +1209,7 @@ class RecoveryInputPresentationTest {
                         assertEquals(1, native.aborts)
                         return
                     }
-                    assertTrue(checkNotNull(publicCover).acknowledge())
-                    overlay.continuePublicBackup("showWordsAgain")
+                        overlay.continuePublicBackup("showWordsAgain")
                     assertTrue(completions.isEmpty())
                     assertEquals(1, native.creates)
                     assertEquals(AndroidRecoverySession.Phase.REVEALING, session.phase)
@@ -1295,7 +1267,6 @@ class RecoveryInputPresentationTest {
         } finally {
             overlay.close()
             checkedSetup.close()
-            publicCover?.close()
             assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             controller.pause().stop().destroy()
             check(fonts.delete())
@@ -1363,12 +1334,11 @@ class RecoveryInputPresentationTest {
         val root = FrameLayout(activity)
         activity.setContentView(root)
         var publicPhase: SetupBackupPhase? = null
-        var publicCover: SetupFrameCover? = null
         lateinit var overlay: AndroidRecoveryOverlay
         overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.entries.first(), coordinator,
             mode = mode,
-            presentCredential = CredentialTestRenderer.forActivity(activity)::present, publicPhase = { phase, _ ->
-                publicCover = SetupFrameCover(root) { overlay.detachForPublic() }
+            publicPhase = { phase, _ ->
+                assertTrue(overlay.detachForPublic())
                 publicPhase = phase
             }) {}
         checkedSetup.present(overlay, root)
@@ -1530,7 +1500,6 @@ class RecoveryInputPresentationTest {
         } finally {
             overlay.close()
             checkedSetup.close()
-            publicCover?.close()
             activityController.pause().stop().destroy()
             check(fontAssets.delete())
         }

@@ -113,22 +113,42 @@ class MainActivityLaunchTest {
         assertTrue((second["epoch"] as Long) > (first["epoch"] as Long))
     }
 
-    @Test fun walletRetirementCoverRequiresExactRenderedReplyAndNativeLockInEitherOrder() {
-        val gate = WalletRetirementCoverGate()
-        gate.begin(7)
-        assertTrue(gate.isPending())
-        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 7, "rendered" to true)))
-        assertTrue(gate.lockCompleted(7))
-        assertFalse(gate.isPending())
-
-        gate.begin(8)
-        assertFalse(gate.lockCompleted(8))
-        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 7, "rendered" to true)))
-        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 8.0, "rendered" to true)))
-        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 8, "rendered" to false)))
-        assertFalse(gate.rendered(mapOf("version" to 1, "epoch" to 8, "rendered" to true, "extra" to 1)))
-        assertTrue(gate.rendered(mapOf("version" to 1, "epoch" to 8, "rendered" to true)))
-        assertFalse(gate.isPending())
+    @Test fun explicitLockSettlesWithoutRetirementEventWhileLifecycleStillPublishesOne() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        val events = mutableListOf<String>()
+        val messenger = object : io.flutter.plugin.common.BinaryMessenger {
+            override fun send(channel: String, message: java.nio.ByteBuffer?) = send(channel, message, null)
+            override fun send(channel: String, message: java.nio.ByteBuffer?, callback: io.flutter.plugin.common.BinaryMessenger.BinaryReply?) {
+                val source = checkNotNull(message).duplicate().apply { flip() }
+                events += io.flutter.plugin.common.StandardMethodCodec.INSTANCE.decodeMethodCall(source).method
+            }
+            override fun setMessageHandler(channel: String, handler: io.flutter.plugin.common.BinaryMessenger.BinaryMessageHandler?) = Unit
+        }
+        ReflectionHelpers.setField(activity, "accountChannel", io.flutter.plugin.common.MethodChannel(messenger, "native"))
+        activity.lifecycleWalletLock = { true }
+        val values = mutableListOf<Any?>()
+        val reply = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(result: Any?) { values += result }
+            override fun error(code: String, message: String?, details: Any?) = fail(code)
+            override fun notImplemented() = fail("Expected Lock")
+        }
+        val executor = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(activity, "probeExecutor")
+        try {
+            MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", io.flutter.plugin.common.MethodChannel.Result::class.java)
+                .apply { isAccessible = true }.invoke(activity, reply)
+            executor.submit {}.get(1, java.util.concurrent.TimeUnit.SECONDS)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(listOf(mapOf("version" to 1, "status" to "locked")), values)
+            assertTrue(events.isEmpty())
+            assertFalse(AndroidWalletLockAdmission.process.isDraining())
+            MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }.invoke(activity)
+            assertEquals(listOf("walletSelectionRetired"), events)
+            assertTrue(privacyCover(activity).held)
+        } finally {
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply { isAccessible = true }.invoke(activity)
+        }
     }
 
     @Test fun destroyedActivityAbandonsQueuedLockAndRecreatedForegroundRetriesBeforeOpening() {
@@ -138,7 +158,7 @@ class MainActivityLaunchTest {
         first.setContentView(android.widget.FrameLayout(first))
         first.lifecycleWalletLock = {
             assertNotNull(
-                ReflectionHelpers.getField<android.view.View?>(first, "walletEntryPrivacyCover"),
+                privacyCover(first),
             )
             false
         }
@@ -164,7 +184,7 @@ class MainActivityLaunchTest {
         try {
             lock.invoke(first)
             assertTrue(AndroidWalletLockAdmission.process.isDraining())
-            assertNotNull(ReflectionHelpers.getField<android.view.View?>(first, "walletEntryPrivacyCover"))
+            assertNotNull(privacyCover(first))
 
             shutdown.invoke(first)
             releaseBlocker.countDown()
@@ -181,10 +201,7 @@ class MainActivityLaunchTest {
                     AndroidViewingBootstrapState.classify(nativeStatus = 1),
                 )
                 assertNotNull(
-                    ReflectionHelpers.getField<android.view.View?>(
-                        recreated,
-                        "walletEntryPrivacyCover",
-                    ),
+                    privacyCover(recreated),
                 )
             } finally {
                 shutdown.invoke(recreated)
@@ -252,7 +269,7 @@ class MainActivityLaunchTest {
     }
 
     @Test @Config(shadows = [LockTestDictionaryBridge::class])
-    fun persistentLifecycleLockFailureNeedsOpaquePublicGuidanceAndItsAckCannotClearTheFault() {
+    fun persistentLifecycleLockFailurePublishesOnlyAGlobalFactAndPrivacyReadinessCannotClearTheFault() {
         assertFalse(AndroidWalletLockAdmission.process.isDraining())
         AndroidViewingBootstrapState.ready()
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
@@ -264,7 +281,6 @@ class MainActivityLaunchTest {
             } as VaultNativeSessions, { error("Guidance cannot acquire a custody owner") }, {},
             nativeAccess = SyntheticVaultNative())
         ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(coordinator))
-        val renderer = CredentialTestRenderer.forActivity(activity).apply { autoRender = false }
         activity.lifecycleWalletLock = { false }
         val clockReads = java.util.concurrent.atomic.AtomicInteger()
         activity.lifecycleWalletLockNow = {
@@ -288,49 +304,46 @@ class MainActivityLaunchTest {
                 VaultFailureCode.UNAVAILABLE,
                 AndroidViewingBootstrapState.classify(nativeStatus = 1),
             )
-            val cover = ReflectionHelpers.getField<android.view.View?>(
-                activity,
-                "walletEntryPrivacyCover",
-            )
-            assertNotNull(cover)
-            fun descendants(view: android.view.View): List<android.view.View> =
-                listOf(view) + if (view is android.view.ViewGroup) {
-                    (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) }
-                } else emptyList()
-            val failureChildren = descendants(checkNotNull(cover)).drop(1)
-            assertEquals(1, failureChildren.size)
-            assertTrue(failureChildren.single() is android.widget.ImageView)
-            assertTrue(failureChildren.none { it is android.widget.TextView })
-
-            ReflectionHelpers.setField(activity, "isForeground", true)
-            renderer.autoRender = true
-            renderer.publicReady()
-            renderer.idle()
-            val guidance = renderer.calls.last { it.method == "walletEntryPresentation" }.arguments as Map<*, *>
-            assertEquals(2, guidance["version"])
-            assertEquals("lockFailure", guidance["surface"])
-            assertNull(cover.parent)
-            assertNull(ReflectionHelpers.getField<android.view.View?>(activity, "walletEntryPrivacyCover"))
-            assertTrue(AndroidWalletLockAdmission.process.isDraining())
+            val privacy = privacyCover(activity)
+            assertTrue(privacy.held)
+            val events = mutableListOf<AppPrivacyTuple>()
+            val engine = Any()
+            privacy.bind(engine, events::add)
+            privacy.ready(engine, events.last())
+            assertTrue("Pixel readiness cannot release native lock admission", AndroidWalletLockAdmission.process.isDraining())
             assertEquals(VaultFailureCode.UNAVAILABLE, AndroidViewingBootstrapState.classify(nativeStatus = 1))
-
             activity.lifecycleWalletLock = { true }
             retry.invoke(activity)
             assertFalse(AndroidWalletLockAdmission.process.isDraining())
-            assertNull(ReflectionHelpers.getField<android.view.View?>(
-                activity,
-                "walletEntryLockFailureGuidance",
-            ))
-            val retryCover = ReflectionHelpers.getField<android.view.View?>(activity, "walletEntryPrivacyCover")
-            val retryChildren = descendants(checkNotNull(retryCover)).drop(1)
-            assertEquals(1, retryChildren.size)
-            assertTrue(retryChildren.single() is android.widget.ImageView)
+            assertEquals(AppPrivacyState.LOCKED, events.last().state)
         } finally {
             shutdown.invoke(activity)
             val cleanup = checkNotNull(AndroidWalletLockAdmission.process.begin())
             AndroidWalletLockAdmission.process.complete(cleanup, true)
             AndroidViewingBootstrapState.removed()
         }
+    }
+
+    private fun privacyCover(activity: MainActivity): AppPrivacyCover =
+        ReflectionHelpers.getField<Lazy<AppPrivacyCover>>(activity, "appPrivacyCover\$delegate").value
+
+    @Test fun cleanupFaultAfterCredentialSettlementInvalidatesEarlierOpenPrivacyReadiness() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        val privacy = privacyCover(activity)
+        val engine = Any()
+        val events = mutableListOf<AppPrivacyTuple>()
+        privacy.bind(engine, events::add)
+        privacy.nativeState(AppPrivacyState.OPEN)
+        val opened = events.last()
+        ReflectionHelpers.setField(activity, "phraseFault", true)
+        val result = MainActivity::class.java.getDeclaredMethod("readyAppPrivacy", Any::class.java, AppPrivacyTuple::class.java)
+            .apply { isAccessible = true }.invoke(activity, engine, opened) as CredentialOperationReply
+        assertEquals("stale", result.fields()["status"])
+        assertEquals(AppPrivacyState.UNAVAILABLE, events.last().state)
+        assertTrue(events.last().coverEpoch > opened.coverEpoch)
+        assertTrue(privacy.held)
+        assertTrue(ReflectionHelpers.getField<Boolean>(activity, "phraseFault"))
     }
 
     @Test fun expectedPermissionHintStillRetiresItsExactCustodyTicketOnBackground() {
@@ -350,27 +363,6 @@ class MainActivityLaunchTest {
         }
         assertTrue(permission.complete(ticket.requestCode, false))
         storage.reserveRemoval().close()
-    }
-
-    @Test fun unlockSystemBackBackgroundsWithoutDeliveringACancelledEntry() {
-        var backgrounds = 0
-        var delivered: Map<String, Any>? = null
-
-        dispatchWalletSystemBack(
-            unlockVisible = true,
-            background = { backgrounds++ },
-            close = { delivered = VaultInspectContract.cancelled() },
-        )
-
-        assertEquals(1, backgrounds)
-        assertNull(delivered)
-
-        dispatchWalletSystemBack(
-            unlockVisible = false,
-            background = { fail("Setup and delete Back must keep their close behavior") },
-            close = { delivered = VaultInspectContract.cancelled() },
-        )
-        assertEquals(VaultInspectContract.cancelled(), delivered)
     }
 
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {

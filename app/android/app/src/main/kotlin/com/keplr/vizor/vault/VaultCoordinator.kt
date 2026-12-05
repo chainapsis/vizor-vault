@@ -11,12 +11,17 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 
 internal sealed interface WalletPinAuthorizationDetail {
-    data class Phrase(val walletName: String?, val walletNumber: Int?) : WalletPinAuthorizationDetail
-    data class Sign(val payment: CredentialSigningHeader?) : WalletPinAuthorizationDetail
+    data object Phrase : WalletPinAuthorizationDetail
+    data object Sign : WalletPinAuthorizationDetail
     data object Account : WalletPinAuthorizationDetail
 }
 
-internal class WalletPasscodePresentationOwner(val deadline: Long, val current: () -> Boolean)
+internal class WalletPasscodePresentationOwner(
+    val deadline: Long,
+    val operation: CredentialOperationOwner?,
+    val cancel: ((Result<Unit>) -> Unit) -> Unit,
+    val current: () -> Boolean,
+)
 
 internal interface WalletPasscodePresenter {
     fun present(
@@ -24,32 +29,23 @@ internal interface WalletPasscodePresenter {
         presentationOwner: WalletPasscodePresentationOwner,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialPresentation
+    ): WalletCredentialHandle
 }
 
-internal class AndroidWalletPasscodePresenter(private val activity: Activity) : WalletPasscodePresenter {
+internal class AndroidWalletPasscodePresenter : WalletPasscodePresenter {
     override fun present(
         authorizationDetail: WalletPinAuthorizationDetail,
         presentationOwner: WalletPasscodePresentationOwner,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialPresentation {
-        val host = activity as? MainActivity ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+    ): WalletCredentialHandle {
+        val owner = presentationOwner.operation ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
         val binding = readSelectedCredentialBinding()
         val method = try { binding.method } finally { binding.close() }
-        val flow = when (authorizationDetail) {
-            is WalletPinAuthorizationDetail.Phrase -> CredentialFlow.PHRASE
-            is WalletPinAuthorizationDetail.Sign -> CredentialFlow.SIGNING
-            WalletPinAuthorizationDetail.Account -> CredentialFlow.ACCOUNT
-        }
-        val phrase = authorizationDetail as? WalletPinAuthorizationDetail.Phrase
-        return host.presentFlutterCredential(FlutterCredentialRequest(
-            flow, WalletPasscodePurpose.REAUTHORIZE, method, setOf(CredentialAction.BACK),
-            vault = phrase?.walletNumber?.let { CredentialVaultLabel(phrase.walletName.orEmpty(), it) },
-            signing = (authorizationDetail as? WalletPinAuthorizationDetail.Sign)?.let { it.payment ?: CredentialSigningHeader.Request },
+        return owner.credential(CredentialSecurityRequest(
+            owner.operation, WalletPasscodePurpose.REAUTHORIZE, method,
             deadline = { presentationOwner.deadline }, current = presentationOwner.current,
-            nativeSurface = if (flow == CredentialFlow.PHRASE) host.phraseCredentialSurface() else null,
-            attempt = attempt, cancel = { done -> done(Result.success(Unit)) }, completed = completed,
+            attempt = attempt, cancel = presentationOwner.cancel, completed = completed,
         ))
     }
 }
@@ -60,12 +56,11 @@ private object MissingWalletPasscodePresenter : WalletPasscodePresenter {
         presentationOwner: WalletPasscodePresentationOwner,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialPresentation {
+    ): WalletCredentialHandle {
         completed(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
-        return object : WalletCredentialPresentation {
+        return object : WalletCredentialHandle {
             override fun close() = Unit
-            override fun concealForBiometrics(ready: (Boolean) -> Unit) = ready(false)
-            override fun nativeHandoffCompleted() = Unit
+            override fun prepareBiometrics(ready: (Boolean) -> Unit) = ready(false)
         }
     }
 }
@@ -463,6 +458,7 @@ internal class AndroidVaultCoordinator(
     private val walletAuthorizationCancel: (ByteArray) -> Boolean = WalletNative::cancel,
     private val passcodePresenter: WalletPasscodePresenter = MissingWalletPasscodePresenter,
     private val biometricPresenter: WalletBiometricPresenter = MissingWalletBiometricPresenter,
+    private val credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationOwner? = { null },
 ) : SharedSpendProtectedAccess {
     private enum class Phase {
         INPUT,
@@ -506,7 +502,7 @@ internal class AndroidVaultCoordinator(
         ) : Intent
         class RoundSign(
             val id: String, val lease: ByteArray, val requestRetire: ByteArray,
-            val terminal: ByteArray, val signingHeader: CredentialSigningHeader?,
+            val terminal: ByteArray,
         ) : Intent {
             val published = AtomicBoolean(false)
         }
@@ -532,7 +528,8 @@ internal class AndroidVaultCoordinator(
         }
     }
     private class Reservation(val ticket: AndroidVaultLifetime.Ticket,
-        val owner: AndroidVaultStorageGate.Owner, val use: AndroidVaultStorageGate.Use)
+        val owner: AndroidVaultStorageGate.Owner, val use: AndroidVaultStorageGate.Use,
+        val credential: CredentialOperationOwner? = null)
     private class UntimedCustody(
         val owner: AndroidVaultStorageGate.Owner, val use: AndroidVaultStorageGate.Use,
     )
@@ -563,7 +560,7 @@ internal class AndroidVaultCoordinator(
         var phase = Phase.PREPARING
         var timer: AutoCloseable? = null
         var prompt: AutoCloseable? = null
-        var credentialPresentation: WalletCredentialPresentation? = null
+        var credentialPresentation: WalletCredentialHandle? = null
         var biometricPrompt: AutoCloseable? = null
         // The native display borrows this exact array. Discard/inactivity also
         // erases bytes already delivered to its completion callback.
@@ -690,7 +687,6 @@ internal class AndroidVaultCoordinator(
 
     override fun finishRound(
         id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray, deadline: Long,
-        signingHeader: CredentialSigningHeader?,
         completion: (Result<ByteArray>) -> Unit,
     ) {
         scheduler.requireMain()
@@ -700,7 +696,7 @@ internal class AndroidVaultCoordinator(
             terminal.size != 32 || terminal.all { it == 0.toByte() }) {
             completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
         }
-        start(Intent.RoundSign(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf(), signingHeader), { result ->
+        start(Intent.RoundSign(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf()), { result ->
             completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
         }, deadline = deadline)
     }
@@ -1295,7 +1291,7 @@ internal class AndroidVaultCoordinator(
         check(passphraseOwner === parent && operation == null)
         val custody = checkNotNull(parent.custody)
         val ticket = lifetime.reserve(scheduler.now() + 120_000)
-        val current = Operation(Reservation(ticket, custody.owner, custody.use), parent.intent,
+        val current = Operation(Reservation(ticket, custody.owner, custody.use, credentialOwner(custody.owner)), parent.intent,
             { deliverPassphrase(parent, it) }, parent)
         // A single counted use moves between the untimed parent and exact attempt.
         parent.custody = null
@@ -1472,7 +1468,6 @@ internal class AndroidVaultCoordinator(
                         runCatching { callback?.invoke(Result.success(packet)) }.isFailure) {
                         retirePhraseDisplay(display)
                     }
-                    current.credentialPresentation?.nativeHandoffCompleted()
                     notifyCleanupWaiters()
                 }
             }
@@ -1755,7 +1750,6 @@ internal class AndroidVaultCoordinator(
                     current.completion = null
                     if (runCatching { callback?.invoke(result) }.isFailure)
                         retire(current, VaultFailure(VaultFailureCode.NATIVE))
-                    else current.credentialPresentation?.nativeHandoffCompleted()
                 }
             }
         } catch (failure: Exception) { retire(current, stableFailure(failure)) }
@@ -1820,24 +1814,19 @@ internal class AndroidVaultCoordinator(
             ?: run { retire(current, VaultFailure(VaultFailureCode.NATIVE)); return }
         current.phase = Phase.AUTHENTICATING
         try {
-            val authorizationDetail = when (val intent = current.intent) {
-                is Intent.PhraseReveal -> {
-                    val presentation = runCatching {
-                        WalletPresentation.readForContext(passphraseContextKind())
-                    }.getOrNull()
-                    val number = presentation?.let {
-                        val selection = it.copySessionBytes()
-                        try { runCatching { WalletPresentation.selectedWalletSummary(selection).first }.getOrNull() }
-                        finally { selection.fill(0) }
-                    }
-                    WalletPinAuthorizationDetail.Phrase(presentation?.name, number)
-                }
-                is Intent.RoundSign -> WalletPinAuthorizationDetail.Sign(intent.signingHeader)
+            val authorizationDetail = when (current.intent) {
+                is Intent.PhraseReveal -> WalletPinAuthorizationDetail.Phrase
+                is Intent.RoundSign -> WalletPinAuthorizationDetail.Sign
                 is Intent.AccountExport -> WalletPinAuthorizationDetail.Account
                 else -> throw VaultFailure(VaultFailureCode.NATIVE)
             }
             current.prompt = passcodePresenter.present(authorizationDetail,
-                WalletPasscodePresentationOwner(current.ticket.deadline) {
+                WalletPasscodePresentationOwner(current.ticket.deadline, current.reservation.credential,
+                    cancel = { done ->
+                        if (operation === current) retire(current, VaultFailure(VaultFailureCode.CANCELLED), done)
+                        else if (cleanupsPending != 0) cleanupWaiters += done
+                        else done(cleanupResult())
+                    }) {
                     operation === current && current.phase == Phase.AUTHENTICATING &&
                         activeFailure(current.ticket) == null && current.reservation.owner.isCurrent
                 }, { passcode, reply ->
@@ -1923,6 +1912,7 @@ internal class AndroidVaultCoordinator(
                         activeFailure(current.ticket) == null && signingIntent
                     retire(current, stable, preserveNative = preserveFrozenReview)
                 } else {
+                    if (current.intent is Intent.PhraseReveal) current.reservation.credential?.completed("completed")
                     val response = current.response
                     current.response = null
                     current.phase = Phase.RUNNING
@@ -1969,12 +1959,12 @@ internal class AndroidVaultCoordinator(
     ) {
         val presentation = current.credentialPresentation
             ?: run { retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE)); return }
-        presentation.concealForBiometrics { hidden ->
+        presentation.prepareBiometrics { hidden ->
             scheduler.requireMain()
-            if (operation !== current || current.phase != Phase.AUTHENTICATING) return@concealForBiometrics
+            if (operation !== current || current.phase != Phase.AUTHENTICATING) return@prepareBiometrics
             val failure = activeFailure(current.ticket)
                 ?: if (!hidden) VaultFailure(VaultFailureCode.UNAVAILABLE) else null
-            if (failure != null) { retire(current, failure); return@concealForBiometrics }
+            if (failure != null) { retire(current, failure); return@prepareBiometrics }
             current.biometricPrompt = try { biometricPresenter.present(binding, completed) }
             catch (error: Exception) { retire(current, stableFailure(error)); null }
         }
@@ -2303,7 +2293,6 @@ internal class AndroidVaultCoordinator(
                 callback?.invoke(if (cleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result)
             } finally {
                 authorization?.fill(0)
-                if (!cleanupFault) current.credentialPresentation?.nativeHandoffCompleted()
                 notifyCleanupWaiters()
             }
         }
@@ -2405,7 +2394,6 @@ internal class AndroidVaultCoordinator(
                     if (cleanup.isFailure) VaultFailure(VaultFailureCode.STORAGE, failure.diagnostic)
                     else checkNotNull(terminalFailure),
                 ))
-                if (cleanup.isSuccess) current.credentialPresentation?.nativeHandoffCompleted()
             }
         } } catch (_: Exception) {
             retainUnverified(current, current.reservation.owner)
@@ -2532,7 +2520,7 @@ internal class AndroidVaultCoordinator(
         var ticket: AndroidVaultLifetime.Ticket? = null
         try {
             ticket = lifetime.reserve(deadline)
-            return Reservation(ticket, exactOwner, use)
+            return Reservation(ticket, exactOwner, use, credentialOwner(exactOwner))
         } catch (failure: Throwable) {
             ticket?.let { lifetime.cancel(it) }
             use.close()
@@ -2583,7 +2571,8 @@ internal class AndroidVaultCoordinator(
             AndroidVaultCoordinator({ AndroidMultiWalletStore(activity.applicationContext, it) }, admission,
                 SystemVaultScheduler(), DirectVaultNativeSessions,
                 owner, onCustodyAdmission,
-                passcodePresenter = AndroidWalletPasscodePresenter(activity),
-                biometricPresenter = AndroidWalletBiometricPresenter(activity))
+                passcodePresenter = AndroidWalletPasscodePresenter(),
+                biometricPresenter = AndroidWalletBiometricPresenter(activity),
+                credentialOwner = { (activity as? MainActivity)?.credentialForNativeOwner(it) })
     }
 }

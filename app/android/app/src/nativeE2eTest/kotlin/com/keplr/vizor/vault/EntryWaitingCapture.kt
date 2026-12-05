@@ -36,8 +36,8 @@ internal class EntryWaitingCapture(
     }
 
     private data class Snapshot(
-        val view: View, val owner: Any?, val lease: Any?, val request: Long,
-        val mutation: Long, val storage: Long, val rust: Long,
+        val view: View, val request: Long, val privacy: AppPrivacyTuple,
+        val selected: String?, val storage: Long, val rust: Long,
     )
 
     fun event(phase: String) {
@@ -55,8 +55,10 @@ internal class EntryWaitingCapture(
     private fun common(): Boolean = !activity.isDestroyed && activity.window === window &&
         activity.hasWindowFocus() && mainField("isForeground") == true &&
         AppAppearance.isDark(activity) == appearance.dark
-    private fun snapshot(view: View, owner: Any? = null, lease: Any? = null) = Snapshot(view, owner, lease,
-        mainField("vaultInspectEpoch") as Long, mainField("walletEntryMutationGeneration") as Long,
+    private fun privacy(): AppPrivacyCover = (mainField("appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover
+    private fun privacyTuple() = field(field(privacy(), "gate")!!, "current") as AppPrivacyTuple
+    private fun snapshot(view: View) = Snapshot(view, mainField("vaultInspectEpoch") as Long,
+        privacyTuple(), if (privacyTuple().state == AppPrivacyState.OPEN) WalletPresentation.read().session else null,
         AndroidVaultStorageGate.process.presentationGeneration(), admission().ticket())
 
     private fun noPrivateOwner(): Boolean {
@@ -65,33 +67,26 @@ internal class EntryWaitingCapture(
             !activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault &&
             !gate.hasForeignOwner(null) && !gate.removalPending && !gate.hasCleanupFault &&
             !mainFlag("getCustodyBusy") && !mainFlag("getCustodyFault") &&
-            views().none { it is WalletCredentialOverlay || it is AndroidRecoveryOverlay ||
+            !privacy().held && (mainField("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork != true &&
+            views().none { it is AndroidRecoveryOverlay ||
                 it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay || it is NativeSecretWordCell }
     }
 
     private fun publicSnapshot(): Snapshot? {
-        if (!noPrivateOwner() || mainField("walletEntryWaiting") != null || CredentialUi(actor).isVisible()) return null
+        if (!noPrivateOwner() || CredentialUi(actor).isVisible()) return null
         val ticket = AndroidVaultStorageGate.process.observationTicket() ?: return null
         if (!AndroidVaultStorageGate.process.isObservationCurrent(ticket)) return null
         return snapshot(root())
     }
 
     private fun waitingSnapshot(): Snapshot? {
-        if (!noPrivateOwner()) return null
-        val lease = mainField("walletEntryWaiting") ?: return null
-        if (field(lease, "window") !== window || field(lease, "published") != true ||
-            field(lease, "requestEpoch") != mainField("vaultInspectEpoch") ||
-            field(lease, "mutationGeneration") != mainField("walletEntryMutationGeneration") ||
-            field(lease, "storageGeneration") != AndroidVaultStorageGate.process.presentationGeneration()) return null
-        val completed = field(lease, "completedRustTicket") as? Long ?: return null
-        val storage = field(lease, "homeStorageTicket") as? Long ?: return null
-        val gate = field(lease, "gate") as? WalletEntryPresentationGate ?: return null
-        if (!admission().isCurrent(completed) || !AndroidVaultStorageGate.process.isObservationCurrent(storage) ||
-            gate.nativeOpened() != true) return null
-        if (!gate.hasWaitingFrame() ||
-            !CredentialUi(actor).isWaitingVisible() ||
+        if (!noPrivateOwner() || privacyTuple().state != AppPrivacyState.OPEN ||
+            !CredentialUi(actor).isWaitingVisible() || CredentialUi(actor).isVisible() ||
             root().rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != false) return null
-        return snapshot(root(), lease = lease)
+        val ticket = AndroidVaultStorageGate.process.observationTicket() ?: return null
+        if (!AndroidVaultStorageGate.process.isObservationCurrent(ticket) ||
+            activity.nativeVault.viewingInventoryFailure() != null) return null
+        return snapshot(root())
     }
 
     /** Predicate is rechecked before unsecuring, after compositor update and after the still. */
@@ -130,7 +125,7 @@ internal class EntryWaitingCapture(
         records.put(JSONObject().put("phase", phase).put("uptimeMs", started)
             .put("captureCompletedUptimeMs", SystemClock.uptimeMillis()).put("captured", true).put("image", name)
             .put("sameActivityWindowAndGeneration", true).put("secureFlagRestored", true)
-            .put("noPrivateNativeOwner", before.owner == null).put("actualWaitingLease", before.lease != null))
+            .put("noPrivateNativeOwner", true).put("actualFlutterWaitingObserved", CredentialUi(actor).isWaitingVisible()))
         return true
     }
 

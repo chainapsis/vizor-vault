@@ -79,6 +79,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var unlockCaptureAppearance: SystemAppearance? = null
     private var unlockCaptureCreating = false
     private var unlockCapturePIN = false
+    private var credentialChangeRed = false
     private var entryWaitingCapture = false
     private var randomPersonaCapture = false
     private var malformedPasswordExpectedEnabled: Boolean? = null
@@ -159,6 +160,8 @@ class RecoveryInstrumentation : Instrumentation() {
             val item3 = arguments.getString("item3")
             check(item3 == null || item3 == "true")
             entryWaitingCapture = item3 == "true"
+            credentialChangeRed = arguments.getString("credentialChangeRed") == "true"
+            check(!credentialChangeRed || (entryWaitingCapture && unlockCapturePIN))
             check(!unlockCapturePIN || unlockCaptureCreating || entryWaitingCapture)
             check(!entryWaitingCapture || !unlockCaptureCreating)
             randomPersonaCapture = arguments.getString("randomPersona") == "true"
@@ -377,7 +380,8 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             unlockCaptureAppearance?.let { appearance ->
                 runVaultUnlockCapture(appearance, unlockCaptureCreating, unlockCapturePIN,
-                    malformedPasswordExpectedEnabled, report)
+                    malformedPasswordExpectedEnabled, report,
+                    afterPublicRestore = if (credentialChangeRed) { owned -> runCredentialChangeRed(owned) } else null)
                 finish(Activity.RESULT_OK, report)
                 return
             }
@@ -3996,6 +4000,100 @@ class RecoveryInstrumentation : Instrumentation() {
         await { !recoveryOwnerActive(activity) }
     }
 
+
+    /** Read-only observer around real public-fixture UI actions; no reply/ACK holds. */
+    private fun runCredentialChangeRed(activity: E2EMainActivity) {
+        val events = org.json.JSONArray()
+        val receipt = JSONObject().put("nativeBaseHead", "f445001b1eb1c70c8e2c45a0db43d2dd9f2a1aec")
+            .put("workingDiffRecordedInBuildReceipt", true)
+            .put("publicSyntheticOnly", true).put("framesCaptured", 0)
+            .put("ackInjected", false).put("replyHeld", false).put("timerRescue", false)
+        val destination = activity.filesDir.resolve("credential-change-green.json")
+        fun save() { receipt.put("events", events); destination.writeText(receipt.toString(2)) }
+        fun field(owner: Any, name: String): Any? = owner.javaClass.getDeclaredField(name)
+            .apply { isAccessible = true }.get(owner)
+        val before = mainNowResult { WalletPresentation.read().copySessionBytes() }
+        try {
+            stage = "credential change baseline Settings action"
+            openFlutterSettings()
+            clickFlutter(FlutterControlId.SETTINGS_UNLOCK_METHOD)
+            awaitFlutter("Change PIN")
+            clickFlutterLabel("Change PIN")
+            val ui = CredentialUi(this)
+            ui.awaitPrompt("Enter your current PIN")
+            ui.enterPin()
+            ui.awaitPrompt("Set a PIN")
+            val replacement = intArrayOf(6, 5, 4, 3, 2, 1)
+            ui.enterPin(replacement)
+            ui.awaitPrompt("Confirm PIN")
+            val flow = mainNowResult {
+                MainActivity::class.java.getDeclaredField("walletFlow").apply { isAccessible = true }.get(activity)
+            } ?: error("Missing admitted credential change owner")
+            val operation = mainNowResult { field(flow, "credentialOwner") }
+                ?: error("Missing admitted credential operation")
+            ui.enterPinPrefix(replacement.copyOfRange(0, 5))
+            val observerError = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+            var delivered = false
+            var terminal = false
+            var selectionRotated = false
+            var success = false
+            var waiting = false
+            var settingsInteractive = false
+            val observer = Thread {
+                try {
+                    val deadline = SystemClock.elapsedRealtime() + 15_000
+                    var last = ""
+                    while (SystemClock.elapsedRealtime() < deadline) {
+                        val native = mainNowResult { (field(operation, "terminal") != null) to
+                            (field(flow, "terminal") as Boolean) }
+                        delivered = delivered || native.first
+                        terminal = terminal || native.second
+                        if (terminal && !selectionRotated) {
+                            val current = mainNowResult { runCatching { WalletPresentation.read().copySessionBytes() }.getOrNull() }
+                            if (current != null) try { selectionRotated = !before.contentEquals(current) } finally { current.fill(0) }
+                        }
+                        val visibleWaiting = ui.isWaitingVisible()
+                        val visibleInput = ui.isVisible()
+                        waiting = waiting || visibleWaiting
+                        val notice = flutterNode("Vault unlock credential changed.")
+                        val visibleSuccess = notice?.isVisibleToUser == true
+                        success = success || visibleSuccess
+                        val change = flutterNode("Change PIN")
+                        settingsInteractive = change?.isVisibleToUser == true && change.isEnabled &&
+                            !visibleInput && !visibleWaiting
+                        val stamp = listOf(native.first, native.second, selectionRotated, visibleWaiting,
+                            visibleInput, visibleSuccess, settingsInteractive).joinToString(":")
+                        if (stamp != last) {
+                            last = stamp
+                            events.put(JSONObject().put("elapsedRealtimeMs", SystemClock.elapsedRealtime())
+                                .put("credentialTerminalDelivered", native.first).put("nativeFlowTerminal", native.second)
+                                .put("selectionRotated", selectionRotated).put("waitingVisible", visibleWaiting)
+                                .put("credentialVisible", visibleInput).put("successNoticeVisible", visibleSuccess)
+                                .put("settingsInteractive", settingsInteractive))
+                            save()
+                        }
+                        SystemClock.sleep(25)
+                    }
+                } catch (failure: Throwable) { observerError.set(failure) }
+            }
+            observer.start()
+            ui.enterPinPrefix(replacement.copyOfRange(5, 6))
+            replacement.fill(0)
+            observer.join(20_000)
+            check(!observer.isAlive) { "Bounded metadata observer did not settle" }
+            observerError.get()?.let { throw it }
+            receipt.put("terminalDelivered", delivered).put("nativeFlowTerminal", terminal)
+                .put("selectionRotated", selectionRotated).put("waitingObserved", waiting)
+                .put("successNoticeObserved", success).put("finalSettingsInteractive", settingsInteractive)
+                .put("visibleCompletionPassed", delivered && terminal && selectionRotated && success && settingsInteractive)
+                .put("rawValuesRetained", false)
+            save()
+            check(delivered && terminal && selectionRotated && success && settingsInteractive) {
+                "Credential change visible completion did not settle"
+            }
+        } finally { before.fill(0) }
+    }
+
     private fun runVaultUnlockCapture(
         appearance: SystemAppearance, creating: Boolean, usePIN: Boolean,
         malformedExpectedEnabled: Boolean?, report: Bundle,
@@ -4455,8 +4553,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 captureNativeFile(activity, report, "prepareAfterSettingsPng")
                 awaitPrepareRowValue(observed, expected)
                 await {
-                    MainActivity::class.java.getDeclaredField("walletEntryPrivacyCover")
-                        .apply { isAccessible = true }.get(activity) == null
+                    val privacy = (MainActivity::class.java.getDeclaredField("appPrivacyCover\$delegate")
+                        .apply { isAccessible = true }.get(activity) as Lazy<*>).value as AppPrivacyCover
+                    return@await !privacy.held
                 }
                 lifecycle += "retirementCover:released"
                 mainNow {
@@ -9521,7 +9620,58 @@ class RecoveryInstrumentation : Instrumentation() {
             if (unlock) ui.awaitPrompt("Vizor Vault")
             ui.enterPin(publicTestWalletPasscode.toIntArray())
         }
-        await { !ui.isVisible() }
+        val restoreParent = mainNowResult {
+            val overlay = EntryWaitingCapture.field(activity, "recoveryOverlay") as? AndroidRecoveryOverlay
+            overlay != null && EntryWaitingCapture.field(overlay, "mode") == AndroidRecoverySession.Mode.RESTORE
+        }
+        if (setPasscode && restoreParent) {
+            // Restore intentionally keeps its credential child pending until native input/save ends.
+            var isolation = JSONObject()
+            try { await { nativeRestoreReady(activity) } }
+            finally {
+                isolation = mainNowResult { nativeRestoreIsolation(activity) }.apply {
+                    put("flutterCredentialAxHidden", !ui.isVisible() && !ui.isPin() && !ui.isPassword())
+                    put("publicSyntheticOnly", true)
+                    put("credentialValuesRead", false)
+                    put("screenshots", false)
+                }
+                activity.filesDir.resolve("credential-native-restore-ready.json").writeText(isolation.toString(2))
+            }
+            check(isolation.getBoolean("nativeRestoreReady") &&
+                isolation.getBoolean("nativeFlutterAccessibilityHidden") &&
+                isolation.getBoolean("nativeCredentialAccepted") &&
+                isolation.getBoolean("childPending") &&
+                isolation.getBoolean("flutterCredentialAxHidden")) {
+                "Native restore handoff isolation was not confirmed"
+            }
+        } else await { !ui.isVisible() }
+    }
+
+    private fun nativeRestoreReady(activity: E2EMainActivity): Boolean =
+        nativeRestoreIsolation(activity).optBoolean("nativeRestoreReady", false)
+
+    /** Native facts/booleans only; no input values, tickets or render acknowledgements. */
+    private fun nativeRestoreIsolation(activity: E2EMainActivity): JSONObject {
+        val overlay = EntryWaitingCapture.field(activity, "recoveryOverlay") as? AndroidRecoveryOverlay
+        val scope = EntryWaitingCapture.field(activity, "nativeScope")
+        val setupScope = EntryWaitingCapture.field(activity, "setupScope")
+        val setup = EntryWaitingCapture.field(activity, "setupFlow") as? SetupFlowOwner
+        val session = overlay?.let { EntryWaitingCapture.field(it, "recoverySession") as? AndroidRecoverySession }
+        val owner = scope?.let { EntryWaitingCapture.field(it, "owner") as AndroidVaultStorageGate.Owner }
+        val operation = scope?.let { EntryWaitingCapture.field(it, "credential") as? CredentialOperationOwner }
+        val credential = operation?.let { EntryWaitingCapture.field(it, "credential") as? CredentialSecurityOwner }
+        val accepted = credential?.let { EntryWaitingCapture.field(it, "delivered") == true } == true
+        val global = (EntryWaitingCapture.field(activity, "appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover
+        val input = overlay?.findViewById<EditText>(R.id.vault_native_recovery_word_input)
+        val exact = scope != null && scope === setupScope && owner?.isCurrent == true && setup?.isTerminal == false
+        val ready = exact && accepted && session?.mode == AndroidRecoverySession.Mode.RESTORE &&
+            session.phase == AndroidRecoverySession.Phase.ENTERING && overlay?.privacyReady == true &&
+            overlay.isShown && !global.held && input?.isShown == true && input.isEnabled
+        val flutter = descendants(activity.window.decorView).filterIsInstance<io.flutter.embedding.android.FlutterView>().firstOrNull()
+        return JSONObject().put("nativeRestoreReady", ready).put("exactNativeParent", exact)
+            .put("nativeCredentialAccepted", accepted).put("childPending", operation?.hasPrivateWork == true)
+            .put("nativeFlutterAccessibilityHidden",
+                flutter?.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
     }
 
     private fun selectWalletCredential(window: View, title: String, biometrics: Boolean = false) {

@@ -21,7 +21,7 @@ internal data class SetupFlowRequest(
 ) {
     companion object {
         val commands = setOf("beginSetupFlow", "continueSetupFlow", "readSetupFlow",
-            "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion", "awaitSetupTermination")
+            "cancelSetupFlow", "awaitSetupCompletion", "awaitSetupTermination")
 
         fun parse(command: String, arguments: Any?): SetupFlowRequest? {
             val fields = arguments as? Map<*, *> ?: return null
@@ -29,7 +29,7 @@ internal data class SetupFlowRequest(
                 "beginSetupFlow" -> setOf("version", "id", "mode", "profile")
                 "continueSetupFlow" -> if ("action" in fields) setOf("version", "id", "generation", "revision", "action")
                     else setOf("version", "id", "generation", "revision", "method", "useBiometrics")
-                "acknowledgeSetupFrame", "awaitSetupCompletion" -> setOf("version", "id", "generation", "revision")
+                "awaitSetupCompletion" -> setOf("version", "id", "generation", "revision")
                 "readSetupFlow", "cancelSetupFlow", "awaitSetupTermination" -> setOf("version", "id", "generation")
                 else -> return null
             }
@@ -74,11 +74,11 @@ internal class SetupFlowOwner(
     val id: String,
     val biometricName: String,
     val biometricAvailability: AndroidVaultBiometrics.Availability,
-    private var acknowledgeFrame: (() -> Boolean)?,
     private var startNative: ((WalletCredentialMethod, Boolean) -> Unit)?,
     private var cancelNative: ((VaultFailureCode) -> Unit)?,
     private val mode: AndroidRecoverySession.Mode = AndroidRecoverySession.Mode.CREATE,
     private var backupAction: ((String) -> Unit)? = null,
+    private var resumeCredential: (() -> Unit)? = null,
 ) {
     val generation: Long = generations.updateAndGet { previous ->
         check(previous < Long.MAX_VALUE)
@@ -86,7 +86,6 @@ internal class SetupFlowOwner(
     }
     private var revision = 1L
     private var phase = "lockChoice"
-    private var acknowledged = false
     private var retiring = false
     private var terminalCode: String? = null
     private val waiters = mutableListOf<(Map<String, Any>) -> Unit>()
@@ -94,13 +93,14 @@ internal class SetupFlowOwner(
     private var completionWaiter: ((Map<String, Any>) -> Unit)? = null
     private var terminationWaiter: ((Map<String, Any>) -> Unit)? = null
     private var publicNotice = "none"
-    private var frameExpired = false
     private var actionInFlight = false
+    private var credentialChoices: Pair<WalletCredentialMethod, Boolean>? = null
+    private var credentialRewound = false
+    private var credentialConfirmed = false
     var savingRevision: Long? = null
         private set
     val isTerminal get() = phase in setOf("completed", "cancelled", "cancelledAfterBackupExhaustion", "failed")
     val isSaving get() = phase == SetupBackupPhase.SAVING.wire
-    val awaitingFrame get() = isPublic && !acknowledged && !retiring && !frameExpired
     private val isPublic get() = phase == "lockChoice" || SetupBackupPhase.entries.any { it.wire == phase }
 
     fun matches(request: SetupFlowRequest): Boolean = request.id == id && request.generation == generation
@@ -121,26 +121,34 @@ internal class SetupFlowOwner(
         terminalCode?.let { put("code", it) }
     }
 
-    fun acknowledge(request: SetupFlowRequest): Map<String, Any> {
-        requirePublic(request)
-        if (frameExpired) throw VaultFailure(VaultFailureCode.EXPIRED)
-        if (!acknowledged) {
-            if (acknowledgeFrame?.invoke() != true) throw VaultFailure(VaultFailureCode.BUSY)
-            acknowledged = true
-        }
-        return mapOf("version" to 1, "id" to id, "generation" to generation,
-            "revision" to revision, "acknowledged" to true)
-    }
+    fun continueFlow(request: SetupFlowRequest, completion: (Map<String, Any>) -> Unit) =
+        continueFlow(request, completion, {})
 
-    fun continueFlow(request: SetupFlowRequest, completion: (Map<String, Any>) -> Unit) {
+    fun continueFlow(request: SetupFlowRequest, completion: (Map<String, Any>) -> Unit,
+        admitted: () -> Unit) {
+        if (credentialRewound) {
+            if (!matches(request) || request.revision != revision || phase != "nativeFlow" || retiring ||
+                request.action != null || request.method == null ||
+                credentialChoices != (request.method to request.useBiometrics))
+                throw VaultFailure(VaultFailureCode.CANCELLED)
+            if (continuation != null) throw VaultFailure(VaultFailureCode.BUSY)
+            admitted()
+            continuation = completion
+            credentialRewound = false
+            revision = Math.addExact(revision, 1)
+            resumeCredential?.invoke() ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+            return
+        }
         requirePublic(request)
         if (actionInFlight || continuation != null) throw VaultFailure(VaultFailureCode.BUSY)
-        if (!acknowledged || frameExpired) throw VaultFailure(VaultFailureCode.BUSY)
         if (phase == "lockChoice") {
             if (request.action != null) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
             if (request.useBiometrics && biometricAvailability != AndroidVaultBiometrics.Availability.AVAILABLE)
                 throw VaultFailure(VaultFailureCode.UNAVAILABLE)
             val method = request.method ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+            admitted()
+            credentialChoices = method to request.useBiometrics
+            credentialConfirmed = false
             continuation = completion
             phase = "nativeFlow"
             revision++
@@ -152,6 +160,7 @@ internal class SetupFlowOwner(
         if (mode != AndroidRecoverySession.Mode.CREATE || public.action == null ||
             request.action != public.action || request.method != null)
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        admitted()
         continuation = completion
         actionInFlight = true
         if (public != SetupBackupPhase.CONFIRMED) {
@@ -159,6 +168,41 @@ internal class SetupFlowOwner(
             revision++
         }
         backupAction?.invoke(checkNotNull(public.action))
+    }
+
+    /** Candidate-only Confirm revoke retains this parent's security checkpoint and consent. */
+    fun rewindCredential() {
+        requireCredentialCheckpoint()
+        credentialRewound = true
+        revision = Math.addExact(revision, 1)
+        val callback = continuation
+        continuation = null
+        callback?.invoke(mapOf("version" to 1, "id" to id, "generation" to generation,
+            "revision" to revision, "status" to "rewound"))
+    }
+
+    /** Call only after the cancelled credential check/grant actually drains. */
+    fun returnToSetupChoice() {
+        requireCredentialCheckpoint()
+        phase = "lockChoice"
+        revision = Math.addExact(revision, 1)
+        credentialChoices = null
+        credentialRewound = false
+        credentialConfirmed = false
+        val callback = continuation
+        continuation = null
+        callback?.invoke(snapshot())
+    }
+
+    private fun requireCredentialCheckpoint() {
+        if (retiring || isTerminal || phase != "nativeFlow" || continuation == null ||
+            credentialChoices == null || credentialRewound || credentialConfirmed || actionInFlight)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+    }
+
+    fun credentialAccepted() {
+        requireCredentialCheckpoint()
+        credentialConfirmed = true
     }
 
     /** Called only after the native presenter proved concealment and exact detachment. */
@@ -171,8 +215,6 @@ internal class SetupFlowOwner(
         phase = next.wire
         revision++
         publicNotice = if (biometricLater) "later" else "none"
-        acknowledged = false
-        frameExpired = false
         actionInFlight = false
         if (next == SetupBackupPhase.SAVING) savingRevision = revision
         val callback = continuation
@@ -193,11 +235,6 @@ internal class SetupFlowOwner(
         if (isTerminal) { completion(snapshot()); return }
         if (terminationWaiter != null) throw VaultFailure(VaultFailureCode.BUSY)
         terminationWaiter = completion
-    }
-
-    /** Losing a saving frame never authorizes or cancels its already accepted persistence. */
-    fun revokeSavingFrame() {
-        if (isSaving && awaitingFrame) frameExpired = true
     }
 
     fun cancel(reason: VaultFailureCode, completion: ((Map<String, Any>) -> Unit)? = null) {
@@ -222,7 +259,8 @@ internal class SetupFlowOwner(
                 else "vault_native"
         }
         revision++
-        acknowledgeFrame = null; startNative = null; cancelNative = null; backupAction = null
+        startNative = null; cancelNative = null; backupAction = null; resumeCredential = null
+        credentialChoices = null; credentialRewound = false
         val value = snapshot()
         val callbacks = waiters.toList() + listOfNotNull(continuation, completionWaiter, terminationWaiter)
         waiters.clear()

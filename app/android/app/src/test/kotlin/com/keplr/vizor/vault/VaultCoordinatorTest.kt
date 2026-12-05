@@ -85,18 +85,17 @@ private class TestWalletPasscodePresenter : WalletPasscodePresenter {
         presentationOwner: WalletPasscodePresentationOwner,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialPresentation {
+    ): WalletCredentialHandle {
         this.attempt = attempt
         this.completed = completed
         presentations += authorizationDetail
         if (authorizationDetail == WalletPinAuthorizationDetail.Account && automaticAccount) submit()
-        return object : WalletCredentialPresentation {
+        return object : WalletCredentialHandle {
             override fun close() {
                 this@TestWalletPasscodePresenter.attempt = null
                 this@TestWalletPasscodePresenter.completed = null
             }
-            override fun concealForBiometrics(ready: (Boolean) -> Unit) = ready(true)
-            override fun nativeHandoffCompleted() = Unit
+            override fun prepareBiometrics(ready: (Boolean) -> Unit) = ready(true)
         }
     }
 
@@ -2216,19 +2215,18 @@ class VaultCoordinatorTest {
         assertFalse(f.blobs.contains())
     }
 
-    @Test fun lostSavingFrameAfterTenSecondsCannotCancelHeldCommitOrReleaseItsRoot() {
+    @Test fun heldSaveWithoutAFlutterFrameCannotCancelCommitOrReleaseItsRoot() {
         val f = fixture()
         val submission = submission(f)
         var cancellations = 0
         lateinit var owner: SetupFlowOwner
         owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            { true }, { _, _ -> }, {
+            { _, _ -> }, {
                 cancellations++
                 submission.cancel { cleanup -> owner.finish(if (cleanup.isSuccess)
                     submission.terminalOutcome ?: Result.failure(VaultFailure(VaultFailureCode.CANCELLED)) else cleanup) }
             })
         val lock = SetupFlowRequest(owner.id, owner.generation, 1, method = WalletCredentialMethod.PIN)
-        owner.acknowledge(lock)
         owner.continueFlow(lock) {}
         submission.submit(byteArrayOf(49,50,51,52,53,54)) { owner.finish(it) }
         assertTrue(submission.hasAcceptedWork)
@@ -2236,8 +2234,7 @@ class VaultCoordinatorTest {
         val saving = SetupFlowRequest(owner.id, owner.generation, 3)
         var completed: Map<String, Any>? = null
         owner.awaitCompletion(saving) { completed = it }
-        f.scheduler.clock += SETUP_FRAME_ACK_WAIT_MS + 1
-        owner.revokeSavingFrame()
+        f.scheduler.clock += 10_001
         assertEquals(0, cancellations)
         assertTrue(f.owner.isCurrent)
         assertNull(f.storageGate.observationTicket())
@@ -2249,7 +2246,7 @@ class VaultCoordinatorTest {
         assertEquals("completed", completed!!["phase"])
         assertEquals(0, cancellations)
         assertFalse(f.coordinator.hasCleanupFault)
-        try { owner.acknowledge(saving); fail("Old frame cannot uncover terminal") }
+        try { owner.continueFlow(saving) {}; fail("Old request cannot restart a terminal parent") }
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.CANCELLED, failure.code) }
     }
 

@@ -15,6 +15,7 @@ import org.robolectric.Shadows.shadowOf
 internal class CheckedRecoverySetup : AutoCloseable {
     private val owner = AndroidVaultStorageGate().reserveOwner()
     private val grant = ByteArray(32) { 7 }
+    private val credential = CredentialOperationTestDriver()
     var checks = 0
         private set
     var releases = 0
@@ -62,21 +63,20 @@ internal class CheckedRecoverySetup : AutoCloseable {
 
     fun present(overlay: AndroidRecoveryOverlay, parent: ViewGroup) {
         val before = checks
-        val activity = AndroidRecoveryOverlay::class.java.getDeclaredField("activity").apply { isAccessible = true }
-            .get(overlay) as android.app.Activity
-        val renderer = CredentialTestRenderer.forActivity(activity)
-        overlay.present(parent)
+        credential.cancelParent = overlay::close
+        overlay.present(parent, credential.owner)
         paint(parent)
         repeat(2) {
-            assertTrue(renderer.inputActive)
-            assertEquals(if (it == 0) "set" else "confirm", renderer.frame?.get("purpose"))
-            assertEquals(SecretCredentialStatus.ACCEPTED, renderer.submit())
-            renderer.idle()
+            assertEquals(if (it == 0) "set" else "confirm", credential.fields["purpose"])
+            assertNull(credential.submit())
+            shadowOf(Looper.getMainLooper()).idle()
             paint(parent)
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(before + 1, checks)
-        assertFalse(renderer.inputActive)
+        assertNull(AndroidRecoveryOverlay::class.java.getDeclaredField("passcodeOverlay").apply {
+            isAccessible = true
+        }.get(overlay))
     }
     private fun paint(parent: ViewGroup) {
         parent.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY),
@@ -88,7 +88,7 @@ internal class CheckedRecoverySetup : AutoCloseable {
     }
     override fun close() {
         try { assertEquals("Every checked setup grant must retire", checks, releases) }
-        finally { owner.close(); grant.fill(0) }
+        finally { credential.owner.completed("completed"); owner.close(); grant.fill(0) }
     }
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
