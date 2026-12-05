@@ -128,13 +128,15 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-Roots, seeds, slot keys, entropy, derived keys, recovery words (including
-dictionary indices), passphrases/extra words, read grants and native setup
-tokens never cross Dart. Kotlin/Swift passes their secret bytes or opaque
-native sessions directly across the JNI/C ABI to Rust. Only PIN/app-password
-input has the limited Flutter exception below; other Dart traffic remains
-opaque public handles, fixed statuses, non-secret review data and selected-vault
-display metadata.
+Roots, seeds, slot keys, entropy, derived keys, dictionary indices,
+passphrases/extra words, read grants and native setup tokens never cross Dart.
+Recovery words cross Dart only as individual display words under the
+recovery-word display exception below, and Dart never assembles a phrase
+string. Kotlin/Swift passes their secret bytes or opaque native sessions
+directly across the JNI/C ABI to Rust. PIN/app-password input and the
+recovery-word display have the limited Flutter exceptions below; other Dart
+traffic remains opaque public handles, fixed statuses, non-secret review data
+and selected-vault display metadata.
 Entry and inventory responses expose no slot count, vault names, IDs or
 credentials; unauthenticated addition reports only `locked` or `full`.
 
@@ -210,10 +212,32 @@ text-input/engine buffers and codec copies cannot be reliably overwritten or
 zeroized; clearing references or requesting GC is not erasure. This exception
 accepts weaker memory assurance than native-only credential entry.
 
-Recovery-word display, backup quiz, recovery-word entry and passphrase/extra-word
-screens remain native. A second-phase decision requires an accessibility
-comparison under the same conditions against the current native screens, iOS
-physical-device verification and Rowan's explicit approval.
+### Flutter recovery-word display
+
+The 24-word recovery-word display may use Flutter under the registration,
+capture, cover and revocation conditions of credential entry, plus these:
+
+- Native code sends each word for the exact presentation owner and generation
+  only while the display is shown. Never join words into a phrase or pass them
+  back from Dart.
+- Semantics never publish a recovery word. Word cells carry position labels
+  only. Words are not selectable or copyable.
+- Dispose the word list and display state on hide, continue, cancel,
+  background, capture and owner replacement.
+- Before cutover, verify on a physical iOS device with VoiceOver and screen
+  recording that no word is exposed.
+
+The display can place all 24 words in Dart at once. This accepts weaker memory
+assurance than a native-only display for the most sensitive secret Vault holds;
+Dart and text-layout copies cannot be zeroized.
+
+Backup quiz, recovery-word entry and passphrase/extra-word screens remain
+native. A same-condition accessibility comparison showed visible Flutter entry
+fields publishing typed text to accessibility-tool services where the native
+screens published none, and hiding the field from semantics removed its edit
+role. Moving an entry screen needs a Flutter input that exposes no typed value
+while staying editable. The quiz needs its own same-condition comparison
+against the native screen before any change.
 
 ## Authorization and shared attempt budget
 
@@ -672,8 +696,10 @@ Upstream Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPri
 Creation uses 256 OS-CSPRNG bits, English BIP-39 with 24 words and an empty
 BIP-39 passphrase, deriving a 64-byte seed and ZIP32 account 0. Words are native
 bounded dictionary indices; never assemble or pass a phrase string through
-Flutter. Validate every word and checksum. The canonical operation-local
-plaintext record is exactly 80 bytes: 8-byte domain, 2-byte version, 1-byte
+Flutter. Individual words reach Dart only as the
+[Flutter recovery-word display](#flutter-recovery-word-display) allows.
+Validate every word and checksum. The canonical operation-local plaintext
+record is exactly 80 bytes: 8-byte domain, 2-byte version, 1-byte
 network, 4-byte account, 1-byte backup flag, 32-byte entropy and 32-byte account
 commitment. Validate length, version, profile, backup and rederived commitment
 on every load; never persist it plaintext.
