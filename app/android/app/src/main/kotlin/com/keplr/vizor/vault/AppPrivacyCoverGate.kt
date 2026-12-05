@@ -20,6 +20,17 @@ internal class AppPrivacyCoverGate(
     /** Inactive/background/capture and safe return each invalidate old frame proof. */
     fun requireProtection() = transition(current.state, selectionRetired = false)
 
+    /** Invalidate old frame proof before borrow observers run; the opaque cover is already installed. */
+    fun wordBorrowSettled() {
+        if (!held || exhausted) return
+        try {
+            val epoch = nextCoverEpoch()
+            check(epoch > current.coverEpoch)
+            current = current.copy(coverEpoch = epoch)
+            publish(current)
+        } catch (_: Exception) { exhausted = true }
+    }
+
     fun nativeState(state: AppPrivacyState, selectionRetired: Boolean = false) {
         if (exhausted || state == current.state && !selectionRetired) return
         if (current.state == AppPrivacyState.LOCKED && state == AppPrivacyState.OPEN && !selectionRetired) {

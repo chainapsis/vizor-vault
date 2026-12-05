@@ -718,6 +718,7 @@ open class MainActivity : FlutterActivity() {
     private var biometricConfiguration: BiometricConfigurationOwner? = null
     private var vaultInspectEpoch=0L
     private var wordDisplay: WordDisplayOwner? = null
+    private var phraseAuthorizationReady: (() -> Unit)? = null
     private var passphraseOverlay: AndroidPassphraseOverlay? = null
     private var phraseStarting = false
     private var phraseFault = false
@@ -1742,6 +1743,7 @@ open class MainActivity : FlutterActivity() {
                 }
             },
             closeNative = { _, done ->
+                if (wordDisplay === display) phraseAuthorizationReady = null
                 nativeVault.closePhrase(id) { cleanup ->
                     val clean = cleanup.isSuccess && !custodyFault
                     if (!clean) phraseFault = true
@@ -1752,9 +1754,9 @@ open class MainActivity : FlutterActivity() {
         phraseStarting = true
         try {
             nativeVault.revealPhrase(id, android.os.SystemClock.elapsedRealtime() + 120_000,
-                { failure -> display.close(wordDisplayEnd(failure)) }) { result ->
-                if (result.isSuccess) authorized = true
-                else {
+                { failure -> display.close(wordDisplayEnd(failure)) },
+                { publish -> awaitPhrasePrivacy(engine, display) { authorized = true; publish() } }) { result ->
+                if (result.isFailure) {
                     if (!child.completedSuccessfully) completion(result.map { Unit })
                     display.close(wordDisplayEnd(result.exceptionOrNull()))
                 }
@@ -1768,6 +1770,18 @@ open class MainActivity : FlutterActivity() {
     private val phraseDictionary by lazy { consumeRecoveryDictionary(NativeBridge.vaultDictionary()) }
     private fun wordDisplaySafe(engine: Any) = credentialFlutterEngine === engine && isForeground &&
         screenIsInteractive() && !isDestroyed && !isFinishing && window.decorView.isAttachedToWindow && !appPrivacyCover.held
+    private fun awaitPhrasePrivacy(engine: Any, display: WordDisplayOwner, publish: () -> Unit) {
+        if (credentialFlutterEngine !== engine || wordDisplay !== display || display.isTerminal)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        // The coordinator keeps its original grant, selected owner, deadline and timer.
+        phraseAuthorizationReady = {
+            if (wordDisplay === display && !display.isTerminal && !custodyFault && wordDisplaySafe(engine)) {
+                phraseAuthorizationReady = null
+                publish()
+            }
+        }
+        phraseAuthorizationReady?.invoke()
+    }
     private fun wordBorrowSettled(clean: Boolean) {
         if (!clean) appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
         appPrivacyCover.wordBorrowSettled()
@@ -1907,7 +1921,10 @@ open class MainActivity : FlutterActivity() {
         // Word/native cleanup may fail after its credential child already settled.
         // Recheck the native fault before accepting any later public-frame proof.
         if (custodyFault) appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
-        return appPrivacyCover.ready(engine, tuple)
+        val reply = appPrivacyCover.ready(engine, tuple)
+        if (reply is CredentialOperationReply.Privacy && reply.status == AppPrivacyReadyStatus.RELEASED)
+            accountHandler.post { if (credentialFlutterEngine === engine) phraseAuthorizationReady?.invoke() }
+        return reply
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

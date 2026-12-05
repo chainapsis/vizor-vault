@@ -47,8 +47,7 @@ internal class AppPrivacyCover(
 
     fun protectForOsTransition() = gate.requireProtection()
     fun wordBorrowSettled() {
-        // Queue after a possibly reentrant native protect/cleanup callback, not a polling loop.
-        main.post { if (!destroyed && gate.held) gate.requireProtection() }
+        if (!destroyed) gate.wordBorrowSettled()
     }
     fun safeReturn() = gate.requireProtection()
     fun reconsiderSafety() {

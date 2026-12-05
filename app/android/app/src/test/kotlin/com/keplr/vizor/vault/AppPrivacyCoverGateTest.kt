@@ -53,6 +53,24 @@ class AppPrivacyCoverGateTest {
         assertEquals(2, f.events.size)
     }
 
+    @Test fun borrowSettlementSynchronouslyInvalidatesHeldProofWithoutReenteringCoverInstallation() {
+        val f = Fixture(AppPrivacyState.OPEN)
+        val old = f.gate.current
+        val protections = f.protected
+        f.gate.wordBorrowSettled()
+        assertEquals(protections, f.protected)
+        assertTrue(f.gate.current.coverEpoch > old.coverEpoch)
+        assertEquals(old.selectionEpoch, f.gate.current.selectionEpoch)
+        assertEquals(listOf(f.gate.current), f.events)
+        assertEquals("stale", f.ready(old))
+        assertTrue(f.gate.held)
+        assertEquals("released", f.ready())
+        val settled = f.gate.current
+        f.gate.wordBorrowSettled()
+        assertEquals("Ordinary W close adds no cover or epoch", settled, f.gate.current)
+        assertFalse(f.gate.held)
+    }
+
     @Test fun faultGuidanceCannotUseOldOpenProofAndDoesNotClearNativeFaultState() {
         val f = Fixture(AppPrivacyState.OPEN)
         val open = f.gate.current

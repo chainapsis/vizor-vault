@@ -1579,7 +1579,7 @@ class VaultCoordinatorTest {
 
     private val phraseId = "ef".repeat(32)
     private fun phrase(f: Fixture, conceal: (VaultFailure) -> Unit = {}) {
-        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, conceal) { authorization ->
+        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, conceal, { it() }) { authorization ->
             if (authorization.isFailure) f.results.add(authorization)
             else f.coordinator.consumePhrase(phraseId, f.results::add)
         }
@@ -1588,7 +1588,7 @@ class VaultCoordinatorTest {
     @Test fun phraseAuthorizationContainsNoWordsAndOnlyTheExactLaterConsumeReadsOnce() {
         val f = fixture(); f.existingVault()
         var authorized: Result<ByteArray?>? = null
-        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}) { authorized = it }
+        f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}, { it() }) { authorized = it }
         f.scheduler.drain(); f.success()
         assertTrue(authorized!!.isSuccess)
         assertNull(authorized!!.getOrThrow())
@@ -1614,7 +1614,7 @@ class VaultCoordinatorTest {
         val f = fixture(); f.existingVault()
         val deadline = f.scheduler.now() + 120_000
         var authorized = false
-        f.coordinator.revealPhrase(phraseId, deadline, {}) { authorized = it.isSuccess }
+        f.coordinator.revealPhrase(phraseId, deadline, {}, { it() }) { authorized = it.isSuccess }
         f.scheduler.drain(); f.success()
         assertTrue(authorized)
         assertEquals(0, f.native.phraseReveals)
@@ -1626,6 +1626,58 @@ class VaultCoordinatorTest {
         assertEquals(0, f.native.phraseReveals)
         assertFalse(f.coordinator.isBusy)
         assertEquals(1, f.sessions.cancelledAddressHandles.size)
+    }
+
+    @Test fun phraseAuthorizationWaitsForExistingPrivacyWithoutReauthOrRenewingTheGrantDeadline() {
+        val f = fixture(); f.existingVault()
+        val deadline = f.scheduler.now() + 120_000
+        var release: (() -> Unit)? = null
+        var authorized: Result<ByteArray?>? = null
+        f.coordinator.revealPhrase(phraseId, deadline, {}, { release = it }) { authorized = it }
+        f.success()
+        assertNotNull(release)
+        assertNull(authorized)
+        assertEquals(0, f.native.phraseReveals)
+        assertEquals(1, f.sessions.phraseBegins)
+        val originalTimer = f.scheduler.timers.single()
+        assertFalse(originalTimer.cancelled)
+        f.scheduler.clock = deadline - 1
+        checkNotNull(release)()
+        assertTrue(checkNotNull(authorized).isSuccess)
+        assertNull(checkNotNull(authorized).getOrThrow())
+        assertEquals(listOf(originalTimer), f.scheduler.timers)
+        assertEquals(1, f.sessions.phraseBegins)
+        var words: Result<ByteArray?>? = null
+        f.coordinator.consumePhrase(phraseId) { words = it }
+        f.scheduler.drain()
+        assertEquals(1, f.native.phraseReveals)
+        assertEquals(52, checkNotNull(words).getOrThrow()!!.size)
+        f.coordinator.closePhrase(phraseId) {}; f.scheduler.drain()
+    }
+
+    @Test fun waitingPhraseAuthorizationExpiresOnTheOriginalTimerAndLateReadyCannotReviveIt() {
+        for (timerFires in listOf(false, true)) {
+            val f = fixture(); f.existingVault()
+            val deadline = f.scheduler.now() + 120_000
+            var release: (() -> Unit)? = null
+            var failure: VaultFailureCode? = null
+            f.coordinator.revealPhrase(phraseId, deadline, {}, { release = it }) {
+                failure = (it.exceptionOrNull() as? VaultFailure)?.code
+            }
+            f.success()
+            assertNull(failure)
+            assertEquals(0, f.native.phraseReveals)
+            f.scheduler.clock = deadline + 1
+            if (timerFires) f.scheduler.timers.single().fire() else checkNotNull(release)()
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.EXPIRED, failure)
+            assertEquals(0, f.native.phraseReveals)
+            assertFalse(f.coordinator.isBusy)
+            assertEquals(1, f.sessions.cancelledAddressHandles.size)
+            checkNotNull(release)(); f.scheduler.drain()
+            assertFalse(f.coordinator.isBusy)
+            assertEquals(0, f.native.phraseReveals)
+        }
     }
 
     @Test fun phraseReadRequiresFreshCipherAndConcealsBeforeExactRetirement() {
@@ -1698,7 +1750,7 @@ class VaultCoordinatorTest {
     @Test fun phraseBackgroundAndThrowingReceiverEraseDeliveredWords() {
         for (throwing in listOf(false, true)) {
             val f = fixture(); f.existingVault()
-            if (throwing) f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}) {
+            if (throwing) f.coordinator.revealPhrase(phraseId, f.scheduler.now() + 120_000, {}, { it() }) {
                 f.coordinator.consumePhrase(phraseId) { throw IllegalStateException() }
             }
             else phrase(f)
@@ -1718,7 +1770,7 @@ class VaultCoordinatorTest {
         f.coordinator.closePhrase(phraseId) {}
         f.scheduler.drain()
         val other = "12".repeat(32)
-        f.coordinator.revealPhrase(other, f.scheduler.now() + 120_000, {}) {}
+        f.coordinator.revealPhrase(other, f.scheduler.now() + 120_000, {}, { it() }) {}
         f.scheduler.drain()
         f.coordinator.closePhrase(phraseId) { assertTrue(it.isSuccess) }
         assertEquals(1, f.sessions.cancelledAddressHandles.size)
