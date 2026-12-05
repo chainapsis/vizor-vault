@@ -9849,6 +9849,18 @@ final class VaultTests: XCTestCase {
   }
 
   func testInitialEmptyRecoveryPresentationStillOpensWithoutAdditionPermission() throws {
+    try checkEmptyRecoveryCredentialLock(background: false)
+  }
+
+  func testForegroundLockWaitsForBackgroundRetiredCredentialRelease() throws {
+    try checkEmptyRecoveryCredentialLock(background: true)
+  }
+
+  func testForegroundLockWaitingForCredentialReleaseRejectsAnotherDeparture() throws {
+    try checkEmptyRecoveryCredentialLock(background: true, leavesAgain: true)
+  }
+
+  private func checkEmptyRecoveryCredentialLock(background: Bool, leavesAgain: Bool = false) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer {
       try? store.lockUntilSettled()
@@ -9897,10 +9909,52 @@ final class VaultTests: XCTestCase {
     try onMain {
       let recovery = try XCTUnwrap(presenter.presentedViewController as? IOSRecoveryViewController)
       XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
-      recovery.close()
+      if background {
+        messenger.holdCredentialRelease = true
+        bridge.willResignActive()
+        bridge.resetSensitiveState()
+      } else {
+        var refusal: Any?
+        messenger.call("lockVaultWallet", arguments: ["version": 1]) { refusal = $0 }
+        XCTAssertEqual((refusal as? FlutterError)?.code, "vault_busy",
+          "An active credential owner is not a background-retirement waiter")
+        recovery.close()
+      }
     }
     wait(for: [done], timeout: 8)
-    XCTAssertEqual(outcome?["phase"] as? String, "cancelled")
+    XCTAssertEqual(outcome?["phase"] as? String, background ? "failed" : "cancelled")
+    if background {
+      XCTAssertEqual(outcome?["code"] as? String, "vault_recovery_interrupted")
+      onMain {
+        bridge.didBecomeActive()
+        NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+      }
+      let releasePending = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { messenger.credentialReleaseReply != nil }
+      }, evaluatedWith: nil)
+      wait(for: [releasePending], timeout: 3)
+      let lockFinished = expectation(description: "Fresh foreground Lock joins the exact retired credential release")
+      var lockReply: Any?
+      onMain {
+        XCTAssertNotNil(bridge.testCredentialPrompt)
+        messenger.call("lockVaultWallet", arguments: ["version": 1]) {
+          lockReply = $0; lockFinished.fulfill()
+        }
+        XCTAssertNil(lockReply,
+          "Drained native setup with a pending visual release must not be refused as BUSY")
+        if leavesAgain { bridge.willResignActive() }
+        messenger.acknowledgeCredentialRelease()
+      }
+      wait(for: [lockFinished], timeout: 3)
+      if leavesAgain {
+        XCTAssertEqual((lockReply as? FlutterError)?.code, "vault_inactive",
+          "A later departure revokes the original foreground Lock request")
+      } else {
+        XCTAssertEqual((lockReply as? [String: Any])?["status"] as? String, "locked")
+      }
+      XCTAssertNil(onMainValue { bridge.testCredentialPrompt })
+      XCTAssertFalse(onMainValue { bridge.testMultiWalletBackgroundLockHasCleanupFault })
+    }
     XCTAssertFalse(bridge.testRecoveryAdmissionHasFault)
     let successor = try coordinator.storageGate.reserveOwner()
     successor.close()
