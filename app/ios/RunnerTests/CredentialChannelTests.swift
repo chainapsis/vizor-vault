@@ -94,6 +94,128 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertNil(IOSCredentialControlStatus(rawValue: 9))
   }
 
+  func testRetirementRejectsExpandedAndMalformedIdentityPackets() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    _ = try harness.admit()
+    let frame = try XCTUnwrap(harness.calls.last)
+    let identity = harness.identity(for: frame)
+    var malformed: [[String: Any]] = []
+    for key in ["version", "id", "generation", "revision"] {
+      var missing = identity; missing.removeValue(forKey: key); malformed.append(missing)
+      let invalidValues: [Any] = [true, 1.0, "1", NSNull(), 0, -1]
+      for value in invalidValues {
+        var fields = identity; fields[key] = value; malformed.append(fields)
+      }
+    }
+    for key in ["action", "reason", "primary", "confirmation", "unknown"] {
+      var fields = identity; fields[key] = NSNull(); malformed.append(fields)
+    }
+    let covers = harness.covers
+    for fields in malformed {
+      XCTAssertEqual(harness.call("retireCredential", fields), .invalidRequest)
+    }
+    XCTAssertEqual(harness.rawCall("retireCredential", [1: "not-a-string-key"]), .invalidRequest)
+    XCTAssertEqual(harness.rawCall("retireCredential", [identity]), .invalidRequest)
+    XCTAssertEqual(harness.covers, covers)
+    XCTAssertTrue(harness.revocations.isEmpty)
+    XCTAssertEqual(harness.submissions, 0)
+  }
+
+  func testRetirementCoversAndRevokesOnlyTheExactLiveOwnerWithoutAdmission() throws {
+    for unavailable in [false, true] {
+      let harness = CredentialPresentationHarness()
+      _ = harness.call("attach", ["version": 1])
+      _ = try harness.admit(deadline: 160)
+      let frame = try XCTUnwrap(harness.calls.last)
+      harness.render(frame, "pin"); harness.activate(try XCTUnwrap(harness.calls.last))
+      let identity = harness.identity(for: frame)
+      for key in ["id", "generation", "revision"] {
+        var stale = identity; stale[key] = (identity[key] as! Int64) + 1
+        XCTAssertEqual(harness.call("retireCredential", stale), .staleRoute)
+      }
+      if unavailable { harness.safe = false; harness.clock = 161 }
+      let covers = harness.covers
+      XCTAssertEqual(harness.call("retireCredential", identity), .accepted)
+      XCTAssertGreaterThan(harness.covers, covers, "Native cover precedes the control reply")
+      XCTAssertEqual(harness.revocations, [.inactive])
+      XCTAssertTrue(harness.coordinator.requiresCover)
+      XCTAssertEqual(harness.call("retireCredential", identity), .staleRoute)
+      XCTAssertEqual(harness.revocations.count, 1)
+      XCTAssertEqual(harness.call("submitCredential", harness.input(for: frame)), .staleRoute)
+      XCTAssertEqual(harness.submissions, 0)
+      XCTAssertEqual(harness.actions, 0)
+    }
+  }
+
+  func testRetirementCannotStandInForAcceptedWorkerDrainOrRearmOnAttach() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    let entry = try harness.admit()
+    let frame = try XCTUnwrap(harness.calls.last)
+    harness.render(frame, "pin"); harness.activate(try XCTUnwrap(harness.calls.last))
+    XCTAssertEqual(harness.call("submitCredential", harness.input(for: frame)), .accepted)
+    XCTAssertEqual(harness.submissions, 1)
+    XCTAssertEqual(harness.call("retireCredential", harness.identity(for: frame)), .accepted)
+    let hidden = try XCTUnwrap(harness.calls.last)
+    XCTAssertEqual(hidden.method, "concealCredential")
+    harness.render(hidden, "hidden")
+    XCTAssertTrue(harness.coordinator.hasPresentation, "A hidden editor cannot settle its native worker")
+    var finished = 0
+    harness.coordinator.finish(entry, handoff: { $0(true) }) {
+      XCTAssertTrue($0); finished += 1
+    }
+    let release = try XCTUnwrap(harness.calls.last)
+    XCTAssertEqual(release.method, "releaseCredential")
+    XCTAssertEqual(harness.call("retireCredential", harness.identity(for: release)), .staleRoute)
+    _ = harness.call("attach", ["version": 1]); harness.drainAcknowledgementQueue()
+    XCTAssertEqual(harness.calls.last?.method, "releaseCredential")
+    harness.render(release, "released")
+    XCTAssertEqual(finished, 1)
+    XCTAssertFalse(harness.coordinator.hasPresentation)
+    XCTAssertEqual(harness.call("retireCredential", harness.identity(for: release)), .staleRoute)
+    XCTAssertEqual(harness.submissions, 1)
+    XCTAssertEqual(harness.revocations, [.inactive])
+    XCTAssertEqual(harness.faults, 0)
+  }
+
+  func testOldInputRetirementCannotCancelAHigherRevisionBiometricHiddenProof() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    let entry = try harness.admit()
+    let frame = try XCTUnwrap(harness.calls.last)
+    harness.render(frame, "pin"); harness.activate(try XCTUnwrap(harness.calls.last))
+    var concealed = false
+    harness.coordinator.concealForBiometrics(entry) { concealed = $0 }
+    let hidden = try XCTUnwrap(harness.calls.last)
+    harness.render(hidden, "hidden")
+    XCTAssertTrue(concealed)
+    let covers = harness.covers
+    XCTAssertEqual(harness.call("retireCredential", harness.identity(for: frame)), .staleRoute)
+    XCTAssertEqual(harness.covers, covers)
+    XCTAssertTrue(harness.revocations.isEmpty)
+    XCTAssertTrue(harness.coordinator.hasPresentation)
+    _ = harness.call("attach", ["version": 1]); harness.drainAcknowledgementQueue()
+    XCTAssertTrue(harness.revocations.isEmpty)
+    XCTAssertEqual(harness.calls.last?.method, "concealCredential")
+  }
+
+  func testExactHiddenRetirementRevokesButClosedBindingReturnsUnavailable() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    let entry = try harness.admit()
+    let frame = try XCTUnwrap(harness.calls.last)
+    harness.render(frame, "pin"); harness.activate(try XCTUnwrap(harness.calls.last))
+    harness.coordinator.concealForBiometrics(entry) { XCTAssertTrue($0) }
+    let hidden = try XCTUnwrap(harness.calls.last)
+    harness.render(hidden, "hidden")
+    XCTAssertEqual(harness.call("retireCredential", harness.identity(for: hidden)), .accepted)
+    XCTAssertEqual(harness.revocations, [.inactive])
+    XCTAssertTrue(harness.coordinator.retireBindingUnderNativeCover { true })
+    XCTAssertEqual(harness.call("retireCredential", harness.identity(for: hidden)), .unavailable)
+    XCTAssertEqual(harness.revocations.count, 1)
+  }
+
   func testNativeAdoptionRejectsWrongPINAlphabetAndPasswordRulesWithoutRepair() {
     for bytes in [Data([0, 1, 2, 3, 4, 5]), Data(repeating: 0x30, count: 5)] {
       XCTAssertNil(bytes.withUnsafeBytes { IOSWalletPIN.adoptingASCII($0.bindMemory(to: UInt8.self), method: .pin) })
@@ -909,9 +1031,11 @@ private final class CredentialPresentationHarness {
   var submissions = 0
   var actions = 0
   var faults = 0
+  var covers = 0
+  var revocations: [IOSVaultFailure] = []
   var safe = true
   lazy var coordinator = IOSCredentialPresentationCoordinator(generation: 1,
-    safe: { [weak self] in self?.safe == true }, cover: {}, coverChanged: {}, fault: { [weak self] in self?.faults += 1 },
+    safe: { [weak self] in self?.safe == true }, cover: { [weak self] in self?.covers += 1 }, coverChanged: {}, fault: { [weak self] in self?.faults += 1 },
     now: { [weak self] in self?.clock ?? 100 },
     send: { [weak self] method, fields, reply in self?.calls.append(.init(method: method, fields: fields, reply: reply)) })
 
@@ -926,11 +1050,15 @@ private final class CredentialPresentationHarness {
       return deadline.map { self.clock < $0 } ?? true
     },
       submit: { [weak self] owned in self?.submissions += 1; owned.erase() },
-      action: { [weak self] _ in self?.actions += 1 }, revoke: { _ in })
+      action: { [weak self] _ in self?.actions += 1 }, revoke: { [weak self] failure in self?.revocations.append(failure) })
   }
 
   func call(_ method: String, _ fields: [String: Any]) -> IOSCredentialControlStatus {
-    let bytes = FlutterStandardMethodCodec.sharedInstance().encode(FlutterMethodCall(methodName: method, arguments: fields))
+    rawCall(method, fields)
+  }
+
+  func rawCall(_ method: String, _ arguments: Any) -> IOSCredentialControlStatus {
+    let bytes = FlutterStandardMethodCodec.sharedInstance().encode(FlutterMethodCall(methodName: method, arguments: arguments))
     guard let packet = IOSCredentialWirePacket(bytes), let (_, decoded) = packet.methodCall() else { return .invalidRequest }
     defer { packet.finish() }
     return coordinator.handle(method, fields: decoded, packet: packet)
