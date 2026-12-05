@@ -760,6 +760,18 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool get _hasRecoveryCredentialHandoff {
+    final paint = _credentialSuccessorPaint;
+    return paint != null &&
+        paint.lease.kind == PrivateOperationKind.recovery &&
+        paint.terminal &&
+        !paint.retired &&
+        paint.nativeOwner != null &&
+        !_setupCleanupFault &&
+        !setupFlow.cleanupUncertain &&
+        custodyFault == null;
+  }
+
   void _receiveWalletEntryPresentation(WalletEntryPresentation frame) {
     if (_disposed ||
         !_active ||
@@ -784,8 +796,10 @@ class AppController extends ChangeNotifier {
     if (frame.surface == WalletEntrySurface.waiting &&
         settings != null &&
         (_operationIsCurrent(settings.lease) ||
-            (settings.terminal &&
-                _credentialSuccessorPaintMatches(settings)))) {
+            (settings.terminal && _credentialSuccessorPaintMatches(settings)) ||
+            // Entry retirement invalidates final route/selection proof, but
+            // the old native barrier still needs its inert waiting ACK.
+            (_hasRecoveryCredentialHandoff && stage == AppStage.loading))) {
       _publicWalletEntryFrame?.acknowledgeFrame(surface: null);
       _publicWalletEntryFrame = frame;
       notifyListeners();
@@ -2317,7 +2331,9 @@ class AppController extends ChangeNotifier {
     final lease = _beginOperation(PrivateOperationKind.walletLock);
     if (lease == null) return;
     _walletLockPending = true;
-    _retireWalletPresentation();
+    _retireWalletPresentation(
+      preserveCredentialHandoff: _hasRecoveryCredentialHandoff,
+    );
     _dispatch(AppEvent.walletEntryClosed);
     final epoch = _walletEntryEpoch;
     notifyListeners();
@@ -2553,7 +2569,9 @@ class AppController extends ChangeNotifier {
       _coldEntryAttempted = true;
       _inventoryAuthenticationEpoch = epoch;
       _entryInspectionFailure = null;
-      _retireWalletEntryPaint();
+      _retireWalletEntryPaint(
+        preserveCredentialHandoff: _hasRecoveryCredentialHandoff,
+      );
       final paintAttempt = _WalletEntryPaintAttempt(epoch);
       _walletEntryPaintAttempt = paintAttempt;
       notifyListeners();
