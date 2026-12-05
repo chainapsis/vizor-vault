@@ -67,233 +67,105 @@ polling or replaying protected actions. Keyless scan cancellation and unused
 consent exit schedule no observation; authentication-only inactivity is not a
 foreground return.
 
-### Flutter credential presentation protocol
+### Operation-scoped credential boundary
 
-This current-only contract covers PIN/app-password input and public waiting or
-lock guidance. Recovery words/indices, quiz, extra words, roots, keys, Rust read
-grants and native setup tokens never travel through it. Credential rendering
-does not move attempts, comparison, biometrics, KDF, storage or Rust authority
-out of the existing native owner. The approved
-[credential-entry security exception](SECURITY.md#flutter-credential-entry)
-applies only to that bounded input path. Both native cutovers must accompany
-it; an intermediate stack is not a releasable alternative renderer.
+This current-only cutover is one atomic architecture stage across Dart, iOS and
+Android. Intermediate Draft slices are not independently releasable. Flutter owns
+credential routes, method choice, copy, input, retries and completion. Native keeps
+the security phase machine, candidate/confirmation comparison, durable attempts,
+biometrics, storage, original deadlines and actual worker drain. The security
+exception in [SECURITY.md](SECURITY.md#flutter-credential-entry) remains bounded to
+whole PIN/app-password input; roots, seeds, words and Rust read grants never cross.
 
-Use `com.keplr.vizor.vault/secret`, StandardMethodCodec-compatible method calls,
-and exactly one Dart client/presenter above the wallet Navigator. Bind it before
-the first inventory/authentication call. Native registers private presentation,
-installs its cover and checks foreground/capture state before publishing a
-credential frame. Android keeps FLAG_SECURE before Flutter creation; iOS keeps
-the native cover before the first Flutter frame. No timer or Dart-only lifecycle
-callback can release protection.
+Use the existing `com.keplr.vizor.vault/secret` channel and StandardMethodCodec.
+Cap every request, reply and incoming event at 4 KiB **before decoding**. Reject
+unknown fields/types/enums. Do not decode native error-envelope details or echo
+input. Encode owned input once, erase source buffers synchronously, retain the
+encoder allocation until its messenger borrow ends and wipe it in finally.
+Tokens are owned 32-byte Uint8Lists with at least one nonzero byte; they are
+single-submission capabilities issued internally by native, never read grants.
+Do not log tokens or credential bytes. `operation` is the existing 64-lowercase-hex
+request ID. No credential route ticket, screen revision, activation or rendered
+ACK exists in this protocol.
 
-#### Identity and public frame
+#### Exact operation wire
 
-Every private call carries exactly `version:1`, `id`, `generation`, `revision`.
-The latter three are positive signed 64-bit integers, issued by the native
-presentation registry. They are public correlation, never Rust tokens, pointers
-or custody authority. Native binds them to the original engine/window/scene,
-operation, purpose, selection/mutation and original applicable deadline. IDs do
-not repeat in one process; revisions increase without wrap. Engine replacement
-revokes the old binding instead of replaying a secret route.
+All messages use integer `version:1`. Existing purpose operation start/advance
+APIs return one of the following exact envelopes. They must register their
+terminal observer when admitting the operation; no presentation push starts an
+authentication flow. The Dart parser and synthetic interoperability fixtures are
+`app/lib/core/native/credential_operation_contract.dart` and
+`fixtures/app/credential_operation_v1.json`.
 
-`presentCredential` adds exactly these fields to that identity:
-
-| Field | Closed values / bounds |
+| next | Additional fields beside version/operation/next |
 | --- | --- |
-| `flow` | `unlock`, `setupCreate`, `setupRestore`, `change`, `signing`, `phrase`, `account`, `removal`, `biometricRemoval`, `signingPolicy` |
-| `purpose` | `unlock`, `current`, `set`, `confirm`, `delete`, `authorize` |
-| `method` | `pin`, `password` |
-| `actions` | At most three unique entries: `back`, `cancel`, `switchToPin`, `switchToPassword`; never both switches |
-| `feedback` | `none`, `mismatch`, `confirmationMismatch`, `duplicate`, `delayed` |
-| `remainingMs` | Integer 0..3,600,000; positive only with `delayed`. Display interpolation grants no retry. |
-| `vault` | Null, or exactly `{name,number}`: native selected name at most 128 UTF-8 bytes without controls, number 1..5. Null for unlock/setup/signing. No inventory list. |
-| `signing` | Null outside signing; otherwise exactly `{kind:'amount',display:<native formatted amount>}`, `{kind:'vote'}` or `{kind:'request'}` |
+| `needCredential` | `purpose`, `method`, `remainingDelayMs`, `token`, `feedback` |
+| `done` | `result` |
+| `failed` | `code` |
 
-The amount display is at most 32 ASCII bytes, digits with an optional decimal
-fraction of at most eight digits, followed by ` ZEC` (or ` TAZ` only for the
-existing isolated Testnet fixture build). Native supplies the same
-verified `content.total_leaving_zat` shown on the preceding review, including
-its existing debit/fee meaning; Dart only displays it. A fee-only internal
-transfer uses `request`; voting without an amount uses `vote`. No fee, address,
-recipient count or action summary is sent. Signing PIN shows small **Enter your
-PIN** and large **To sign <display>**, **To sign the vote** or **To sign this
-request**. Display metadata never authorizes the request.
+`purpose`: `unlock|current|set|confirm|delete|authorize`. `method`: `pin|password`;
+password confirmation is combined in `set`, never a separate `confirm` step.
+`remainingDelayMs` is integer 0..3,600,000. `feedback` is exactly
+`none|mismatch|confirmationMismatch|duplicate|biometricCancelled`; delay text is
+derived locally from the remaining delay. Native still enforces its clock.
+Failed codes: `invalidRequest|staleOperation|denied|unavailable|cleanupUncertain|
+busy|inactive|expired`. Failed is terminal; a retryable rejection returns a fresh
+needCredential/token instead. Ambiguous transport never automatically resubmits.
 
-Unknown/extra fields, invalid enum combinations, bools used as integers and
-oversized values fail closed. Setup has `set`/PIN `confirm`; password `set`
-collects the two existing fields together. Native owns the first PIN candidate
-and matching/duplicate decisions. Only standalone unlock offers method switches.
-Native chooses existing Back/cancel behavior through the allowed actions;
-changes retain the original change deadline. After its exact disabled frame
-ACK, a delayed revision may admit one advertised Back/cancel action. Input,
-submission and method switches remain disabled until native publishes a ready
-revision after its clock/budget check. Exiting does not reset that budget.
+`result` has exactly four fields: `outcome:completed|cancelled|absent`,
+`selectionSession:null|<16-lowercase-hex>`, `biometricEnrollmentRetired:bool`,
+`value:map|null`. Enrollment retirement is valid only on completed. The purpose
+client decodes value with its existing closed decoder; no generic payload decoder
+is introduced. A successful unlock/credential mutation includes its new Rust
+selection session, which Dart adopts atomically with that exact operation result.
+Payloads exceeding the secret reply cap, including QR data, remain in their
+existing purpose API final observation; the credential child done.value is null.
 
-#### Calls and ordering
+Secret calls `verify` and `commit` have exactly
+`{version,operation,token,method,primary,confirmation}`. Primary is six ASCII PIN
+digit bytes or 8..64 visible-ASCII password bytes; confirmation is null except
+combined password set, where it has the same password bounds. The local flow uses
+verify for unlock/current/authorize/delete and commit for native set/confirm.
+Native validates the operation's legal phase, immutable intent, method/purpose,
+token consumption and original deadline. Replies are the same closed step union.
+`revoke` has exactly `{version,operation}` and returns that operation's observable
+terminal step after real settlement. Revocation cannot undo an already durable
+commit and never starts a replacement operation or restores old input.
 
-| Direction / method | Exact arguments after common identity | Meaning |
-| --- | --- | --- |
-| Dart → native `attach` | Only `{version:1}`; no identity | Idempotent readiness for this same engine binding, after the subscribed presenter is mounted and Dart is resumed. Reply promptly; publish pending presentation asynchronously afterward. No authentication or input admission. |
-| Native → Dart `presentCredential` | Full public frame above | Native is covered/armed. Replace only an already concealed predecessor. Mount empty, disabled input; reply after its exact opaque frame. |
-| Native → Dart `activateCredential` | Identity only | Same armed revision, after native accepted its frame ACK and rechecked owner/capture/lifecycle. Only now enable input/focus. |
-| Dart → native `submitCredential` | Identity plus `primary:Uint8List`, `confirmation:Uint8List?` | One complete submission. PIN is six ASCII digit bytes; password keeps 8–64 visible ASCII bytes. Confirmation is present only for combined password set and separately bounded. No String/JSON/base64/hex payload or edit stream. |
-| Dart → native `credentialAction` | Identity plus `action` from current allowed actions | Fence/drop current input before requesting Back/cancel/switch. Native alone transitions phase/method, compares nothing for an edit and renews no deadline. |
-| Dart → native `retireCredential` | Identity only | Once per current input frame when Dart leaves resumed state without a completed hidden proof. Native covers/revokes only that exact owner and uses its existing cancellation/drain. Unlock also retires native entry/selection and requests its existing Lock handoff, so fresh inspection follows the native retirement event. No input, hidden proof, authentication or admission is returned. |
-| Native → Dart `concealCredential` | Identity plus `reason`: `completed`, `back`, `cancelled`, `biometric`, `background`, `capture`, `expired`, `replaced`, `unavailable` | Native covers/revokes first. Higher revision fences old callbacks. Remove all input/semantics, then ACK the opaque hidden frame. |
-| Native → Dart `releaseCredential` | Identity only | After secret-hidden ACK and actual native handoff/drain, remove the inert Dart barrier and ACK its release frame. Public waiting, when installed, stays opaque. This is not custody completion. |
-| Dart → native `detach` | Only `{version:1}` | Unregister this engine, cover/revoke its route and retain native work through actual drain. Dart disposal does not free a worker borrow. |
+#### One global privacy host
 
-`presentCredential` replies exactly
-`{version:1,id,generation,revision,surface:'pin'|'password',rendered:bool}`.
-An `activateCredential` reply is exactly
-`{version:1,id,generation,revision,accepted:bool}`.
-Conceal/release replies use the rendered shape with `surface:'hidden'` or
-`surface:'released'` respectively. Wrong/stale/duplicate/disposed/inactive
-requests NACK and cannot hide a successor. A frame ACK is an application
-protocol assertion after `endOfFrame`, not GPU-presentation or erasure proof.
-Uncertain input retirement latches the renderer closed for that messenger's
-engine lifetime. Later concealment, lifecycle, readiness or a replacement Dart
-controller cannot turn that uncertainty into a hidden/release proof. Owned
-cleanup attempts all remaining buffers even if an earlier step fails.
+`privacyAttach({version:1})` promptly returns exactly `{version:1,attached:true}`;
+native asynchronously publishes its current privacy tuple afterward. The only
+native privacy event is `privacyCover` with exactly
+`{version:1,coverEpoch,selectionEpoch,state}`. Both epochs are positive int64.
+State is `open|locked|empty|lockUnconfirmed|unavailable`, a native fact rather than
+a screen identifier. SelectionEpoch is a lock/selection privacy generation,
+not the Rust selection session. Lock/replacement/removal/custody-state transitions
+advance the privacy generation; a same-vault PIN change does not.
 
-Native lifecycle activation may precede Dart resumed readiness. An exact-tuple
-`rendered:false` reply preserves a covered pending visual transition instead
-of treating an ordinary inactive renderer as a malformed ACK. Dart sends one
-idempotent `attach` after the mounted resumed frame, including each real resume;
-there is no polling or timer retry. Native may then publish a fresh revision
-for concealment and an otherwise still-authorized empty route, or finish the
-terminal public handoff. A ticket revoked by actual background is never
-rearmed by readiness. Wrong tuples, malformed replies and unknown fields still
-fail closed; readiness never renews the owner, attempt or deadline.
-If Dart retires an input frame without a native hidden ACK, it sends the exact
-identity-only `retireCredential` once. This also covers a Dart lifecycle event
-that never pauses the native Activity/scene. Native rejects stale/foreign
-identities, covers/revokes the current owner, and completes its existing drain
-and public handoff. Unlock's native selection-retirement event drives fresh
-inspection; non-entry operations keep their existing cancellation successors.
-An already acknowledged empty hidden frame for an OS prompt is preserved and
-does not send retirement. Neither notification nor resumed readiness restores
-old input, authorization or a revoked presentation.
-If the first presentation was NACKed before Dart adopted any ticket, a fresh
-monotonic native conceal identity may install only an empty opaque barrier in
-the absent renderer. Its hidden proof permits cleanup/release, never activation.
-It cannot replace a live/newer owner or reuse an already retired identity.
+The app host clears input and renders its matching opaque frame, then sends
+`privacyReady` with that exact tuple. Reply is `{version:1,status:released|unsafe}`
+or `{version:1,status:stale,coverEpoch,selectionEpoch,state}`. Native binds engine/
+window, checks exact tuple equality and OS/capture safety before release. Stale
+updates schedule a fresh matching app frame, without polling, timers or replaying
+an old ready. Unsafe remains covered until native republishes on safe resume,
+capture stop or a superseding lock result. Attachment loss keeps protection closed.
+Neither operation completion nor a Flutter success flag releases this cover or
+custody admission. Successful unlock and same-vault credential commits create no
+new cover/ready dependency. Matching fault guidance can release only the visual
+cover; the custody fault stays latched.
 
-OS biometric prompts begin only after the exact secret-hidden ACK. A native
-credential worker may wait boundedly for that proof, then recheck its current
-owner and original deadline before invoking the OS. The native main thread
-never waits. Async setup enrollment also starts after hidden proof. Timeout,
-revocation or uncertain cleanup retains native protection and cannot start a
-prompt from stale input.
-
-Native accepts a submit into its existing owned buffer and promptly replies
-only that adoption was accepted. The existing serial worker, attempt reservation,
-durable checkpoint, comparison, enrolled factor and terminal API remain in
-charge. Repeated packets cannot compare twice. No native main-thread handler
-waits for a worker or blocks an attach reply on a Flutter frame. Ambiguous
-delivery never triggers automatic resubmission.
-
-On submit the form disposes actual input and fences navigation immediately.
-It may retain six fixed PIN dots or empty disabled password chrome with busy
-activity; it never retains a submitted credential String for that paint. Native
-feedback requires a new empty frame/revision and fresh activation. Method
-switch, concealment, background and disposal discard buffers, controllers,
-selection/composition and undo history. PIN never becomes a String. Password
-input must not mount EditableText's retained UndoHistory path. Native Set/Confirm
-and original attempts/cleanup semantics are preserved across these UI changes.
-
-#### Bounds, fixed replies and buffer ownership
-
-Cap each secret-channel request/reply envelope at 4 KiB before generic codec
-decoding. The closed header, 128-byte name, 32-byte amount, three actions and two
-64-byte inputs fit within this cap; boundary tests encode legal maxima and
-reject max+1. This grants no QR/resource increase. Native handlers inspect raw
-message size before decoding and reject unknown methods/schema without echo.
-
-Dart→native control/submit replies use only a success envelope containing the
-two-byte Uint8List `[1,status]`: wire bytes `[0,8,2,1,status]`. Status is exactly
-0 accepted, 1 invalidRequest, 2 staleRoute, 3 denied, 4 unavailable,
-5 cleanupUncertain, 6 busy, 7 inactive, 8 expired. These are adoption/control
-results, never credential success or a grant. Null, wrong size/header/status or
-an error envelope is one fixed transport failure; never decode arbitrary
-PlatformException message/details/stack. Native sends no credential-bearing
-reply, free-text error or provider details.
-
-The dedicated client synchronously encodes an owned payload once, then clears
-its source bytes. It retains the explicitly owned encoded ByteData immutable
-until the messenger borrow ends and wipes it in finally on every outcome,
-including a stale/disposed caller. An abandoned Future is not cleanup. Never
-wipe a borrowed read-only engine view or claim that wiping a copy erased it.
-Native adopts/wipes decoded mutable input and retains worker borrows until
-their actual end, including rejected/stale requests and cancellation. Dart
-strings, codec growth copies, engine/text-input/keyboard caches remain outside
-zeroization assurance. No payload enters logs, restoration, exceptions or a
-general provider/cache.
-
-#### Public waiting and lock guidance
-
-Upgrade the shared-channel `walletEntryPresentation` to current-only version 2:
-exactly `{version:2,epoch,revision,surface}`, with positive int64 epoch/revision
-and `surface:waiting|home|welcome|entryFailure|lockFailure`. Reply exactly
-`{version:2,epoch,revision,surface,rendered:bool}` after that full opaque frame.
-The reply surface matches the request, with one closed safe downgrade: a
-requested `home` may acknowledge `entryFailure` on the same epoch/revision when
-the mandatory Dart inventory/context/bootstrap checks produced that actual safe
-failure successor after native open. Native validates only that exact pair or
-an exact match. An `entryFailure`, waiting or guidance ticket cannot acknowledge
-Home, and an old identity cannot replace a successor. Failure paint grants no
-wallet access and clears no custody fault.
-No v1 compatibility decoder. Install its subscriber before the shared-channel
-`attachPublicPresentationClient({version:2})`; native promptly returns exactly
-`{version:2,attached:true}` then publishes its pending public ticket. Readiness
-is idempotent for the same engine binding and is repeated only after an actual
-mounted Dart resume. It grants no storage, authentication or visual release.
-
-The required order is native cover/revoke → secret hidden ACK → public waiting
-or guidance frame ACK → credential-barrier release ACK → native safe-cover
-decision. One arbiter composes these surfaces, so waiting/guidance never exposes
-old input or a second live credential renderer. A native successor can instead
-install its own opaque presentation before credential release. Waiting contains
-no credential controls or private metadata. Lock guidance never clears its
-native custody fault. Initial Flutter-frame deferral must allow a mounted armed
-opaque credential/public frame without waiting for Home authentication.
-
-Waiting and final Home/failure are separate revisions. The native entry result
-and the final rendered frame may arrive in either order. Existing AppController
-inventory/context proof must agree before final Home/failure ACK; a waiting ACK
-cannot substitute. Guidance/replacement supersedes any pending old ACK. Native
-keeps the cover on missing listener, bad ACK or uncertain cleanup; no timer,
-frame acknowledgement or public signal grants a protected action.
-
-Non-entry credential operations do not reinterpret their public successor as
-`home`. Waiting is bound to the existing caller lease, native credential owner,
-route, section and selection. A caller records only its checked result: Settings
-API completion, signing authorization result, validated account display, exact
-removal receipt, drained cancellation, or setup's validated next public frame.
-The account, signing or setup parent can remain live after this credential child
-ends; waiting does not require abandoning the QR/response/setup owner.
-
-Native cleanup and public-result publication progress independently. After the
-waiting ACK and actual credential cleanup, native releases the secret barrier
-while waiting remains opaque. Flutter retires waiting only after that release,
-the exact caller result and a matching safe successor frame. Setup's existing
-public-frame ACK is fenced until that successor actually paints; native must
-not wait for that final ACK before releasing the credential barrier. Waiting is
-the already-painted safe handoff, never a final setup/Home proof. A changed
-route/selection, retired caller or custody fault cannot reuse an old proof. The
-entry inventory/context checks and final `home`/`entryFailure` ACK stay separate.
-
-An exact `welcome` successor is separate from Home and entry failure. Native
-binds it to a successful EMPTY inspection and the same current inspection,
-window, owner and storage guards. Dart acknowledges only after that inspection
-has settled as EMPTY without cleanup/custody failure and the actual Welcome
-screen has painted. An inventory hint, readiness attach or setup cancellation
-alone is insufficient. Welcome cannot substitute for any other surface in
-either direction, including entry failure; it grants no setup, wallet or
-protected-action authority and never forces navigation to Welcome.
-After a completed Lock, a current EMPTY hint therefore enters native inspection
-before that proof is eligible; busy hints and LOCKED admission keep their
-existing observation and retry rules.
+`operationRevoked` has exactly `{version:1,operation,reason}` with reason
+`background|capture|lock|expired|selectionReplaced|detached`. Native covers/revokes
+first; Dart clears that operation's input immediately and rejects its late UI
+result. Unused tokens and in-flight verify/commit count as private presentation.
+Temporary inactive clears input but preserves the admitted operation/token;
+actual background revokes them even during Auto-lock grace. Capture stop never
+restores an old token or input. The controller retains only nonsecret local form
+state. Method switch replaces empty local input without native navigation/token
+renewal. Public waiting/Home/failure/Welcome derive from operation/inventory facts;
+selection-retirement events retain native authority but return no rendered ACK.
+Only the global privacyReady handshake can acknowledge the app privacy frame.
 
 ## Validation and signing
 

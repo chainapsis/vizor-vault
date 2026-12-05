@@ -1,3 +1,7 @@
+import '../../../core/native/credential_operation_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/credential_operation_start.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
@@ -202,6 +206,12 @@ abstract interface class RecoveryClient {
 
 /// The bounded native setup seam; no credential, words or native token crosses it.
 class PlatformRecoveryClient implements RecoveryClient {
+  PlatformRecoveryClient({this.credentialOperations});
+  final CredentialOperationRunner? credentialOperations;
+  RecoveryMode? _mode;
+  CredentialFlow get _credentialFlow => _mode == RecoveryMode.restore
+      ? CredentialFlow.setupRestore
+      : CredentialFlow.setupCreate;
   static const _channel = PlatformCapabilityClient.channel;
 
   Map<String, Object> _owner(SetupFlowSnapshot frame) => {
@@ -235,6 +245,7 @@ class PlatformRecoveryClient implements RecoveryClient {
     if (!isPrivateOperationId(id)) {
       throw const NativeFailure('invalid_argument');
     }
+    _mode = mode;
     final frame = SetupFlowSnapshot.parse(
       await _invoke('beginSetupFlow', {
         'version': 1,
@@ -257,12 +268,19 @@ class PlatformRecoveryClient implements RecoveryClient {
     bool useBiometrics,
   ) async {
     final result = SetupFlowSnapshot.parse(
-      await _invoke('continueSetupFlow', {
-        ..._owner(frame),
-        'revision': frame.revision!,
-        'method': method.name,
-        'useBiometrics': useBiometrics,
-      }),
+      credentialPurposeValue(
+        await runCredentialOperation(
+          credentialOperations,
+          _credentialFlow,
+          'continueSetupFlow',
+          {
+            ..._owner(frame),
+            'revision': frame.revision!,
+            'method': method.name,
+            'useBiometrics': useBiometrics,
+          },
+        ),
+      ),
       frame.id,
       generation: frame.generation,
     );
@@ -285,11 +303,18 @@ class PlatformRecoveryClient implements RecoveryClient {
       throw const NativeFailure('invalid_argument');
     }
     final result = SetupFlowSnapshot.parse(
-      await _invoke('continueSetupFlow', {
-        ..._owner(frame),
-        'revision': frame.revision!,
-        'action': action.name,
-      }),
+      credentialPurposeValue(
+        await runCredentialOperation(
+          credentialOperations,
+          _credentialFlow,
+          'continueSetupFlow',
+          {
+            ..._owner(frame),
+            'revision': frame.revision!,
+            'action': action.name,
+          },
+        ),
+      ),
       frame.id,
       generation: frame.generation,
     );

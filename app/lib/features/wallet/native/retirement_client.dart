@@ -1,3 +1,7 @@
+import '../../../core/native/credential_operation_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/credential_operation_start.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
@@ -14,6 +18,8 @@ abstract interface class RetirementClient {
 /// The native final intent owns confirmation. Flutter receives only an exact
 /// terminal receipt; absence of an attempt is never evidence of vault removal.
 class PlatformRetirementClient implements RetirementClient {
+  PlatformRetirementClient({this.credentialOperations});
+  final CredentialOperationRunner? credentialOperations;
   static const _channel = PlatformCapabilityClient.channel;
 
   Future<RetirementStatus> _invoke(String method, String id) async {
@@ -21,10 +27,19 @@ class PlatformRetirementClient implements RetirementClient {
       throw const NativeFailure('invalid_retirement_id');
     }
     try {
-      final value = await _channel.invokeMapMethod<String, dynamic>(method, {
-        'version': 1,
-        'id': id,
-      });
+      final value = method == 'launchVaultRetirement'
+          ? credentialPurposeValue(
+              await runCredentialOperation(
+                credentialOperations,
+                CredentialFlow.removal,
+                method,
+                {'version': 1, 'id': id},
+              ),
+            )
+          : await _channel.invokeMapMethod<String, dynamic>(method, {
+              'version': 1,
+              'id': id,
+            });
       if (value == null ||
           value.length != 3 ||
           !value.keys.every(const {'version', 'id', 'status'}.contains) ||

@@ -19,8 +19,9 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/native/secret_payload.dart';
-import '../../../core/native/secret_route_contract.dart';
+import '../../../core/native/credential_operation_contract.dart';
 import '../state/credential_route_controller.dart';
+import '../state/credential_form_state.dart';
 import 'credential_heading_layout.dart';
 import 'pin_entry_widgets.dart';
 
@@ -33,7 +34,7 @@ class CredentialRouteForm extends StatefulWidget {
   });
 
   final CredentialRouteController controller;
-  final CredentialRouteFrame frame;
+  final CredentialFormState frame;
 
   @override
   State<CredentialRouteForm> createState() => _CredentialRouteFormState();
@@ -62,7 +63,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   Timer? _clock;
   final _elapsed = Stopwatch();
 
-  CredentialRouteFrame get frame => widget.frame;
+  CredentialFormState get frame => widget.frame;
   bool get _enabled => !_retired && widget.controller.inputEnabled;
   bool get _checking =>
       widget.controller.phase == CredentialRoutePhase.checking;
@@ -71,7 +72,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   void initState() {
     super.initState();
     _unregister = widget.controller.registerInputRetirement(
-      frame.ticket,
+      frame.identity,
       _retire,
     );
     WidgetsBinding.instance.addObserver(this);
@@ -222,7 +223,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     }
     if (uncertain) {
       widget.controller.client.markRendererCleanupUncertain();
-      throw const SecretRouteFailure(SecretRouteError.cleanupUncertain);
+      throw const CredentialFailure(CredentialFailureCode.cleanupUncertain);
     }
   }
 
@@ -322,6 +323,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     final password = frame.method == CredentialMethod.password;
     return switch (frame.feedback) {
       CredentialFeedback.none => null,
+      CredentialFeedback.biometricCancelled =>
+        'Authentication was cancelled. Try again.',
       CredentialFeedback.mismatch =>
         password
             ? 'That password didn’t open a vault.'

@@ -2,96 +2,87 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/native/credential_operation_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/secret_payload.dart';
-import '../../../core/native/secret_route_client.dart';
-import '../../../core/native/secret_route_contract.dart';
+import 'credential_form_state.dart';
 
-enum CredentialRoutePhase {
-  absent,
-  armed,
-  active,
-  checking,
-  hidden,
-  releasing,
-  faulted,
+enum CredentialRoutePhase { absent, active, checking, faulted }
+
+final class _CredentialRun {
+  _CredentialRun(this.operation, this.context);
+  final String operation;
+  final CredentialContext context;
+  final terminal = Completer<CredentialResult>();
+  NeedCredential? challenge;
+  CredentialMethod? localMethod;
+  bool revoked = false, revoking = false;
 }
 
-/// One presentation owner, never an authentication or storage owner.
-/// Input itself remains in the mounted form and its one-use transport payload.
-final class CredentialRouteController extends ChangeNotifier {
-  CredentialRouteController(this.client, {bool initiallyActive = true})
-    : _foreground = initiallyActive {
-    _subscription = client.events.listen(_receive);
+/// Local form/operation state. No native frame, route ticket or paint ACK.
+final class CredentialRouteController extends ChangeNotifier
+    implements CredentialOperationRunner {
+  CredentialRouteController(
+    this.client, {
+    bool initiallyActive = true,
+    CredentialContext Function(CredentialFlow)? contextFor,
+    Duration Function()? now,
+  }) : _foreground = initiallyActive,
+       _contextFor = contextFor ?? CredentialContext.new,
+       _now =
+           now ?? (() => Duration(microseconds: _clock.elapsedMicroseconds)) {
+    _subscription = client.revocations.listen((event) {
+      final run = _current;
+      if (run?.operation == event.operation) unawaited(_revoke(run!));
+    });
   }
-
-  final PlatformSecretRouteClient client;
-  late final StreamSubscription<SecretRouteEvent> _subscription;
-  CredentialRoutePhase _phase = CredentialRoutePhase.absent;
-  CredentialRouteFrame? _frame;
-  SecretRouteTicket? _ticket;
-  SecretRouteEvent? _pendingFrame;
+  static final _clock = Stopwatch()..start();
+  final CredentialOperationClient client;
+  final CredentialContext Function(CredentialFlow) _contextFor;
+  final Duration Function() _now;
+  late final StreamSubscription<OperationRevoked> _subscription;
+  _CredentialRun? _current;
+  CredentialFormState? _frame;
   VoidCallback? _retireInput;
-  bool _foreground;
-  bool _disposed = false;
-  bool _armedFrameAcknowledged = false;
-  bool _hiddenFrameAcknowledged = false;
-  int _lastId = 0;
-
+  bool _foreground, _disposed = false, _cleanupUncertain = false;
+  Duration _challengedAt = Duration.zero;
+  CredentialRoutePhase _phase = CredentialRoutePhase.absent;
   CredentialRoutePhase get phase => _phase;
-  CredentialRouteFrame? get frame => _frame;
-  SecretRouteTicket? get ticket => _ticket;
-  SecretRouteEvent? get pendingFrame => _pendingFrame;
+  CredentialFormState? get frame => _frame;
+  bool get paintsCredential => _frame != null;
+  bool get hasOpaquePresentation => paintsCredential;
   bool get inputEnabled =>
       !_disposed &&
-      !client.rendererCleanupUncertain &&
+      !_cleanupUncertain &&
       _foreground &&
-      _phase == CredentialRoutePhase.active;
+      _phase == CredentialRoutePhase.active &&
+      _frame != null &&
+      (_current?.challenge?.remainingDelayMs ?? 0) <=
+          (_now() - _challengedAt).inMilliseconds;
 
-  /// Cooldown permits exit only after its disabled opaque frame has painted.
-  /// It never grants input, submission or a method switch without activation.
-  bool canPerform(CredentialAction action) {
-    final frame = _frame;
+  @override
+  Future<CredentialResult> run(
+    String operation,
+    CredentialFlow flow,
+    Future<CredentialStep> Function() start,
+  ) {
     if (_disposed ||
-        client.rendererCleanupUncertain ||
-        !_foreground ||
-        frame == null ||
-        !frame.actions.contains(action)) {
-      return false;
+        _cleanupUncertain ||
+        _current != null ||
+        !credentialOperationId(operation)) {
+      return Future.error(const CredentialFailure(CredentialFailureCode.busy));
     }
-    if (inputEnabled) return true;
-    return _phase == CredentialRoutePhase.armed &&
-        _armedFrameAcknowledged &&
-        frame.feedback == CredentialFeedback.delayed &&
-        (action == CredentialAction.back || action == CredentialAction.cancel);
+    final run = _current = _CredentialRun(operation, _contextFor(flow));
+    _phase = CredentialRoutePhase.checking;
+    _changed();
+    unawaited(_observe(run, Future.sync(start)));
+    return run.terminal.future;
   }
 
-  bool get hasOpaquePresentation =>
-      !_disposed &&
-      _phase != CredentialRoutePhase.absent &&
-      _phase != CredentialRoutePhase.releasing;
-  bool get paintsCredential =>
-      _phase == CredentialRoutePhase.armed ||
-      _phase == CredentialRoutePhase.active ||
-      _phase == CredentialRoutePhase.checking;
-
-  /// Only an exact, safely concealed owner can hand off inert public chrome.
-  bool isHiddenOwner(SecretRouteTicket owner) =>
-      !_disposed &&
-      _foreground &&
-      !client.rendererCleanupUncertain &&
-      _phase == CredentialRoutePhase.hidden &&
-      _hiddenFrameAcknowledged &&
-      _ticket?.sameOwner(owner) == true;
-
-  bool _owns(SecretRouteTicket ticket) => !_disposed && _ticket == ticket;
-
-  /// Register only the current form's synchronous input retirement, not its data.
-  VoidCallback registerInputRetirement(
-    SecretRouteTicket ticket,
-    VoidCallback retire,
-  ) {
-    if (!_owns(ticket) ||
-        (_phase != CredentialRoutePhase.armed && !inputEnabled)) {
+  VoidCallback registerInputRetirement(Object identity, VoidCallback retire) {
+    if (!identical(_frame?.identity, identity) ||
+        _disposed ||
+        _cleanupUncertain) {
       retire();
       return () {};
     }
@@ -102,250 +93,284 @@ final class CredentialRouteController extends ChangeNotifier {
   }
 
   bool _clearInput() {
-    if (client.rendererCleanupUncertain) {
-      _phase = CredentialRoutePhase.faulted;
-      return false;
-    }
     final retire = _retireInput;
     _retireInput = null;
     try {
       retire?.call();
-      return true;
     } catch (_) {
-      // Unknown input retirement is never a successful hidden-frame proof.
-      client.markRendererCleanupUncertain();
+      _cleanupUncertain = true;
       _phase = CredentialRoutePhase.faulted;
-      return false;
     }
+    return !_cleanupUncertain;
   }
 
-  void _rejectPending() {
-    _pendingFrame?.acknowledge(false);
-    _pendingFrame = null;
+  void _changed() {
+    if (!_disposed) notifyListeners();
   }
 
-  void _receive(SecretRouteEvent event) {
-    if (_disposed || !_foreground) {
-      event.acknowledge(false);
+  bool _owns(_CredentialRun run) =>
+      identical(_current, run) && !run.terminal.isCompleted;
+
+  bool _legal(_CredentialRun run, NeedCredential step) =>
+      switch (run.context.flow) {
+        CredentialFlow.unlock => step.purpose == CredentialPurpose.unlock,
+        CredentialFlow.setupCreate || CredentialFlow.setupRestore =>
+          step.purpose == CredentialPurpose.set ||
+              step.purpose == CredentialPurpose.confirm,
+        CredentialFlow.change => const {
+          CredentialPurpose.current,
+          CredentialPurpose.set,
+          CredentialPurpose.confirm,
+        }.contains(step.purpose),
+        CredentialFlow.removal => step.purpose == CredentialPurpose.delete,
+        _ => step.purpose == CredentialPurpose.authorize,
+      };
+  void _show(
+    _CredentialRun run,
+    NeedCredential step, {
+    CredentialMethod? method,
+  }) {
+    if (!_clearInput()) {
+      unawaited(_revoke(run));
       return;
     }
-    switch (event) {
-      case CredentialPresentation():
-        final previous = _ticket;
-        final next = event.ticket;
-        final same = previous != null && previous.sameOwner(next);
-        final allowed = same
-            ? next.revision > previous.revision &&
-                  _phase == CredentialRoutePhase.hidden &&
-                  _hiddenFrameAcknowledged
-            : next.id > _lastId &&
-                  (_phase == CredentialRoutePhase.absent ||
-                      (_phase == CredentialRoutePhase.hidden &&
-                          _hiddenFrameAcknowledged));
-        if (!allowed || !_clearInput()) {
-          event.acknowledge(false);
-          return;
-        }
-        _rejectPending();
-        _lastId = next.id;
-        _ticket = next;
-        _frame = event.frame;
-        _phase = CredentialRoutePhase.armed;
-        _armedFrameAcknowledged = false;
-        _hiddenFrameAcknowledged = false;
-        _pendingFrame = event;
-        notifyListeners();
-      case CredentialActivation():
-        final accepted =
-            _owns(event.ticket) &&
-            _phase == CredentialRoutePhase.armed &&
-            _armedFrameAcknowledged &&
-            _frame?.remainingMs == 0;
-        if (accepted) {
+    final remaining =
+        (step.remainingDelayMs - (_now() - _challengedAt).inMilliseconds).clamp(
+          0,
+          step.remainingDelayMs,
+        );
+    _frame = CredentialFormState(
+      context: run.context,
+      purpose: step.purpose,
+      method: method ?? run.localMethod ?? step.method,
+      remainingMs: remaining,
+      feedback: remaining > 0 ? CredentialFeedback.delayed : step.feedback,
+    );
+    _phase = CredentialRoutePhase.active;
+    _changed();
+  }
+
+  Future<void> _observe(
+    _CredentialRun run,
+    Future<CredentialStep> pending,
+  ) async {
+    try {
+      final step = await pending;
+      if (!_owns(run) || step.operation != run.operation) {
+        if (step is NeedCredential) step.token.dispose();
+        if (_owns(run)) await _revoke(run);
+        return;
+      }
+      switch (step) {
+        case NeedCredential():
+          if (run.revoked || !_legal(run, step)) {
+            step.token.dispose();
+            await _revoke(run);
+            return;
+          }
+          run.challenge?.token.dispose();
+          run.challenge = step;
+          _challengedAt = _now();
           _phase = CredentialRoutePhase.active;
-          notifyListeners();
-        }
-        event.acknowledge(accepted);
-      case CredentialConcealment():
-        final current = _ticket;
-        final mayInstallBarrier =
-            current == null &&
-            _phase == CredentialRoutePhase.absent &&
-            event.ticket.id > _lastId;
-        final mayRetireCurrent =
-            current != null &&
-            current.sameOwner(event.ticket) &&
-            event.ticket.revision > current.revision;
-        if (!mayInstallBarrier && !mayRetireCurrent) {
-          event.acknowledge(false);
-          return;
-        }
-        _rejectPending();
-        final cleared = _clearInput();
-        _frame = null;
-        _lastId = event.ticket.id;
-        _ticket = event.ticket;
-        _hiddenFrameAcknowledged = false;
-        _armedFrameAcknowledged = false;
-        _phase = cleared
-            ? CredentialRoutePhase.hidden
-            : CredentialRoutePhase.faulted;
-        if (cleared) {
-          _pendingFrame = event;
-        } else {
-          event.acknowledge(false);
-        }
-        notifyListeners();
-      case CredentialRelease():
-        if (!_owns(event.ticket) ||
-            _phase != CredentialRoutePhase.hidden ||
-            !_hiddenFrameAcknowledged) {
-          event.acknowledge(false);
-          return;
-        }
-        _rejectPending();
-        _phase = CredentialRoutePhase.releasing;
-        _pendingFrame = event;
-        notifyListeners();
+          if (_foreground && !_disposed) _show(run, step);
+        case CredentialDone():
+          _finish(run, step.result);
+        case CredentialFailed():
+          _fail(run, step.code);
+      }
+    } catch (_) {
+      // Resolve an ambiguous submission by exact cancellation/terminal read,
+      // never by comparing the credential again.
+      if (_owns(run)) await _revoke(run);
     }
   }
 
-  /// Called only after the presenter's matching complete frame has been painted.
-  void acknowledgeFrame(SecretRouteEvent event) {
-    if (_disposed ||
-        !_foreground ||
-        !identical(_pendingFrame, event) ||
-        !_owns(event.ticket)) {
+  void _finish(_CredentialRun run, CredentialResult result) {
+    if (!_owns(run)) return;
+    if (result.outcome == CredentialOutcome.completed &&
+        const {
+          CredentialFlow.unlock,
+          CredentialFlow.change,
+        }.contains(run.context.flow) &&
+        result.selectionSession == null) {
+      _fail(run, CredentialFailureCode.invalidRequest);
       return;
     }
-    final valid = switch (event) {
-      CredentialPresentation() => _phase == CredentialRoutePhase.armed,
-      CredentialConcealment() => _phase == CredentialRoutePhase.hidden,
-      CredentialRelease() => _phase == CredentialRoutePhase.releasing,
-      CredentialActivation() => false,
-    };
-    if (!valid) return;
-    _pendingFrame = null;
-    if (event is CredentialPresentation) {
-      _armedFrameAcknowledged = true;
-      if (_frame?.feedback == CredentialFeedback.delayed) notifyListeners();
+    _clearInput();
+    run.challenge?.token.dispose();
+    if (!_cleanupUncertain && !run.revoked && !_disposed) {
+      try {
+        if (run.context.accept?.call(result) == false) {
+          _fail(run, CredentialFailureCode.staleOperation);
+          return;
+        }
+      } catch (_) {
+        _fail(run, CredentialFailureCode.invalidRequest);
+        return;
+      }
     }
-    if (event is CredentialConcealment) _hiddenFrameAcknowledged = true;
-    if (event is CredentialRelease) {
-      _frame = null;
-      _ticket = null;
-      _phase = CredentialRoutePhase.absent;
-      notifyListeners();
+    _current = null;
+    _frame = null;
+    _phase = _cleanupUncertain
+        ? CredentialRoutePhase.faulted
+        : CredentialRoutePhase.absent;
+    if (_cleanupUncertain) {
+      run.terminal.completeError(
+        const CredentialFailure(CredentialFailureCode.cleanupUncertain),
+      );
+    } else {
+      run.terminal.complete(result);
     }
-    event.acknowledge(true);
+    _changed();
+  }
+
+  void _fail(_CredentialRun run, CredentialFailureCode code) {
+    if (!_owns(run)) return;
+    _clearInput();
+    run.challenge?.token.dispose();
+    _current = null;
+    _frame = null;
+    _phase = _cleanupUncertain
+        ? CredentialRoutePhase.faulted
+        : CredentialRoutePhase.absent;
+    run.terminal.completeError(
+      CredentialFailure(
+        _cleanupUncertain ? CredentialFailureCode.cleanupUncertain : code,
+      ),
+    );
+    _changed();
   }
 
   Future<void> submit(SecretPayload payload) async {
-    final frame = _frame;
-    final ticket = _ticket;
-    if (!inputEnabled ||
-        frame == null ||
-        ticket == null ||
-        payload.method != frame.method ||
-        payload.hasConfirmation != frame.combinedPassword) {
+    final run = _current;
+    final step = run?.challenge;
+    if (run == null ||
+        step == null ||
+        !inputEnabled ||
+        _frame?.method != payload.method ||
+        payload.hasConfirmation != (_frame?.combinedPassword ?? false)) {
       payload.dispose();
       return;
     }
     _phase = CredentialRoutePhase.checking;
-    Future<SecretRouteStatus>? work;
+    Future<CredentialStep> pending;
     try {
-      // Client synchronously seals and clears input before a form can unmount.
-      work = client.submit(ticket, payload);
+      pending = client.submit(
+        run.operation,
+        step.token,
+        payload,
+        commit:
+            step.purpose == CredentialPurpose.set ||
+            step.purpose == CredentialPurpose.confirm,
+      );
     } catch (_) {
       payload.dispose();
-      _phase = CredentialRoutePhase.faulted;
-    }
-    _clearInput();
-    notifyListeners();
-    if (work != null) await _observeAdoption(ticket, work);
-  }
-
-  Future<void> perform(CredentialAction action) async {
-    final ticket = _ticket;
-    if (ticket == null || !canPerform(action)) {
+      await _revoke(run);
       return;
     }
-    _phase = CredentialRoutePhase.checking;
     if (!_clearInput()) {
-      notifyListeners();
-      return;
+      unawaited(_revoke(run));
     }
-    notifyListeners();
-    try {
-      await _observeAdoption(ticket, client.action(ticket, action));
-    } catch (_) {
-      if (_owns(ticket)) {
-        _phase = CredentialRoutePhase.faulted;
-        notifyListeners();
-      }
-    }
+    _changed();
+    await _observe(run, pending);
   }
 
-  Future<void> _observeAdoption(
-    SecretRouteTicket ticket,
-    Future<SecretRouteStatus> work,
-  ) async {
+  bool canPerform(CredentialAction action) =>
+      !_disposed &&
+      !_cleanupUncertain &&
+      _foreground &&
+      _current != null &&
+      (_frame?.actions.contains(action) ?? false) &&
+      (action == CredentialAction.back ||
+          action == CredentialAction.cancel ||
+          inputEnabled);
+  Future<void> perform(CredentialAction action) async {
+    final run = _current;
+    if (run == null || !canPerform(action)) return;
+    if (action == CredentialAction.back || action == CredentialAction.cancel) {
+      await _revoke(run);
+      return;
+    }
+    final step = run.challenge!;
+    run.localMethod = action == CredentialAction.switchToPin
+        ? CredentialMethod.pin
+        : CredentialMethod.password;
+    _show(run, step);
+  }
+
+  Future<void> _revoke(_CredentialRun run) async {
+    if (!_owns(run) || run.revoking) return;
+    run.revoked = true;
+    run.revoking = true;
+    _clearInput();
+    run.challenge?.token.dispose();
+    _frame = null;
+    _phase = _cleanupUncertain
+        ? CredentialRoutePhase.faulted
+        : CredentialRoutePhase.absent;
+    _changed();
     try {
-      final status = await work;
-      if (_owns(ticket) && status != SecretRouteStatus.accepted) {
-        _phase = CredentialRoutePhase.faulted;
-        notifyListeners();
+      final step = await client.revoke(run.operation);
+      if (step.operation != run.operation) {
+        if (step is NeedCredential) step.token.dispose();
+        _fail(run, CredentialFailureCode.cleanupUncertain);
+        return;
+      }
+      if (step is NeedCredential) {
+        step.token.dispose();
+        _fail(run, CredentialFailureCode.cleanupUncertain);
+      } else if (step is CredentialDone) {
+        _finish(run, step.result);
+      } else if (step is CredentialFailed) {
+        _fail(run, step.code);
       }
     } catch (_) {
-      if (_owns(ticket)) {
-        _phase = CredentialRoutePhase.faulted;
-        notifyListeners();
-      }
+      _fail(run, CredentialFailureCode.cleanupUncertain);
     }
-    // Acceptance is ownership transfer only. Native next-frame/terminal signals
-    // remain the sole route forward; no automatic resubmission or local success.
   }
 
   void setForeground(bool active) {
     if (_disposed) return;
     _foreground = active;
-    if (!active && _ticket != null) {
-      final ticket = _ticket!;
-      final hadInputFrame = _frame != null;
-      final alreadyHidden =
-          _phase == CredentialRoutePhase.hidden && _hiddenFrameAcknowledged;
-      _rejectPending();
-      final cleared = _clearInput();
+    if (!active) {
+      _clearInput();
       _frame = null;
-      _armedFrameAcknowledged = false;
-      // An OS-owned biometric prompt may make an already hidden route inactive.
-      // Its completed hidden proof survives; no input is restored on return.
-      _hiddenFrameAcknowledged = alreadyHidden;
-      _phase = cleared
-          ? CredentialRoutePhase.hidden
-          : CredentialRoutePhase.faulted;
-      if (hadInputFrame && !alreadyHidden) {
-        // A Dart-only lifecycle change may never reach the native Activity.
-        // Revoke its exact owner rather than restoring disposed input on resume.
-        unawaited(
-          _observeAdoption(
-            ticket,
-            Future<SecretRouteStatus>.sync(() => client.retire(ticket)),
-          ),
-        );
-      }
+    } else if (_current case final run?
+        when !run.revoked &&
+            _phase != CredentialRoutePhase.checking &&
+            run.challenge != null) {
+      _show(run, run.challenge!);
     }
-    notifyListeners();
+    _changed();
+  }
+
+  void clearForPrivacy() {
+    _clearInput();
+    _frame = null;
+    _changed();
+  }
+
+  void restoreAfterPrivacy() {
+    final run = _current;
+    if (!_disposed &&
+        _foreground &&
+        !_cleanupUncertain &&
+        run != null &&
+        !run.revoked &&
+        _phase == CredentialRoutePhase.active &&
+        run.challenge != null) {
+      _show(run, run.challenge!);
+    }
   }
 
   @override
   void dispose() {
     if (_disposed) return;
-    _disposed = true;
-    _rejectPending();
+    final run = _current;
+    if (run != null) unawaited(_revoke(run));
     _clearInput();
     _frame = null;
-    _ticket = null;
+    _disposed = true;
     unawaited(_subscription.cancel());
     super.dispose();
   }

@@ -1,3 +1,7 @@
+import '../../../core/native/credential_operation_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/credential_operation_start.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
@@ -14,6 +18,8 @@ abstract interface class PhraseViewClient {
 /// Only a correlation id and terminal status cross this channel. Words and
 /// native custody handles never enter Flutter or the companion protocol.
 class PlatformPhraseViewClient implements PhraseViewClient {
+  PlatformPhraseViewClient({this.credentialOperations});
+  final CredentialOperationRunner? credentialOperations;
   static const _channel = PlatformCapabilityClient.channel;
 
   Map<String, Object> _arguments(String id) {
@@ -37,10 +43,13 @@ class PlatformPhraseViewClient implements PhraseViewClient {
   @override
   Future<PhraseOutcome> launch(String id) async {
     try {
-      final value = await _channel.invokeMapMethod<String, dynamic>(
+      final receipt = await runCredentialOperation(
+        credentialOperations,
+        CredentialFlow.phrase,
         'launchPhraseView',
         _arguments(id),
       );
+      final value = credentialPurposeValue(receipt);
       _validate(value, id);
       return switch (value!['status']) {
         'closed' => PhraseOutcome.closed,

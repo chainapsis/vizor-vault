@@ -81,13 +81,11 @@ class ProductShell extends StatelessWidget {
     required this.controller,
     this.cameraBuilder,
     this.connectionState,
-    this.acknowledgeEntryFrames = true,
     this.applicationSettingsService = const PlatformApplicationSettingsClient(),
   });
   final AppController controller;
   final CameraBuilder? cameraBuilder;
   final ConnectionStateController? connectionState;
-  final bool acknowledgeEntryFrames;
   final ApplicationSettingsClient applicationSettingsService;
 
   @override
@@ -95,28 +93,6 @@ class ProductShell extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       final epoch = controller.walletPresentationEpoch;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        controller.acknowledgeRetiredWalletFrame(epoch);
-      });
-      final entryFrame = controller.pendingWalletEntryPresentation;
-      final entrySurface = controller.walletEntryPresentationSurface;
-      if (acknowledgeEntryFrames &&
-          entryFrame != null &&
-          entrySurface != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) async {
-          WidgetsBinding.instance.scheduleFrame();
-          await WidgetsBinding.instance.endOfFrame;
-          if (context.mounted &&
-              identical(
-                context
-                    .findAncestorWidgetOfExactType<ProductShell>()
-                    ?.controller,
-                controller,
-              )) {
-            controller.acknowledgeWalletEntryFrame(entryFrame, entrySurface);
-          }
-        });
-      }
       return VaultToastHost(
         key: ValueKey(epoch),
         enabled:

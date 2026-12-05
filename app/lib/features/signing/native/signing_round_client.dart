@@ -1,3 +1,7 @@
+import '../../../core/native/credential_operation_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/credential_operation_start.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/custody_fault.dart';
@@ -349,10 +353,11 @@ abstract interface class SigningRoundClient {
 }
 
 final class PlatformSigningRoundClient implements SigningRoundClient {
-  PlatformSigningRoundClient()
+  PlatformSigningRoundClient({this.credentialOperations})
     : _privacy = PlatformPrivacyEventClient.instance,
       _channel = PlatformCapabilityClient.channel;
 
+  final CredentialOperationRunner? credentialOperations;
   final PlatformPrivacyEventClient _privacy;
   final MethodChannel _channel;
   String? _roundScanId;
@@ -474,11 +479,13 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
     if (binding is! SharedRoundBinding) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
-    final value = await _invoke('finishSharedSpend', {
-      'version': 1,
-      'id': id,
-      ...binding.toChannelValue(),
-    });
+    final receipt = await runCredentialOperation(
+      credentialOperations,
+      CredentialFlow.signing,
+      'finishSharedSpend',
+      {'version': 1, 'id': id, ...binding.toChannelValue()},
+    );
+    final value = credentialPurposeValue(receipt);
     _throwMethodError(value, id);
     try {
       return _response(id, value, signingRound: true);
