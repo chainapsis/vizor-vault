@@ -637,7 +637,8 @@ BIP-39 passphrase, deriving a 64-byte seed and ZIP32 account 0. Words are native
 bounded dictionary indices; never assemble or pass a phrase string through
 Flutter. Individual words reach Dart only as the
 [Flutter recovery-word display](#flutter-recovery-word-display) allows.
-Validate every word and checksum. The canonical operation-local plaintext record is exactly 80 bytes: 8-byte domain, 2-byte version, 1-byte
+Validate every word and checksum. The canonical operation-local plaintext
+record is exactly 80 bytes: 8-byte domain, 2-byte version, 1-byte
 network, 4-byte account, 1-byte backup flag, 32-byte entropy and 32-byte account
 commitment. Validate length, version, profile, backup and rederived commitment
 on every load; never persist it plaintext.
