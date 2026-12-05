@@ -46,7 +46,7 @@ flowchart TD
 - `ViewingOwner` owns selected identity and continuation authority;
   process-wide `SessionOwner` excludes concurrent signing, phrase, address,
   export and scan operations. Rust lock/drain rules are in `crates/AGENTS.md`.
-- The native authorization owner registers and admits credential presentation
+- The native authorization owner registers and admits credential operations
   and owns revoked pending-grant cleanup. Flutter renders only the bounded
   PIN/app-password input under the protocol below. Custody retrieval and
   read-grant consumption remain separate operations under
@@ -57,10 +57,10 @@ flowchart TD
 Storage observation is triggered by cold entry, protected-storage return,
 actual foreground return or explicit retry. Cold entry retains the launch
 surface until a verified public route or opaque credential entry frame is
-available. Credential completion releases authentication/storage ownership
-normally while retaining only wiped public waiting chrome. A separate native
-epoch event and matching final rendered Home/failure reply release that visual
-lease; they never grant native open or inventory authority. Later checks retain
+available. Credential completion settles its exact native result and Dart retires
+the local form without a rendered Home/failure reply. Only the one global
+privacyCover/privacyReady handshake releases an OS privacy cover; it never grants
+native open or inventory authority or delays operation completion. Later checks retain
 the last verified surface while pending and block on real faults.
 Busy/inactive checks wait for owner-settled or lifecycle events, without
 polling or replaying protected actions. Keyless scan cancellation and unused

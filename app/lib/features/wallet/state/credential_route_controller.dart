@@ -210,17 +210,33 @@ final class CredentialRouteController extends ChangeNotifier
       _fail(run, CredentialFailureCode.invalidRequest);
       return;
     }
+    _settle(run, result: result);
+  }
+
+  void _fail(_CredentialRun run, CredentialFailureCode code) =>
+      _failWith(run, CredentialFailure(code));
+
+  void _failWith(_CredentialRun run, Object failure) =>
+      _settle(run, failure: failure);
+
+  void _settle(
+    _CredentialRun run, {
+    CredentialResult? result,
+    Object? failure,
+  }) {
+    if (!_owns(run)) return;
+    assert((result == null) != (failure == null));
     _clearInput();
     run.challenge?.token.dispose();
-    if (!_cleanupUncertain && !run.revoked && !_disposed) {
+    if (result != null && !_cleanupUncertain && !run.revoked && !_disposed) {
       try {
         if (run.context.accept?.call(result) == false) {
-          _fail(run, CredentialFailureCode.staleOperation);
-          return;
+          failure = const CredentialFailure(
+            CredentialFailureCode.staleOperation,
+          );
         }
       } catch (_) {
-        _fail(run, CredentialFailureCode.invalidRequest);
-        return;
+        failure = const CredentialFailure(CredentialFailureCode.invalidRequest);
       }
     }
     _current = null;
@@ -229,32 +245,13 @@ final class CredentialRouteController extends ChangeNotifier
         ? CredentialRoutePhase.faulted
         : CredentialRoutePhase.absent;
     if (_cleanupUncertain) {
-      run.terminal.completeError(
-        const CredentialFailure(CredentialFailureCode.cleanupUncertain),
-      );
-    } else {
-      run.terminal.complete(result);
+      failure = const CredentialFailure(CredentialFailureCode.cleanupUncertain);
     }
-    _changed();
-  }
-
-  void _fail(_CredentialRun run, CredentialFailureCode code) =>
-      _failWith(run, CredentialFailure(code));
-
-  void _failWith(_CredentialRun run, Object failure) {
-    if (!_owns(run)) return;
-    _clearInput();
-    run.challenge?.token.dispose();
-    _current = null;
-    _frame = null;
-    _phase = _cleanupUncertain
-        ? CredentialRoutePhase.faulted
-        : CredentialRoutePhase.absent;
-    run.terminal.completeError(
-      _cleanupUncertain
-          ? const CredentialFailure(CredentialFailureCode.cleanupUncertain)
-          : failure,
-    );
+    if (failure != null) {
+      run.terminal.completeError(failure);
+    } else {
+      run.terminal.complete(result!);
+    }
     _changed();
   }
 

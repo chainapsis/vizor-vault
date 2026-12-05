@@ -219,9 +219,14 @@ class PlatformRecoveryClient implements RecoveryClient {
     'generation': frame.generation,
   };
 
-  Future<Object?> _invoke(String command, Map<String, Object> arguments) async {
+  Future<Object?> _invoke(String command, Map<String, Object> arguments) =>
+      _withSetupFailures(
+        () => _channel.invokeMethod<Object?>(command, arguments),
+      );
+
+  Future<T> _withSetupFailures<T>(Future<T> Function() invoke) async {
     try {
-      return await _channel.invokeMethod<Object?>(command, arguments);
+      return await invoke();
     } on PlatformException catch (error) {
       throw NativeFailure(
         setupFailureCodes.contains(error.code)
@@ -263,7 +268,7 @@ class PlatformRecoveryClient implements RecoveryClient {
   Future<Map<String, dynamic>?> _credentialAdvance(
     SetupFlowSnapshot frame,
     Map<String, Object> choices,
-  ) async {
+  ) => _withSetupFailures(() async {
     var revision = frame.revision!;
     while (true) {
       final receipt = await runCredentialOperation(
@@ -289,7 +294,7 @@ class PlatformRecoveryClient implements RecoveryClient {
       }
       revision = nextRevision;
     }
-  }
+  });
 
   @override
   Future<SetupFlowSnapshot> continueFlow(

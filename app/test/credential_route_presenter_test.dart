@@ -119,6 +119,41 @@ void main() {
 
   Future<void> activate(WidgetTester tester) => _paint(tester);
 
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final purpose in ['current', 'set', 'confirm']) {
+      testWidgets(
+        '${platform.name} change $purpose preserves Cancel or Confirm Back semantics',
+        (tester) async {
+          final semantics = tester.ensureSemantics();
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          await mount(tester);
+          await present(tester, _frame(flow: 'change', purpose: purpose));
+          final back = purpose == 'confirm';
+          final control = find.bySemanticsIdentifier(
+            back ? VaultSemanticIds.actionBack : VaultSemanticIds.actionCancel,
+          );
+          expect(control, findsOneWidget);
+          expect(
+            find.bySemanticsIdentifier(
+              back
+                  ? VaultSemanticIds.actionCancel
+                  : VaultSemanticIds.actionBack,
+            ),
+            findsNothing,
+          );
+          expect(tester.getSemantics(control).label, back ? 'Back' : 'Close');
+          await tester.tap(control);
+          await _paint(tester);
+          expect(native.revokes, 1);
+          expect(find.byType(CredentialRouteForm), findsNothing);
+          expect(native.submissions, isEmpty);
+          semantics.dispose();
+        },
+      );
+    }
+  }
+
   for (final height in [812.0, 568.0]) {
     testWidgets(
       'duplicate PIN feedback remains readable at 200 percent / height=$height',

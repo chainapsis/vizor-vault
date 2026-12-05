@@ -68,7 +68,7 @@ final class CredentialFormState {
   Set<CredentialAction> get actions => {
     isSetup ||
             (flow == CredentialFlow.change &&
-                purpose != CredentialPurpose.current)
+                purpose == CredentialPurpose.confirm)
         ? CredentialAction.back
         : CredentialAction.cancel,
     if (flow == CredentialFlow.unlock)

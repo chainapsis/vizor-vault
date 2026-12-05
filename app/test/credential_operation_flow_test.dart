@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 
 import 'support/credential_operation_actor.dart';
 
@@ -24,6 +25,62 @@ void main() {
     await flush();
     await native.dispose();
   });
+  for (final reject in [false, true]) {
+    test(
+      'terminal settlement clears input once before context acceptance, rejection=$reject',
+      () async {
+        controller.dispose();
+        var cleared = 0, acceptedAfterCleanup = false;
+        controller = CredentialRouteController(
+          native,
+          contextFor: (flow) => CredentialContext(
+            flow,
+            accept: (_) {
+              acceptedAfterCleanup = cleared == 1;
+              if (reject) return false;
+              throw StateError('synthetic context failure');
+            },
+          ),
+        );
+        native.terminal = const CredentialResult(
+          CredentialOutcome.completed,
+          '0100000000000000',
+          false,
+          null,
+        );
+        final result = controller.run(
+          id(11),
+          CredentialFlow.unlock,
+          () async => native.need(id(11)),
+        );
+        final assertion = expectLater(
+          result,
+          throwsA(
+            isA<CredentialFailure>().having(
+              (error) => error.code,
+              'code',
+              reject
+                  ? CredentialFailureCode.staleOperation
+                  : CredentialFailureCode.invalidRequest,
+            ),
+          ),
+        );
+        await flush();
+        controller.registerInputRetirement(
+          controller.frame!.identity,
+          () => cleared++,
+        );
+        await controller.submit(pin());
+        await assertion;
+        expect(cleared, 1);
+        expect(acceptedAfterCleanup, isTrue);
+        expect(controller.frame, isNull);
+        expect(controller.phase, CredentialRoutePhase.absent);
+        expect(native.readyCalls, isEmpty);
+        expect(native.revokes, 0);
+      },
+    );
+  }
   test('inactive input cleanup failure drains the exact owner and never restores input', () async {
     final result = controller.run(
       id(10),
