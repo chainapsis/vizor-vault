@@ -405,10 +405,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     );
   }
 
+  String get _statusText => frame.signing == null ? (_feedback ?? '') : '';
+
   Widget _status(BuildContext context) => Semantics(
     liveRegion: _feedback != null,
     child: Text(
-      frame.signing == null ? (_feedback ?? '') : '',
+      _statusText,
       textAlign: TextAlign.center,
       style: context.type.footnote.copyWith(color: context.colors.danger),
     ),
@@ -572,11 +574,25 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     return height;
   }
 
+  double _pinStatusHeight(BuildContext context, double width) {
+    final text = TextPainter(
+      text: TextSpan(text: _statusText, style: context.type.footnote),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: math.max(1, width));
+    // Keep the ordinary spacing, but let wrapped feedback and the 14pt dots
+    // determine the minimum at enlarged text before fitting the keypad.
+    final height = math.max(96.0, 14 + 12 + text.height);
+    text.dispose();
+    return height;
+  }
+
   Widget _pinBody(BuildContext context, BoxConstraints bounds) {
     final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
     final widthSide = ((width - 48) / 3).clamp(44.0, 76.0);
     final bottom = math.max(MediaQuery.paddingOf(context).bottom, 16.0);
     final switchHeight = _pinSwitchHeight(context, width);
+    final statusHeight = _pinStatusHeight(context, width);
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
@@ -598,12 +614,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                   constraints.precedingScrollExtent,
             );
             final heightSide =
-                (remaining - bottom - switchHeight - 96 - 48 - 32) / 4;
+                (remaining - bottom - switchHeight - statusHeight - 48 - 32) /
+                4;
             final side = math.min(widthSide, math.max(44.0, heightSide));
             final keypadHeight = side * 4 + 48 + 32;
             final height = math.max(
               remaining,
-              96 + keypadHeight + switchHeight + bottom,
+              statusHeight + keypadHeight + switchHeight + bottom,
             );
             return SliverToBoxAdapter(
               child: SizedBox(
