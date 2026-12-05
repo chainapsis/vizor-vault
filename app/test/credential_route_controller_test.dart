@@ -330,7 +330,7 @@ void main() {
       controller.setForeground(true);
       expect(controller.canPerform(CredentialAction.cancel), isFalse);
       await controller.perform(CredentialAction.cancel);
-      expect(calls, isEmpty);
+      expect(calls, ['retireCredential']);
     },
   );
 
@@ -346,7 +346,7 @@ void main() {
       controller.setForeground(true);
       expect(controller.canPerform(CredentialAction.cancel), isFalse);
       await controller.perform(CredentialAction.cancel);
-      expect(calls, isEmpty);
+      expect(calls, ['retireCredential']);
       expect(controller.inputEnabled, isFalse);
     },
   );
@@ -394,6 +394,60 @@ void main() {
     },
   );
 
+  for (final checking in [false, true]) {
+    test('local inactivity notifies native once, checking=$checking', () async {
+      await present();
+      await activate();
+      if (checking) {
+        await controller.submit(
+          SecretPayload.pin(Uint8List.fromList([49, 49, 49, 49, 49, 49])),
+        );
+        expect(controller.phase, CredentialRoutePhase.checking);
+      }
+      controller.setForeground(false);
+      controller.setForeground(false);
+      controller.setForeground(true);
+      controller.setForeground(false);
+      await _flush();
+      expect(calls.where((x) => x == 'retireCredential'), hasLength(1));
+      expect(controller.frame, isNull);
+      expect(controller.phase, CredentialRoutePhase.hidden);
+      expect(controller.inputEnabled, isFalse);
+      controller.setForeground(true);
+      expect(
+        (await _native('activateCredential', _identity(1, 1))
+            as Map)['accepted'],
+        isFalse,
+      );
+    });
+  }
+
+  test(
+    'local cleanup failure still revokes without claiming hidden proof',
+    () async {
+      await present();
+      await activate();
+      controller.registerInputRetirement(
+        controller.ticket!,
+        () => throw StateError('public fixture'),
+      );
+      controller.setForeground(false);
+      await _flush();
+      expect(calls.where((x) => x == 'retireCredential'), hasLength(1));
+      expect(client.rendererCleanupUncertain, isTrue);
+      expect(controller.phase, CredentialRoutePhase.faulted);
+      controller.setForeground(true);
+      expect(
+        (await _native('concealCredential', {
+          ..._identity(1, 2),
+          'reason': 'background',
+        }) as Map)['rendered'],
+        isFalse,
+      );
+      expect(controller.inputEnabled, isFalse);
+    },
+  );
+
   test(
     'OS prompt inactivity preserves an already acknowledged empty hidden frame',
     () async {
@@ -402,6 +456,8 @@ void main() {
       await hide();
       controller.setForeground(false);
       controller.setForeground(true);
+      await _flush();
+      expect(calls, isNot(contains('retireCredential')));
       final release = _native('releaseCredential', _identity(1, 2));
       await _flush();
       controller.acknowledgeFrame(controller.pendingFrame!);

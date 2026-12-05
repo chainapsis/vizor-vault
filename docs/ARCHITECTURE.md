@@ -138,6 +138,7 @@ revision after its clock/budget check. Exiting does not reset that budget.
 | Native → Dart `activateCredential` | Identity only | Same armed revision, after native accepted its frame ACK and rechecked owner/capture/lifecycle. Only now enable input/focus. |
 | Dart → native `submitCredential` | Identity plus `primary:Uint8List`, `confirmation:Uint8List?` | One complete submission. PIN is six ASCII digit bytes; password keeps 8–64 visible ASCII bytes. Confirmation is present only for combined password set and separately bounded. No String/JSON/base64/hex payload or edit stream. |
 | Dart → native `credentialAction` | Identity plus `action` from current allowed actions | Fence/drop current input before requesting Back/cancel/switch. Native alone transitions phase/method, compares nothing for an edit and renews no deadline. |
+| Dart → native `retireCredential` | Identity only | Once per current input frame when Dart leaves resumed state without a completed hidden proof. Native covers/revokes only that exact owner and uses its existing cancellation/drain. Unlock also retires native entry/selection and requests its existing Lock handoff, so fresh inspection follows the native retirement event. No input, hidden proof, authentication or admission is returned. |
 | Native → Dart `concealCredential` | Identity plus `reason`: `completed`, `back`, `cancelled`, `biometric`, `background`, `capture`, `expired`, `replaced`, `unavailable` | Native covers/revokes first. Higher revision fences old callbacks. Remove all input/semantics, then ACK the opaque hidden frame. |
 | Native → Dart `releaseCredential` | Identity only | After secret-hidden ACK and actual native handoff/drain, remove the inert Dart barrier and ACK its release frame. Public waiting, when installed, stays opaque. This is not custody completion. |
 | Dart → native `detach` | Only `{version:1}` | Unregister this engine, cover/revoke its route and retain native work through actual drain. Dart disposal does not free a worker borrow. |
@@ -164,6 +165,15 @@ for concealment and an otherwise still-authorized empty route, or finish the
 terminal public handoff. A ticket revoked by actual background is never
 rearmed by readiness. Wrong tuples, malformed replies and unknown fields still
 fail closed; readiness never renews the owner, attempt or deadline.
+If Dart retires an input frame without a native hidden ACK, it sends the exact
+identity-only `retireCredential` once. This also covers a Dart lifecycle event
+that never pauses the native Activity/scene. Native rejects stale/foreign
+identities, covers/revokes the current owner, and completes its existing drain
+and public handoff. Unlock's native selection-retirement event drives fresh
+inspection; non-entry operations keep their existing cancellation successors.
+An already acknowledged empty hidden frame for an OS prompt is preserved and
+does not send retirement. Neither notification nor resumed readiness restores
+old input, authorization or a revoked presentation.
 If the first presentation was NACKed before Dart adopted any ticket, a fresh
 monotonic native conceal identity may install only an empty opaque barrier in
 the absent renderer. Its hidden proof permits cleanup/release, never activation.
