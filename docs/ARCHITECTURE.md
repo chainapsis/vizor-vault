@@ -201,7 +201,8 @@ or `{version:1,status:stale,coverEpoch,selectionEpoch,state}`. Native binds engi
 window, checks exact tuple equality and OS/capture safety before release. Stale
 updates schedule a fresh matching app frame, without polling, timers or replaying
 an old ready. Unsafe remains covered until native republishes on safe resume,
-capture stop or a superseding lock result. Attachment loss keeps protection closed.
+capture stop, a superseding lock result or word-borrow settlement. The latter
+advances coverEpoch and republishes the tuple. Attachment loss keeps protection closed.
 Neither operation completion nor a Flutter success flag releases this cover or
 custody admission. Successful unlock and same-vault credential commits create no
 new cover/ready dependency. Matching fault guidance can release only the visual
@@ -220,11 +221,15 @@ selection-retirement events retain native authority but return no rendered ACK.
 Only the global privacyReady handshake can acknowledge the app privacy frame.
 
 The future recovery-word borrow stage reserves a purpose-owned pending terminal
-observation for `interrupted|capture|exposure|expired` after credential-child
-completion. While a borrow is open, native refuses privacyReady release. Its
-consume command belongs to the bounded `/secret` namespace with owned-buffer
-wiping and detach revocation. Method names, borrow schema and handlers belong
-to that later stage; this credential protocol adds none of them.
+observation after credential-child completion. Reasons such as
+`interrupted|capture|exposure|expired` are a reservation, not a closed union; the
+W stage also defines `closed|cancelled|continued`. While a borrow is open, native
+answers privacyReady with `unsafe`; borrow settlement advances coverEpoch and
+republishes the global tuple. Parked `/secret` `wordDisplay.*.awaitTerminal`
+observations do not count as busy work or serialize other channel calls. The
+consume command uses that bounded namespace with owned-buffer wiping and detach
+revocation. The exact schema and handlers belong to the later W stage; this
+credential protocol implements none of them.
 
 ## Validation and signing
 
