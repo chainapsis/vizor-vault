@@ -57,6 +57,23 @@ class SecretCredentialProtocolTest {
         assertNull(SecretCredentialProtocol.parse("credentialAction", identity + mapOf("action" to "back", "primary" to ByteArray(6))))
     }
 
+    @Test fun retirementAcceptsOnlyTheExactIdentitySchemaWithoutAnyCredentialOrAction() {
+        assertNotNull(SecretCredentialProtocol.parse("retireCredential", identity))
+        for (field in listOf("id", "generation", "revision")) {
+            for (bad in listOf(null, false, 0, -1L, 1.0, "7")) {
+                assertNull(SecretCredentialProtocol.parse("retireCredential", identity + (field to bad)))
+            }
+            assertNull(SecretCredentialProtocol.parse("retireCredential", identity - field))
+        }
+        for (extra in listOf("primary" to ByteArray(6), "confirmation" to null,
+                "action" to "cancel", "reason" to "background", "extra" to true)) {
+            assertNull(SecretCredentialProtocol.parse("retireCredential", identity + extra))
+        }
+        assertNull(SecretCredentialProtocol.parse("retireCredential", identity + ("version" to 1L)))
+        assertNull(SecretCredentialProtocol.parse("retireCredential", identity + ("version" to 2)))
+        assertNull(SecretCredentialProtocol.parse("retireCredential", mapOf("version" to 1)))
+    }
+
     @Test fun rejectedDecodedTypedArraysAreStillWipedIncludingUnknownFields() {
         val primary = ByteArray(64) { 49 }
         val extra = ByteArray(16) { 50 }

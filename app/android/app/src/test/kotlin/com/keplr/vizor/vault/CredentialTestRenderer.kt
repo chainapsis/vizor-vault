@@ -77,7 +77,8 @@ internal class CredentialTestRenderer private constructor(val activity: Activity
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true }.getBoolean(activity)
     } else true
 
-    val host = FlutterCredentialHost(activity, messenger, ::foreground, CredentialNativeCover(activity)) { presentation ->
+    val host = FlutterCredentialHost(activity, messenger, ::foreground, CredentialNativeCover(activity),
+        retired = { flow -> if (activity is MainActivity) activity.retireFlutterCredential(flow) }) { presentation ->
         if (activity is MainActivity) {
             MainActivity::class.java.getDeclaredMethod("publishCredentialWaiting", FlutterCredentialHost.Presentation::class.java)
                 .apply { isAccessible = true }.invoke(activity, presentation)
@@ -114,6 +115,9 @@ internal class CredentialTestRenderer private constructor(val activity: Activity
 
     fun action(action: CredentialAction): SecretCredentialStatus =
         request("credentialAction", checkNotNull(identity).fields() + ("action" to action.wire))
+
+    fun retire(ticket: SecretCredentialIdentity): SecretCredentialStatus =
+        request("retireCredential", ticket.fields())
 
     private fun request(method: String, fields: Map<String, Any?>): SecretCredentialStatus {
         val packet = codec.encodeMethodCall(MethodCall(method, fields)).apply { flip() }

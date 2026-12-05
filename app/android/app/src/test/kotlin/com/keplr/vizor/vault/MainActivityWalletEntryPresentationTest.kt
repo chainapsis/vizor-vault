@@ -315,6 +315,49 @@ class MainActivityWalletEntryPresentationTest {
         } finally { f.close() }
     }
 
+    @Test fun acceptedUnlockRetirementPublishesNativeSelectionEventWithoutAnActivityPause() {
+        for (flow in listOf(CredentialFlow.UNLOCK, CredentialFlow.CREATE)) {
+            val messenger = Messenger()
+            val f = Fixture(messenger)
+            var locks = 0
+            var cancellations = 0
+            try {
+                f.call("retireWalletEntryWaiting")
+                messenger.calls.clear()
+                f.set("accountChannel", MethodChannel(messenger, "com.keplr.vizor.vault/native"))
+                f.activity.lifecycleWalletLock = { locks++; true }
+                f.renderer.present(FlutterCredentialRequest(
+                    flow, if (flow == CredentialFlow.UNLOCK) WalletPasscodePurpose.UNLOCK else WalletPasscodePurpose.SET,
+                    WalletCredentialMethod.PASSWORD, setOf(CredentialAction.BACK),
+                    deadline = { null }, current = { true },
+                    attempt = { _, _ -> error("Retirement cannot authenticate") },
+                    cancel = { done -> cancellations++; done(Result.success(Unit)) },
+                    completed = { assertTrue(it.isFailure) },
+                ))
+                f.renderer.idle()
+                val fields = f.renderer.calls.last { it.method == "presentCredential" }.arguments as Map<*, *>
+                val ticket = checkNotNull(SecretCredentialProtocol.identity(fields))
+                val epoch = f.get("vaultInspectEpoch")
+                assertEquals(SecretCredentialStatus.ACCEPTED, f.renderer.retire(ticket))
+                f.renderer.idle()
+                assertEquals(SecretCredentialStatus.STALE_ROUTE, f.renderer.retire(ticket))
+                assertEquals(1, cancellations)
+                assertEquals(true, f.get("isForeground"))
+                if (flow == CredentialFlow.UNLOCK) {
+                    assertEquals(1, locks)
+                    assertEquals((epoch as Long) + 1, f.get("vaultInspectEpoch"))
+                    assertEquals("walletSelectionRetired", messenger.calls.single().method)
+                } else {
+                    assertEquals(0, locks)
+                    assertEquals(epoch, f.get("vaultInspectEpoch"))
+                    assertTrue(messenger.calls.isEmpty())
+                }
+                assertFalse(f.renderer.inputActive)
+                assertFalse(f.renderer.calls.any { it.method == "releaseCredential" })
+            } finally { f.close() }
+        }
+    }
+
     @Test fun openInspectionWithoutOldLeaseDoesNotInventAFrameAndNonReadyInventoryCannotAdoptOne() {
         val messenger = Messenger()
         val f = Fixture(messenger)

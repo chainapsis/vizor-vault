@@ -161,6 +161,7 @@ internal class FlutterCredentialHost(
     messenger: BinaryMessenger,
     private val foreground: () -> Boolean,
     private val nativeCover: CredentialNativeCover,
+    private val retired: (CredentialFlow) -> Unit = {},
     private val publicWaiting: (Presentation) -> Unit = {},
 ) : SecretCredentialEndpoint, AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
@@ -245,6 +246,8 @@ internal class FlutterCredentialHost(
             is SecretCredentialRequest.Submit -> route?.submit(request)
                 ?: SecretCredentialDispatch(SecretCredentialStatus.STALE_ROUTE)
             is SecretCredentialRequest.Action -> route?.action(request)
+                ?: SecretCredentialDispatch(SecretCredentialStatus.STALE_ROUTE)
+            is SecretCredentialRequest.Retire -> route?.retire(request.identity)
                 ?: SecretCredentialDispatch(SecretCredentialStatus.STALE_ROUTE)
         }
     }
@@ -482,6 +485,16 @@ internal class FlutterCredentialHost(
                 hide(concealReason, continuation)
             } else if (live()) replace(CredentialConcealReason.REPLACED)
             else interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+        }
+
+        internal fun retire(identity: SecretCredentialIdentity): SecretCredentialDispatch {
+            if (route !== this || ending || identity != lease.identity)
+                return SecretCredentialDispatch(SecretCredentialStatus.STALE_ROUTE)
+            // Revocation remains valid after foreground/operation admission is
+            // lost. Cover and cancel this owner before acknowledging control.
+            this@FlutterCredentialHost.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            retired(request.flow)
+            return SecretCredentialDispatch(SecretCredentialStatus.ACCEPTED)
         }
 
         internal fun submit(value: SecretCredentialRequest.Submit): SecretCredentialDispatch {

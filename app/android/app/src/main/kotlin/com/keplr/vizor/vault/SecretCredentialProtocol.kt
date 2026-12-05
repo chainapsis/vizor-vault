@@ -18,6 +18,7 @@ internal enum class SecretCredentialStatus(val wire: Int) {
 internal sealed interface SecretCredentialRequest {
     data object Attach : SecretCredentialRequest
     data object Detach : SecretCredentialRequest
+    data class Retire(val identity: SecretCredentialIdentity) : SecretCredentialRequest
     class Submit(
         val identity: SecretCredentialIdentity,
         val primary: ByteArray,
@@ -70,6 +71,10 @@ internal object SecretCredentialProtocol {
         }
         val identity = identity(fields) ?: return null
         return when (method) {
+            "retireCredential" -> {
+                if (fields.keys != identityKeys) return null
+                SecretCredentialRequest.Retire(identity)
+            }
             "submitCredential" -> {
                 if (fields.keys != identityKeys + setOf("primary", "confirmation")) return null
                 val primary = fields["primary"] as? ByteArray ?: return null

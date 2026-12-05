@@ -2013,13 +2013,22 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Called only after the credential host adopted an exact owner's retirement. */
+    internal fun retireFlutterCredential(flow: CredentialFlow) {
+        if (flow != CredentialFlow.UNLOCK) return
+        vaultInspectEpoch += 1
+        lockWalletForLifecycle()
+        walletFlow?.close()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterCredentialHost?.close()
         walletPublicPresentationHost?.close()
         credentialFlutterEngine = flutterEngine
         flutterCredentialHost = FlutterCredentialHost(this, flutterEngine.dartExecutor.binaryMessenger,
-            { isForeground }, credentialNativeCover, ::publishCredentialWaiting)
+            { isForeground }, credentialNativeCover,
+            retired = ::retireFlutterCredential, publicWaiting = ::publishCredentialWaiting)
         homePresentationEffects?.dispose()
         homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger)
         qrAutoClose.read()

@@ -612,6 +612,45 @@ class FlutterCredentialPresentationTest {
         } finally { f.stop() }
     }
 
+    @Test fun identityOnlyRetirementRevokesOnceWithoutRearmingInputOrInventingNativeHandoff() {
+        val f = Fixture()
+        try {
+            f.begin(); f.activate()
+            val old = f.messenger.last("presentCredential").identity.fields()
+            for (field in listOf("id", "generation", "revision")) {
+                assertEquals(SecretCredentialStatus.STALE_ROUTE,
+                    f.messenger.request("retireCredential", old + (field to Long.MAX_VALUE)))
+            }
+            assertEquals(0, f.cancelled)
+            assertEquals(1, f.parent.childCount)
+            f.foreground = false
+            f.ownerCurrent = false
+            assertEquals(SecretCredentialStatus.ACCEPTED, f.messenger.request("retireCredential", old))
+            assertEquals("Revocation covers synchronously before replying", 2, f.parent.childCount)
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.messenger.request("retireCredential", old))
+            idle()
+            assertEquals(1, f.cancelled)
+            assertEquals(1, f.completions)
+            f.messenger.last("concealCredential").rendered("hidden", rendered = false)
+            assertFalse(f.messenger.calls.any { it.call.method == "releaseCredential" })
+            f.route.nativeHandoffCompleted()
+            f.foreground = true
+            f.host.receive(SecretCredentialRequest.Attach).afterReply?.invoke()
+            f.messenger.last("concealCredential").rendered("hidden")
+            assertEquals(1, f.messenger.calls.count { it.call.method == "presentCredential" })
+            assertFalse(f.messenger.calls.any { it.call.method == "releaseCredential" })
+            f.route.publicOpaqueFrameAccepted()
+            f.messenger.last("releaseCredential").rendered("released")
+            assertFalse(f.route.isCurrentPresentation())
+            f.ownerCurrent = true
+            f.begin(); f.activate()
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.messenger.request("retireCredential", old))
+            assertEquals(1, f.cancelled)
+            assertEquals(1, f.parent.childCount)
+            assertEquals(0, f.nativeAttempts)
+        } finally { f.stop() }
+    }
+
     @Test fun pendingReleaseAdmissionFailsOnceAndLateAckCannotReviveIt() {
         for (change in listOf("malformed", "close", "transport", "detach", "interrupt")) {
             val f = Fixture()
