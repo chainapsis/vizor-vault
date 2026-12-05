@@ -7,7 +7,7 @@ import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'pressable.dart';
 
-/// Current password input only: no restoration, editing history or comparison.
+/// Current password input only: no restoration or editing history.
 /// The route owns this controller and disposes it when its native owner retires.
 class VaultPasswordController extends ChangeNotifier {
   TextEditingValue _value = TextEditingValue.empty;
@@ -16,6 +16,15 @@ class VaultPasswordController extends ChangeNotifier {
 
   int get length => _value.text.length;
   bool get isEmpty => length == 0;
+
+  /// Nonempty equality for live guidance, never native credential validation.
+  bool matches(VaultPasswordController other) =>
+      !_disposed &&
+      !_sealed &&
+      !other._disposed &&
+      !other._sealed &&
+      !isEmpty &&
+      _value.text == other._value.text;
 
   /// Live format guidance only; native code validates admitted credentials.
   ({bool length, bool letter, bool digit, bool symbol}) get rules {

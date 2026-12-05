@@ -150,6 +150,86 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final state in ['empty', 'mismatching', 'matching']) {
+      testWidgets('${platform.name} password match guidance: $state', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() {
+          debugDefaultTargetPlatformOverride = null;
+        });
+        await mount(tester);
+        await present(
+          tester,
+          _frame(
+            flow: 'setupCreate',
+            purpose: 'set',
+            method: 'password',
+            actions: const ['back'],
+          ),
+        );
+        await activate(tester);
+        expect(
+          find.bySemanticsLabel('Both entries match, not met'),
+          findsOneWidget,
+        );
+        if (state != 'empty') {
+          tester.testTextInput.enterText('PublicFixture1!');
+          await _paint(tester);
+          await tester.testTextInput.receiveAction(TextInputAction.next);
+          await _paint(tester);
+          tester.testTextInput.enterText(
+            state == 'matching' ? 'PublicFixture1!' : 'OtherFixture2!',
+          );
+          await _paint(tester);
+        }
+        final ready = state == 'matching';
+        expect(
+          find.bySemanticsLabel(
+            'Both entries match, ${ready ? 'met' : 'not met'}',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('8–64 characters'), findsOneWidget);
+        expect(
+          find.text('English letters, numbers and symbols'),
+          findsOneWidget,
+        );
+        final submit = find.descendant(
+          of: find.byType(CredentialRouteForm),
+          matching: find.byType(VaultButton),
+        );
+        expect(tester.widget<VaultButton>(submit).onPressed != null, ready);
+        expect(submissions, isEmpty);
+        if (ready) {
+          final primary = tester.widget<VaultSecretTextField>(
+            find.byType(VaultSecretTextField).first,
+          );
+          primary.focusNode!.requestFocus();
+          await _paint(tester);
+          tester.testTextInput.enterText('OtherFixture2!');
+          await _paint(tester);
+          expect(
+            find.bySemanticsLabel('Both entries match, not met'),
+            findsOneWidget,
+          );
+          expect(tester.widget<VaultButton>(submit).onPressed, isNull);
+          tester.testTextInput.enterText('');
+          await _paint(tester);
+          expect(
+            find.bySemanticsLabel('Both entries match, not met'),
+            findsOneWidget,
+          );
+        }
+        expect(actions, isEmpty);
+        expect(submissions, isEmpty);
+        semantics.dispose();
+      });
+    }
+  }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final scenario in [
       'rising keyboard',
       'initial inset',
@@ -263,9 +343,7 @@ void main() {
               greaterThanOrEqualTo(tester.view.physicalSize.height - 340),
             );
             if (scenario == 'confirmation') {
-              final rule = tester.getRect(
-                find.text('English letters, numbers and symbols'),
-              );
+              final rule = tester.getRect(find.text('Both entries match'));
               expect(rule.top, greaterThan(field.bottom));
               expect(
                 rule.bottom,
@@ -287,13 +365,9 @@ void main() {
             if (scenario == 'confirmation at 200%') {
               // Large text can exceed the focused-input viewport. Guidance
               // still scrolls into the reserved body without retiring input.
-              await tester.ensureVisible(
-                find.text('English letters, numbers and symbols'),
-              );
+              await tester.ensureVisible(find.text('Both entries match'));
               await tester.pumpAndSettle();
-              final rule = tester.getRect(
-                find.text('English letters, numbers and symbols'),
-              );
+              final rule = tester.getRect(find.text('Both entries match'));
               expect(rule.top, greaterThanOrEqualTo(viewport.top));
               expect(
                 rule.bottom,
@@ -402,9 +476,7 @@ void main() {
             expect(field.bottom, lessThanOrEqualTo(viewport.bottom - 12));
             if (scale == 1) {
               expect(
-                tester
-                    .getRect(find.text('English letters, numbers and symbols'))
-                    .bottom,
+                tester.getRect(find.text('Both entries match')).bottom,
                 lessThanOrEqualTo(viewport.bottom - 12),
               );
             }
@@ -822,9 +894,9 @@ void main() {
               await enterAt(1, fixture);
               await staysEditable();
             }
-            // Equality remains native-owned: distinct policy-valid values
-            // are submitted together for native confirmation feedback.
             await enterAt(1, 'OtherFixture2!');
+            await staysEditable();
+            await enterAt(1, 'PublicFixture1!');
           }
           expect(tester.widget<VaultButton>(submit).onPressed, isNotNull);
           await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -834,7 +906,7 @@ void main() {
           if (combined) {
             expect(
               submissions.single['confirmation'],
-              'OtherFixture2!'.codeUnits,
+              'PublicFixture1!'.codeUnits,
             );
           }
           expect(fields, findsNothing);
@@ -976,14 +1048,20 @@ void main() {
           .toList();
       expect(fields.first.controller.length, 15);
       expect(fields.last.focusNode!.hasFocus, isTrue);
-      // Deliberately different public markers: only native may compare them.
+      // Live mismatch blocks submission; native still validates the full pair.
       tester.testTextInput.enterText('OtherFixture2!');
       await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await _paint(tester);
+      expect(submissions, isEmpty);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.enterText('PublicFixture1!');
+      await _paint(tester);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _paint(tester);
       expect(submissions, hasLength(1));
       expect((submissions.single['primary'] as Uint8List).length, 15);
-      expect((submissions.single['confirmation'] as Uint8List).length, 14);
+      expect((submissions.single['confirmation'] as Uint8List).length, 15);
       expect(find.byType(VaultSecretTextField), findsNothing);
       expect(tester.testTextInput.hasAnyClients, isFalse);
       expect(find.text('Continue'), findsOneWidget);

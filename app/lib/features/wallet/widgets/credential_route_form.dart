@@ -250,7 +250,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   bool get _canSubmitPassword =>
       _enabled &&
       _passwordReady(_password) &&
-      (!frame.combinedPassword || _passwordReady(_confirmation));
+      (!frame.combinedPassword ||
+          (_passwordReady(_confirmation) && _password.matches(_confirmation)));
 
   void _submitPassword() {
     if (!_canSubmitPassword) return;
@@ -488,6 +489,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
             (
               label: 'English letters, numbers and symbols',
               satisfied: rules.letter && rules.digit && rules.symbol,
+            ),
+            (
+              label: 'Both entries match',
+              satisfied: _password.matches(_confirmation),
             ),
           ])
             Padding(
