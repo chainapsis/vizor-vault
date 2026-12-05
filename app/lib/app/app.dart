@@ -112,6 +112,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         _credentials.phase != CredentialRoutePhase.absent ||
         (_appController.publicWalletEntrySurface != null &&
             !_appController.canRetireCredentialWaiting),
+    credentialOwnerIsHidden: (owner) => _credentials.isHiddenOwner(owner),
     initialStage: AppStage.loading,
   );
 
