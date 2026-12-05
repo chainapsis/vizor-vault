@@ -185,11 +185,12 @@ Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
 action dock reserves its controls, 12 points between actions and the greater of the
 bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
-actions remain legible and reachable while content moves. The dock stays at the
-original screen bottom, including the bottom safe area, behind the keyboard.
-The body alone avoids the reported keyboard and, on iOS, the native dismiss
-control's 48-point height and 16-point gap. Closing the keyboard reveals the same
-full-width dock. A shared outside-tap action unfocuses editable input on touch
+actions remain legible and reachable while content moves. The scaffold resizes
+above the reported keyboard; its full-width dock follows it, with the last
+action 12 points above a raised keyboard, matching Vizor's mobile footer.
+At rest the dock retains the bottom safe-area inset or 16 points. The body stays
+above the dock and, when needed, the iOS dismiss control's 48-point height and
+16-point gap. A shared outside-tap action unfocuses editable input on touch
 as well as pointer devices; composite input regions preserve their hit groups
 without consuming navigation or submit actions.
 When revealing a focused form and its guidance, keep the complete heading in

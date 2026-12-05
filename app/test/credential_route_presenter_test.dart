@@ -340,29 +340,21 @@ void main() {
             );
             final viewport = tester.getRect(find.byWidget(scrollable.widget));
             const lowerClearance = 12.0;
-            expect(
-              viewport.bottom,
-              closeTo(
-                tester.view.physicalSize.height -
-                    340 -
-                    (platform == TargetPlatform.iOS ? 64 : 0),
-                .01,
-              ),
-            );
             final dock = tester.getRect(
               find.descendant(
                 of: find.byType(CredentialRouteForm),
                 matching: find.byType(Dock),
               ),
             );
+            expect(viewport.bottom, closeTo(dock.top, .01));
             expect(field.top, greaterThanOrEqualTo(viewport.top));
             expect(
               field.bottom,
               lessThanOrEqualTo(viewport.bottom - lowerClearance),
             );
             expect(
-              dock.top,
-              greaterThanOrEqualTo(tester.view.physicalSize.height - 340),
+              dock.bottom,
+              closeTo(tester.view.physicalSize.height - 340, .01),
             );
             if (scenario == 'confirmation') {
               final rule = tester.getRect(
@@ -651,7 +643,7 @@ void main() {
     }
 
     testWidgets(
-      '${platform.name} password dock stays full width behind IME and returns after outside dismissal',
+      '${platform.name} password dock rides above IME and returns after outside dismissal',
       (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         tester.view.devicePixelRatio = 1;
@@ -679,8 +671,11 @@ void main() {
         tester.view.viewInsets = const FakeViewPadding(bottom: 340);
         await _paint(tester);
         await tester.pumpAndSettle();
-        expect(tester.getRect(submit), before);
-        expect(before.top, greaterThan(812 - 340));
+        expect(tester.getRect(submit).width, before.width);
+        expect(
+          tester.getRect(find.bySemanticsLabel('Use a 6-digit PIN')).bottom,
+          closeTo(812 - 340 - 12, .01),
+        );
         final field = find.byType(VaultSecretTextField);
         expect(tester.getRect(field).bottom, lessThanOrEqualTo(812 - 340 - 12));
         final scrollable = Scrollable.of(
