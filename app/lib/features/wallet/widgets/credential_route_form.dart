@@ -5,10 +5,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/motion/shaker.dart';
+import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/step_progress.dart';
@@ -46,6 +49,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   final _confirmationFocus = FocusNode(debugLabel: 'CredentialConfirmation');
   final _primaryField = GlobalKey();
   final _confirmationField = GlobalKey();
+  final _passwordRules = GlobalKey();
   late final VoidCallback _unregister;
   bool _retired = false;
   bool _focused = false;
@@ -120,8 +124,22 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         return;
       }
       // The custom input client has no EditableText reveal behavior. Keep the
-      // label, entire input and Show/Hide row clear of the reserved action dock.
-      final rect = field.paintBounds.inflate(12);
+      // label, entire input and reveal control clear of the visible body edge.
+      var rect = field.paintBounds.inflate(12);
+      final rules = _passwordRules.currentContext?.findRenderObject();
+      if (rules is RenderBox && rules.attached) {
+        final guidance = rect.expandToInclude(
+          MatrixUtils.transformRect(
+            rules.getTransformTo(field),
+            rules.paintBounds,
+          ).inflate(12),
+        );
+        // Keep guidance beside the focused input when both fit. At enlarged
+        // text sizes the whole form remains scrollable without hiding input.
+        if (guidance.height <= scrollable.position.viewportDimension) {
+          rect = guidance;
+        }
+      }
       final end = viewport
           .getOffsetToReveal(field, 1, rect: rect, axis: Axis.vertical)
           .offset;
@@ -215,12 +233,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         'Enter your current ${password ? 'password' : 'PIN'}',
       CredentialPurpose.set => password ? 'Set a password' : 'Set a PIN',
       CredentialPurpose.confirm =>
-        password ? 'Confirm password' : 'Confirm your PIN',
+        password ? 'Confirm password' : 'Confirm PIN',
       CredentialPurpose.delete =>
         'Enter this vault’s ${password ? 'password' : 'PIN'}',
       CredentialPurpose.authorize =>
         'Enter your ${password ? 'password' : 'PIN'}',
     };
+  }
+
+  String get _vaultName {
+    final vault = frame.vault;
+    if (vault == null) return 'this vault';
+    return vault.name.isEmpty ? 'Vault ${vault.number}' : vault.name;
   }
 
   String? get _detail => switch (frame.purpose) {
@@ -232,18 +256,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       frame.method == CredentialMethod.pin
           ? 'Enter the same 6 digits again.'
           : 'Enter the same password again.',
-    CredentialPurpose.current => 'To change how this vault unlocks.',
+    CredentialPurpose.current =>
+      Theme.of(context).platform == TargetPlatform.android
+          ? "To change this vault's unlock method."
+          : 'To change how this vault unlocks.',
     CredentialPurpose.unlock =>
       frame.method == CredentialMethod.password
-          ? 'Passwords are case-sensitive.'
-          : 'Enter your PIN',
-    CredentialPurpose.delete =>
-      'To remove ${frame.vault?.name.isNotEmpty == true ? frame.vault!.name : 'this vault'} from this phone.',
+          ? "Enter a vault's password"
+          : "Enter a vault's PIN",
+    CredentialPurpose.delete => 'This removes $_vaultName from this phone.',
     CredentialPurpose.authorize => switch (frame.flow) {
-      CredentialFlow.phrase => 'To view your secret passphrase.',
-      CredentialFlow.account => 'To show your account QR.',
-      CredentialFlow.biometricRemoval => 'To change biometric unlock.',
-      CredentialFlow.signingPolicy => 'To change signing approval.',
+      CredentialFlow.phrase => 'To show the secret passphrase for $_vaultName.',
+      CredentialFlow.account => 'To show the account QR for $_vaultName.',
       _ => null,
     },
   };
@@ -277,7 +301,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     return 'Try again in ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
 
-  Widget _heading(BuildContext context, double width) {
+  Widget _heading(BuildContext context, double width, {bool compact = false}) {
     final signing = frame.signing;
     if (signing != null) {
       final headline = switch (signing.kind) {
@@ -291,7 +315,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           const ExcludeSemantics(
             child: VaultLogoMetal(size: VaultLogoMetal.promptSize),
           ),
-          const SizedBox(height: 28),
+          SizedBox(height: compact ? VaultSpace.xs : 28),
           CredentialSigningHeading(
             instruction: _feedback ?? _prompt,
             headline: headline,
@@ -311,21 +335,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           const ExcludeSemantics(
             child: VaultLogoMetal(size: VaultLogoMetal.promptSize),
           ),
-          const SizedBox(height: 28),
-        ],
-        if (frame.vault case final vault?) ...[
-          Text(
-            vault.name.isEmpty ? 'Vault ${vault.number}' : vault.name,
-            textAlign: TextAlign.center,
-            style: context.type.callout.copyWith(
-              color: context.colors.inkSecondary,
-            ),
-          ),
-          const SizedBox(height: 8),
+          SizedBox(height: compact ? VaultSpace.xs : 28),
         ],
         CredentialTitle(_prompt, availableWidth: width),
         if (_detail case final detail?) ...[
-          const SizedBox(height: 10),
+          SizedBox(height: compact ? VaultSpace.xs : 10),
           Text(
             detail,
             textAlign: TextAlign.center,
@@ -405,58 +419,49 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   Widget _rules(BuildContext context) {
     final rules = _password.rules;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final rule in [
-          (label: '8–64 characters', satisfied: rules.length),
-          (
-            label: 'English letters, numbers and symbols',
-            satisfied: rules.letter && rules.digit && rules.symbol,
-          ),
-        ])
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Row(
-              children: [
-                ExcludeSemantics(
-                  child: rule.satisfied
-                      ? Icon(
-                          VaultIcons.check,
-                          size: 16,
-                          color: context.colors.ink,
-                        )
-                      : Container(
-                          width: 16,
-                          height: 16,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: context.colors.inkTertiary,
-                            ),
-                          ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final rule in [
+            (label: '8–64 characters', satisfied: rules.length),
+            (
+              label: 'English letters, numbers and symbols',
+              satisfied: rules.letter && rules.digit && rules.symbol,
+            ),
+          ])
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                children: [
+                  ExcludeSemantics(
+                    child: StatusGlyph(
+                      rule.satisfied ? CheckState.ok : CheckState.idle,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Semantics(
+                      label:
+                          '${rule.label}, ${rule.satisfied ? 'met' : 'not met'}',
+                      excludeSemantics: true,
+                      child: Text(
+                        rule.label,
+                        style: context.type.callout.copyWith(
+                          color: rule.satisfied
+                              ? context.colors.ink
+                              : context.colors.inkSecondary,
                         ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Semantics(
-                    label:
-                        '${rule.label}, ${rule.satisfied ? 'met' : 'not met'}',
-                    excludeSemantics: true,
-                    child: Text(
-                      rule.label,
-                      style: context.type.footnote.copyWith(
-                        color: rule.satisfied
-                            ? context.colors.ink
-                            : context.colors.inkSecondary,
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -553,12 +558,44 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         : null;
     final canNavigate =
         back != null && !_retired && widget.controller.canPerform(back);
+    final showNavigation =
+        back != null && frame.purpose != CredentialPurpose.unlock;
+    final trailingClose =
+        showNavigation &&
+        Theme.of(context).platform == TargetPlatform.android &&
+        frame.flow == CredentialFlow.change &&
+        frame.purpose == CredentialPurpose.current;
+    final navigationIdentifier = back == CredentialAction.cancel
+        ? VaultSemanticIds.actionCancel
+        : VaultSemanticIds.actionBack;
+    final navigationLabel = back == CredentialAction.cancel
+        ? ScreenCopy.close
+        : ScreenCopy.back;
+    void navigate() => unawaited(widget.controller.perform(back!));
+    final navigationControl = !showNavigation
+        ? null
+        : trailingClose
+        ? CloseButtonRound(
+            identifier: navigationIdentifier,
+            semanticLabel: navigationLabel,
+            enabled: canNavigate,
+            onPressed: navigate,
+          )
+        : BackChevron(
+            identifier: navigationIdentifier,
+            semanticLabel: navigationLabel,
+            enabled: canNavigate,
+            onPressed: navigate,
+          );
     final pin = frame.method == CredentialMethod.pin;
     final confirmationError =
         frame.combinedPassword &&
         frame.feedback == CredentialFeedback.confirmationMismatch;
     final passwordError =
         !confirmationError && frame.feedback != CredentialFeedback.none;
+    final compact =
+        frame.purpose == CredentialPurpose.unlock &&
+        MediaQuery.viewInsetsOf(context).bottom > 0;
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
         : LayoutBuilder(
@@ -566,7 +603,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: bounds.maxHeight),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    compact ? VaultSpace.xs : 16,
+                    24,
+                    16,
+                  ),
                   child: Align(
                     alignment: Alignment.topCenter,
                     child: ConstrainedBox(
@@ -581,8 +623,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                               520.0,
                               math.max(0.0, bounds.maxWidth - 48),
                             ),
+                            compact: compact,
                           ),
-                          const SizedBox(height: 28),
+                          SizedBox(height: compact ? VaultSpace.xs : 28),
                           if (_enabled) ...[
                             Shaker(
                               key: confirmationError ? null : _shake,
@@ -609,12 +652,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                               ),
                             ),
                             if (frame.combinedPassword) ...[
-                              const SizedBox(height: 16),
+                              const SizedBox(height: 10),
                               Shaker(
                                 key: confirmationError ? _shake : null,
                                 child: VaultSecretTextField(
                                   key: _confirmationField,
-                                  label: 'Confirm password',
+                                  label: 'Enter it again',
+                                  semanticLabel: 'Confirm password',
                                   controller: _confirmation,
                                   identifier: VaultSemanticIds
                                       .credentialPasswordConfirmation,
@@ -632,9 +676,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                               error: passwordError,
                             ),
                             if (frame.combinedPassword) ...[
-                              const SizedBox(height: 16),
+                              const SizedBox(height: 10),
                               _RetiredPasswordField(
-                                label: 'Confirm password',
+                                label: 'Enter it again',
+                                semanticLabel: 'Confirm password',
                                 error: confirmationError,
                               ),
                             ],
@@ -653,10 +698,15 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                           ],
                           if (frame.combinedPassword) ...[
                             const SizedBox(height: 16),
-                            _rules(context),
+                            SizedBox(
+                              key: _passwordRules,
+                              child: _rules(context),
+                            ),
                           ],
-                          const SizedBox(height: 16),
-                          if (!confirmationError) _status(context),
+                          if (!confirmationError && _feedback != null) ...[
+                            const SizedBox(height: 16),
+                            _status(context),
+                          ],
                         ],
                       ),
                     ),
@@ -681,11 +731,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                       : SetupLockProgress.setPassword,
                 )
               : null,
-          showBack: back != null,
+          showBack: showNavigation,
           onBack: back == null
               ? null
               : () => unawaited(widget.controller.perform(back)),
-          close: back == CredentialAction.cancel,
+          close: showNavigation && back == CredentialAction.cancel,
           closeIdentifier: back == CredentialAction.cancel
               ? VaultSemanticIds.actionCancel
               : null,
@@ -693,14 +743,27 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
               ? () => unawaited(widget.controller.perform(back!))
               : null,
           backFenced: !canNavigate,
-          body: body,
+          navigationControl: navigationControl,
+          navigationAtEnd: trailingClose,
+          dockFollowsKeyboard: pin,
+          body: pin
+              ? body
+              : GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  excludeFromSemantics: true,
+                  onTap: () {
+                    _primaryFocus.unfocus();
+                    _confirmationFocus.unfocus();
+                  },
+                  child: body,
+                ),
           actions: pin
               ? const []
               : [
                   VaultButton(
                     identifier: VaultSemanticIds.credentialSubmit,
                     label: frame.purpose == CredentialPurpose.unlock
-                        ? 'Open'
+                        ? 'Unlock'
                         : 'Continue',
                     icon: _checking
                         ? TickerMode(
@@ -741,50 +804,69 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
 /// Submitted values and editing widgets have already been removed.
 class _RetiredPasswordField extends StatelessWidget {
-  const _RetiredPasswordField({required this.label, this.error = false});
+  const _RetiredPasswordField({
+    required this.label,
+    this.semanticLabel,
+    this.error = false,
+  });
   final String label;
+  final String? semanticLabel;
   final bool error;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(label, style: context.type.callout),
-      const SizedBox(height: 8),
-      Row(
-        children: [
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: context.colors.surface,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              foregroundDecoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: error
-                      ? context.colors.danger
-                      : context.colors.inkTertiary,
-                  width: error ? 3 : 1,
-                ),
-              ),
-              child: Text('\u200b', style: context.type.body),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Semantics(
-            button: true,
-            enabled: false,
-            label: 'Show ${label.toLowerCase()}',
-            excludeSemantics: true,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-              child: Center(child: Text('Show', style: context.type.callout)),
-            ),
-          ),
-        ],
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
+    decoration: ShapeDecoration(
+      color: context.colors.surface,
+      shadows: VaultShadows.raised(context.colors),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.circular(VaultRadius.row),
+        side: BorderSide(
+          color: error ? context.colors.danger : Colors.transparent,
+          width: VaultStroke.outline,
+        ),
       ),
-    ],
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            label: semanticLabel ?? label,
+            enabled: false,
+            excludeSemantics: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: context.type.footnote.copyWith(
+                    color: context.colors.inkSecondary,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text('\u200b', style: context.type.body),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Semantics(
+          button: true,
+          enabled: false,
+          label: 'Show ${(semanticLabel ?? label).toLowerCase()}',
+          excludeSemantics: true,
+          child: SizedBox.square(
+            dimension: 48,
+            child: Icon(
+              VaultIcons.eye,
+              size: 22,
+              color: context.colors.inkSecondary,
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 }

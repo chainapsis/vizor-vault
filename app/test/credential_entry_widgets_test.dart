@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/theme/tokens.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_heading.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
@@ -385,8 +386,7 @@ void main() {
             of: find.byType(VaultSecretTextField),
             matching: find.byWidgetPredicate(
               (widget) =>
-                  widget is Container &&
-                  widget.foregroundDecoration is BoxDecoration,
+                  widget is Container && widget.decoration is ShapeDecoration,
             ),
           );
           final bounds = tester.getRect(field);
@@ -691,7 +691,7 @@ void main() {
           bytes.fillRange(0, bytes.length, 0);
           await tester.pump();
           expect(find.text(_fixture), findsNothing);
-          expect(find.text('Show'), findsOneWidget);
+          expect(find.bySemanticsLabel('Show password'), findsOneWidget);
           expect(tester.testTextInput.hasAnyClients, isFalse);
         } finally {
           await tester.pumpWidget(const SizedBox());
@@ -1402,7 +1402,9 @@ void main() {
               expect(
                 tester.getRect(find.text('•' * _fixture.length)).left,
                 closeTo(
-                  tester.getRect(find.byType(VaultSecretTextField)).left + 16,
+                  tester.getRect(find.byType(VaultSecretTextField)).left +
+                      16 +
+                      VaultStroke.outline,
                   1,
                 ),
               );

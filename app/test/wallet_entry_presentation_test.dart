@@ -595,9 +595,9 @@ void main() {
               .length,
           15,
         );
-        await tester.tap(find.text('Show'));
+        await tester.tap(find.bySemanticsLabel('Show password'));
         await _paint(tester);
-        expect(find.text('Hide'), findsOneWidget);
+        expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
         if (refusal == 'cleanup') {
           credentials.registerInputRetirement(
             credentials.ticket!,
