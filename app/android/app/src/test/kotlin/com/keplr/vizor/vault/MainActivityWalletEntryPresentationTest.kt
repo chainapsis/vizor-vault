@@ -99,8 +99,9 @@ class MainActivityWalletEntryPresentationTest {
         val done = CountDownLatch(1)
         var value: Any? = null
         var error: String? = null
-        override fun success(result: Any?) { value = result; done.countDown() }
-        override fun error(code: String, message: String?, details: Any?) { error = code; done.countDown() }
+        var deliveries = 0
+        override fun success(result: Any?) { deliveries++; value = result; done.countDown() }
+        override fun error(code: String, message: String?, details: Any?) { deliveries++; error = code; done.countDown() }
         override fun notImplemented() = fail("Expected native handler")
     }
     private fun await(reply: Reply) {
@@ -111,6 +112,12 @@ class MainActivityWalletEntryPresentationTest {
         fail("Native observation did not settle")
     }
     private fun inspect(f: Fixture): Reply = Reply().also { f.call("inspectVaultWithViewing", it); await(it) }
+    private fun drain(f: Fixture) {
+        repeat(4) {
+            (f.get("probeExecutor") as ExecutorService).submit {}.get(2, TimeUnit.SECONDS)
+            f.renderer.idle()
+        }
+    }
     private fun context(f: Fixture) {
         val reply = Reply()
         f.activity.handlePassphraseWalletStatus(mapOf("version" to 1), reply)
@@ -399,6 +406,128 @@ class MainActivityWalletEntryPresentationTest {
             assertEquals(1, completions)
             assertEquals(1, f.renderer.calls.count { it.method == "presentCredential" })
         } finally { f.close() }
+    }
+
+    @Test fun resumedInspectionWaitsForActualRevokedReleaseBeforePresentingFreshEmptyInput() {
+        verifyResumedRelease()
+    }
+
+    @Test fun queuedInspectionRevalidatesEveryAdmissionFenceAfterRelease() {
+        for (change in listOf("epoch", "rust", "storage", "owner", "fault", "engine", "background"))
+            verifyResumedRelease(change)
+    }
+
+    @Test fun queuedInspectionCancelsPromptlyOnInterruptionAndOnlyNewestRequestCanContinue() {
+        for (change in listOf("interrupt", "detach", "close", "transport", "newRequest"))
+            verifyResumedRelease(change)
+    }
+
+    private fun verifyResumedRelease(change: String? = null) {
+        val messenger = Messenger()
+        val f = Fixture(messenger)
+        val reply = Reply()
+        var cancellations = 0
+        var completions = 0
+        var releases = 0
+        var foreignOwner: AndroidVaultStorageGate.Owner? = null
+        var currentReply = reply
+        try {
+            f.call("retireWalletEntryWaiting")
+            messenger.calls.clear()
+            val old = f.renderer.present(FlutterCredentialRequest(
+                CredentialFlow.UNLOCK, WalletPasscodePurpose.UNLOCK, WalletCredentialMethod.PASSWORD,
+                setOf(CredentialAction.BACK), deadline = { null }, current = { true },
+                attempt = { _, _ -> error("A revoked owner cannot authenticate") },
+                cancel = { done -> cancellations++; done(Result.success(Unit)) },
+                completed = { completions++ },
+            ))
+            f.renderer.idle()
+            val oldIdentity = f.renderer.calls.last { it.method == "presentCredential" }.arguments
+            old.afterReleased { releases++ }
+            f.set("isForeground", false)
+            f.set("vaultInspectEpoch", 2L)
+            old.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            f.renderer.idle()
+            old.nativeHandoffCompleted()
+            f.renderer.idle()
+            EntryWaitingTestBridge.opened = false
+            EntryWaitingTestBridge.selected = false
+            f.set("isForeground", true)
+
+            // Real inspect wins the race against the old release ACK. It must
+            // remain pending without reserving a new native credential owner.
+            f.call("inspectVaultWithViewing", reply)
+            drain(f)
+            assertNull(reply.error)
+            assertEquals(1L, reply.done.count)
+            assertNull(f.get("walletFlow"))
+            assertEquals(1, f.renderer.calls.count { it.method == "presentCredential" })
+            assertEquals(0, releases)
+
+            when (change) {
+                "epoch" -> f.set("vaultInspectEpoch", (f.get("vaultInspectEpoch") as Long) + 1)
+                "rust" -> (f.get("rustAdmission") as AndroidRustAdmission).transition {}
+                "storage" -> AndroidVaultStorageGate.process.reserveOwner().close()
+                "owner" -> foreignOwner = AndroidVaultStorageGate.process.reserveOwner()
+                "engine" -> f.set("flutterCredentialHost", null)
+                "background" -> {
+                    f.renderer.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+                    f.set("isForeground", false)
+                }
+                "interrupt" -> f.renderer.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+                "detach" -> f.renderer.host.receive(SecretCredentialRequest.Detach)
+                "close" -> f.renderer.host.close()
+                "transport" -> f.renderer.host.transportFailed()
+                "newRequest" -> {
+                    currentReply = Reply()
+                    f.call("inspectVaultWithViewing", currentReply)
+                    drain(f)
+                    assertNull(currentReply.error)
+                    assertEquals(1L, currentReply.done.count)
+                }
+            }
+            if (change in listOf("interrupt", "detach", "close", "transport", "newRequest", "background")) {
+                assertEquals("vault_inactive", reply.error)
+                assertEquals(1, reply.deliveries)
+            }
+            if (change == "close" || change == "background") {
+                assertNull(f.get("walletFlow"))
+                assertEquals(1, f.renderer.calls.count { it.method == "presentCredential" })
+                return
+            }
+
+            f.renderer.host.receive(SecretCredentialRequest.Attach).afterReply?.invoke()
+            (f.get("walletPublicPresentationHost") as WalletPublicPresentationHost)
+                .attach(mapOf("version" to 2), Reply())
+            f.renderer.idle()
+            assertEquals("waiting", (messenger.calls.last().arguments as Map<*, *>)["surface"])
+            if (change == "fault") f.set("recoveryFault", true)
+            messenger.replySurface()
+            drain(f)
+            assertEquals(1, cancellations)
+            assertEquals(1, completions)
+            if (change != null && change != "newRequest") {
+                assertEquals("Fence $change", "vault_inactive", reply.error)
+                assertEquals(1, reply.deliveries)
+                assertNull(f.get("walletFlow"))
+                assertFalse(f.renderer.inputActive)
+                assertEquals(1, f.renderer.calls.count { it.method == "presentCredential" })
+                return
+            }
+            assertEquals(1, releases)
+            assertFalse(old.isCurrentPresentation())
+            assertEquals(2, f.renderer.calls.count { it.method == "presentCredential" })
+            assertNotEquals(oldIdentity, f.renderer.calls.last { it.method == "presentCredential" }.arguments)
+            assertTrue(f.renderer.inputActive)
+            assertEquals("pin", f.renderer.frame?.get("method"))
+            assertEquals(1L, currentReply.done.count)
+        } finally {
+            foreignOwner?.close()
+            (f.get("walletFlow") as? AndroidWalletFlow)?.close()
+            drain(f)
+            if (change == null || change == "newRequest") assertEquals(1, currentReply.deliveries)
+            f.close()
+        }
     }
 
     @Test fun emptyWelcomeCannotUncoverAfterInspectionStorageForegroundEngineFaultOrCredentialChanges() {

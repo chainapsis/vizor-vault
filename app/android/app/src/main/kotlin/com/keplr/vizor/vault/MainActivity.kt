@@ -3744,6 +3744,7 @@ open class MainActivity : FlutterActivity() {
         )
 
     private fun inspectVaultWithViewing(result: MethodChannel.Result) {
+        flutterCredentialHost?.cancelReleaseAdmission(VaultFailure(VaultFailureCode.INACTIVE))
         if (custodyFault) {
             result.error("vault_storage", "Custody cleanup was not confirmed.", null)
             return
@@ -3828,6 +3829,23 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun presentVaultInspectUnlock(requestEpoch: Long, result: MethodChannel.Result) {
+        val host = flutterCredentialHost
+        val inspectedWindow = window
+        val ticket = rustAdmission.ticket()
+        val storageTicket = AndroidVaultStorageGate.process.observationTicket()
+        if (host?.awaitRevokedRelease { released ->
+            if (released.isFailure || !isForeground || isDestroyed || isFinishing ||
+                window !== inspectedWindow || flutterCredentialHost !== host ||
+                requestEpoch != vaultInspectEpoch || custodyBusy || custodyFault ||
+                nativeScope != null || walletFlow != null || !rustAdmission.isCurrent(ticket) ||
+                storageTicket == null || !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket)) {
+                result.error("vault_inactive", "Vault inspection was interrupted.", null)
+            } else presentVaultInspectUnlockNow(requestEpoch, result)
+        } == true) return
+        presentVaultInspectUnlockNow(requestEpoch, result)
+    }
+
+    private fun presentVaultInspectUnlockNow(requestEpoch: Long, result: MethodChannel.Result) {
         val waiting = EntryWaitingLease(requestEpoch, window)
         presentWalletAction(1, entryWaiting = waiting) { outcome ->
             if (!isForeground || requestEpoch != vaultInspectEpoch) {

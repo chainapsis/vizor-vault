@@ -550,6 +550,73 @@ class FlutterCredentialPresentationTest {
         }
     }
 
+    @Test fun releaseAdmissionIsBoundedAndRequiresNativeDrainAndActualReleaseReply() {
+        val f = Fixture()
+        var completed = 0
+        var rejected = 0
+        try {
+            f.begin(); f.activate()
+            assertFalse(f.host.awaitRevokedRelease { fail("A live owner cannot queue admission") })
+            f.route.interrupt(VaultFailure(VaultFailureCode.INACTIVE)); idle()
+            f.messenger.last("concealCredential").rendered("hidden")
+            assertFalse(f.host.awaitRevokedRelease { fail("An undrained owner cannot queue admission") })
+            f.route.nativeHandoffCompleted()
+            assertTrue(f.host.awaitRevokedRelease {
+                assertTrue(it.isSuccess)
+                completed++
+                error("Caller failure cannot retain admission or stop release")
+            })
+            assertTrue(f.host.awaitRevokedRelease {
+                assertEquals(VaultFailureCode.BUSY, (it.exceptionOrNull() as VaultFailure).code)
+                rejected++
+            })
+            f.route.publicOpaqueFrameAccepted()
+            val release = f.messenger.last("releaseCredential")
+            assertEquals(0, completed)
+            assertEquals(1, rejected)
+            assertEquals(0, f.nativeAttempts)
+            release.rendered("released")
+            release.rendered("released")
+            assertEquals(1, completed)
+            assertFalse(f.route.isCurrentPresentation())
+            assertFalse(f.host.awaitRevokedRelease { fail("There is no revoked route") })
+            f.begin(); f.activate()
+            assertEquals(0, f.nativeAttempts)
+        } finally { f.stop() }
+    }
+
+    @Test fun pendingReleaseAdmissionFailsOnceAndLateAckCannotReviveIt() {
+        for (change in listOf("malformed", "close", "transport", "detach", "interrupt")) {
+            val f = Fixture()
+            var completions = 0
+            try {
+                f.begin(); f.activate()
+                f.route.interrupt(VaultFailure(VaultFailureCode.INACTIVE)); idle()
+                f.messenger.last("concealCredential").rendered("hidden")
+                f.route.nativeHandoffCompleted()
+                assertTrue(f.host.awaitRevokedRelease {
+                    assertTrue("$change must cancel admission", it.isFailure)
+                    completions++
+                })
+                f.route.publicOpaqueFrameAccepted()
+                val release = f.messenger.last("releaseCredential")
+                when (change) {
+                    "malformed" -> release.rendered("hidden")
+                    "close" -> f.host.close()
+                    "transport" -> f.host.transportFailed()
+                    "detach" -> f.host.receive(SecretCredentialRequest.Detach)
+                    "interrupt" -> f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+                }
+                assertEquals("$change cancels without waiting for a frame", 1, completions)
+                release.rendered("released")
+                f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+                assertEquals(1, completions)
+                assertEquals(1, f.messenger.calls.count { it.call.method == "presentCredential" })
+                assertEquals(0, f.nativeAttempts)
+            } finally { f.stop() }
+        }
+    }
+
     @Test fun nativeSurfaceCannotRestoreAnotherOwnerAndOldEngineCannotRemoveSuccessorCover() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()

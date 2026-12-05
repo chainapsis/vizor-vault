@@ -172,6 +172,7 @@ internal class FlutterCredentialHost(
     private var attached = false
     private var closed = false
     private var route: Presentation? = null
+    private var releaseAdmission: ((Result<Unit>) -> Unit)? = null
     private var safePublicSuccessor = false
     private var readiness = 0L
     val blocksUserBack: Boolean get() = route?.blocksUserBack == true
@@ -189,6 +190,27 @@ internal class FlutterCredentialHost(
     private fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
     private fun currentWindow(): Boolean = !closed && activity.window === window &&
         foreground() && !activity.isFinishing && !activity.isDestroyed
+
+    /** One fresh inspect may await only an already revoked, native-drained route. */
+    fun awaitRevokedRelease(completed: (Result<Unit>) -> Unit): Boolean {
+        requireMain()
+        if (!currentWindow() || route?.canAwaitRelease() != true) return false
+        if (releaseAdmission != null) {
+            completed(Result.failure(VaultFailure(VaultFailureCode.BUSY)))
+        } else releaseAdmission = completed
+        return true
+    }
+
+    fun cancelReleaseAdmission(failure: VaultFailure) {
+        requireMain()
+        finishReleaseAdmission(Result.failure(failure))
+    }
+
+    private fun finishReleaseAdmission(result: Result<Unit>) {
+        val completed = releaseAdmission.also { releaseAdmission = null }
+        // A caller cannot retain this waiter or interrupt native cleanup.
+        completed?.let { runCatching { it(result) } }
+    }
 
     fun present(request: FlutterCredentialRequest): Presentation {
         requireMain()
@@ -214,6 +236,7 @@ internal class FlutterCredentialHost(
                 SecretCredentialDispatch(SecretCredentialStatus.ACCEPTED) { route?.clientReady() }
             }
             SecretCredentialRequest.Detach -> {
+                cancelReleaseAdmission(VaultFailure(VaultFailureCode.CANCELLED))
                 attached = false
                 installCover()
                 route?.interrupt(VaultFailure(VaultFailureCode.CANCELLED))
@@ -228,6 +251,7 @@ internal class FlutterCredentialHost(
 
     override fun transportFailed() {
         requireMain()
+        cancelReleaseAdmission(VaultFailure(VaultFailureCode.STORAGE))
         installCover()
         route?.interrupt(VaultFailure(VaultFailureCode.STORAGE))
     }
@@ -235,6 +259,7 @@ internal class FlutterCredentialHost(
     override fun engineDetached() {
         requireMain()
         if (closed) return
+        cancelReleaseAdmission(VaultFailure(VaultFailureCode.CANCELLED))
         installCover()
         attached = false
         route?.interrupt(VaultFailure(VaultFailureCode.CANCELLED))
@@ -243,6 +268,7 @@ internal class FlutterCredentialHost(
 
     fun interrupt(failure: VaultFailure) {
         requireMain()
+        cancelReleaseAdmission(failure)
         if (route == null) return
         installCover()
         route?.interrupt(failure)
@@ -319,6 +345,13 @@ internal class FlutterCredentialHost(
         private var pendingBiometric: ((Boolean) -> Unit)? = null
         private var biometricWasPresented = false
         private val releasedWaiters = mutableListOf<() -> Unit>()
+
+        internal fun canAwaitRelease(): Boolean = route === this && ending && handoff && !visualFault
+
+        private fun failVisual() {
+            visualFault = true
+            cancelReleaseAdmission(VaultFailure(VaultFailureCode.UNAVAILABLE))
+        }
         private val hiddenWaiters = mutableListOf<() -> Unit>()
         private val expire = Runnable {
             if (route === this && !ending) interrupt(VaultFailure(VaultFailureCode.EXPIRED))
@@ -384,7 +417,7 @@ internal class FlutterCredentialHost(
                     pendingVisual(ready); return@present
                 }
                 if (!lease.presented(reply, surface)) {
-                    visualFault = true
+                    failVisual()
                     interrupt(VaultFailure(VaultFailureCode.UNAVAILABLE)); return@present
                 }
                 if (!live()) { interrupt(VaultFailure(VaultFailureCode.INACTIVE)); return@present }
@@ -594,7 +627,7 @@ internal class FlutterCredentialHost(
                     pendingVisual(ready); return@conceal
                 }
                 if (!lease.hidden(reply)) {
-                    visualFault = true
+                    failVisual()
                     if (!ending) interrupt(VaultFailure(VaultFailureCode.UNAVAILABLE))
                     return@conceal
                 }
@@ -744,13 +777,18 @@ internal class FlutterCredentialHost(
                 if (SecretCredentialProtocol.renderedReply(reply, identity, "released") == false) {
                     pendingVisual(ready); return@release
                 }
-                if (!lease.released(reply)) { visualFault = true; return@release }
+                if (!lease.released(reply)) { failVisual(); return@release }
                 route = null
                 // A valid release retires this owner even while inactive. The
                 // old public proof cannot uncover a later foreground frame.
                 safePublicSuccessor = currentWindow()
                 if (safePublicSuccessor) removeOwnCover() else installCover()
-                releasedWaiters.toList().also { releasedWaiters.clear() }.forEach { it() }
+                val admission = releaseAdmission.also { releaseAdmission = null }
+                releasedWaiters.toList().also { releasedWaiters.clear() }.forEach { runCatching { it() } }
+                admission?.let { completed -> runCatching {
+                    completed(if (currentWindow() && route == null) Result.success(Unit)
+                        else Result.failure(VaultFailure(VaultFailureCode.INACTIVE)))
+                } }
             }
         }
     }
