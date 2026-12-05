@@ -75,7 +75,9 @@ credential routes, method choice, copy, input, retries and completion. Native ke
 the security phase machine, candidate/confirmation comparison, durable attempts,
 biometrics, storage, original deadlines and actual worker drain. The security
 exception in [SECURITY.md](SECURITY.md#flutter-credential-entry) remains bounded to
-whole PIN/app-password input; roots, seeds, words and Rust read grants never cross.
+whole PIN/app-password input. Individual recovery display words have the separate
+W exception below; roots, seed bytes, dictionary indices, extra words and Rust
+read grants never cross.
 
 Use the existing `com.keplr.vizor.vault/secret` channel and StandardMethodCodec.
 Cap every request, reply and incoming event at 4 KiB **before decoding**. Reject
@@ -158,15 +160,6 @@ cannot outlive concealment/expiry. Dart calls it only after completed/null and
 uses the existing `AccountDisplay.fromReply` decoder. Signing QR matrices stay
 in `sharedSpendResponseFrame`; bounded response metadata remains in done.value.
 
-Phrase viewing completes its credential child with completed/null, then awaits
-`awaitPhraseViewTerminal({version:1,id})` on the general channel once under the
-same live purpose/engine owner. The bounded reply is exactly
-`{version:1,id,status:closed|cancelled}`; fixed typed interruption, capture and
-screenshot-exposure failures retain their existing guidance. All replies are
-capped at 4 KiB before decoding; provider-message bytes are skipped. Terminal
-observation waits for actual purpose cleanup without holding the credential
-child, a secret-channel permit or a rendered-frame acknowledgement.
-
 Secret calls `verify` and `commit` have exactly
 `{version,operation,token,method,primary,confirmation}`. Primary is six ASCII PIN
 digit bytes or 8..64 visible-ASCII password bytes; confirmation is null except
@@ -229,16 +222,87 @@ renewal. Public waiting/Home/failure/Welcome derive from operation/inventory fac
 selection-retirement events retain native authority but return no rendered ACK.
 Only the global privacyReady handshake can acknowledge the app privacy frame.
 
-The future recovery-word borrow stage reserves a purpose-owned pending terminal
-observation after credential-child completion. Reasons such as
-`interrupted|capture|exposure|expired` are a reservation, not a closed union; the
-W stage also defines `closed|cancelled|continued`. While a borrow is open, native
-answers privacyReady with `unsafe`; borrow settlement advances coverEpoch and
-republishes the global tuple. Parked `/secret` `wordDisplay.*.awaitTerminal`
-observations do not count as busy work or serialize other channel calls. The
-consume command uses that bounded namespace with owned-buffer wiping and detach
-revocation. The exact schema and handlers belong to the later W stage; this
-credential protocol implements none of them.
+### Recovery-word display boundary
+
+The W cutover builds on the credential stage and the individual display-word
+exception in [Security](SECURITY.md#flutter-recovery-word-display). R (including
+View entered), E and Q remain native. W replaces the native viewing renderer;
+its purpose terminal observation is separate from the credential child.
+
+Settings authentication completes with word-free
+`{version:1,id,status:readAuthorized}` in the child purpose value. Create
+`continueSetupFlow` actions `revealWords|showWordsAgain` return public
+`wordsReady` at an increased revision of the same parent/generation. Only an
+exact create wordsReady snapshot accepts `beginQuiz`; dispose W before that
+request. It stays pending while native Q runs and then returns
+`backupConfirmed|backupExhausted` at a later revision. No new setup step or
+native rendering acknowledgement is introduced.
+
+All W messages use StandardMethodCodec on the existing bounded `/secret`
+transport, with one incoming credential/privacy handler:
+
+| Method | Exact fields |
+| --- | --- |
+| `wordDisplay.phrase.awaitTerminal|consume` | `version:1,id` |
+| `wordDisplay.setup.awaitTerminal|consume` | `version:1,id,generation,revision` |
+
+IDs are existing 64-lowercase-hex purpose IDs. Setup uses the exact positive
+int64 generation/revision of wordsReady. Every reply echoes those fields and
+exactly one closed alternative:
+
+- `status:words,words:[24 individual strings]` on consume only, each 1–8
+  lowercase ASCII bytes; never a joined phrase or indices.
+- `status:failed,code:invalidRequest|denied|staleRead|busy|inactive|capture|
+  exposure|expired|unavailable|cleanupUncertain`.
+- `status:ended,reason:closed|cancelled|continued|interrupted|capture|exposure|
+  expired,cleanup:settled|uncertain`; continued is setup-only. Preserve a
+  specific exposure cause together with uncertain cleanup.
+
+Register one pending observation before consume, without awaiting it. FIFO
+admission must not serialize behind the parked reply or count it as busy
+channel/credential work. Native admits the read only with the original intent,
+selection or prepared draft, grant, deadline, safe foreground and cleanup
+state; consumes authority once and owns actual drain. Close uses the existing
+exact-purpose cancel commands; beginQuiz closes the setup borrow. Never retry
+an ambiguous consume automatically.
+
+Cap every request/reply at 4 KiB before decoding. Native writes individual
+prevalidated dictionary ASCII bytes directly into one mutable success-envelope
+packet, without an ordered native word list or generic word encoder. Keep it
+valid through the messenger borrow, establish the pinned engine's independent
+copy at the reply boundary, and wipe the full app-owned allocation on every
+exit. iOS must not hand off then wipe an aliased mutable NSData; Android must
+pin/test its synchronous JNI copy. Platform acceptance verifies the actual
+shipping embedder; callback return alone is not universal copy proof.
+
+Dart decodes directly into one route-local disposable OwnedWordDisplay,
+clears decoded container references and mutable packets, and retains no words
+in CredentialResult, app state/history, persistence, restoration or diagnostics.
+Disposal invalidates adoption, empties the owner and removes word render and
+semantics references before native cleanup/navigation. Late replies recheck
+local generation/current selection/privacy and empty rejected owners.
+Position-only semantics and nonselectable text expose no input/copy path.
+Disable route snapshots and outgoing secret transitions. Dropping immutable
+Dart/text-layout or engine copies is not zeroization; the W exception accepts
+that weaker memory assurance.
+
+N1: installing the one native global cover directly interrupts W even with
+Flutter stalled, preferring a specific capture/exposure/expiry cause over
+generic interruption. An already queued packet can arrive under that native
+cover before Dart receives invalidation; dispose on invalidation and uncover
+no surviving W frame.
+N2: an open borrow makes privacyReady unsafe. For an outstanding cover, native
+borrow settlement increments coverEpoch and republishes the global tuple;
+Dart retires W and paints the matching safe public frame before Ready. No
+polling, per-W ACK, cover cycle for normal navigation or separate revoke event.
+N3: uncertain cleanup keeps the native fence and opaque unavailable cover;
+only public fault guidance is allowed until native confirms cleanup. Resume
+never restores words. Create need not have an open selected-vault privacy state.
+
+Physical iOS VoiceOver/recording, paired protection/residue observations and
+integrated native/signing gates remain cutover requirements, not host-test
+claims. The coordinator's phase-1 gate timing and Q-native exemption await
+Rowan confirmation; this Dart Draft changes neither native Q nor device state.
 
 ## Validation and signing
 

@@ -50,6 +50,8 @@ import '../features/signing/screens/shared_request_screen.dart';
 import '../features/scanning/widgets/shared_scan_layout.dart';
 import '../features/scanning/screens/unified_scan_screen.dart';
 import '../features/recovery/screens/phrase_screen.dart';
+import '../features/recovery/screens/word_display_screen.dart';
+import '../core/native/word_display_contract.dart';
 import '../features/recovery/screens/recovery_guide.dart';
 import '../features/wallet/screens/retirement_screen.dart';
 import '../features/wallet/screens/multi_wallet_screen.dart';
@@ -81,11 +83,13 @@ class ProductShell extends StatelessWidget {
     required this.controller,
     this.cameraBuilder,
     this.connectionState,
+    this.wordClient,
     this.applicationSettingsService = const PlatformApplicationSettingsClient(),
   });
   final AppController controller;
   final CameraBuilder? cameraBuilder;
   final ConnectionStateController? connectionState;
+  final WordDisplayClient? wordClient;
   final ApplicationSettingsClient applicationSettingsService;
 
   @override
@@ -114,6 +118,7 @@ class ProductShell extends StatelessWidget {
               controller: controller,
               cameraBuilder: cameraBuilder,
               connectionState: connectionState,
+              wordClient: wordClient,
               applicationSettingsService: applicationSettingsService,
             ),
           ),
@@ -146,6 +151,7 @@ class _WalletRouteBoundaryState extends State<_WalletRouteBoundary> {
       key: _navigator,
       observers: [?VaultToastHost.observerOf(context)],
       onGenerateRoute: (_) => PageRouteBuilder<void>(
+        allowSnapshotting: false,
         transitionDuration: Duration.zero,
         reverseTransitionDuration: Duration.zero,
         pageBuilder: (_, _, _) => widget.child,
@@ -159,12 +165,14 @@ class _ProductShellPage extends StatefulWidget {
     required this.controller,
     this.cameraBuilder,
     this.connectionState,
+    this.wordClient,
     this.applicationSettingsService = const PlatformApplicationSettingsClient(),
   });
 
   final AppController controller;
   final CameraBuilder? cameraBuilder;
   final ConnectionStateController? connectionState;
+  final WordDisplayClient? wordClient;
   final ApplicationSettingsClient applicationSettingsService;
 
   @override
@@ -262,11 +270,20 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Future<void> _goBack() async {
     if (_backRunning) return;
     _backRunning = true;
+    _retireWords?.call();
     try {
       await _performBack();
     } finally {
       _backRunning = false;
     }
+  }
+
+  VoidCallback? _retireWords;
+  VoidCallback _registerWordRetirement(VoidCallback retire) {
+    _retireWords = retire;
+    return () {
+      if (identical(_retireWords, retire)) _retireWords = null;
+    };
   }
 
   Future<void> _performBack() async {
@@ -601,6 +618,16 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           onShowWords: action(SetupBackupAction.showWordsAgain),
         ),
       ),
+      SetupFlowPhase.wordsReady => (
+        'vault.wordDisplay.setup',
+        SetupWordDisplayScreen(
+          key: ValueKey((frame.id, frame.generation, frame.revision)),
+          client: widget.wordClient!,
+          registerWordRetirement: _registerWordRetirement,
+          flow: flow,
+          frame: frame,
+        ),
+      ),
       SetupFlowPhase.backupConfirmed || SetupFlowPhase.saving => (
         VaultSemanticIds.screenSetupBackupConfirmed,
         SetupBackupConfirmedScreen(
@@ -652,6 +679,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
+              controller.stage == AppStage.phraseView ||
               controller.setupFlow.active ||
               (controller.stage == AppStage.shell && _entrySerial != 0) ||
               _pageIdentity == 'shared-scan' ||
@@ -724,6 +752,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.phraseView => PhraseScreen(
               controller: controller,
               accountName: controller.accountDisplayName,
+              wordClient: widget.wordClient,
+              registerWordRetirement: _registerWordRetirement,
             ),
             AppStage.recoveryGuide => RecoveryGuide(controller: controller),
             AppStage.retirement => RetirementScreen(

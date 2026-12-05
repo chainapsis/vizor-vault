@@ -1,0 +1,292 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart';
+
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/badge_note.dart';
+import '../../../core/design/widgets/step_progress.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/native/native_client.dart';
+import '../../../core/native/word_display_contract.dart';
+import '../../setup/native/recovery_client.dart';
+import '../../setup/state/setup_flow_controller.dart';
+import '../state/word_display_controller.dart';
+
+/// Renders a read-only display without word semantics or outgoing snapshots.
+class WordDisplayScreen extends StatelessWidget {
+  const WordDisplayScreen({
+    super.key,
+    required this.controller,
+    required this.onClose,
+    this.onContinue,
+  });
+  final WordDisplayController controller;
+  final VoidCallback onClose;
+  final VoidCallback? onContinue;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final words = controller.words;
+      if (words == null || words.disposed) return const Scaffold();
+      return StepScaffold(
+        progress: onContinue == null ? null : SetupStage.backup.at(.3),
+        title: 'Your secret passphrase',
+        animateContent: false,
+        handlesSystemBack: false,
+        onBack: onClose,
+        content: [
+          const Text(
+            'Accessibility reads word positions only, never the words.',
+          ),
+          const SizedBox(height: 16),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: context.colors.darkCard,
+              borderRadius: BorderRadius.circular(28),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final scale = math.max(
+                    1.0,
+                    MediaQuery.textScalerOf(context).scale(17) / 17,
+                  );
+                  final columns = ((bounds.maxWidth + 12) / (80 * scale + 12))
+                      .floor()
+                      .clamp(1, 3);
+                  return Column(
+                    children: [
+                      for (var row = 0; row < (24 / columns).ceil(); row++)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var col = 0; col < columns; col++) ...[
+                              if (col > 0) const SizedBox(width: 12),
+                              Expanded(
+                                child: row * columns + col >= 24
+                                    ? const SizedBox()
+                                    : Semantics(
+                                        container: true,
+                                        sortKey: OrdinalSortKey(
+                                          (row * columns + col).toDouble(),
+                                        ),
+                                        label:
+                                            'Word ${row * columns + col + 1}',
+                                        identifier:
+                                            'vault.wordDisplay.position.${row * columns + col + 1}',
+                                        excludeSemantics: true,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 12,
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                '${row * columns + col + 1}',
+                                                style: context.type.footnote
+                                                    .copyWith(
+                                                      color: context
+                                                          .colors
+                                                          .onDarkCard
+                                                          .withValues(
+                                                            alpha: .6,
+                                                          ),
+                                                    ),
+                                              ),
+                                              _OwnedWordText(
+                                                owner: words,
+                                                position: row * columns + col,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                              ),
+                            ],
+                          ],
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const BadgeNote(
+            icon: VaultIcons.shield,
+            text: 'Anyone who sees these words can take your funds.',
+          ),
+        ],
+        actions: [
+          VaultButton(
+            identifier: onContinue == null
+                ? 'vault.wordDisplay.done'
+                : 'vault.wordDisplay.continue',
+            label: onContinue == null ? 'Done viewing' : 'Continue',
+            onPressed: onContinue ?? onClose,
+          ),
+        ],
+      );
+    },
+  );
+}
+
+// Widgets retain an owner/position rather than a word-bearing Text widget.
+// Immutable text-layout and engine residue remain the accepted W weakening.
+class _OwnedWordText extends StatelessWidget {
+  const _OwnedWordText({required this.owner, required this.position});
+  final OwnedWordDisplay owner;
+  final int position;
+  @override
+  Widget build(BuildContext context) {
+    final style = context.type.word.copyWith(color: context.colors.onDarkCard);
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        if (owner.disposed) return const SizedBox.shrink();
+        final measure = TextPainter(
+          text: TextSpan(text: owner.word(position), style: style),
+          textDirection: direction,
+          textScaler: scaler,
+        );
+        late double height;
+        try {
+          measure.layout(maxWidth: bounds.maxWidth);
+          height = measure.height;
+        } finally {
+          measure.text = null;
+          measure.dispose();
+        }
+        return SizedBox(
+          height: height,
+          width: bounds.maxWidth,
+          child: CustomPaint(
+            painter: _OwnedWordPainter(
+              owner,
+              position,
+              style,
+              scaler,
+              direction,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _OwnedWordPainter extends CustomPainter {
+  _OwnedWordPainter(
+    this.owner,
+    this.position,
+    this.style,
+    this.scaler,
+    this.direction,
+  );
+  final OwnedWordDisplay owner;
+  final int position;
+  final TextStyle style;
+  final TextScaler scaler;
+  final TextDirection direction;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (owner.disposed) return;
+    final text = TextPainter(
+      text: TextSpan(text: owner.word(position), style: style),
+      textDirection: direction,
+      textScaler: scaler,
+    );
+    try {
+      text.layout(maxWidth: size.width);
+      text.paint(canvas, Offset.zero);
+    } finally {
+      text.text = null;
+      text.dispose();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_OwnedWordPainter old) =>
+      !identical(owner, old.owner) ||
+      position != old.position ||
+      style != old.style ||
+      scaler != old.scaler ||
+      direction != old.direction;
+}
+
+class SetupWordDisplayScreen extends StatefulWidget {
+  const SetupWordDisplayScreen({
+    super.key,
+    required this.client,
+    required this.flow,
+    required this.frame,
+    this.registerWordRetirement,
+  });
+  final WordDisplayClient client;
+  final SetupFlowController flow;
+  final SetupFlowSnapshot frame;
+  final VoidCallback Function(VoidCallback)? registerWordRetirement;
+  @override
+  State<SetupWordDisplayScreen> createState() => _SetupWordDisplayScreenState();
+}
+
+class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
+  VoidCallback? _unregisterWords;
+  late final _words = WordDisplayController(
+    widget.client,
+    WordDisplayRequest.setup(
+      widget.frame.id,
+      widget.frame.generation,
+      widget.frame.revision!,
+    ),
+    cancelNative: () => widget.flow.cancelWordDisplay(widget.frame),
+    isCurrent: () =>
+        mounted && identical(widget.flow.publicFrame, widget.frame),
+  );
+  @override
+  void initState() {
+    super.initState();
+    _unregisterWords = widget.registerWordRetirement?.call(_words.retire);
+    unawaited(_run());
+  }
+
+  Future<void> _run() async {
+    try {
+      final end = await _words.run();
+      if (end.reason != WordDisplayEnd.continued) {
+        await widget.flow.cancelWordDisplay(widget.frame);
+      }
+    } on NativeFailure catch (failure) {
+      await widget.flow.failWordDisplay(widget.frame, failure);
+    }
+  }
+
+  void _continue() {
+    _words.beginContinuation();
+    unawaited(widget.flow.continueBackup(SetupBackupAction.beginQuiz));
+  }
+
+  @override
+  void dispose() {
+    _unregisterWords?.call();
+    _words.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => WordDisplayScreen(
+    controller: _words,
+    onClose: () => unawaited(_words.close()),
+    onContinue: _continue,
+  );
+}

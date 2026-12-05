@@ -27,6 +27,7 @@ import '../features/wallet/native/vault_client.dart';
 import '../core/wallet/signer_network_client.dart';
 import '../core/wallet/setup_metadata_client.dart';
 import 'app_controller.dart';
+import '../core/native/word_display_contract.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
 import '../core/design/theme/app_theme.dart';
 import 'product_shell.dart';
@@ -257,6 +258,9 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         controller: _appController,
         connectionState: _connectionState,
         cameraBuilder: widget.cameraBuilder,
+        wordClient: _secretClient is WordDisplayClient
+            ? _secretClient as WordDisplayClient
+            : null,
       ),
     );
   }

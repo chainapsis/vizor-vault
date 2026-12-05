@@ -1,0 +1,192 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/word_display_contract.dart';
+import 'package:vizor_vault/features/recovery/state/word_display_controller.dart';
+
+import 'support/word_display_actor.dart';
+
+Future<void> flushWords() async {
+  for (var i = 0; i < 10; i++) {
+    await Future<void>.value();
+  }
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final request = WordDisplayRequest.phrase('a' * 64);
+  late WordDisplayActor native;
+  late WordDisplayController controller;
+  var current = true;
+  setUp(() {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    native = WordDisplayActor();
+    current = true;
+    controller = WordDisplayController(
+      native,
+      request,
+      cancelNative: native.cancel,
+      isCurrent: () => current,
+    );
+  });
+  tearDown(() async {
+    controller.dispose();
+    await native.dispose();
+  });
+
+  test('observe before consume, one read, local clear before exact close, no reconstruction', () async {
+    final run = controller.run();
+    await flushWords();
+    expect(native.requests, [
+      request.method('awaitTerminal'),
+      request.method('consume'),
+    ]);
+    final owner = controller.words!;
+    expect(owner.disposed, isFalse);
+    await expectLater(controller.run(), throwsA(isA<NativeFailure>()));
+    final close = controller.close();
+    expect(owner.disposed, isTrue);
+    expect(controller.words, isNull);
+    await close;
+    expect((await run).reason, WordDisplayEnd.closed);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(native.reads.length, 1);
+    expect(controller.words, isNull);
+  });
+  for (final state in [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.detached,
+  ]) {
+    test(
+      'lifecycle $state clears references before native drain, no grace or resume',
+      () async {
+        final drain = Completer<void>();
+        controller.dispose();
+        controller = WordDisplayController(
+          native,
+          request,
+          cancelNative: () async {
+            native.cancellations++;
+            await drain.future;
+            native.end(WordDisplayEnd.interrupted);
+          },
+          isCurrent: () => current,
+        );
+        final run = controller.run();
+        final assertion = expectLater(
+          run,
+          throwsA(
+            isA<NativeFailure>().having(
+              (e) => e.code,
+              'code',
+              'vault_phrase_interrupted',
+            ),
+          ),
+        );
+        await flushWords();
+        final owner = controller.words!;
+        binding.handleAppLifecycleStateChanged(state);
+        expect(owner.disposed, isTrue);
+        expect(controller.words, isNull);
+        expect(native.cancellations, 1);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        expect(controller.words, isNull);
+        expect(native.reads.length, 1);
+        drain.complete();
+        await assertion;
+      },
+    );
+  }
+  for (final replacement in [false, true]) {
+    test(
+      'late consume after ${replacement ? 'selection replacement' : 'native global cover'} is emptied',
+      () async {
+        native.heldConsume = Completer<WordDisplayReply>();
+        final run = controller.run();
+        await flushWords();
+        final owner = native.delivered!;
+        if (replacement) {
+          current = false;
+        } else {
+          native.covers.add(const PrivacyCover(2, 1, PrivacyState.open));
+        }
+        native.heldConsume!.complete(owner);
+        await run;
+        expect(owner.disposed, isTrue);
+        expect(controller.words, isNull);
+        expect(native.reads.length, 1);
+        expect(native.cancellations, 1);
+      },
+    );
+  }
+  test('same tuple, stale and ordinary unlock fact create no extra close/Ready dependency', () async {
+    native.wordPrivacy = const PrivacyCover(2, 1, PrivacyState.locked);
+    final run = controller.run();
+    await flushWords();
+    for (final cover in [
+      const PrivacyCover(2, 1, PrivacyState.locked),
+      const PrivacyCover(1, 1, PrivacyState.open),
+      const PrivacyCover(2, 1, PrivacyState.open),
+    ]) {
+      native.covers.add(cover);
+    }
+    expect(native.cancellations, 0);
+    expect(controller.words, isNotNull);
+    await controller.close();
+    await run;
+  });
+  test(
+    'native exposure plus uncertain cleanup keeps both exact cause and fence',
+    () async {
+      final run = controller.run();
+      final assertion = expectLater(
+        run,
+        throwsA(
+          isA<WordDisplayTerminationFailure>()
+              .having(
+                (e) => e.code,
+                'code',
+                'vault_recovery_screenshot_exposure',
+              )
+              .having((e) => e.cleanupUncertain, 'cleanup fence', isTrue),
+        ),
+      );
+      await flushWords();
+      final owner = controller.words!;
+      native.end(WordDisplayEnd.exposure, uncertain: true);
+      await assertion;
+      expect(owner.disposed, isTrue);
+      expect(controller.words, isNull);
+    },
+  );
+  test('Q handoff retires before the caller requests native Q and disposal does not cancel parent', () async {
+    final run = controller.run();
+    await flushWords();
+    final owner = controller.words!;
+    controller.beginContinuation();
+    expect(owner.disposed, isTrue);
+    controller.dispose();
+    expect(native.cancellations, 0);
+    native.end(WordDisplayEnd.continued);
+    expect((await run).reason, WordDisplayEnd.continued);
+  });
+  test(
+    'ambiguous consume closes exact native purpose once without replay',
+    () async {
+      native.heldConsume = Completer<WordDisplayReply>();
+      final run = controller.run();
+      final assertion = expectLater(run, throwsA(isA<NativeFailure>()));
+      native.heldConsume!.completeError(StateError('synthetic transport loss'));
+      await assertion;
+      expect(native.cancellations, 1);
+      expect(native.reads.length, 1);
+      expect(controller.words, isNull);
+      native.delivered!.dispose();
+    },
+  );
+}

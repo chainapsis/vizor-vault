@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/native/native_client.dart';
 import '../../../core/native/privacy_event_client.dart';
+import '../../../core/native/word_display_contract.dart';
 import '../model/setup_lock_options.dart';
 import '../native/recovery_client.dart';
 
@@ -225,6 +226,9 @@ final class SetupFlowController extends ChangeNotifier {
     final failure = error is NativeFailure
         ? error
         : const NativeFailure('recovery_unavailable');
+    if (error is WordDisplayTerminationFailure && error.cleanupUncertain) {
+      cleanupUncertain = true;
+    }
     _cancelRequested = true;
     _publicFrame = null;
     _nativeCovered = true;
@@ -263,6 +267,7 @@ final class SetupFlowController extends ChangeNotifier {
     if (_mode != RecoveryMode.create &&
         const {
           SetupFlowPhase.backupIntroduction,
+          SetupFlowPhase.wordsReady,
           SetupFlowPhase.backupExhausted,
           SetupFlowPhase.backupConfirmed,
           SetupFlowPhase.saving,
@@ -281,6 +286,7 @@ final class SetupFlowController extends ChangeNotifier {
         useBiometrics = frame.useBiometrics!;
         _notify();
       case SetupFlowPhase.backupIntroduction:
+      case SetupFlowPhase.wordsReady:
       case SetupFlowPhase.backupExhausted:
       case SetupFlowPhase.backupConfirmed:
       case SetupFlowPhase.saving:
@@ -315,6 +321,25 @@ final class SetupFlowController extends ChangeNotifier {
     if (terminal != null && !terminal.isCompleted) {
       terminal.completeError(failure);
     }
+  }
+
+  bool ownsWordDisplay(SetupFlowSnapshot frame) =>
+      active &&
+      !_terminal!.isCompleted &&
+      _owner?.id == frame.id &&
+      _owner?.generation == frame.generation &&
+      _owner?.revision == frame.revision &&
+      _owner?.phase == SetupFlowPhase.wordsReady;
+
+  Future<void> cancelWordDisplay(SetupFlowSnapshot frame) async {
+    if (ownsWordDisplay(frame)) await cancel();
+  }
+
+  Future<void> failWordDisplay(
+    SetupFlowSnapshot frame,
+    NativeFailure failure,
+  ) async {
+    if (ownsWordDisplay(frame)) await _failAfterCleanup(failure);
   }
 
   @override

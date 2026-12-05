@@ -30,6 +30,7 @@ enum SetupFlowPhase {
   lockChoice,
   nativeFlow,
   backupIntroduction,
+  wordsReady,
   backupExhausted,
   backupConfirmed,
   saving,
@@ -50,6 +51,7 @@ enum SetupBiometricNotice { none, later }
 enum SetupBackupAction {
   revealWords(SetupFlowPhase.backupIntroduction),
   showWordsAgain(SetupFlowPhase.backupExhausted),
+  beginQuiz(SetupFlowPhase.wordsReady),
   save(SetupFlowPhase.backupConfirmed);
 
   const SetupBackupAction(this.phase);
@@ -278,6 +280,14 @@ class PlatformRecoveryClient implements RecoveryClient {
         {..._owner(frame), 'revision': revision, ...choices},
       );
       final value = credentialPurposeValue(receipt);
+      if (const {
+            'wordsReady',
+            'backupConfirmed',
+            'backupExhausted',
+          }.contains(value?['phase']) &&
+          receipt.outcome != CredentialOutcome.completed) {
+        throw const NativeFailure('invalid_recovery_result');
+      }
       if (value == null || value['status'] != 'rewound') return value;
       final nextRevision = value['revision'];
       if (receipt.outcome != CredentialOutcome.cancelled ||
@@ -333,17 +343,18 @@ class PlatformRecoveryClient implements RecoveryClient {
       frame.id,
       generation: frame.generation,
     );
-    final validPhase = action == SetupBackupAction.save
-        ? result.phase.terminal || result.phase == SetupFlowPhase.saving
-        : result.phase.terminal ||
-              const {
-                SetupFlowPhase.lockChoice,
-                SetupFlowPhase.backupIntroduction,
-                SetupFlowPhase.backupExhausted,
-                SetupFlowPhase.backupConfirmed,
-              }.contains(result.phase);
-    final minimumRevision =
-        frame.revision! + (action == SetupBackupAction.save ? 1 : 2);
+    final validPhase =
+        result.phase.terminal ||
+        switch (action) {
+          SetupBackupAction.save => result.phase == SetupFlowPhase.saving,
+          SetupBackupAction.revealWords || SetupBackupAction.showWordsAgain =>
+            result.phase == SetupFlowPhase.wordsReady,
+          SetupBackupAction.beginQuiz => const {
+            SetupFlowPhase.backupConfirmed,
+            SetupFlowPhase.backupExhausted,
+          }.contains(result.phase),
+        };
+    final minimumRevision = frame.revision! + 1;
     if (!validPhase ||
         result.revision == null ||
         result.revision! < minimumRevision ||

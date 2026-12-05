@@ -217,8 +217,10 @@ accepts weaker memory assurance than native-only credential entry.
 The 24-word recovery-word display may use Flutter under the registration,
 capture, cover and revocation conditions of credential entry, plus these:
 
-- Native code sends each word for the exact presentation owner and generation
-  only while the display is shown. Never join words into a phrase or pass them
+- Native code sends individual display words once for the exact authorized
+  purpose and, for setup, its wordsReady generation/revision. The pending
+  purpose terminal observes actual cleanup; it is not a render ticket or ACK.
+  Use the bounded [W protocol](ARCHITECTURE.md#recovery-word-display-boundary). Never join words into a phrase or pass them
   back from Dart.
 - Semantics never publish a recovery word. Word cells carry position labels
   only. Words are not selectable or copyable.
@@ -724,8 +726,9 @@ words again clears UI success and rechecks the current challenge. No protected
 work clock starts during checking. Clear a known exhausted token before close
 so cleanup cannot reset a replacement.
 
-Recovery-word display is its own native one-use protected intent and 24-word
-grid. Android native entry disables personalized learning/suggestions and
+Recovery-word display retains its native one-use protected intent; Flutter
+may render only under the display exception above. Native word entry disables
+Android personalized learning/suggestions and
 excludes autofill, content capture and view restoration. iOS blocks third-party
 keyboards; disables correction, spelling, smart punctuation, OS autocomplete,
 autofill and restoration; and keeps BIP-39 suggestions and active-prefix

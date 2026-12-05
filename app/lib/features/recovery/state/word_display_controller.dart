@@ -1,0 +1,167 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/native_client.dart';
+import '../../../core/native/word_display_contract.dart';
+
+/// Owns a route-local display until native purpose settlement.
+final class WordDisplayController extends ChangeNotifier
+    with WidgetsBindingObserver {
+  WordDisplayController(
+    this.client,
+    this.request, {
+    required this.cancelNative,
+    required this.isCurrent,
+  });
+  final WordDisplayClient client;
+  final WordDisplayRequest request;
+  final Future<void> Function() cancelNative;
+  final bool Function() isCurrent;
+  OwnedWordDisplay? _words;
+  OwnedWordDisplay? get words => _words;
+  final _terminal = Completer<WordDisplayTerminal>();
+  StreamSubscription<PrivacyCover>? _privacy;
+  Future<void>? _closing;
+  bool _started = false, _retired = false, _disposed = false, _handoff = false;
+
+  Future<WordDisplayTerminal> run() async {
+    if (_started || _disposed) throw const NativeFailure('phrase_unavailable');
+    _started = true;
+    _terminal.future.ignore();
+    WidgetsBinding.instance.addObserver(this);
+    var privacy = client.wordPrivacy;
+    _privacy = client.privacyCovers.listen((next) {
+      if (privacy != null && !next.supersedes(privacy!)) return;
+      privacy = next;
+      unawaited(close());
+    });
+    try {
+      if (!isCurrent() ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        throw const NativeFailure('vault_phrase_interrupted');
+      }
+      // Register first, without awaiting the parked reply or serializing sends.
+      unawaited(
+        client
+            .awaitWordTerminal(request)
+            .then(
+              _end,
+              onError: (Object _) {
+                if (!_terminal.isCompleted) {
+                  _terminal.completeError(
+                    const NativeFailure('phrase_unavailable'),
+                  );
+                }
+                retire();
+                unawaited(close());
+              },
+            ),
+      );
+      final reply = await client.consumeWords(request);
+      if (reply is OwnedWordDisplay) {
+        if (_retired ||
+            _disposed ||
+            !isCurrent() ||
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) {
+          reply.dispose();
+          await close();
+        } else {
+          _words = reply;
+          _notify();
+        }
+      } else {
+        _end(reply);
+      }
+      final terminal = await _terminal.future;
+      if (terminal.failure case final failure?) throw failure;
+      return terminal;
+    } catch (error) {
+      retire();
+      try {
+        await _cancel();
+      } catch (_) {
+        if (error is WordDisplayTerminationFailure) {
+          throw WordDisplayTerminationFailure(error.code, true);
+        }
+        throw const WordDisplayTerminationFailure('vault_storage', true);
+      }
+      if (error is NativeFailure) rethrow;
+      throw const NativeFailure('phrase_unavailable');
+    } finally {
+      retire();
+      WidgetsBinding.instance.removeObserver(this);
+      await _privacy?.cancel();
+    }
+  }
+
+  void _end(WordDisplayReply reply) {
+    retire();
+    if (_terminal.isCompleted) return;
+    switch (reply) {
+      case WordDisplayTerminal():
+        _terminal.complete(reply);
+      case WordDisplayFailure():
+        _terminal.completeError(reply.failure);
+      case OwnedWordDisplay():
+        reply.dispose();
+        _terminal.completeError(const NativeFailure('phrase_unavailable'));
+    }
+  }
+
+  /// Removes owned references before navigation, Q handoff or native cleanup.
+  void retire() {
+    _retired = true;
+    _words?.dispose();
+    _words = null;
+    _notify();
+  }
+
+  void beginContinuation() {
+    _handoff = true;
+    retire();
+  }
+
+  Future<void> _cancel() {
+    if (_closing case final pending?) return pending;
+    final done = Completer<void>();
+    _closing = done.future;
+    Future.sync(cancelNative).then(done.complete, onError: done.completeError);
+    return done.future;
+  }
+
+  Future<void> close() async {
+    retire();
+    try {
+      await _cancel();
+    } catch (_) {
+      if (!_terminal.isCompleted) {
+        _terminal.completeError(
+          const WordDisplayTerminationFailure('vault_storage', true),
+        );
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) unawaited(close());
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    retire();
+    if (_started && !_handoff && !_terminal.isCompleted) unawaited(close());
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_privacy?.cancel());
+    super.dispose();
+  }
+}
