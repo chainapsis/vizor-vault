@@ -106,7 +106,10 @@ input presentation and a bounded submission, not Dart authorization or custody.
   broadcast; retain the existing static accessibility labels and value-free
   feedback. This does not hide deliberate accessibility exploration or
   observation of the keypad.
-- Keep app-password fields obscured (`obscureText: true`), with
+- App-password fields are obscured by default. An explicit Show/Hide action may
+  reveal text temporarily only with its value excluded from semantics and
+  platform text input still using `obscureText: true`; submit, background and
+  revocation restore obscuring. Keep
   `autofillHints: null`, `enableSuggestions: false`, `autocorrect: false` and
   `enableIMEPersonalizedLearning: false`. Disable smart punctuation and stylus
   handwriting. Retain native host autofill/content-capture exclusions and iOS
