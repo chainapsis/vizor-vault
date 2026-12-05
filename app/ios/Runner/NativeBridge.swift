@@ -1771,6 +1771,15 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
   }
 
+  private func retireCredentialInput(_ flow: IOSCredentialFlow) {
+    precondition(Thread.isMainThread)
+    guard flow == .unlock else { return }
+    // Dart can retire input before the native scene enters background. Reuse
+    // the same exact-release fence and selection/Lock handoff in that order.
+    backgroundRetiredCredentialPrompt = credentialPrompt
+    lockMultiWalletAfterBackground()
+  }
+
   private func lockMultiWalletAfterBackground() {
     precondition(Thread.isMainThread)
     guard !multiWalletBackgroundLockPending else {
@@ -2411,6 +2420,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }, cover: { [weak self] in self?.installCredentialCover() },
       coverChanged: { [weak self] in self?.notifyPrivacyCoverMayBeRemovedIfSafe() },
       fault: { [weak self] in self?.credentialPresentationFailed() },
+      inputRetired: { [weak self] flow in self?.retireCredentialInput(flow) },
       send: { [weak self] method, fields, completion in
         guard let channel = self?.credentialChannel else { completion(nil); return }
         channel.invoke(method, fields: fields, completion: completion)

@@ -140,6 +140,7 @@ final class IOSCredentialPresentationCoordinator {
   private let cover: () -> Void
   private let coverChanged: () -> Void
   private let fault: () -> Void
+  private let inputRetired: (IOSCredentialFlow) -> Void
   private let send: Send
   private let now: () -> TimeInterval
   private var attached = false
@@ -149,11 +150,13 @@ final class IOSCredentialPresentationCoordinator {
 
   init(generation: Int64, safe: @escaping () -> Bool, cover: @escaping () -> Void,
        coverChanged: @escaping () -> Void, fault: @escaping () -> Void,
+       inputRetired: @escaping (IOSCredentialFlow) -> Void = { _ in },
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        send: @escaping Send) {
     precondition(generation > 0)
     self.generation = generation; self.safe = safe; self.cover = cover
     self.coverChanged = coverChanged; self.fault = fault; self.send = send
+    self.inputRetired = inputRetired
     self.now = now
   }
 
@@ -372,8 +375,22 @@ final class IOSCredentialPresentationCoordinator {
       }
       return .accepted
     }
-    guard method == "submitCredential" || method == "credentialAction" else { return .invalidRequest }
     let common: Set<String> = ["version", "id", "generation", "revision"]
+    if method == "retireCredential" {
+      guard Set(fields.keys) == common,
+            let identity = IOSCredentialRouteIdentity(fields: fields) else { return .invalidRequest }
+      guard !retiredBinding else { return .unavailable }
+      guard let entry, !entry.revoked, !entry.nativeSettled,
+            entry.phase != .fault, entry.phase != .retired,
+            identity == entry.identity else { return .staleRoute }
+      // Revocation needs no foreground, input or renewed authorization proof.
+      // The exact owner's native worker still owns its real cleanup/drain.
+      let flow = entry.frame.flow
+      revoke(.inactive, reason: "unavailable")
+      inputRetired(flow)
+      return .accepted
+    }
+    guard method == "submitCredential" || method == "credentialAction" else { return .invalidRequest }
     let expected = method == "submitCredential" ? common.union(["primary", "confirmation"]) : common.union(["action"])
     guard Set(fields.keys) == expected,
           let identity = IOSCredentialRouteIdentity(fields: fields) else { return .invalidRequest }
