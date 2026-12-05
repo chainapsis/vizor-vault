@@ -26,6 +26,7 @@ import '../features/settings/native/one_time_address_verification_client.dart';
 import '../core/native/privacy_event_client.dart';
 import '../core/native/secret_route_contract.dart';
 import '../features/settings/native/qr_auto_close_client.dart';
+import '../features/settings/native/auto_lock_client.dart';
 import '../core/qr/qr_lifetime.dart';
 import '../features/recovery/native/phrase_view_client.dart';
 import '../features/wallet/native/passphrase_client.dart';
@@ -44,6 +45,7 @@ import 'storage/vault_problem.dart';
 import 'navigation/app_state.dart';
 import '../core/native/private_operation.dart';
 import '../features/settings/state/qr_auto_close_controller.dart';
+import '../features/settings/state/auto_lock_controller.dart';
 import '../features/settings/state/one_time_address_verification_controller.dart';
 
 export 'navigation/app_state.dart' show AppStage;
@@ -336,6 +338,7 @@ class AppController extends ChangeNotifier {
     SecurityLogClient? securityLogService,
     SignerNetworkClient? networkService,
     QrAutoCloseClient? qrAutoCloseService,
+    AutoLockClient? autoLockService,
     OneTimeAddressVerificationClient? oneTimeAddressVerificationService,
     RecoveryClient? recoveryService,
     PhraseViewClient? phraseService,
@@ -366,6 +369,9 @@ class AppController extends ChangeNotifier {
        _network = networkService ?? PlatformSignerNetworkClient(),
        qrAutoClose = QrAutoCloseController(
          qrAutoCloseService ?? PlatformQrAutoCloseClient(),
+       ),
+       autoLock = AutoLockController(
+         autoLockService ?? PlatformAutoLockClient(),
        ),
        oneTimeAddressVerification = OneTimeAddressVerificationController(
          oneTimeAddressVerificationService ??
@@ -424,6 +430,7 @@ class AppController extends ChangeNotifier {
     connections?.addListener(_recordHomeConnectionEvents);
     signer.addListener(_forwardSignerChange);
     qrAutoClose.addListener(_forwardQrPreferenceChange);
+    autoLock.addListener(_forwardQrPreferenceChange);
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
@@ -468,7 +475,7 @@ class AppController extends ChangeNotifier {
                 notifyListeners();
                 return;
               }
-              _retireWalletForBackground();
+              _retireWalletForBackground(selectionRetired: true);
               // Let any lifecycle event already queued with native retirement
               // settle first. A foreground-only retirement still needs entry,
               // without waiting for a resumed transition that will never arrive.
@@ -486,6 +493,7 @@ class AppController extends ChangeNotifier {
 
   final VaultController signer;
   final QrAutoCloseController qrAutoClose;
+  final AutoLockController autoLock;
   final OneTimeAddressVerificationController oneTimeAddressVerification;
   late final AccountDisplayNameController accountNames;
   late final AccountAvatarController accountAvatars;
@@ -662,6 +670,7 @@ class AppController extends ChangeNotifier {
   bool _capacityBusy = false;
   int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
+  bool _backgroundSelectionPending = false;
   bool get walletEntryBusy =>
       _privateOwner.isKind(PrivateOperationKind.walletLock) ||
       _privateOwner.isKind(PrivateOperationKind.passcodeChange) ||
@@ -1825,6 +1834,7 @@ class AppController extends ChangeNotifier {
       _capacityBusy ||
       networkBusy ||
       qrAutoClose.changing ||
+      autoLock.changing ||
       oneTimeAddressVerification.changing ||
       signer.busy ||
       inventoryBusy ||
@@ -2310,6 +2320,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     _walletEntryState = WalletEntryState.closed;
+    _backgroundSelectionPending = false;
     _walletLockPending = true;
     _dispatch(AppEvent.walletEntryClosed);
     _pendingInventory = (
@@ -2332,6 +2343,7 @@ class AppController extends ChangeNotifier {
     _settingsNavigation = null;
     _preparationSettingsVisit = null;
     _walletSummary = null;
+    _backgroundSelectionPending = false;
     _additionWelcome = false;
     if (!forAddition) {
       ++_additionIntentEpoch;
@@ -2864,6 +2876,22 @@ class AppController extends ChangeNotifier {
     }
     if (_disposed || !_active || epoch != _inventoryEpoch) {
       return _InventoryReadOutcome.stale;
+    }
+    if (_backgroundSelectionPending) {
+      _backgroundSelectionPending = false;
+      if (!hasViewingContext) {
+        // Native could not confirm the retained session. Reuse confirmed Lock
+        // and entry; a Dart grace preference never authorizes cached Home.
+        _retireWalletForBackground(selectionRetired: true);
+        _restartAfterBackground = false;
+        _pendingInventory = (
+          reason: _InventoryReason.foreground,
+          authenticate: false,
+        );
+        // This read was superseded by confirmed Lock, not deferred on a future
+        // OS event. Drain the queued lock after this inventory flight exits.
+        return _InventoryReadOutcome.stale;
+      }
     }
     var presentationLoaded = true;
     if (hasLockedVault && stage == AppStage.shell) {
@@ -3684,7 +3712,7 @@ class AppController extends ChangeNotifier {
       _nativeModalOwnsPresentation ||
       _privateOwner.isKind(PrivateOperationKind.account);
 
-  void _retireWalletForBackground() {
+  void _retireWalletForBackground({bool selectionRetired = false}) {
     if (_disposed || _restartAfterBackground) return;
     // Keep only the revoked native identity, never its input or entry proof.
     // Its opaque waiting ACK must precede actual release and a fresh inspect.
@@ -3698,6 +3726,19 @@ class AppController extends ChangeNotifier {
     unawaited(addresses.close());
     unawaited(unified.close());
     final removedTerminal = stage == AppStage.walletRemoved;
+    if (!selectionRetired &&
+        _walletEntryState == WalletEntryState.opened &&
+        !removedTerminal) {
+      // Retire private work immediately. Only native decides whether the
+      // already-open selected session survives its background deadline.
+      _retireWalletEntryPaint();
+      _backgroundSelectionPending = true;
+      _settingsPresentation = null;
+      _settingsNavigation = null;
+      section = AppSection.home;
+      notifyListeners();
+      return;
+    }
     _retireWalletPresentation();
     _walletLockPending = !removedTerminal;
     _restartAfterBackground = true;
@@ -3715,6 +3756,7 @@ class AppController extends ChangeNotifier {
     }
     final cameraPermissionCover = _cameraPermissionOwnsPresentation;
     qrAutoClose.onLifecycle(state);
+    autoLock.onLifecycle(state);
     unified.onLifecycle(state, preservePermissionPrompt: cameraPermissionCover);
     requests.onLifecycle(
       state,
@@ -4928,6 +4970,16 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> setAutoLock(AutoLockDelay value) async {
+    if (!_active ||
+        busy ||
+        section != AppSection.settings ||
+        stage != AppStage.shell) {
+      return;
+    }
+    await autoLock.set(value);
+  }
+
   Future<void> setOneTimeAddressVerification(bool value) async {
     if (busy || section != AppSection.settings || stage != AppStage.shell) {
       return;
@@ -5195,6 +5247,8 @@ class AppController extends ChangeNotifier {
     signer.removeListener(_forwardSignerChange);
     qrAutoClose.removeListener(_forwardQrPreferenceChange);
     qrAutoClose.dispose();
+    autoLock.removeListener(_forwardQrPreferenceChange);
+    autoLock.dispose();
     oneTimeAddressVerification.removeListener(_forwardAccountNameChange);
     oneTimeAddressVerification.dispose();
     accountAvatars.removeListener(_forwardAccountNameChange);
