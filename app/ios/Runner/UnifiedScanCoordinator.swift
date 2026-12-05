@@ -222,7 +222,14 @@ final class IOSUnifiedScanCoordinator {
   private let cancelSelected: CancelSelected
   private let event: ([String: Any]) -> Void
   private let selectedStateChanged: ([String: Any]) -> Void
-  private var operation: Operation?
+  private let keepAwake: (String, Bool) -> Void
+  private var operation: Operation? {
+    didSet {
+      guard oldValue?.id != operation?.id else { return }
+      if let id = oldValue?.id { keepAwake(id, false) }
+      if let id = operation?.id { keepAwake(id, true) }
+    }
+  }
   private var selectedMailbox: IOSSelectedScanMailbox?
   private var selectedCaptureBinding: SelectedCaptureBinding?
   private var selectedCleanupFlight: SelectedCleanupFlight?
@@ -252,7 +259,8 @@ final class IOSUnifiedScanCoordinator {
     adoptRound: @escaping AdoptRound,
     cancelSelected: @escaping CancelSelected,
     selectedStateChanged: @escaping ([String: Any]) -> Void,
-    event: @escaping ([String: Any]) -> Void
+    event: @escaping ([String: Any]) -> Void,
+    keepAwake: @escaping (String, Bool) -> Void = { _, _ in }
   ) {
     self.now = now; self.storageGate = storageGate; self.beginNative = beginNative
     self.adoptAddressNative = adoptAddressNative; self.adoptRoundNative = adoptRoundNative
@@ -266,6 +274,7 @@ final class IOSUnifiedScanCoordinator {
     self.captureRegistry = captureRegistry; self.releaseCaptureRoot = releaseCaptureRoot
     self.adoptRound = adoptRound; self.cancelSelected = cancelSelected; self.event = event
     self.selectedStateChanged = selectedStateChanged
+    self.keepAwake = keepAwake
   }
 
   var hasOwner: Bool { operation != nil }
@@ -324,6 +333,7 @@ final class IOSUnifiedScanCoordinator {
           current.alias == admission.handle,
           admission.purpose == .unified,
           current.captureRecord == nil else { return false }
+    keepAwake(current.id, false)
     current.phase = .retiring
     current.timer?.cancel()
     current.storageOwner.block()
@@ -1096,6 +1106,7 @@ final class IOSUnifiedScanCoordinator {
   func interrupt() {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
+    keepAwake(current.id, false)
     if current.phase == .transferring { setPendingFailure(.cancelled, on: current) }
     else if current.phase == .passive { retireSelected(current, failure: .cancelled) }
     else if current.phase != .retiring { retireNeutral(current, failure: .cancelled) }
@@ -1105,6 +1116,7 @@ final class IOSUnifiedScanCoordinator {
     _ current: Operation, failure: IOSVaultFailure, terminalCode: String? = nil
   ) {
     guard operation === current, current.phase != .retiring else { return }
+    keepAwake(current.id, false)
     current.phase = .retiring; current.timer?.cancel(); current.frame?.close(); current.frame = nil
     let released = Self.released(cancelNeutral(current.handle))
     if failure == .storage || !released {
@@ -1134,6 +1146,7 @@ final class IOSUnifiedScanCoordinator {
       if current.phase == .retiring { return }
       hasCleanupFault = true; current.storageOwner.block(); return
     }
+    keepAwake(current.id, false)
     current.phase = .retiring; current.timer?.cancel(); current.frame?.close(); current.frame = nil
     closeCapture(current, failure: failure) { capture in
       guard self.operation === current else { return }
@@ -1222,6 +1235,7 @@ final class IOSUnifiedScanCoordinator {
   }
 
   private func setPendingFailure(_ failure: IOSVaultFailure, on current: Operation) {
+    keepAwake(current.id, false)
     if current.pendingFailure == .expired { return }
     current.pendingFailure = failure
   }

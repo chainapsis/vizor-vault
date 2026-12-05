@@ -547,70 +547,51 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
 
 
 extension PresentationPreferencesTests {
-  func testIdleActivityBudgetExpiresWithoutClosingLogicalOwners() {
-    var now: TimeInterval = 0, disabled = false, active = true
-    var timers: [() -> Void] = []
-    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 },
-      clock: { now }, schedule: { _, callback in timers.append(callback); return {} }, foreground: { active })
-    XCTAssertTrue(idle.begin(owner: "request")); XCTAssertTrue(disabled)
-    now = 60
-    XCTAssertTrue(idle.begin(owner: "request"))
-    XCTAssertTrue(idle.begin(owner: "qr"))
-    now = 120; timers.last?(); XCTAssertFalse(disabled)
-    // A deliberate input can reacquire only the grant, on the still-live owners.
-    idle.noteUserActivity(); XCTAssertTrue(disabled)
-    active = false; now = 180; idle.noteUserActivity()
-    now = 240; timers.last?(); XCTAssertFalse(disabled)
-    XCTAssertTrue(idle.end(owner: "request")); XCTAssertTrue(idle.end(owner: "qr"))
-    idle.noteUserActivity(); XCTAssertFalse(disabled)
+  func testQrOwnersStayAwakeWithoutAnActivityClockAndRestoreOnDismissal() {
+    for owner in ["scan:request", "qr:response", "qr:account"] {
+      var disabled = false
+      var now: TimeInterval = 0
+      let lifetime = IOSQrLifetime.untimed
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      XCTAssertTrue(idle.begin(owner: owner)); XCTAssertTrue(disabled)
+      for elapsed: TimeInterval in [121, 3600] {
+        now = elapsed
+        XCTAssertNil(lifetime.failure(now: now))
+        XCTAssertTrue(disabled, "Visible QR ownership has no touch or idle deadline")
+      }
+      XCTAssertTrue(idle.end(owner: owner)); XCTAssertFalse(disabled)
+    }
   }
 
-  func testIdleStaleTimerCannotExpireReplacementAndRestoresPriorState() {
-    var now: TimeInterval = 0, disabled = false
-    var timers: [() -> Void] = []
-    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 },
-      clock: { now }, schedule: { _, callback in timers.append(callback); return {} }, foreground: { true })
-    _ = idle.begin(owner: "old"); let stale = timers.last!
-    _ = idle.end(owner: "old"); XCTAssertFalse(disabled)
-    now = 10; idle.noteUserActivity(); _ = idle.begin(owner: "new")
-    now = 120; stale(); XCTAssertTrue(disabled)
-    now = 130; timers.last?(); XCTAssertFalse(disabled)
-    disabled = true // An external owner changes idle state after our grant expired.
-    _ = idle.end(owner: "new"); XCTAssertTrue(disabled)
-    idle.noteUserActivity(); _ = idle.begin(owner: "prior-on")
-    now = 250; timers.last?(); XCTAssertTrue(disabled)
-    XCTAssertTrue(idle.end(owner: "prior-on")); XCTAssertTrue(disabled)
-  }
-}
-
-
-extension PresentationPreferencesTests {
-  func testSecretWakeSurvivesTimedExpiryWithoutRefillingTheTimedOwner() {
-    var now: TimeInterval = 0, disabled = false
-    var timers: [() -> Void] = []
-    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 },
-      clock: { now }, schedule: { _, callback in timers.append(callback); return {} }, foreground: { true })
-    XCTAssertTrue(idle.begin(owner: "request"))
-    now = 30; idle.beginSecret(owner: "recovery")
-    now = 120; timers.last?(); XCTAssertTrue(disabled)
-    now = 1000; XCTAssertTrue(disabled)
-    XCTAssertTrue(idle.endSecret(owner: "recovery")); XCTAssertFalse(disabled)
-    XCTAssertTrue(idle.end(owner: "request")); XCTAssertFalse(disabled)
+  func testLockAndBackgroundRevokeQrOwnersBeforeCleanupAndRejectStaleEnds() {
+    for prior in [false, true] {
+      var disabled = prior
+      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+      let request = IOSRequestKeepAwakeController(idle: idle)
+      XCTAssertTrue(request.begin(id: "old"))
+      XCTAssertTrue(idle.begin(owner: "scan:old"))
+      XCTAssertTrue(idle.begin(owner: "qr:old"))
+      XCTAssertTrue(disabled)
+      // The bridge uses this synchronous sequence on Lock/background/inactivity.
+      XCTAssertTrue(request.revokeAll())
+      idle.revokePresentations(); XCTAssertEqual(disabled, prior)
+      XCTAssertTrue(request.begin(id: "new")); XCTAssertTrue(disabled)
+      XCTAssertFalse(request.end(id: "old"))
+      XCTAssertFalse(idle.end(owner: "qr:old")); XCTAssertTrue(disabled)
+      XCTAssertTrue(request.end(id: "new")); XCTAssertEqual(disabled, prior)
+    }
   }
 
-  func testEndingSecretWakePreservesLiveTimedGrantAndRejectsOldRelease() {
-    var now: TimeInterval = 0, disabled = false
-    var timers: [() -> Void] = []
-    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 },
-      clock: { now }, schedule: { _, callback in timers.append(callback); return {} }, foreground: { true })
-    idle.beginSecret(owner: "old"); XCTAssertTrue(timers.isEmpty)
+  func testSecretAndQrWakeReleaseIndependently() {
+    var disabled = false
+    let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
     XCTAssertTrue(idle.begin(owner: "request"))
-    now = 20; idle.beginSecret(owner: "new")
-    XCTAssertTrue(idle.endSecret(owner: "old")); XCTAssertTrue(disabled)
-    XCTAssertFalse(idle.endSecret(owner: "old")); XCTAssertTrue(disabled)
-    now = 40; XCTAssertTrue(idle.endSecret(owner: "new")); XCTAssertTrue(disabled)
-    now = 120; timers.last?(); XCTAssertFalse(disabled)
-    XCTAssertTrue(idle.end(owner: "request"))
+    idle.beginSecret(owner: "recovery")
+    XCTAssertTrue(idle.endSecret(owner: "recovery")); XCTAssertTrue(disabled)
+    idle.beginSecret(owner: "phrase")
+    idle.revokePresentations(); XCTAssertTrue(disabled)
+    XCTAssertTrue(idle.endSecret(owner: "phrase")); XCTAssertFalse(disabled)
+    XCTAssertFalse(idle.end(owner: "request"))
   }
 
   func testSecretWakeRestoresPreexistingGrantAndReleasesEveryOwner() {

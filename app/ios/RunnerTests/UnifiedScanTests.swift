@@ -33,6 +33,8 @@ final class UnifiedScanTests: XCTestCase {
 
   private final class Rig {
     var now: TimeInterval = 100
+    var awake = false
+    lazy var idle = IOSIdlePreferenceController(read: { self.awake }, write: { self.awake = $0 })
     let gate = IOSVaultStorageGate()
     var begin: VaultQrLifetimeLeaseResult
     var events: [[String: Any]] = []
@@ -146,7 +148,11 @@ final class UnifiedScanTests: XCTestCase {
         completion(.success(()))
       },
       selectedStateChanged: { self.selectedHints.append($0) },
-      event: { self.events.append($0) })
+      event: { self.events.append($0) },
+      keepAwake: { id, visible in
+        if visible { _ = self.idle.begin(owner: "scan:\(id)") }
+        else { _ = self.idle.end(owner: "scan:\(id)") }
+      })
 
     init(
       begin: VaultQrLifetimeLeaseResult,
@@ -868,14 +874,17 @@ final class UnifiedScanTests: XCTestCase {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id, purpose: .any).get()
     XCTAssertEqual((response["lifetime"] as? [String: Any])?["kind"] as? String, "untimed")
+    XCTAssertTrue(rig.awake, "Scanner admission acquires wake before any frame selects a request")
 
     rig.now += 121
+    XCTAssertTrue(rig.awake)
     rig.coordinator.didBecomeInactive()
     XCTAssertTrue(rig.coordinator.allowsCamera(response["handle"] as! String))
     XCTAssertEqual(rig.neutralCancels, 0)
 
     let cancel = startedCommand(response, method: "cancelUnifiedScan")
     _ = rig.coordinator.cancel(cancel)
+    XCTAssertFalse(rig.awake, "Cancel releases wake before hidden/cleanup acknowledgement")
     let closed = expectation(description: "untimed owner closed")
     let acknowledge = startedCommand(response, method: "acknowledgeUnifiedScanCancelledHidden")
     rig.coordinator.acknowledgeCancelledHidden(acknowledge) { result in

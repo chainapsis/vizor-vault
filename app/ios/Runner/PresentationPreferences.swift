@@ -322,39 +322,15 @@ protocol IOSQrPresentationEffects {
 
 final class IOSIdlePreferenceController {
   static let shared = IOSIdlePreferenceController()
-  typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
   private let read: () -> Bool
   private let write: (Bool) -> Void
-  private let clock: () -> TimeInterval
-  private let schedule: Schedule
-  private let foreground: () -> Bool
   private var prior: Bool?
   private var owners = Set<String>()
   private var secretOwners = Set<String>()
-  private var lastActivity: TimeInterval
-  private var cancelTimer: (() -> Void)?
-  private var timerGeneration: UInt64 = 0
-  static let activityWindow: TimeInterval = 120
 
   init(read: @escaping () -> Bool = { UIApplication.shared.isIdleTimerDisabled },
-       write: @escaping (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 },
-       clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-       schedule: @escaping Schedule = { delay, callback in
-         let task = DispatchWorkItem(block: callback)
-         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
-         return { task.cancel() }
-       },
-       foreground: @escaping () -> Bool = { UIApplication.shared.applicationState == .active }) {
-    self.read = read; self.write = write; self.clock = clock
-    self.schedule = schedule; self.foreground = foreground
-    lastActivity = clock()
-  }
-
-  func noteUserActivity() {
-    precondition(Thread.isMainThread)
-    guard foreground() else { return }
-    lastActivity = clock()
-    refreshGrant()
+       write: @escaping (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 }) {
+    self.read = read; self.write = write
   }
 
   func begin(owner: String) -> Bool {
@@ -373,6 +349,13 @@ final class IOSIdlePreferenceController {
     return true
   }
 
+  /// Visual revocation is immediate even if native QR cleanup is still draining.
+  func revokePresentations() {
+    precondition(Thread.isMainThread)
+    owners.removeAll()
+    refreshGrant()
+  }
+
   func beginSecret(owner: String) {
     precondition(Thread.isMainThread)
     guard secretOwners.insert(owner).inserted else { return }
@@ -388,24 +371,12 @@ final class IOSIdlePreferenceController {
   }
 
   private func refreshGrant() {
-    timerGeneration &+= 1
-    cancelTimer?(); cancelTimer = nil
-    let remaining = owners.isEmpty ? 0 : lastActivity + Self.activityWindow - clock()
-    guard !secretOwners.isEmpty || remaining > 0 else { releaseGrant(); return }
+    guard !secretOwners.isEmpty || !owners.isEmpty else { releaseGrant(); return }
     if prior == nil { prior = read() }
     if !read() { write(true) }
-    // Secret-display ownership never changes the timed owners' activity clock.
-    guard remaining > 0 else { return }
-    let generation = timerGeneration
-    cancelTimer = schedule(remaining) { [weak self] in
-      guard let self, self.timerGeneration == generation else { return }
-      self.refreshGrant()
-    }
   }
 
   private func releaseGrant() {
-    timerGeneration &+= 1
-    cancelTimer?(); cancelTimer = nil
     if let prior {
       self.prior = nil
       if read() != prior { write(prior) }
