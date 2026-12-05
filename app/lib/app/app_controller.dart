@@ -3733,9 +3733,16 @@ class AppController extends ChangeNotifier {
       // already-open selected session survives its background deadline.
       _retireWalletEntryPaint();
       _backgroundSelectionPending = true;
+      ++_walletEntryEpoch;
+      ++_navigationEpoch;
+      ++_privateRouteEpoch;
       _settingsPresentation = null;
       _settingsNavigation = null;
+      _clearHomePresentation();
+      _homePresentationSettled = false;
+      _additionWelcome = false;
       section = AppSection.home;
+      _dispatch(AppEvent.walletEntryClosed);
       notifyListeners();
       return;
     }
@@ -3786,7 +3793,11 @@ class AppController extends ChangeNotifier {
         preserveHomePresentation: !actualBackground,
         preserveAvatarPresentation: !actualBackground,
       );
-      if (actualBackground) _retireWalletForBackground();
+      if (actualBackground) {
+        _retireWalletForBackground(
+          selectionRetired: state == AppLifecycleState.detached,
+        );
+      }
     }
     if (state == AppLifecycleState.resumed && _restartAfterBackground) {
       _dispatch(AppEvent.walletEntryClosed);
