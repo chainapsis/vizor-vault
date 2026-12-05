@@ -31,6 +31,7 @@ final class SetupFlowController extends ChangeNotifier {
   SetupCredentialMethod method = SetupCredentialMethod.pin;
   bool useBiometrics = false;
   bool biometricReminder = false;
+  NativeFailure? _wordFailure;
 
   bool get canContinue => canEdit;
   bool get canEdit =>
@@ -61,6 +62,7 @@ final class SetupFlowController extends ChangeNotifier {
     _terminal = terminal;
     _mode = mode;
     biometricReminder = false;
+    _wordFailure = null;
     _owner = null;
     _publicFrame = null;
     _cancelRequested = false;
@@ -283,6 +285,17 @@ final class SetupFlowController extends ChangeNotifier {
     if (frame.phase == SetupFlowPhase.backupIntroduction) {
       biometricReminder = frame.biometricNotice == SetupBiometricNotice.later;
     }
+    final wordFailure = _wordFailure;
+    if (wordFailure != null &&
+        frame.phase.terminal &&
+        frame.phase != SetupFlowPhase.completed &&
+        (frame.phase != SetupFlowPhase.failed ||
+            frame.code == 'vault_storage' ||
+            wordFailure.code == 'vault_recovery_screenshot_exposure')) {
+      if (frame.code == 'vault_storage') cleanupUncertain = true;
+      _fail(wordFailure);
+      return;
+    }
     switch (frame.phase) {
       case SetupFlowPhase.lockChoice:
         _publicFrame = frame;
@@ -338,6 +351,24 @@ final class SetupFlowController extends ChangeNotifier {
 
   Future<void> cancelWordDisplay(SetupFlowSnapshot frame) async {
     if (ownsWordDisplay(frame)) await cancel();
+  }
+
+  void recordWordDisplayFailure(
+    SetupFlowSnapshot frame,
+    NativeFailure failure,
+  ) {
+    if (!ownsWordDisplay(frame)) return;
+    if (failure.code == 'vault_storage' ||
+        (failure is WordDisplayTerminationFailure &&
+            failure.cleanupUncertain)) {
+      cleanupUncertain = true;
+    }
+    if (_wordFailure == null ||
+        failure.code == 'vault_recovery_screenshot_exposure') {
+      _wordFailure = failure.code == 'phrase_unavailable'
+          ? const NativeFailure('recovery_unavailable')
+          : failure;
+    }
   }
 
   Future<void> failWordDisplay(

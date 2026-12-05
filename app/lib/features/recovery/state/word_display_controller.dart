@@ -14,11 +14,13 @@ final class WordDisplayController extends ChangeNotifier
     this.request, {
     required this.cancelNative,
     required this.isCurrent,
+    this.beforeFailureCleanup,
   });
   final WordDisplayClient client;
   final WordDisplayRequest request;
   final Future<void> Function() cancelNative;
   final bool Function() isCurrent;
+  final void Function(NativeFailure)? beforeFailureCleanup;
   OwnedWordDisplay? _words;
   OwnedWordDisplay? get words => _words;
   final _terminal = Completer<WordDisplayTerminal>();
@@ -55,6 +57,7 @@ final class WordDisplayController extends ChangeNotifier
             .then(
               _end,
               onError: (Object _) {
+                _recordFailure(const NativeFailure('phrase_unavailable'));
                 if (!_terminal.isCompleted) {
                   _terminal.completeError(
                     const NativeFailure('phrase_unavailable'),
@@ -86,6 +89,7 @@ final class WordDisplayController extends ChangeNotifier
       return terminal;
     } catch (error) {
       retire();
+      _recordFailure(error);
       try {
         await _cancel();
       } catch (_) {
@@ -108,14 +112,21 @@ final class WordDisplayController extends ChangeNotifier
     if (_terminal.isCompleted) return;
     switch (reply) {
       case WordDisplayTerminal():
+        if (reply.failure case final failure?) _recordFailure(failure);
         _terminal.complete(reply);
       case WordDisplayFailure():
+        _recordFailure(reply.failure);
         _terminal.completeError(reply.failure);
       case OwnedWordDisplay():
         reply.dispose();
+        _recordFailure(const NativeFailure('phrase_unavailable'));
         _terminal.completeError(const NativeFailure('phrase_unavailable'));
     }
   }
+
+  void _recordFailure(Object error) => beforeFailureCleanup?.call(
+    error is NativeFailure ? error : const NativeFailure('phrase_unavailable'),
+  );
 
   /// Removes owned references before navigation, Q handoff or native cleanup.
   void retire() {

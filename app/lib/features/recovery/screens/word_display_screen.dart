@@ -274,6 +274,8 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
       widget.frame.revision!,
     ),
     cancelNative: () => widget.flow.cancelWordDisplay(widget.frame),
+    beforeFailureCleanup: (failure) =>
+        widget.flow.recordWordDisplayFailure(widget.frame, failure),
     isCurrent: () =>
         mounted && identical(widget.flow.publicFrame, widget.frame),
   );
