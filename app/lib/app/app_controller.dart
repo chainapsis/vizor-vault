@@ -449,6 +449,14 @@ class AppController extends ChangeNotifier {
                 notifyListeners();
                 return;
               }
+              if (_walletLockInFlight) {
+                // This Lock already retired presentation and drained children.
+                // Keep private retirement, but let its actual reply settle the
+                // pending fence instead of scheduling another Lock.
+                _retirePrivateContextForBackground();
+                notifyListeners();
+                return;
+              }
               _retireWalletForBackground(selectionRetired: true);
               // Let any lifecycle event already queued with native retirement
               // settle first. A foreground-only retirement still needs entry,
@@ -613,6 +621,7 @@ class AppController extends ChangeNotifier {
   bool _capacityBusy = false;
   int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
+  bool _walletLockInFlight = false;
   bool _backgroundSelectionPending = false;
   bool get walletEntryBusy =>
       _privateOwner.isKind(PrivateOperationKind.walletLock) ||
@@ -2005,7 +2014,12 @@ class AppController extends ChangeNotifier {
           unified.hasCleanupFault) {
         throw const NativeFailure('wallet_lock_unconfirmed');
       }
-      await _vault.lockWallet();
+      _walletLockInFlight = true;
+      try {
+        await _vault.lockWallet();
+      } finally {
+        _walletLockInFlight = false;
+      }
       locked = true;
       if (_disposed || epoch != _walletEntryEpoch) return;
       _walletLockPending = false;
