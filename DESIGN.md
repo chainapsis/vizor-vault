@@ -395,12 +395,16 @@ They do not attach themselves to native operations. `VaultPinKeypad` emits
 digit indices with key feedback disabled and static, value-free semantics;
 it never opens system text input. Empty dots use `surfacePressed`; digit keys
 retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
-bounded password input client, obscured by default, with separate Show/Hide
-controls. Its platform keyboard configuration stays obscured during deliberate
-app reveal.
+bounded password input client, obscured by default, with its persistent public
+label above the input inside the raised card and a trailing eye/eye-off reveal
+button. Use row-radius geometry, 16/10/8/8 card padding, the footnote label and
+body input roles, and a 48-point reveal target with a 22-point glyph. Only focus
+or error draws the outline; its constant width keeps the card size stable.
+Its platform keyboard configuration stays obscured during deliberate app reveal.
 Its purpose-only activation button never advertises a text-field semantics
 role: a native text-input proxy can expose live input despite an empty Dart
-semantics value. Keep its label, focus and activation; exclude all input values
+semantics value. Keep its static public purpose, focus and activation; an optional
+`semanticLabel` preserves that purpose when visible copy is shorter. Exclude all input values
 in masked, Show and Hide states. Its optional `error` flag
 paints the existing danger outline without changing input validation, focus or
 ownership. It mounts no EditableText or UndoHistory and disables autofill,
