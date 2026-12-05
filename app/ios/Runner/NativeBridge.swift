@@ -415,6 +415,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #if DEBUG
   var testCredentialPrompt: IOSCredentialPrompt? { credentialPrompt }
   var testCredentialInputIsActive: Bool { credentialOperations.testAcceptsSubmission }
+  func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
   var testPhraseAwaitsForeground: Bool { phrasePresentationReady != nil }
   var testBackgroundLockIsInFlight: Bool { multiWalletBackgroundLockAttemptInFlight }
   #endif
@@ -1686,6 +1687,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               self.multiWalletBackgroundLockFailed = false
               self.autoLock.didLock()
               self.privacyCover.require(republish: true)
+              let resume = self.multiWalletForegroundResumePending &&
+                self.lifecycleGate.ticketIfActive() != nil
+              self.multiWalletForegroundResumePending = false
+              if resume { self.resumeCustodyAfterBackgroundLock() }
               finish(["version": 1, "status": "locked"])
             }
           } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {

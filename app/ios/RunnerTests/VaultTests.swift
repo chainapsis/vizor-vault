@@ -8602,6 +8602,72 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(store.observation().state, .locked)
   }
 
+  func testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations() throws {
+    for resumesWhilePending in [true, false] {
+      let (store, _, directory) = try actualMultiWalletStore()
+      defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+      let admission = IOSRustAdmission()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+      let bridge = NativeBridge(testVault: coordinator, admission: admission,
+        testPresentationSafe: { true }, testMultiWallet: store)
+      let peer = NativeBridgeTestMessenger()
+      let context = try privacyWindow(bridge, peer)
+      defer { onMain { context.close() } }
+      var resumed = 0
+      let observer = NotificationCenter.default.addObserver(forName: NativeBridge.custodyResumed,
+        object: nil, queue: .main) { _ in resumed += 1 }
+      defer { NotificationCenter.default.removeObserver(observer) }
+      let workerHeld = expectation(description: "real native serial worker held before admitted Lock")
+      let release = DispatchSemaphore(value: 0)
+      defer { release.signal() }
+      onMain { bridge.testEnqueueRustWork { workerHeld.fulfill(); _ = release.wait(timeout: .now() + 8) } }
+      wait(for: [workerHeld], timeout: 2)
+      let locked = expectation(description: "actual store Lock drains")
+      onMain {
+        peer.call("lockVaultWallet", arguments: ["version": 1]) {
+          XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "locked")
+          locked.fulfill()
+        }
+        XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        bridge.willResignActive()
+        if resumesWhilePending { bridge.didBecomeActive() }
+        XCTAssertEqual(resumed, 0, "An accepted Lock cannot resume custody before actual settlement")
+      }
+      release.signal()
+      wait(for: [locked], timeout: 8)
+      onMain {
+        XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+        XCTAssertEqual(resumed, resumesWhilePending ? 1 : 0)
+        if !resumesWhilePending { bridge.didBecomeActive() }
+        XCTAssertEqual(resumed, 1)
+      }
+      XCTAssertEqual(store.observation().state, .locked)
+      let opened = expectation(description: "locked selection still requires fresh PIN")
+      onMain {
+        peer.call("vaultInspect", arguments: ["version": 2]) {
+          XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "opened")
+          opened.fulfill()
+        }
+      }
+      waitForWalletPIN(in: context.root)
+      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+      wait(for: [opened], timeout: 8)
+      let phraseClosed = expectation(description: "fresh protected phrase request can ask and cancel normally")
+      onMain {
+        peer.call("launchPhraseView", arguments: ["version": 1, "id": String(repeating: "f", count: 64)]) {
+          XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "cancelled")
+          phraseClosed.fulfill()
+        }
+      }
+      waitForWalletPIN(in: context.root)
+      onMain { XCTAssertEqual(peer.credentialAction(.cancel), .accepted) }
+      wait(for: [phraseClosed], timeout: 8)
+      XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+    }
+  }
+
   func testGlobalPrivacyRetirementRejectsOldOpenReadyBeforeNativeLockDrain() throws {
     let (store, _, directory) = try actualMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
