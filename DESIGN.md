@@ -192,6 +192,9 @@ control's 48-point height and 16-point gap. Closing the keyboard reveals the sam
 full-width dock. A shared outside-tap action unfocuses editable input on touch
 as well as pointer devices; composite input regions preserve their hit groups
 without consuming navigation or submit actions.
+When revealing a focused form and its guidance, keep the complete heading in
+view when it fits. Otherwise scroll the complete heading beyond the pinned
+header rather than leaving a partially clipped line.
 Use the compact layout where needed and preserve the reading order when
 columns or rows stack.
 

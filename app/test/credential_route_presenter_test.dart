@@ -338,6 +338,130 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final target in ['primary', 'confirmation', 'refocus']) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets(
+          '${platform.name} setup password heading never straddles the pinned header on $target focus at ${scale}x',
+          (tester) async {
+            debugDefaultTargetPlatformOverride = platform;
+            tester.view
+              ..devicePixelRatio = 1
+              ..physicalSize = const Size(375, 812)
+              ..padding = const FakeViewPadding(top: 47, bottom: 34)
+              ..viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+            tester.platformDispatcher.textScaleFactorTestValue = scale;
+            addTearDown(() {
+              debugDefaultTargetPlatformOverride = null;
+              tester.view.reset();
+              tester.platformDispatcher.clearTextScaleFactorTestValue();
+            });
+            await mount(tester);
+            await present(
+              tester,
+              _frame(
+                flow: 'setupCreate',
+                purpose: 'set',
+                method: 'password',
+                actions: const ['back'],
+              ),
+            );
+            await activate(tester);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 344);
+            await _paint(tester);
+            final fields = find.byType(VaultSecretTextField);
+            if (target == 'confirmation') {
+              await tester.testTextInput.receiveAction(TextInputAction.next);
+            } else if (target == 'refocus') {
+              final focus = tester
+                  .widget<VaultSecretTextField>(fields.first)
+                  .focusNode!;
+              focus.unfocus();
+              await _paint(tester);
+              focus.requestFocus();
+            }
+            await _paint(tester);
+            await tester.pumpAndSettle();
+            final focused = target == 'confirmation'
+                ? fields.last
+                : fields.first;
+            final scroll = Scrollable.of(
+              tester.element(focused),
+              axis: Axis.vertical,
+            );
+            final viewport = tester.getRect(find.byWidget(scroll.widget));
+            final title = tester.getRect(find.text('Set a password'));
+            expect(
+              title.top >= viewport.top - .01 ||
+                  title.bottom <= viewport.top + .01,
+              isTrue,
+              reason:
+                  'The complete title stays below the header or scrolls past it: $title / $viewport',
+            );
+            final field = tester.getRect(focused);
+            expect(field.top, greaterThanOrEqualTo(viewport.top));
+            expect(field.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+            if (scale == 1) {
+              expect(
+                tester
+                    .getRect(find.text('English letters, numbers and symbols'))
+                    .bottom,
+                lessThanOrEqualTo(viewport.bottom - 12),
+              );
+            }
+            expect(tester.testTextInput.hasAnyClients, isTrue);
+            expect(actions, isEmpty);
+            expect(submissions, isEmpty);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      '${platform.name} current password keeps the native compact mark while IME is visible',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(375, 812)
+          ..padding = const FakeViewPadding(top: 47, bottom: 34)
+          ..viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+        addTearDown(() {
+          debugDefaultTargetPlatformOverride = null;
+          tester.view.reset();
+        });
+        await mount(tester);
+        await present(
+          tester,
+          _frame(
+            flow: 'change',
+            purpose: 'current',
+            method: 'password',
+            actions: const ['cancel'],
+          ),
+        );
+        await activate(tester);
+        final mark = find.descendant(
+          of: find.byType(CredentialRouteForm),
+          matching: find.byType(VaultLogoMetal),
+        );
+        expect(tester.getSize(mark).height, 56);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 344);
+        await _paint(tester);
+        await tester.pumpAndSettle();
+        final logo = tester.getRect(mark);
+        final title = tester.getRect(find.text('Enter your current password'));
+        expect(logo.height, 36);
+        expect(title.top - logo.bottom, closeTo(12, .01));
+        expect(actions, isEmpty);
+        expect(submissions, isEmpty);
+        tester.view.viewInsets = const FakeViewPadding();
+        await _paint(tester);
+        expect(tester.getSize(mark).height, 56);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     for (final target in ['header', 'title', 'back', 'cancel']) {
       testWidgets(
         '${platform.name} confirmation focus clears on $target without consuming navigation',
