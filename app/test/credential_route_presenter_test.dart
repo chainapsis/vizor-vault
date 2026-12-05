@@ -237,8 +237,16 @@ void main() {
               axis: Axis.vertical,
             );
             final viewport = tester.getRect(find.byWidget(scrollable.widget));
-            final lowerClearance =
-                12.0 + (platform == TargetPlatform.iOS ? 64 : 0);
+            const lowerClearance = 12.0;
+            expect(
+              viewport.bottom,
+              closeTo(
+                tester.view.physicalSize.height -
+                    340 -
+                    (platform == TargetPlatform.iOS ? 64 : 0),
+                .01,
+              ),
+            );
             final dock = tester.getRect(
               find.descendant(
                 of: find.byType(CredentialRouteForm),

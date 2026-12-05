@@ -65,14 +65,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   bool get _checking =>
       widget.controller.phase == CredentialRoutePhase.checking;
 
-  // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
-  static const _iosKeyboardDismissExtent = 48.0 + 16.0;
-  double get _keyboardControlReserve =>
-      Theme.of(context).platform == TargetPlatform.iOS &&
-          MediaQuery.viewInsetsOf(context).bottom > 0
-      ? _iosKeyboardDismissExtent
-      : 0;
-
   @override
   void initState() {
     super.initState();
@@ -134,22 +126,14 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       }
       // The custom input client has no EditableText reveal behavior. Keep the
       // label, entire input and reveal control clear of the visible body edge.
-      Rect withClearance(Rect bounds) => Rect.fromLTRB(
-        bounds.left - 12,
-        bounds.top - 12,
-        bounds.right + 12,
-        bounds.bottom + 12 + _keyboardControlReserve,
-      );
-      var rect = withClearance(field.paintBounds);
+      var rect = field.paintBounds.inflate(12);
       final rules = _passwordRules.currentContext?.findRenderObject();
       if (rules is RenderBox && rules.attached) {
         final guidance = rect.expandToInclude(
-          withClearance(
-            MatrixUtils.transformRect(
-              rules.getTransformTo(field),
-              rules.paintBounds,
-            ),
-          ),
+          MatrixUtils.transformRect(
+            rules.getTransformTo(field),
+            rules.paintBounds,
+          ).inflate(12),
         );
         // Keep guidance beside the focused input when both fit. At enlarged
         // text sizes the whole form remains scrollable without hiding input.
@@ -486,9 +470,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       TapRegion(
         groupId: _passwordInputGroup,
         onTapOutside: dismissOutside
-            ? (_) {
-                _primaryFocus.unfocus();
-                _confirmationFocus.unfocus();
+            ? (event) {
+                final fieldContext = _primaryField.currentContext;
+                if (fieldContext == null) return;
+                Actions.invoke(
+                  fieldContext,
+                  EditableTextTapOutsideIntent(
+                    focusNode: _confirmationFocus.hasFocus
+                        ? _confirmationFocus
+                        : _primaryFocus,
+                    pointerDownEvent: event,
+                  ),
+                );
               }
             : null,
         child: child,
@@ -636,7 +629,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                     24,
                     compact ? VaultSpace.xs : 16,
                     24,
-                    16 + _keyboardControlReserve,
+                    16,
                   ),
                   child: Align(
                     alignment: Alignment.topCenter,
@@ -779,7 +772,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           backFenced: !canNavigate,
           navigationControl: navigationControl,
           navigationAtEnd: trailingClose,
-          dockFollowsKeyboard: pin,
           body: body,
           actions: pin
               ? const []
