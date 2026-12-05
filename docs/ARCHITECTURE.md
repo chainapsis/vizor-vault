@@ -9,12 +9,52 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Layer | Responsibility |
 | --- | --- |
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
-| Flutter | Routes, verified review, visible session state and private presentation leases |
+| Flutter | Screen selection, transitions, copy, layout, errors, completion screens and verified review |
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
 | `vault-store` | Custody, storage, native session authority and secret signing; depends on core |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
-| Android / iOS native | Custody, credential/biometric and recovery-word UI, camera, QR publication and lifecycle cleanup |
+| Android / iOS native | Only the six native responsibilities below |
 | JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles and non-secret results |
+
+### Native responsibilities
+
+Native production code is limited to these six responsibilities:
+
+1. **Secret verification and storage.** Accept each submitted credential once,
+   bind its operation to a one-use, purpose-bound token, and use Rust for
+   verification and storage, attempt limits, key derivation and zeroization.
+   Never return secrets or keys to Dart.
+2. **OS-only features.** Camera frames, biometric system prompts,
+   Keychain/Keystore and file protection, observed connectivity state, and the
+   iOS keyboard checkmark toolbar belong in native code when they require an
+   OS API.
+3. **One app-wide privacy cover.** Synchronously cover the app on inactivity,
+   backgrounding, app switching and capture, and enforce Android `FLAG_SECURE`.
+   Use one cover for the whole app, not a cover per screen.
+4. **Lifecycle authority.** Observe actual background, device-lock and capture
+   state, enforce Auto-lock timing, and revoke tokens when locking.
+5. **Remaining secret-word surfaces until the Phase 2 decision.** Keep native
+   24-word display, quiz, recovery-word entry and extra-word entry until their
+   ownership is decided separately.
+6. **Minimal glue** required for the five responsibilities above.
+
+Native code must not own screen selection, transitions, copy, layout, error
+presentation or completion screens. Ordinary screen transitions must not use
+per-screen presentation tickets or conceal/show acknowledgement round trips.
+Native UI is limited to the app-wide privacy cover, OS system prompts and the
+remaining secret-word surfaces above.
+
+Before adding native code, ask: **Does this need an OS API or handle a secret?
+If neither, implement it in Flutter.**
+
+Every PR that changes native code must report iOS and Android production-code
+additions, deletions and net change in its description, excluding tests. Each
+stage must actually reduce native production LOC from its preceding stage.
+
+The existing Flutter credential presentation protocol conflicts with this
+policy and will be replaced in the forthcoming credential simplification PR.
+Existing presentation-lease descriptions below record the current implementation;
+they do not authorize adding native responsibilities outside this policy.
 
 Both platforms use Flutter; Android and iOS/iPadOS remain product targets.
 Keep host proving/network dependencies out of mobile builds and verify their
