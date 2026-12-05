@@ -530,7 +530,9 @@ Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen
 has two tall native inputs with persistent labels, a show or hide control on
 each, and live password rules. Use the system sans face and a strong ink
-outline on the focused field. Keep only the rules below the fields.
+outline on the focused field. Keep only the rules below the fields. The match
+rule reads **Both entries match** and is met only for equal, nonempty entries;
+all format and match rules must be met before Continue is enabled.
 An unequal confirmation shows the mismatch on its field. Standalone unlock
 opens directly on the PIN keypad. **Use a password** opens password entry;
 **Use a 6-digit PIN** returns to the keypad. Never remember or infer the method

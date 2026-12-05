@@ -194,8 +194,13 @@ presentation and drain its existing owner. An acknowledged empty hidden OS
 prompt remains valid. A resumed readiness signal cannot revive retired input
 or authorization; unlock re-entry follows native selection retirement.
 
-The durable attempt budget, comparisons, biometrics, Rust calls, key derivation,
-grants and zeroization of native/Rust owned buffers remain native-authoritative.
+Flutter may compare the two active password entries for live match guidance
+and submission readiness. This exposes only a boolean, keeps no comparison
+history, and never replaces native format or confirmation validation.
+
+The durable attempt budget, authoritative comparisons, biometrics, Rust calls,
+key derivation, grants and zeroization of native/Rust owned buffers remain
+native-authoritative.
 Flutter input or a frame acknowledgement grants none of them. Dart strings,
 text-input/engine buffers and codec copies cannot be reliably overwritten or
 zeroized; clearing references or requesting GC is not erasure. This exception
