@@ -91,6 +91,60 @@ class MainActivitySecretLockTest {
         }
     }
 
+    private fun setImeVisible(activity: MainActivity, visible: Boolean) {
+        val decor = activity.window.decorView
+        val root = ReflectionHelpers.callInstanceMethod<Any>(decor, "getViewRootImpl")
+        ReflectionHelpers.setField(root, "mLastWindowInsets", android.view.WindowInsets.Builder()
+            .setInsets(android.view.WindowInsets.Type.ime(), android.graphics.Insets.of(0, 0, 0, if (visible) 320 else 0))
+            .setVisible(android.view.WindowInsets.Type.ime(), visible).build())
+        assertEquals(visible, decor.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()))
+    }
+
+    @Test fun overlaySystemBackHidesImeBeforeDispatchingExistingNavigation() {
+        val f = Fixture()
+        f.showWindow()
+        ReflectionHelpers.callInstanceMethod<Void>(f.activity.applicationInfo, "setEnableOnBackInvokedCallback",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        val owner = MainActivity::class.java.declaredClasses.single { it.simpleName == "RecoveryBack" }
+        val instance = owner.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
+        val register = owner.declaredMethods.single { it.name == "register" }.apply { isAccessible = true }
+        var dispatched = 0
+        val close: () -> Unit = { dispatched++ }
+        val lease = register.invoke(instance, f.activity, close) as AutoCloseable
+        try {
+            // Robolectric retains Activity callbacks on its unattached proxy.
+            val callbacks = ReflectionHelpers.getField<List<android.util.Pair<android.window.OnBackInvokedCallback, Int>>>(
+                f.activity.onBackInvokedDispatcher, "mCallbacks")
+            val callback = callbacks.single { it.second == android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY }.first
+            setImeVisible(f.activity, true)
+            callback.onBackInvoked()
+            assertEquals("The visible IME must consume Back before the native owner", 0, dispatched)
+            setImeVisible(f.activity, false)
+            callback.onBackInvoked()
+            assertEquals("Once the IME is hidden, retain the existing owner navigation", 1, dispatched)
+        } finally { lease.close() }
+    }
+
+    @Test @Config(sdk = [32])
+    @Suppress("DEPRECATION")
+    fun legacySystemBackHidesImeBeforeClosingNativeExtraWordEntry() {
+        val f = Fixture()
+        var completions = 0
+        val overlay = AndroidPassphraseOverlay(f.activity, "public-back-test", f.coordinator, { true }) { completions++ }
+        f.parent.addView(overlay)
+        set(f.activity, "passphraseOverlay", overlay)
+        f.showWindow()
+        setImeVisible(f.activity, true)
+        f.activity.onBackPressed()
+        assertSame("Back must preserve the current native input owner while hiding the IME", f.parent, overlay.parent)
+        assertEquals(0, completions)
+        setImeVisible(f.activity, false)
+        f.activity.onBackPressed()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertNull(overlay.parent)
+        assertEquals(1, completions)
+    }
+
     @Test fun phrasePinEntryDoesNotClaimThatAnOsAuthenticationPromptIsOpen() {
         val f = Fixture()
         val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-pin-test", f.coordinator, { true }) { Unit }

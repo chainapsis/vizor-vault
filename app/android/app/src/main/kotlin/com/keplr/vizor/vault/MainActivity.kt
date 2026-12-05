@@ -1944,6 +1944,7 @@ open class MainActivity : FlutterActivity() {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (dismissImeForSystemBack()) return
         if (passcodeAttemptBlocksBack()) return
         if (biometricConfiguration != null) {
             cancelBiometricConfigurationForLifecycle()
@@ -1956,6 +1957,14 @@ open class MainActivity : FlutterActivity() {
         if (recoveryOverlay?.handleBack() != true) super.onBackPressed()
     }
 
+    private fun dismissImeForSystemBack(): Boolean {
+        if (window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true) return false
+        // Overlay-priority callbacks precede the IME. Keep the current input
+        // owner intact until a later Back arrives with the keyboard hidden.
+        window.insetsController?.hide(android.view.WindowInsets.Type.ime())
+        return true
+    }
+
     private fun passcodeAttemptBlocksBack(): Boolean {
         return flutterCredentialHost?.blocksUserBack == true
     }
@@ -1964,6 +1973,7 @@ open class MainActivity : FlutterActivity() {
         @androidx.annotation.RequiresApi(33)
         fun register(activity: MainActivity, close: () -> Unit): AutoCloseable {
             val callback = android.window.OnBackInvokedCallback {
+                if (activity.dismissImeForSystemBack()) return@OnBackInvokedCallback
                 if (!activity.passcodeAttemptBlocksBack()) close()
             }
             activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(
