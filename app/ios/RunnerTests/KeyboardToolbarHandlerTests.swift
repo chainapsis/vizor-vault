@@ -148,7 +148,7 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     XCTAssertTrue(button.isHidden)
   }
 
-  func testAccessibilityProjectionUsesOnlyActualVisibleControlGeometry() throws {
+  func testAccessibilityProjectionUsesOnlyActualVisibleControlGeometry() async throws {
     let fixture = KeyboardToolbarFixture()
     fixture.messenger.update(visible: true)
     let button = try XCTUnwrap(fixture.button)
@@ -162,6 +162,8 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     root.view = fixture.view; window.rootViewController = root
     window.makeKeyAndVisible(); window.layoutIfNeeded(); fixture.view.layoutIfNeeded()
     defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    await fixture.drain()
+    window.layoutIfNeeded(); fixture.view.layoutIfNeeded()
     fixture.messenger.update(visible: true)
     let fields = try XCTUnwrap(fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])
     XCTAssertEqual(Set(fields.keys), ["visible", "left", "top", "width", "height"])
