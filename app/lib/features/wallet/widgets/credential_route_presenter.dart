@@ -17,6 +17,7 @@ class CredentialRoutePresenter extends StatelessWidget {
     listenable: credentials,
     builder: (context, _) {
       final frame = credentials.frame;
+      final checking = credentials.phase == CredentialRoutePhase.checking;
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -29,10 +30,19 @@ class CredentialRoutePresenter extends StatelessWidget {
           ),
           if (frame != null)
             BlockSemantics(
-              child: CredentialRouteForm(
-                key: ValueKey(frame.identity),
-                controller: credentials,
-                frame: frame,
+              child: ExcludeSemantics(
+                excluding: checking,
+                child: IgnorePointer(
+                  ignoring: checking,
+                  child: ExcludeFocus(
+                    excluding: checking,
+                    child: CredentialRouteForm(
+                      key: ValueKey(frame.identity),
+                      controller: credentials,
+                      frame: frame,
+                    ),
+                  ),
+                ),
               ),
             ),
         ],
