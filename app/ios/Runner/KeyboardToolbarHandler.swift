@@ -31,6 +31,7 @@ final class VaultKeyboardToolbarHandler {
   private var observers: [NSObjectProtocol] = []
   private var requestedVisible = false
   private var requestedDark = false
+  private var reportedFrame: CGRect?
 
   init(
     messenger: FlutterBinaryMessenger,
@@ -63,6 +64,7 @@ final class VaultKeyboardToolbarHandler {
       observe(name) { handler, _ in
         handler.keyboardHiding = true
         handler.button?.isHidden = true
+        handler.reportVisibility()
       }
     }
     for name in [UIResponder.keyboardWillShowNotification,
@@ -120,12 +122,13 @@ final class VaultKeyboardToolbarHandler {
   private func update(visible: Bool, dark: Bool) {
     requestedVisible = visible
     requestedDark = dark
-    applyRequestedState()
+    applyRequestedState(forceReport: true)
   }
 
-  private func applyRequestedState() {
+  private func applyRequestedState(forceReport: Bool = false) {
     guard requestedVisible, let view = hostViewProvider() else {
       button?.isHidden = true
+      reportVisibility(force: forceReport)
       return
     }
 
@@ -167,6 +170,9 @@ final class VaultKeyboardToolbarHandler {
       control.configuration = configuration
       control.accessibilityLabel = "Done"
       control.accessibilityIdentifier = "vault.keyboard.dismiss"
+      // Flutter owns its host's accessibility tree. Its value-free proxy uses
+      // this control's reported geometry; native touch handling stays here.
+      control.isAccessibilityElement = false
       control.translatesAutoresizingMaskIntoConstraints = false
       control.addTarget(self, action: #selector(dismissKeyboard), for: .touchUpInside)
       view.addSubview(control)
@@ -187,6 +193,22 @@ final class VaultKeyboardToolbarHandler {
       keyboardFrame(view), bounds: view.bounds, safeArea: view.bounds.inset(by: view.safeAreaInsets)
     )
     if let button { view.bringSubviewToFront(button) }
+    reportVisibility(force: forceReport)
+  }
+
+  private func reportVisibility(force: Bool = false) {
+    let frame: CGRect?
+    if let button, !button.isHidden, let host,
+       button.superview === host, host.bounds.contains(button.frame) {
+      frame = button.frame
+    } else { frame = nil }
+    guard force || reportedFrame != frame else { return }
+    reportedFrame = frame
+    if let frame {
+      channel.invokeMethod("visibility", arguments: ["visible": true,
+        "left": frame.minX, "top": frame.minY,
+        "width": frame.width, "height": frame.height])
+    } else { channel.invokeMethod("visibility", arguments: ["visible": false]) }
   }
 
   static func hasDockedKeyboard(_ frame: CGRect, bounds: CGRect, safeArea: CGRect) -> Bool {
@@ -202,6 +224,7 @@ final class VaultKeyboardToolbarHandler {
     keyboardHiding = true
     requestedVisible = false
     button?.isHidden = true
+    reportVisibility()
     // Flutter closes its own input connection before native editing ends.
     // Ending native editing first would terminally retire Vault password input.
     channel.invokeMethod("dismiss", arguments: nil)

@@ -36,6 +36,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   bool _updateScheduled = false;
   bool _inputFocused = false;
   bool? _nativeVisible, _nativeDark;
+  Rect? _nativeControlRect;
 
   @override
   void initState() {
@@ -48,8 +49,32 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     WidgetsBinding.instance.addObserver(this);
     FocusManager.instance.addListener(_focusChanged);
     _channel.setMethodCallHandler((call) async {
+      if (!mounted) return;
       if (call.method == 'dismiss') {
-        FocusManager.instance.primaryFocus?.unfocus();
+        _dismissInput();
+      } else if (call.method == 'visibility') {
+        final fields = call.arguments;
+        Rect? rect;
+        if (fields is Map && fields.length == 5 && fields['visible'] == true) {
+          final coordinates = [
+            for (final key in ['left', 'top', 'width', 'height']) fields[key],
+          ];
+          if (coordinates.every((value) => value is num && value.isFinite)) {
+            final values = coordinates.cast<num>();
+            if (values[0] >= 0 &&
+                values[1] >= 0 &&
+                values[2] == 48 &&
+                values[3] == 48) {
+              rect = Rect.fromLTWH(
+                values[0].toDouble(),
+                values[1].toDouble(),
+                values[2].toDouble(),
+                values[3].toDouble(),
+              );
+            }
+          }
+        }
+        setState(() => _nativeControlRect = rect);
       }
     });
   }
@@ -58,6 +83,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     setState(() {
       _active = state == AppLifecycleState.resumed;
+      _nativeControlRect = null;
       if (_active) _nativeVisible = null;
     });
     _focusChanged();
@@ -107,6 +133,11 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     );
   }
 
+  void _dismissInput() {
+    setState(() => _nativeControlRect = null);
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_usesNative) return widget.child;
@@ -119,7 +150,36 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
       _nativeDark = dark;
       _update(visible: visible, dark: dark);
     }
-    return _KeyboardToolbarVisibility(visible: visible, child: widget.child);
+    final rect = _nativeControlRect;
+    final size = MediaQuery.sizeOf(context);
+    final accessibleControl =
+        visible &&
+        rect != null &&
+        rect.right <= size.width &&
+        rect.bottom <= size.height;
+    return _KeyboardToolbarVisibility(
+      visible: visible,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          if (accessibleControl)
+            Positioned.fromRect(
+              rect: rect,
+              child: ExcludeFocus(
+                child: Semantics(
+                  container: true,
+                  identifier: 'vault.keyboard.dismiss',
+                  label: 'Done',
+                  button: true,
+                  onTap: _dismissInput,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 

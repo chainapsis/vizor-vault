@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +17,20 @@ Future<void> _dismiss(WidgetTester tester) async {
   await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
     _channel.name,
     const StandardMethodCodec().encodeMethodCall(const MethodCall('dismiss')),
+    (_) {},
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _visibility(
+  WidgetTester tester,
+  Map<String, Object> fields,
+) async {
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    _channel.name,
+    const StandardMethodCodec().encodeMethodCall(
+      MethodCall('visibility', fields),
+    ),
     (_) {},
   );
   await tester.pumpAndSettle();
@@ -305,4 +321,118 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
   });
+
+  testWidgets(
+    'native visible geometry exposes one value-free dismiss action above private semantics',
+    (tester) async {
+      final input = VaultPasswordController();
+      final focus = FocusNode();
+      addTearDown(input.dispose);
+      addTearDown(focus.dispose);
+      final semantics = tester.ensureSemantics();
+      try {
+        await _mount(
+          tester,
+          BlockSemantics(
+            child: VaultSecretTextField(
+              label: 'Password',
+              controller: input,
+              focusNode: focus,
+              enabled: true,
+            ),
+          ),
+        );
+        focus.requestFocus();
+        await tester.pumpAndSettle();
+        tester.testTextInput.enterText(_fixture);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await tester.pumpAndSettle();
+        expect(
+          find.bySemanticsIdentifier('vault.keyboard.dismiss'),
+          findsNothing,
+        );
+        await _visibility(tester, {
+          'visible': true,
+          'left': 316.0,
+          'top': 448.0,
+          'width': 48.0,
+          'height': 48.0,
+        });
+        final control = find.bySemanticsIdentifier('vault.keyboard.dismiss');
+        expect(control, findsOneWidget);
+        expect(tester.getRect(control), const Rect.fromLTWH(316, 448, 48, 48));
+        final node = tester.getSemantics(control);
+        expect(node.getSemanticsData().value, isEmpty);
+        expect(node.getSemanticsData().label, 'Done');
+        tester
+            .renderObject(find.byType(Scaffold))
+            .owner!
+            .semanticsOwner!
+            .performAction(node.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expect(input.length, _fixture.length);
+        expect(tester.testTextInput.hasAnyClients, false);
+        expect(control, findsNothing);
+        focus.requestFocus();
+        await tester.pumpAndSettle();
+        tester.testTextInput.enterText('${_fixture}2');
+        await tester.pumpAndSettle();
+        expect(input.length, _fixture.length + 1);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'native hide and invalid or offscreen geometry cannot leave a ghost dismiss action',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await _mount(tester, const TextField());
+        await tester.enterText(find.byType(TextField), 'public');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await tester.pumpAndSettle();
+        final control = find.bySemanticsIdentifier('vault.keyboard.dismiss');
+        await _visibility(tester, {
+          'visible': true,
+          'left': 316.0,
+          'top': 448.0,
+          'width': 48.0,
+          'height': 48.0,
+        });
+        expect(control, findsOneWidget);
+        await _visibility(tester, {'visible': false});
+        expect(control, findsNothing);
+        for (final fields in <Map<String, Object>>[
+          {
+            'visible': true,
+            'left': double.nan,
+            'top': 448.0,
+            'width': 48.0,
+            'height': 48.0,
+          },
+          {
+            'visible': true,
+            'left': 400.0,
+            'top': 448.0,
+            'width': 48.0,
+            'height': 48.0,
+          },
+          {
+            'visible': true,
+            'left': 316.0,
+            'top': 448.0,
+            'width': 96.0,
+            'height': 48.0,
+          },
+        ]) {
+          await _visibility(tester, fields);
+          expect(control, findsNothing);
+        }
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 }

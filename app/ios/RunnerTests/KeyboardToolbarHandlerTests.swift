@@ -113,7 +113,7 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     XCTAssertTrue(button.isHidden)
     fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
     XCTAssertTrue(button.isHidden)
-    XCTAssertTrue(fixture.messenger.outgoingMethods == ["dismiss"])
+    XCTAssertTrue(fixture.messenger.outgoingMethods.filter { $0 == "dismiss" } == ["dismiss"])
   }
 
   func testUnavailableHost() throws {
@@ -136,7 +136,7 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     button.sendActions(for: .touchUpInside)
     XCTAssertTrue(button.isHidden)
     XCTAssertEqual(fixture.view.endEditingCalls, 0)
-    XCTAssertEqual(fixture.messenger.outgoingMethods, ["dismiss"])
+    XCTAssertEqual(fixture.messenger.outgoingMethods.filter { $0 == "dismiss" }, ["dismiss"])
   }
 
   func testResignActiveFencesAStaleFlutterRequest() throws {
@@ -146,6 +146,27 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     fixture.notifications.post(name: UIApplication.willResignActiveNotification, object: nil)
     fixture.messenger.update(visible: true)
     XCTAssertTrue(button.isHidden)
+  }
+
+  func testAccessibilityProjectionUsesOnlyActualVisibleControlGeometry() throws {
+    let fixture = KeyboardToolbarFixture()
+    fixture.messenger.update(visible: true)
+    let button = try XCTUnwrap(fixture.button)
+    XCTAssertFalse(button.isAccessibilityElement)
+    let fields = try XCTUnwrap(fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])
+    XCTAssertEqual(Set(fields.keys), ["visible", "left", "top", "width", "height"])
+    XCTAssertEqual(fields["visible"] as? Bool, true)
+    XCTAssertEqual(fields["left"] as? Double, Double(button.frame.minX))
+    XCTAssertEqual(fields["top"] as? Double, Double(button.frame.minY))
+    XCTAssertEqual(fields["width"] as? Double, 48)
+    XCTAssertEqual(fields["height"] as? Double, 48)
+    let count = fixture.messenger.outgoingCalls.count
+    fixture.notifications.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    XCTAssertEqual(fixture.messenger.outgoingCalls.count, count)
+    fixture.notifications.post(name: UIResponder.keyboardWillHideNotification, object: nil)
+    let hidden = try XCTUnwrap(fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])
+    XCTAssertEqual(Set(hidden.keys), ["visible"])
+    XCTAssertEqual(hidden["visible"] as? Bool, false)
   }
 
   func testSuspendedNativeWordParentAllowsOnlyTheFlutterHostControl() async throws {
@@ -230,6 +251,7 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
   private var handler: FlutterBinaryMessageHandler?
   private let codec = FlutterStandardMethodCodec.sharedInstance()
   var outgoingMethods: [String] = []
+  var outgoingCalls: [FlutterMethodCall] = []
 
   func update(visible: Bool, dark: Bool = false) {
     let call = FlutterMethodCall(methodName: "update", arguments: ["visible": visible, "dark": dark])
@@ -237,7 +259,7 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
   }
 
   func send(onChannel channel: String, message: Data?) {
-    if let message { outgoingMethods.append(codec.decodeMethodCall(message).method) }
+    if let message { let call = codec.decodeMethodCall(message); outgoingMethods.append(call.method); outgoingCalls.append(call) }
   }
 
   func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {

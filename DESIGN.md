@@ -434,7 +434,9 @@ inset. The native control also requires a docked keyboard guide in the active
 Flutter host, below its window privacy cover and outside native modal screens.
 Use the Vizor Wallet control: a 48-point glass capsule, 19-point semibold blue
 checkmark (`#0088FF`), 11 points from the trailing safe edge and 16 points above
-the keyboard. Its accessible name is **Done**. It requests Flutter unfocus only,
+the keyboard. Its accessible name is **Done**. Flutter hosts its value-free
+accessibility node at the native-reported visible control rectangle; hidden or
+offscreen native controls have no accessible proxy. It requests Flutter unfocus only,
 without submission, validation or reading input. Hide on native keyboard hide
 and inactivity. Fixed action docks reserve a 64-point trailing lane and drop
 their extra top spacer while it is visible, keeping actions clear without
