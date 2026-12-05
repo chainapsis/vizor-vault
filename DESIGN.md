@@ -428,6 +428,10 @@ Ordinary focus loss retains the chosen reveal state; submission, route exit,
 input retirement, lock and lifecycle interruption still clear and hide it.
 PIN feedback never fills an empty dot: retry dots reflect only newly entered
 digits, including while the error message remains visible.
+The PIN delete control has no raised circle. On iOS, use the exported default-
+weight `delete.backward.fill` at its natural 35⅔×29⅓-point extent (28-point
+symbol configuration), with platform button press feedback. Android retains
+its native 28-point erase vector. Hide the control while the PIN is empty.
 The global credential form scrolls the focused label, entire input and reveal
 control into the body viewport with at least 12 points above its visible bottom
 (the keyboard or action dock)
