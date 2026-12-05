@@ -50,6 +50,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   final _primaryField = GlobalKey();
   final _confirmationField = GlobalKey();
   final _passwordRules = GlobalKey();
+  final _passwordInputGroup = Object();
   late final VoidCallback _unregister;
   bool _retired = false;
   bool _focused = false;
@@ -63,6 +64,14 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   bool get _enabled => !_retired && widget.controller.inputEnabled;
   bool get _checking =>
       widget.controller.phase == CredentialRoutePhase.checking;
+
+  // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
+  static const _iosKeyboardDismissExtent = 48.0 + 16.0;
+  double get _keyboardControlReserve =>
+      Theme.of(context).platform == TargetPlatform.iOS &&
+          MediaQuery.viewInsetsOf(context).bottom > 0
+      ? _iosKeyboardDismissExtent
+      : 0;
 
   @override
   void initState() {
@@ -125,14 +134,22 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       }
       // The custom input client has no EditableText reveal behavior. Keep the
       // label, entire input and reveal control clear of the visible body edge.
-      var rect = field.paintBounds.inflate(12);
+      Rect withClearance(Rect bounds) => Rect.fromLTRB(
+        bounds.left - 12,
+        bounds.top - 12,
+        bounds.right + 12,
+        bounds.bottom + 12 + _keyboardControlReserve,
+      );
+      var rect = withClearance(field.paintBounds);
       final rules = _passwordRules.currentContext?.findRenderObject();
       if (rules is RenderBox && rules.attached) {
         final guidance = rect.expandToInclude(
-          MatrixUtils.transformRect(
-            rules.getTransformTo(field),
-            rules.paintBounds,
-          ).inflate(12),
+          withClearance(
+            MatrixUtils.transformRect(
+              rules.getTransformTo(field),
+              rules.paintBounds,
+            ),
+          ),
         );
         // Keep guidance beside the focused input when both fit. At enlarged
         // text sizes the whole form remains scrollable without hiding input.
@@ -465,6 +482,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     );
   }
 
+  Widget _passwordRegion(Widget child, {bool dismissOutside = false}) =>
+      TapRegion(
+        groupId: _passwordInputGroup,
+        onTapOutside: dismissOutside
+            ? (_) {
+                _primaryFocus.unfocus();
+                _confirmationFocus.unfocus();
+              }
+            : null,
+        child: child,
+      );
+
   Widget _pinBody(BuildContext context, BoxConstraints bounds) {
     final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
     final side = ((width - 48) / 3).clamp(44.0, 76.0);
@@ -607,7 +636,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                     24,
                     compact ? VaultSpace.xs : 16,
                     24,
-                    16,
+                    16 + _keyboardControlReserve,
                   ),
                   child: Align(
                     alignment: Alignment.topCenter,
@@ -627,46 +656,51 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                           ),
                           SizedBox(height: compact ? VaultSpace.xs : 28),
                           if (_enabled) ...[
-                            Shaker(
-                              key: confirmationError ? null : _shake,
-                              child: VaultSecretTextField(
-                                key: _primaryField,
-                                label: 'Password',
-                                controller: _password,
-                                identifier:
-                                    VaultSemanticIds.credentialPasswordPrimary,
-                                enabled: _enabled,
-                                error: passwordError,
-                                focusNode: _primaryFocus,
-                                textInputAction: frame.combinedPassword
-                                    ? TextInputAction.next
-                                    : TextInputAction.done,
-                                onChanged: () => setState(() {}),
-                                onSubmitted: frame.combinedPassword
-                                    ? () {
-                                        if (_enabled) {
-                                          _confirmationFocus.requestFocus();
+                            _passwordRegion(
+                              Shaker(
+                                key: confirmationError ? null : _shake,
+                                child: VaultSecretTextField(
+                                  key: _primaryField,
+                                  label: 'Password',
+                                  controller: _password,
+                                  identifier: VaultSemanticIds
+                                      .credentialPasswordPrimary,
+                                  enabled: _enabled,
+                                  error: passwordError,
+                                  focusNode: _primaryFocus,
+                                  textInputAction: frame.combinedPassword
+                                      ? TextInputAction.next
+                                      : TextInputAction.done,
+                                  onChanged: () => setState(() {}),
+                                  onSubmitted: frame.combinedPassword
+                                      ? () {
+                                          if (_enabled) {
+                                            _confirmationFocus.requestFocus();
+                                          }
                                         }
-                                      }
-                                    : _submitPassword,
+                                      : _submitPassword,
+                                ),
                               ),
+                              dismissOutside: true,
                             ),
                             if (frame.combinedPassword) ...[
                               const SizedBox(height: 10),
-                              Shaker(
-                                key: confirmationError ? _shake : null,
-                                child: VaultSecretTextField(
-                                  key: _confirmationField,
-                                  label: 'Enter it again',
-                                  semanticLabel: 'Confirm password',
-                                  controller: _confirmation,
-                                  identifier: VaultSemanticIds
-                                      .credentialPasswordConfirmation,
-                                  enabled: _enabled,
-                                  error: confirmationError,
-                                  focusNode: _confirmationFocus,
-                                  onChanged: () => setState(() {}),
-                                  onSubmitted: _submitPassword,
+                              _passwordRegion(
+                                Shaker(
+                                  key: confirmationError ? _shake : null,
+                                  child: VaultSecretTextField(
+                                    key: _confirmationField,
+                                    label: 'Enter it again',
+                                    semanticLabel: 'Confirm password',
+                                    controller: _confirmation,
+                                    identifier: VaultSemanticIds
+                                        .credentialPasswordConfirmation,
+                                    enabled: _enabled,
+                                    error: confirmationError,
+                                    focusNode: _confirmationFocus,
+                                    onChanged: () => setState(() {}),
+                                    onSubmitted: _submitPassword,
+                                  ),
                                 ),
                               ),
                             ],
@@ -746,17 +780,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           navigationControl: navigationControl,
           navigationAtEnd: trailingClose,
           dockFollowsKeyboard: pin,
-          body: pin
-              ? body
-              : GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  excludeFromSemantics: true,
-                  onTap: () {
-                    _primaryFocus.unfocus();
-                    _confirmationFocus.unfocus();
-                  },
-                  child: body,
-                ),
+          body: body,
           actions: pin
               ? const []
               : [

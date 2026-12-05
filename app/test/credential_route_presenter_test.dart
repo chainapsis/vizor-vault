@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -236,6 +237,8 @@ void main() {
               axis: Axis.vertical,
             );
             final viewport = tester.getRect(find.byWidget(scrollable.widget));
+            final lowerClearance =
+                12.0 + (platform == TargetPlatform.iOS ? 64 : 0);
             final dock = tester.getRect(
               find.descendant(
                 of: find.byType(CredentialRouteForm),
@@ -243,7 +246,10 @@ void main() {
               ),
             );
             expect(field.top, greaterThanOrEqualTo(viewport.top));
-            expect(field.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+            expect(
+              field.bottom,
+              lessThanOrEqualTo(viewport.bottom - lowerClearance),
+            );
             expect(
               dock.top,
               greaterThanOrEqualTo(tester.view.physicalSize.height - 340),
@@ -253,7 +259,10 @@ void main() {
                 find.text('English letters, numbers and symbols'),
               );
               expect(rule.top, greaterThan(field.bottom));
-              expect(rule.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+              expect(
+                rule.bottom,
+                lessThanOrEqualTo(viewport.bottom - lowerClearance),
+              );
             }
             if (scenario == 'rising keyboard' ||
                 scenario == 'initial inset' ||
@@ -278,7 +287,10 @@ void main() {
                 find.text('English letters, numbers and symbols'),
               );
               expect(rule.top, greaterThanOrEqualTo(viewport.top));
-              expect(rule.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+              expect(
+                rule.bottom,
+                lessThanOrEqualTo(viewport.bottom - lowerClearance),
+              );
               expect(
                 tester
                     .widget<VaultSecretTextField>(focusedField)
@@ -318,6 +330,92 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final target in ['header', 'title', 'back', 'cancel']) {
+      testWidgets(
+        '${platform.name} confirmation focus clears on $target without consuming navigation',
+        (tester) async {
+          final semantics = tester.ensureSemantics();
+          debugDefaultTargetPlatformOverride = platform;
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(375, 812);
+          tester.view.padding = const FakeViewPadding(top: 44, bottom: 34);
+          tester.view.viewPadding = const FakeViewPadding(top: 44, bottom: 34);
+          tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+          addTearDown(() {
+            debugDefaultTargetPlatformOverride = null;
+            tester.view.reset();
+          });
+          try {
+            await mount(tester);
+            await present(
+              tester,
+              _frame(
+                flow: 'setupCreate',
+                purpose: 'set',
+                method: 'password',
+                actions: [target == 'back' ? 'back' : 'cancel'],
+              ),
+            );
+            await activate(tester);
+            await tester.testTextInput.receiveAction(TextInputAction.next);
+            await _paint(tester);
+            final input = find.bySemanticsIdentifier(
+              VaultSemanticIds.credentialPasswordConfirmation,
+            );
+            final focus = tester
+                .widget<VaultSecretTextField>(
+                  find.byType(VaultSecretTextField).last,
+                )
+                .focusNode!;
+            expect(focus.hasFocus, isTrue);
+            expect(
+              tester
+                  .getSemantics(input)
+                  .getSemanticsData()
+                  .flagsCollection
+                  .isFocused,
+              ui.Tristate.isTrue,
+            );
+            if (target == 'header') {
+              // Pinned progress/header, outside the scrolling password body.
+              await tester.tapAt(const Offset(187, 70));
+            } else if (target == 'title') {
+              await tester.tap(find.text('Set a password'));
+            } else {
+              await tester.tap(
+                find.bySemanticsIdentifier(
+                  target == 'back'
+                      ? VaultSemanticIds.actionBack
+                      : VaultSemanticIds.actionCancel,
+                ),
+              );
+            }
+            await _paint(tester);
+            expect(focus.hasFocus, isFalse);
+            expect(tester.testTextInput.hasAnyClients, isFalse);
+            if (target == 'back' || target == 'cancel') {
+              expect(actions, [target]);
+              expect(find.byType(VaultSecretTextField), findsNothing);
+            } else {
+              expect(actions, isEmpty);
+              expect(
+                tester
+                    .getSemantics(input)
+                    .getSemanticsData()
+                    .flagsCollection
+                    .isFocused,
+                ui.Tristate.isFalse,
+              );
+              expect(find.byType(VaultSecretTextField), findsNWidgets(2));
+            }
+            expect(submissions, isEmpty);
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+    }
+
     testWidgets(
       '${platform.name} password dock stays full width behind IME and returns after outside dismissal',
       (tester) async {
