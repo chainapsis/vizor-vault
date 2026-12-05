@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../core/design/widgets/keyboard_toolbar.dart';
+
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
@@ -254,10 +256,12 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       darkTheme: buildAppTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       scrollBehavior: const VaultScrollBehavior(),
-      builder: (context, child) => CredentialRoutePresenter(
-        credentials: _credentials,
-        app: _appController,
-        child: PresentationActivityObserver(child: child!),
+      builder: (context, child) => VaultKeyboardToolbar(
+        child: CredentialRoutePresenter(
+          credentials: _credentials,
+          app: _appController,
+          child: PresentationActivityObserver(child: child!),
+        ),
       ),
       home: ProductShell(
         controller: _appController,

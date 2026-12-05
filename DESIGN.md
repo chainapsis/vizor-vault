@@ -428,6 +428,19 @@ format guidance without a credential value. Native admission, validation and
 cleanup remain the route owner's responsibility. Recovery and extra-word UI
 remain native.
 
+On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
+for focused Flutter password or editable text input with a positive keyboard
+inset. The native control also requires a docked keyboard guide in the active
+Flutter host, below its window privacy cover and outside native modal screens.
+Use the Vizor Wallet control: a 48-point glass capsule, 19-point semibold blue
+checkmark (`#0088FF`), 11 points from the trailing safe edge and 16 points above
+the keyboard. Its accessible name is **Done**. It requests Flutter unfocus only,
+without submission, validation or reading input. Hide on native keyboard hide
+and inactivity. Fixed action docks reserve a 64-point trailing lane and drop
+their extra top spacer while it is visible, keeping actions clear without
+reducing input viewport height or changing the reported keyboard inset. PIN's own keypad and native word/extra-word
+screens are excluded.
+
 Credential automation roles are static public semantics identifiers. PIN keys
 use `vault.credential.pin.key.0` through `.9`, and Delete uses
 `vault.credential.pin.delete`. The password field's optional `identifier` names

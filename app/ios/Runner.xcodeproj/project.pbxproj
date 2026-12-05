@@ -102,6 +102,8 @@
 		F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */; };
 		F27000000000000100000001 /* CaptureAuthority.swift in Sources */ = {isa = PBXBuildFile; fileRef = F27000000000000200000001 /* CaptureAuthority.swift */; };
 		F27000000000000100000002 /* CaptureAuthorityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F27000000000000200000002 /* CaptureAuthorityTests.swift */; };
+		EE84085E9841E380F04CEAB9 /* KeyboardToolbarHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820FD07D6FB0784592F8D66A /* KeyboardToolbarHandler.swift */; };
+		83CDED8BEC3CEBD072706EBC /* KeyboardToolbarHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -239,6 +241,8 @@
 		F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyCoverAppearanceTests.swift; sourceTree = "<group>"; };
 		F27000000000000200000001 /* CaptureAuthority.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAuthority.swift; sourceTree = "<group>"; };
 		F27000000000000200000002 /* CaptureAuthorityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAuthorityTests.swift; sourceTree = "<group>"; };
+		820FD07D6FB0784592F8D66A /* KeyboardToolbarHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardToolbarHandler.swift; sourceTree = "<group>"; };
+		5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardToolbarHandlerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -287,6 +291,7 @@
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
 				7D4D57414C00000200000003 /* MultiWalletTests.swift */,
 				4A4352454400000200000004 /* CredentialProtocolTestClient.swift */,
+				5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */,
 				9CB2DB43533FB68C29F804E0 /* CredentialChannelTests.swift */,
 				7DB10A370000000200000001 /* BiometricSettingsTests.swift */,
 				7DB10A370000000200000002 /* CredentialBiometricLifecycleTests.swift */,
@@ -371,6 +376,7 @@
 				97C147021CF9000F007C117D /* Info.plist */,
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
+				820FD07D6FB0784592F8D66A /* KeyboardToolbarHandler.swift */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				7D5345414C00000200000001 /* NativeBridge.swift */,
@@ -689,6 +695,7 @@
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
 				7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */,
 				4A4352454400000100000004 /* CredentialProtocolTestClient.swift in Sources */,
+				83CDED8BEC3CEBD072706EBC /* KeyboardToolbarHandlerTests.swift in Sources */,
 				B2512CFAF82D45A24F69D904 /* CredentialChannelTests.swift in Sources */,
 				7DB10A370000000100000001 /* BiometricSettingsTests.swift in Sources */,
 				7DB10A370000000100000002 /* CredentialBiometricLifecycleTests.swift in Sources */,
@@ -702,6 +709,7 @@
 			files = (
 				C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */,
 				D2C0A1100000000100000001 /* NativeCopy.swift in Sources */,
+				EE84085E9841E380F04CEAB9 /* KeyboardToolbarHandler.swift in Sources */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
