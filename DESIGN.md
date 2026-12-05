@@ -174,8 +174,10 @@ a hero or a custom body, place the title there in 17/22 semibold system type
 and omit the duplicate body title. Allow the bar to grow for large text so
 the full title remains readable. Measure and render it with the same full
 system text scale. Use a single
-navigation action. A chevron goes back and an X cancels a task. Android Back
-and the iOS edge gesture use the screen's same action and availability.
+navigation action. A chevron goes back and an X cancels a task. A native-owned
+flow may supply its public control and leading/trailing placement independently
+of its existing callback, identifier, accessibility label and enabled fence.
+Android Back and the iOS edge gesture use the screen's same action and availability.
 
 Clip the body viewport below the measured top bar, including the status-bar
 inset, so scrolling content never paints behind its pinned title or controls.
@@ -183,7 +185,11 @@ Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
 action dock reserves its controls, 12 points between actions and the greater of the
 bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
-actions remain legible and reachable while content or the keyboard moves.
+actions remain legible and reachable while content moves. By default the dock
+resizes above the keyboard. Credential forms keep it at the original screen
+bottom, including the bottom safe area, behind the keyboard instead. Their
+scrolling body ends at the keyboard's reported top; closing the keyboard reveals
+the same full-width dock again.
 Use the compact layout where needed and preserve the reading order when
 columns or rows stack.
 
@@ -409,7 +415,8 @@ body input roles, and a 48-point reveal target with a 22-point glyph. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
 The global credential form scrolls the focused label, entire input and reveal
-control into the body viewport with at least 12 points above the action dock
+control into the body viewport with at least 12 points above its visible bottom
+(the keyboard or action dock)
 after focus or viewport changes. Use the reported keyboard inset; do not infer
 system-keyboard visibility from input focus or bypass the inset.
 Its purpose-only activation button never advertises a text-field semantics
