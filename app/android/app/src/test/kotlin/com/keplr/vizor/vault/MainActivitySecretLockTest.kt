@@ -712,10 +712,10 @@ class MainActivitySecretLockTest {
         assertEquals("Your Secret Passphrase", title.text.toString())
         assertEquals(Int.MAX_VALUE, title.maxLines)
         assertNull(title.ellipsize)
-        val cardHeaderLabels = descendants(overlay).filterIsInstance<android.widget.TextView>().filter {
-            it.text.toString() in setOf("Words 1–24", "of 24")
-        }
-        assertEquals(2, cardHeaderLabels.size)
+        val allLabels = descendants(overlay).filterIsInstance<android.widget.TextView>()
+        assertFalse(allLabels.any { it.text.toString() == "of 24" })
+        val cardHeaderLabels = allLabels.filter { it.text.toString() == "Words 1–24" }
+        assertEquals(1, cardHeaderLabels.size)
         cardHeaderLabels.forEach { label ->
             assertEquals(Int.MAX_VALUE, label.maxLines)
             assertNull(label.ellipsize)

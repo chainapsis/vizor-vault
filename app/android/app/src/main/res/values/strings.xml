@@ -4,7 +4,6 @@
     <string name="native_recovery_word_position">Word %1$d of 24</string>
     <string name="native_recovery_entered_count">%1$d of 24</string>
     <string name="native_recovery_card_range">Words 1–24</string>
-    <string name="native_recovery_card_total">of 24</string>
     <string name="native_recovery_previous_word">Previous word</string>
     <string name="native_recovery_view_entered">View entered</string>
     <string name="native_recovery_entered_words">Entered words</string>
