@@ -2133,7 +2133,7 @@ final class AppFlowUITests: XCTestCase {
       recordDesignScreen("pilot-pin-set")
     }
     enterFlowMotionPIN(pin)
-    wait("Confirm your PIN")
+    wait("Confirm PIN")
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     if capture {
@@ -4213,7 +4213,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.setup.lock.continue")
     wait("Set a PIN")
     enterFlowMotionPIN("123456")
-    wait("Confirm your PIN")
+    wait("Confirm PIN")
     enterFlowMotionPIN("123456")
     let faceID = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
     if faceID.waitForExistence(timeout: 3) {
@@ -4347,7 +4347,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func waitForStandalonePIN() {
     waitForScreen(identifier: "vault.screen.credential", expectedText: "Vizor Vault")
-    wait("Enter your PIN")
+    wait("Enter a vault's PIN")
     let key = element(identifier: "vault.credential.pin.key.1")
     let active = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       key.exists && key.isEnabled && key.isHittable
@@ -4358,7 +4358,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func waitForStandalonePassword() {
     waitForScreen(identifier: "vault.screen.credential", expectedText: "Vizor Vault")
-    wait("Passwords are case-sensitive.")
+    wait("Enter a vault's password")
     let field = element(identifier: "vault.credential.password.primary")
     let active = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       field.exists && field.isEnabled && field.isHittable
@@ -4367,7 +4367,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     XCTAssertFalse(element(identifier: "vault.credential.password.confirmation").exists)
     XCTAssertFalse(element(identifier: "vault.credential.pin.key.1").exists)
-    XCTAssertEqual(element(identifier: "vault.credential.submit").label, "Open")
+    XCTAssertEqual(element(identifier: "vault.credential.submit").label, "Unlock")
   }
 
   private func assertStandaloneUnlockMethodSwitch() {
@@ -4505,9 +4505,9 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     recordDesignScreen("\(name)-set", fullDisplay: true)
     first.typeText(password)
-    confirmation.tap(); confirmation.typeText(password)
-    recordDesignScreen("\(name)-complete")
-    tap(identifier: "vault.credential.submit")
+    // The fixed footer stays behind the keyboard. The actual system Done
+    // action keeps the existing admitted submit; the floating check only unfocuses.
+    confirmation.tap(); confirmation.typeText(password + "\n")
   }
 
   private func assertSetupLockProgress(native: Bool = false) {
@@ -4598,14 +4598,9 @@ final class AppFlowUITests: XCTestCase {
       XCTFail("Native password entry must show its actual keyboard")
       return
     }
-    field.typeText(password)
-    let submit = element(identifier: "vault.credential.submit")
-    guard field.exists, field.isEnabled, ready(submit, timeout: 5) else {
-      XCTFail("Native password keyboard Continue must be ready after entry")
-      return
-    }
-    // Submit through the actual shared control after actual OS text input.
-    submit.tap()
+    // A system Return/Done still calls the route's native submit. The fixed
+    // screen footer is intentionally behind the keyboard, without narrowing.
+    field.typeText(password + "\n")
   }
 
   private func failAfterConcealingUnverifiedPhrase() {
@@ -5404,7 +5399,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("set-pin-ready")
     flowMotionEvent("set-pin-action-start")
     enterFlowMotionPIN("123456")
-    wait("Confirm your PIN")
+    wait("Confirm PIN")
     flowMotionEvent("repeat-pin-ready")
     if isWalkthroughFlowMotionCapture {
       flowMotionEvent("confirmation-back-action-start")
@@ -5412,14 +5407,14 @@ final class AppFlowUITests: XCTestCase {
       wait("Set a PIN")
       flowMotionEvent("confirmation-back-to-set")
       enterFlowMotionPIN("123456")
-      wait("Confirm your PIN")
+      wait("Confirm PIN")
       flowMotionEvent("repeat-pin-wrong-action-start")
       enterFlowMotionPIN("654321")
       wait("Set a PIN")
       flowMotionEvent("confirmation-mismatch-returned-to-set")
       flowMotionEvent("set-pin-retry-action-start")
       enterFlowMotionPIN("123456")
-      wait("Confirm your PIN")
+      wait("Confirm PIN")
       flowMotionEvent("repeat-pin-retry-ready")
     }
     flowMotionEvent("repeat-pin-action-start")
