@@ -4028,7 +4028,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (label == "Step 2 of 3: Lock") {
                 CredentialUi(this).awaitPrompt(when (fraction) {
                     0.5f -> "Set a PIN"
-                    0.75f -> "Confirm your PIN"
+                    0.75f -> "Confirm PIN"
                     else -> "Set a password"
                 })
                 return
@@ -9514,7 +9514,7 @@ class RecoveryInstrumentation : Instrumentation() {
             ui.awaitPrompt("Set a PIN")
             captureSetupPage?.invoke(R.string.native_wallet_set)
             ui.enterPin(publicTestWalletPasscode.toIntArray())
-            ui.awaitPrompt("Confirm your PIN")
+            ui.awaitPrompt("Confirm PIN")
             captureSetupPage?.invoke(R.string.native_wallet_confirm)
             ui.enterPin(publicTestWalletPasscode.toIntArray())
         } else {

@@ -481,7 +481,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     if (stage == "confirm") {
                         submitPasscode()
                         step = "$case-confirm-pad"
-                        awaitCondition(step) { CredentialUi(this).hasLabel("Confirm your PIN") }
+                        awaitCondition(step) { CredentialUi(this).hasLabel("Confirm PIN") }
                     }
                     CredentialUi(this).enterPinPrefix(intArrayOf(1))
                     onMain {
@@ -942,7 +942,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     it.id == R.id.vault_native_recovery_show_words
             })
         }
-        for (title in listOf("Set a PIN", "Confirm your PIN")) {
+        for (title in listOf("Set a PIN", "Confirm PIN")) {
             ui.awaitPrompt(title)
             submitPasscode()
         }

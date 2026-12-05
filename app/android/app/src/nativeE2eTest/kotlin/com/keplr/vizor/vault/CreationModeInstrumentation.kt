@@ -548,7 +548,7 @@ class CreationModeInstrumentation : Instrumentation() {
         val lock = SetupLockUi(this)
         await { lock.isVisible() || ui.isVisible() }
         if (lock.isVisible()) lock.select()
-        for (title in if (setup) listOf("Set a PIN", "Confirm your PIN") else listOf<String?>(null)) {
+        for (title in if (setup) listOf("Set a PIN", "Confirm PIN") else listOf<String?>(null)) {
             if (title != null) ui.awaitPrompt(title)
             ui.enterPin()
         }

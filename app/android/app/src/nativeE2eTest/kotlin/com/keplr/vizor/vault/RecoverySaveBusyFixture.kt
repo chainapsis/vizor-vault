@@ -44,7 +44,7 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
             main { if (restore) owned.beginRestore() else owned.beginCreate() }
             SetupLockUi(actor).select()
             val credential = CredentialUi(actor)
-            for (title in listOf("Set a PIN", "Confirm your PIN")) {
+            for (title in listOf("Set a PIN", "Confirm PIN")) {
                 credential.awaitPrompt(title)
                 credential.enterPin()
             }
