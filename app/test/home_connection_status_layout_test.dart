@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -18,6 +19,7 @@ void main() {
       testWidgets('mini Home $state at $scale text stays stable', (
         tester,
       ) async {
+        final semantics = tester.ensureSemantics();
         configureCaptureViewport(tester, (
           name: 'mini-light',
           size: const Size(375, 812),
@@ -77,6 +79,31 @@ void main() {
           vaultControl(VaultSemanticIds.homeConnectionNotice),
           state == 'dismissed' ? findsOneWidget : findsNothing,
         );
+        if (state == 'dismissed') {
+          const copy = 'Online · Ignored until you lock';
+          expect(find.text(copy), findsOneWidget);
+          expect(find.bySemanticsLabel(copy), findsOneWidget);
+          if (scale == 1) {
+            final paragraph = tester.renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.text(copy),
+                matching: find.byType(RichText),
+              ),
+            );
+            expect(
+              paragraph
+                  .getBoxesForSelection(
+                    const TextSelection(
+                      baseOffset: 0,
+                      extentOffset: copy.length,
+                    ),
+                  )
+                  .map((box) => box.top)
+                  .toSet(),
+              hasLength(1),
+            );
+          }
+        }
         for (final id in [
           VaultSemanticIds.homeConnectWallet,
           VaultSemanticIds.homeShowMyAddress,
@@ -97,6 +124,7 @@ void main() {
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
+        semantics.dispose();
       });
     }
   }

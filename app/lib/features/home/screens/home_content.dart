@@ -1791,13 +1791,13 @@ class _NetworkStrip extends StatelessWidget {
     style: context.type.callout.copyWith(color: context.colors.inkSecondary),
     children: [
       TextSpan(
-        text: ScreenCopy.connectedToNetwork,
+        text: held ? ScreenCopy.connectedToNetwork : ScreenCopy.online,
         style: TextStyle(
           color: context.colors.ink,
           fontWeight: FontWeight.w600,
         ),
       ),
-      if (!held) const TextSpan(text: ' · Until Vizor Vault locks'),
+      if (!held) const TextSpan(text: ' · ${ScreenCopy.ignoredUntilYouLock}'),
     ],
   );
 

@@ -386,8 +386,10 @@ class _NetworkNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    const title = ScreenCopy.connectedToNetwork;
-    final text = held ? title : ScreenCopy.connectedUntilVaultLocks;
+    final title = held ? ScreenCopy.connectedToNetwork : ScreenCopy.online;
+    final text = held
+        ? ScreenCopy.connectedToNetwork
+        : ScreenCopy.connectedUntilVaultLocks;
     return Pressable(
       identifier: held
           ? VaultSemanticIds.homeConnectionWarning
@@ -426,7 +428,8 @@ class _NetworkNotice extends StatelessWidget {
                 text: title,
                 style: TextStyle(color: c.ink, fontWeight: FontWeight.w600),
               ),
-              if (!held) const TextSpan(text: ' · Until Vizor Vault locks'),
+              if (!held)
+                const TextSpan(text: ' · ${ScreenCopy.ignoredUntilYouLock}'),
             ],
             style: context.type.callout.copyWith(color: c.inkSecondary),
           ),
