@@ -88,6 +88,10 @@ final class PlatformSecretRouteClient {
   Future<SecretRouteStatus> detach() =>
       _control('detach', const {'version': 1});
 
+  /// Requests native revocation only; no input or hidden proof is transferred.
+  Future<SecretRouteStatus> retire(SecretRouteTicket ticket) =>
+      _control('retireCredential', ticket.fields);
+
   Future<SecretRouteStatus> action(
     SecretRouteTicket ticket,
     CredentialAction action,
