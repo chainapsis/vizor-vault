@@ -5259,7 +5259,11 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     let values = query as! [String: Any]
-    if usesWalletRoot {
+    let attributesRequested = values[kSecReturnAttributes as String] as? Bool == true
+    let dataRequested = values[kSecReturnData as String] as? Bool == true
+    let inventory = attributesRequested && !dataRequested
+    // Both fixture domains observe inventory through a noninteractive context.
+    if usesWalletRoot || inventory {
       let context = values[kSecUseAuthenticationContext as String]
       precondition((context as? LAContext)?.interactionNotAllowed == true)
     } else {
@@ -5270,9 +5274,6 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let account = values[kSecAttrAccount as String] as? String ?? ""
     let data = records[account]
     let attributes = attributesByAccount[account]
-    let attributesRequested = values[kSecReturnAttributes as String] as? Bool == true
-    let dataRequested = values[kSecReturnData as String] as? Bool == true
-    let inventory = attributesRequested && !dataRequested
     let identityKeys = queryIdentity.keys.filter {
       !usesWalletRoot || $0 != kSecUseAuthenticationContext as String
     }
