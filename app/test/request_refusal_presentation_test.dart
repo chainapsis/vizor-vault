@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -41,6 +42,52 @@ void main() {
     await tester.tap(vaultControl('test.home'));
     expect(exits, 2);
   });
+  for (final code in [
+    ControllerMessageCode.requestAccountMismatch,
+    ControllerMessageCode.unifiedScanNetworkMismatch,
+    ControllerMessageCode.unsupportedRequestVersion,
+    ControllerMessageCode.oneTimeAddressVerificationDisabled,
+    ControllerMessageCode.requestMalformed,
+  ]) {
+    testWidgets('$code keeps its corrective action style and callback', (
+      tester,
+    ) async {
+      var corrections = 0;
+      var exits = 0;
+      final presentation = requestRefusalPresentation(
+        ControllerMessage(code),
+        ios: false,
+      )!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RequestRefusalPage(
+            presentation: presentation,
+            detail: presentation.detail,
+            close: () => exits++,
+            closeIdentifier: 'test.close',
+            homeIdentifier: 'test.home',
+            onPrimary: () => corrections++,
+            onUpdate: () => corrections++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final filled = find.byWidgetPredicate(
+        (widget) =>
+            widget is VaultButton && widget.kind == VaultButtonKind.primary,
+      );
+      expect(filled, presentation.homeActions ? findsOneWidget : findsNothing);
+      final quiet = find.byType(ResultAction);
+      expect(quiet, presentation.homeActions ? findsNothing : findsOneWidget);
+      await tester.tap(presentation.homeActions ? filled : quiet);
+      await tester.pumpAndSettle();
+      expect(corrections, 1);
+      expect(exits, 0);
+      await tester.tap(vaultControl('test.home'));
+      expect(exits, 1);
+    });
+  }
   const explained = {
     ControllerMessageCode.requestAccountMismatch,
     ControllerMessageCode.unifiedScanNetworkMismatch,

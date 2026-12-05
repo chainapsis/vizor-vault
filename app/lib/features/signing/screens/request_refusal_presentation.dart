@@ -170,6 +170,20 @@ class RequestRefusalPage extends StatelessWidget {
     final primary = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)
         : onPrimary;
+    final primaryLabel = switch (action) {
+      RefusalAction.lock => ScreenCopy.lockVault,
+      RefusalAction.settings => ScreenCopy.refusalOpenSettings,
+      RefusalAction.update => ScreenCopy.howToUpdate,
+      RefusalAction.scanAgain => ScreenCopy.scanAgain,
+      null => '',
+    };
+    final primaryIdentifier = switch (action) {
+      RefusalAction.lock => VaultSemanticIds.settingsLockWallet,
+      RefusalAction.settings => VaultSemanticIds.settingsEntry,
+      RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
+      RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
+      null => null,
+    };
     final supportRow =
         !presentation.showSupport || (onOpenSupport == null && support == null)
         ? null
@@ -188,21 +202,18 @@ class RequestRefusalPage extends StatelessWidget {
       actions: [
         ?supportRow,
         if (action != null && primary != null)
-          ResultAction(
-            label: switch (action) {
-              RefusalAction.lock => ScreenCopy.lockVault,
-              RefusalAction.settings => ScreenCopy.refusalOpenSettings,
-              RefusalAction.update => ScreenCopy.howToUpdate,
-              RefusalAction.scanAgain => ScreenCopy.scanAgain,
-            },
-            identifier: switch (action) {
-              RefusalAction.lock => VaultSemanticIds.settingsLockWallet,
-              RefusalAction.settings => VaultSemanticIds.settingsEntry,
-              RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
-              RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
-            },
-            onPressed: primary,
-          ),
+          if (presentation.homeActions)
+            VaultButton(
+              label: primaryLabel,
+              identifier: primaryIdentifier,
+              onPressed: primary,
+            )
+          else
+            ResultAction(
+              label: primaryLabel,
+              identifier: primaryIdentifier,
+              onPressed: primary,
+            ),
         if (presentation.homeActions)
           VaultButton.plain(
             label: ScreenCopy.backToHome,
