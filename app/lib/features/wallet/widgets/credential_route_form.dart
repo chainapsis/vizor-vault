@@ -711,8 +711,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         back != null && !_retired && widget.controller.canPerform(back);
     final showNavigation =
         back != null && frame.purpose != CredentialPurpose.unlock;
+    final changePinCancel =
+        frame.flow == CredentialFlow.change &&
+        frame.method == CredentialMethod.pin &&
+        back == CredentialAction.cancel;
     final trailingClose =
         showNavigation &&
+        !changePinCancel &&
         Theme.of(context).platform == TargetPlatform.android &&
         frame.flow == CredentialFlow.change &&
         frame.purpose == CredentialPurpose.current;
@@ -720,12 +725,14 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         ? VaultSemanticIds.actionCancel
         : VaultSemanticIds.actionBack;
     final navigationLabel = back == CredentialAction.cancel
-        ? ScreenCopy.close
+        ? changePinCancel
+              ? ScreenCopy.cancel
+              : ScreenCopy.close
         : ScreenCopy.back;
     void navigate() => unawaited(widget.controller.perform(back!));
     final navigationControl = !showNavigation
         ? null
-        : trailingClose
+        : trailingClose || changePinCancel
         ? CloseButtonRound(
             identifier: navigationIdentifier,
             semanticLabel: navigationLabel,
