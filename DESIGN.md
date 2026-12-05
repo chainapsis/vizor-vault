@@ -424,6 +424,10 @@ button. Use row-radius geometry, 16/10/8/8 card padding, the footnote label and
 body input roles, and a 48-point reveal target with a 22-point glyph. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
+Ordinary focus loss retains the chosen reveal state; submission, route exit,
+input retirement, lock and lifecycle interruption still clear and hide it.
+PIN feedback never fills an empty dot: retry dots reflect only newly entered
+digits, including while the error message remains visible.
 The global credential form scrolls the focused label, entire input and reveal
 control into the body viewport with at least 12 points above its visible bottom
 (the keyboard or action dock)

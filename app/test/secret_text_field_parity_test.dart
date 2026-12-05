@@ -118,6 +118,103 @@ void main() {
     }
   }
 
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final retirement in [
+      'inactive',
+      'disabled',
+      'submitted',
+      'routeExit',
+    ]) {
+      testWidgets(
+        '${platform.name} reveal survives blur but retires on $retirement',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          final input = VaultPasswordController();
+          final focus = FocusNode();
+          final semantics = tester.ensureSemantics();
+          var enabled = true;
+          var visible = true;
+          late StateSetter update;
+          try {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(Brightness.light, platform: platform),
+                home: Scaffold(
+                  body: StatefulBuilder(
+                    builder: (_, setState) {
+                      update = setState;
+                      return visible
+                          ? VaultSecretTextField(
+                              label: 'Password',
+                              controller: input,
+                              focusNode: focus,
+                              enabled: enabled,
+                            )
+                          : const SizedBox.shrink();
+                    },
+                  ),
+                ),
+              ),
+            );
+            await tester.tap(find.bySemanticsLabel('Password'));
+            await tester.pump();
+            tester.testTextInput.enterText('PublicFixture1!');
+            await tester.pump();
+            await tester.tap(find.bySemanticsLabel('Show password'));
+            await tester.pump();
+            focus.unfocus();
+            await tester.pump();
+            expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
+            expect(find.text('PublicFixture1!'), findsOneWidget);
+            expect(tester.testTextInput.hasAnyClients, isFalse);
+            expect(input.length, 15);
+            expect(
+              tester
+                  .getSemantics(find.bySemanticsLabel('Password'))
+                  .getSemanticsData()
+                  .value,
+              isEmpty,
+            );
+            focus.requestFocus();
+            await tester.pump();
+            expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
+            expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+            switch (retirement) {
+              case 'inactive':
+                tester.binding.handleAppLifecycleStateChanged(
+                  AppLifecycleState.inactive,
+                );
+              case 'disabled':
+                update(() => enabled = false);
+              case 'submitted':
+                final bytes = input.takeBytes();
+                bytes.fillRange(0, bytes.length, 0);
+              case 'routeExit':
+                update(() => visible = false);
+            }
+            await tester.pump();
+            expect(input.length, 0);
+            expect(find.text('PublicFixture1!'), findsNothing);
+            expect(find.bySemanticsLabel('Hide password'), findsNothing);
+            expect(tester.testTextInput.hasAnyClients, isFalse);
+            await tester.pumpWidget(const SizedBox.shrink());
+          } finally {
+            semantics.dispose();
+            focus.dispose();
+            input.dispose();
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          }
+        },
+      );
+    }
+  }
+
   testWidgets('short confirmation copy keeps its value-free public purpose', (
     tester,
   ) async {

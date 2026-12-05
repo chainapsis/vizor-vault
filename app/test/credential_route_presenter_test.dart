@@ -11,6 +11,7 @@ import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/secret_route_contract.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
@@ -1013,6 +1014,58 @@ void main() {
       }
     },
   );
+
+  testWidgets('wrong PIN resets painted dots and retry fills one at a time', (
+    tester,
+  ) async {
+    await mount(tester);
+    await present(tester, _frame());
+    await activate(tester);
+    for (var i = 0; i < 6; i++) {
+      tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+    }
+    await _paint(tester);
+    expect(submissions, hasLength(1));
+    final hidden = _native('concealCredential', {
+      ..._identity,
+      'revision': 2,
+      'reason': 'replaced',
+    });
+    await _paint(tester);
+    expect((await hidden as Map)['rendered'], isTrue);
+    await present(tester, {..._frame(), 'revision': 3, 'feedback': 'mismatch'});
+    expect(
+      (await _native('activateCredential', {..._identity, 'revision': 3})
+          as Map)['accepted'],
+      isTrue,
+    );
+    await _paint(tester);
+    for (var entered = 0; entered < 6; entered++) {
+      final dots = find.byType(VaultPinDots);
+      final colors = tester.element(dots).colors;
+      final painted = tester
+          .widgetList<Container>(
+            find.descendant(
+              of: dots,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Container && widget.decoration is BoxDecoration,
+              ),
+            ),
+          )
+          .map((widget) => (widget.decoration! as BoxDecoration).color)
+          .toList();
+      expect(painted, hasLength(6));
+      expect(
+        painted.where((color) => color == colors.surfacePressed),
+        hasLength(6 - entered),
+      );
+      expect(tester.widget<VaultPinDots>(dots).length, entered);
+      tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+      await _paint(tester);
+    }
+    expect(submissions, hasLength(2));
+  });
 
   testWidgets(
     'global PIN is inert until native activation and submits exactly once',

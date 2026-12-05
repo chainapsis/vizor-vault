@@ -179,7 +179,6 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (_focusNode.hasFocus && _enabled) {
       _openInput();
     } else {
-      _revealed = false;
       _closeInput();
     }
     if (mounted) setState(() {});

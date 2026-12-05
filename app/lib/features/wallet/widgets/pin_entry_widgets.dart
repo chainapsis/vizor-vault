@@ -24,10 +24,10 @@ class VaultPinDots extends StatelessWidget {
             height: 14,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: error
-                  ? context.colors.danger
-                  : i < length
-                  ? context.colors.ink
+              color: i < length
+                  ? error
+                        ? context.colors.danger
+                        : context.colors.ink
                   : context.colors.surfacePressed,
             ),
           ),
