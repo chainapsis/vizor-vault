@@ -431,24 +431,26 @@ void main() {
     },
   );
 
-  for (final (waitingBeforeInspect, refusal) in const [
-    (true, 'none'),
-    (false, 'none'),
-    (true, 'inactive'),
-    (true, 'stale'),
-    (true, 'foreign'),
-    (true, 'cleanup'),
-    (true, 'foreignAfterReceive'),
-    (true, 'cleanupAfterReceive'),
-    (false, 'inactive'),
-    (false, 'stale'),
-    (false, 'foreign'),
-    (false, 'cleanup'),
-    (false, 'foreignAfterReceive'),
-    (false, 'cleanupAfterReceive'),
+  for (final (waitingBeforeInspect, refusal, dartOnly) in const [
+    (true, 'none', false),
+    (false, 'none', false),
+    (true, 'inactive', false),
+    (true, 'stale', false),
+    (true, 'foreign', false),
+    (true, 'cleanup', false),
+    (true, 'foreignAfterReceive', false),
+    (true, 'cleanupAfterReceive', false),
+    (false, 'inactive', false),
+    (false, 'stale', false),
+    (false, 'foreign', false),
+    (false, 'cleanup', false),
+    (false, 'foreignAfterReceive', false),
+    (false, 'cleanupAfterReceive', false),
+    (true, 'none', true),
+    (false, 'none', true),
   ]) {
     testWidgets(
-      'revoked unlock waiting preserves only hidden owner, early=$waitingBeforeInspect refusal=$refusal',
+      'revoked unlock waiting preserves only hidden owner, early=$waitingBeforeInspect refusal=$refusal dartOnly=$dartOnly',
       (tester) async {
         tester.view.physicalSize = const Size(393, 852);
         tester.view.devicePixelRatio = 1;
@@ -466,9 +468,21 @@ void main() {
           tester.binding.defaultBinaryMessenger,
         );
         final actions = <String>[];
+        VoidCallback? nativeRetire;
+        var retirementRequests = 0;
         engine.setMockMessageHandler(secretRouteChannelName, (packet) async {
           final call = codec.decodeMethodCall(packet!);
           actions.add(call.method);
+          if (dartOnly && call.method == 'retireCredential') {
+            expect(call.arguments, {
+              'version': 1,
+              'id': 1,
+              'generation': 1,
+              'revision': 3,
+            });
+            retirementRequests++;
+            scheduleMicrotask(nativeRetire!);
+          }
           return codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0]));
         });
         final client = PlatformSecretRouteClient(messenger: engine);
@@ -599,11 +613,19 @@ void main() {
           freshPresented = event('presentCredential', frame(2, 1, 'password'));
           return freshEntry.future;
         };
+        void retireNative() {
+          r.selections.retire(1);
+          initialEntry.completeError(const NativeFailure('vault_inactive'));
+        }
+
+        nativeRetire = retireNative;
         credentials.setForeground(false);
-        r.app.onLifecycle(AppLifecycleState.paused);
-        r.selections.retire(1);
-        initialEntry.completeError(const NativeFailure('vault_inactive'));
+        r.app.onLifecycle(
+          dartOnly ? AppLifecycleState.inactive : AppLifecycleState.paused,
+        );
+        if (!dartOnly) retireNative();
         await _paint(tester);
+        if (dartOnly) expect(retirementRequests, 1);
         expect(find.byType(VaultSecretTextField), findsNothing);
         credentials.setForeground(true);
         r.app.onLifecycle(AppLifecycleState.resumed);
@@ -700,6 +722,7 @@ void main() {
         );
         expect(actions.where((x) => x == 'credentialAction'), hasLength(1));
         expect(actions, isNot(contains('submitCredential')));
+        if (dartOnly) expect(retirementRequests, 1);
         expect(r.app.hasViewingContext, isFalse);
         expect(find.byType(HomeScreen), findsNothing);
         expect(prematureHome.completed, isFalse);

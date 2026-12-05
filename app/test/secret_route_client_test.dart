@@ -152,6 +152,27 @@ void main() {
     );
   });
 
+  test(
+    'retirement carries only identity and clears its owned packet',
+    () async {
+      final native = Completer<ByteData?>();
+      ByteData? sent;
+      messenger.setMockMessageHandler(secretRouteChannelName, (packet) {
+        sent = packet;
+        final call = _codec.decodeMethodCall(packet!);
+        expect(call.method, 'retireCredential');
+        expect(call.arguments, _ticket.fields);
+        return native.future;
+      });
+      final work = create().retire(_ticket);
+      await Future<void>.delayed(Duration.zero);
+      expect(sent, isNotNull);
+      native.complete(_status());
+      expect(await work, SecretRouteStatus.accepted);
+      expect(sent!.buffer.asUint8List(), everyElement(0));
+    },
+  );
+
   group('native replies cannot carry arbitrary exception data', () {
     for (final code in SecretRouteStatus.values) {
       test('fixed status ${code.name}', () async {

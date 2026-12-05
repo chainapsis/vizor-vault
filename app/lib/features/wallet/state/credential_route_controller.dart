@@ -310,6 +310,8 @@ final class CredentialRouteController extends ChangeNotifier {
     if (_disposed) return;
     _foreground = active;
     if (!active && _ticket != null) {
+      final ticket = _ticket!;
+      final hadInputFrame = _frame != null;
       final alreadyHidden =
           _phase == CredentialRoutePhase.hidden && _hiddenFrameAcknowledged;
       _rejectPending();
@@ -322,6 +324,16 @@ final class CredentialRouteController extends ChangeNotifier {
       _phase = cleared
           ? CredentialRoutePhase.hidden
           : CredentialRoutePhase.faulted;
+      if (hadInputFrame && !alreadyHidden) {
+        // A Dart-only lifecycle change may never reach the native Activity.
+        // Revoke its exact owner rather than restoring disposed input on resume.
+        unawaited(
+          _observeAdoption(
+            ticket,
+            Future<SecretRouteStatus>.sync(() => client.retire(ticket)),
+          ),
+        );
+      }
     }
     notifyListeners();
   }
