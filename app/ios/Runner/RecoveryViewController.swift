@@ -132,7 +132,6 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
   private var columnLeading: NSLayoutConstraint!
   private var columnTrailing: NSLayoutConstraint!
   private var columnWidth: NSLayoutConstraint!
-  private var backupColumnWidth: [NSLayoutConstraint] = []
   private var scrollBottom: NSLayoutConstraint!
   private var restoreError: String?
   private var commitBusy = false
@@ -539,17 +538,30 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     case .revealWords:
       guard session.phase == .revealing, !setupWordsRevealed else { throw IOSVaultFailure.invalidInput }
       setupWordsRevealed = true
-      publicBackupResume = action
     case .showWordsAgain:
       guard session.phase == .confirmationExhausted else { throw IOSVaultFailure.invalidInput }
       try session.returnToQuizWords()
       setupWordsRevealed = true
+    case .beginQuiz:
+      guard session.phase == .revealing, setupWordsRevealed else { throw IOSVaultFailure.invalidInput }
+      try session.beginQuiz()
+      setupWordsRevealed = false
       publicBackupResume = action
     case .save:
       guard session.phase == .backupConfirmed else { throw IOSVaultFailure.invalidInput }
       try submitRecovery()
     }
   }
+
+  func wordDisplayPacket(_ request: IOSWordDisplayRequest) throws -> IOSWordDisplayPacket {
+    guard mode == .create, !closed, publicBackupSuspended, setupWordsRevealed,
+          let session, session.phase == .revealing,
+          publicSetupPresenter?.viewIfLoaded?.window === attachedWindow,
+          attachedWindow?.windowScene === attachedScene else { throw IOSVaultFailure.cancelled }
+    return try IOSWordDisplayPacket(request: request, dictionary: session.dictionary,
+      index: { try session.wordIndex(at: $0) })
+  }
+  func retireWordDisplay() { session?.discardDisplayWords() }
 
   /// Retain the draft/proof/root while removing only the exact secret child.
   /// No word-bearing retry or restore form is eligible for this public handoff.
@@ -663,24 +675,11 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     columnLeading.constant = side
     columnTrailing.constant = -side
     columnWidth.constant = -2 * side
-    configureBackupColumnWidth(mode == .create && session.phase == .revealing)
     let focusTarget: UIView?
     switch session.phase {
     case .revealing:
-      guard mode == .create, setupWordsRevealed, publicSetupTransition != nil else {
-        finish(.failure(.native)); return
-      }
-      _ = addBackupProgressBar(fraction: 0.08)
-      focusTarget = addSeedPhraseReveal(session)
-      let action = addPinnedPrimary(IOSNativeCopy.wroteAllRecoveryWords) {
-        self.mutate {
-          try session.beginQuiz()
-          self.setupWordsRevealed = false
-          try self.render()
-          self.scroll.setContentOffset(.zero, animated: false)
-        }
-      }
-      action.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryBackupWritten
+      focusTarget = nil
+      finish(.failure(.native))
     case .entering:
       focusTarget = try renderInput(session)
       if let notice = committer.setupBiometricNotice { addText(notice) }
@@ -1273,58 +1272,6 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     (primary as? IOSRecoveryButton)?.showCommitActivity()
     UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.protectingVault)
   }
-  private func addSeedPhraseReveal(_ session: IOSRecoverySession) -> UILabel {
-    columnBottom.constant = -16
-    let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.setupPhraseTitle,
-      body: IOSNativeCopy.setupPhrasePaper, setupBackup: true)
-    intro.titleLabel.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
-    column.addArrangedSubview(intro)
-    column.setCustomSpacing(20, after: intro)
-    if committer.setupBiometricNotice != nil {
-      let reminder = IOSNativeDashedNotice(text: IOSNativeCopy.backupBiometricReminder, icon: .warning)
-      column.addArrangedSubview(reminder)
-      column.setCustomSpacing(16, after: reminder)
-    }
-    if setupWordsRevealed && displayIsSafe() { voiceOverNotice.announceIfNeeded() }
-    let cells: [UIView] = (0..<24).map { position in
-      let cell = IOSRecoveryWordView(session, position, inPhraseCard: true, readOnlyPhrase: true)
-      cell.cover()
-      if setupWordsRevealed { cell.revealWhenAttached() }
-      return cell
-    }
-    let card = IOSSeedPhraseCard(title: nil, cells: cells, readOnlyPhrase: true)
-    column.addArrangedSubview(card)
-    column.setCustomSpacing(16, after: card)
-    column.addArrangedSubview(IOSNativeDashedNotice())
-    return intro.titleLabel
-  }
-
-  private func configureBackupColumnWidth(_ enabled: Bool) {
-    if enabled {
-      NSLayoutConstraint.deactivate([columnLeading, columnTrailing, columnWidth])
-      if backupColumnWidth.isEmpty {
-        let preferred = column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
-        preferred.priority = .defaultHigh
-        backupColumnWidth = [
-          scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-          column.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
-          column.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
-          column.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
-          preferred,
-        ]
-      }
-      NSLayoutConstraint.activate(backupColumnWidth)
-    } else {
-      NSLayoutConstraint.deactivate(backupColumnWidth)
-      NSLayoutConstraint.activate([columnLeading, columnTrailing, columnWidth])
-    }
-  }
-
-  private func wordGrid(_ cells: [UIView]) -> IOSSecretWordGrid {
-    if !cells.isEmpty, displayIsSafe() { voiceOverNotice.announceIfNeeded() }
-    return IOSSecretWordGrid(cells)
-  }
-
   private func refreshInput(postFocus: Bool = true) throws {
     guard let session, !closed else { return }
     if session.readyForConfirmation {
@@ -1951,43 +1898,6 @@ final class IOSNativeDashedNotice: UIView {
     outline.resolvedColor(with: traitCollection).setStroke()
     card.stroke()
   }
-}
-
-final class IOSSeedPhraseCard: UIStackView {
-
-  init(title: String?, cells: [UIView], readOnlyPhrase: Bool = false) {
-    super.init(frame: .zero)
-    let usesFoundation = readOnlyPhrase
-    axis = .vertical; spacing = usesFoundation ? 8 : 24
-    isLayoutMarginsRelativeArrangement = true
-    directionalLayoutMargins = NSDirectionalEdgeInsets(
-      top: usesFoundation ? 12 : 32, leading: usesFoundation ? 12 : 24,
-      bottom: usesFoundation ? 8 : 32, trailing: usesFoundation ? 12 : 24)
-    backgroundColor = usesFoundation ? IOSVaultFoundation.color(
-      light: IOSVaultFoundation.Light.darkCard, dark: IOSVaultFoundation.Dark.darkCard) : IOSRecoveryStyle.phraseCard
-    layer.cornerRadius = usesFoundation ? 28 : 32
-    layer.cornerCurve = .continuous
-    if title != nil || readOnlyPhrase {
-      let heading = usesFoundation ? IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(size: 16, lineHeight: 21, weight: .semibold, tracking: -0.31, tabular: true))
-        : IOSNativeTextLabel(size: 18, weight: "SemiBold", lineHeight: 26, tracking: -0.24)
-      heading.text = title ?? IOSNativeCopy.recoveryCardRange
-      let onCard = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onDarkCard, dark: IOSVaultFoundation.Dark.onDarkCard)
-      heading.textColor = usesFoundation ? onCard.withAlphaComponent(0.6) : IOSRecoveryStyle.phraseWord
-      heading.numberOfLines = 0; heading.lineBreakMode = .byWordWrapping
-      heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      heading.accessibilityTraits.insert(.header)
-      let row = UIStackView(arrangedSubviews: [heading]); row.axis = .horizontal; row.spacing = 12
-      row.alignment = .center
-      row.isLayoutMarginsRelativeArrangement = true
-      row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: usesFoundation ? 5 : 0, bottom: 0, trailing: 0)
-      addArrangedSubview(row)
-      if !readOnlyPhrase { heightAnchor.constraint(greaterThanOrEqualToConstant: 488).isActive = true }
-    }
-    addArrangedSubview(IOSSecretWordGrid(cells, inPhraseCard: true, readOnlyPhrase: readOnlyPhrase))
-  }
-
-  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
-
 }
 
 final class IOSSeedPhraseIntro: UIStackView {
@@ -3115,48 +3025,6 @@ class IOSSecretWordCell: UIControl {
     }
   }
 
-}
-
-final class IOSSecretWordGrid: UIStackView {
-  private let cells: [UIView]
-  private let inPhraseCard: Bool
-  private let readOnlyPhrase: Bool
-  private(set) var columns = 0
-  init(_ cells: [UIView], inPhraseCard: Bool = false, readOnlyPhrase: Bool = false) {
-    self.cells = cells
-    self.inPhraseCard = inPhraseCard
-    self.readOnlyPhrase = readOnlyPhrase
-    super.init(frame: .zero)
-    axis = .vertical; spacing = inPhraseCard ? 0 : 8
-    rebuild(columns: 3)
-  }
-  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
-  static func columnCount(width: CGFloat, fontScale: CGFloat) -> Int {
-    max(1, min(3, Int((max(0, width) + 8) / (96 * max(1, fontScale) + 8))))
-  }
-  override func layoutSubviews() {
-    let scale = IOSRecoveryStyle.font(15, "Medium", compatibleWith: traitCollection).pointSize / 15
-    let count = readOnlyPhrase
-      ? max(1, min(3, Int((max(0, bounds.width) + 8) / (80 * max(1, scale) + 8))))
-      : Self.columnCount(width: bounds.width, fontScale: scale)
-    if bounds.width > 0, count != columns { rebuild(columns: count) }
-    super.layoutSubviews()
-  }
-  private func rebuild(columns: Int) {
-    self.columns = columns
-    cells.forEach { $0.removeFromSuperview() }
-    arrangedSubviews.forEach { removeArrangedSubview($0); $0.removeFromSuperview() }
-    let rows = Int(ceil(Double(cells.count) / Double(columns)))
-    for rowIndex in 0..<rows {
-      let row = UIStackView(); row.axis = .horizontal; row.spacing = readOnlyPhrase ? 8 : inPhraseCard ? 16 : 8; row.distribution = .fillEqually
-      for columnIndex in 0..<columns {
-        let position = rowIndex * columns + columnIndex
-        row.addArrangedSubview(position < cells.count ? cells[position] : UIView())
-      }
-      addArrangedSubview(row)
-    }
-    accessibilityElements = cells
-  }
 }
 
 private final class IOSRecoveryWordView: IOSSecretWordCell {

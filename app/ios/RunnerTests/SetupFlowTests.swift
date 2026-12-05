@@ -162,18 +162,30 @@ final class SetupFlowTests: XCTestCase {
     XCTAssertThrowsError(try flow.proceed(request(revision: 3, action: "revealWords")) { _ in XCTFail() })
     flow.presentBackup(.backupIntroduction)
     XCTAssertEqual(flow.revision, 4)
+    XCTAssertEqual(flow.snapshot["phase"] as? String, "wordsReady")
+    XCTAssertThrowsError(try flow.proceed(request(revision: 4, action: "beginQuiz")) { _ in XCTFail() })
+    let initialWords = IOSWordDisplayRequest(id: id, generation: 1, revision: 4)
+    XCTAssertTrue(flow.matchesWords(initialWords))
+    flow.deliveredWords(.init(id: id, generation: 1, revision: 3))
+    XCTAssertThrowsError(try flow.proceed(request(revision: 4, action: "beginQuiz")) { _ in XCTFail() })
+    flow.deliveredWords(initialWords)
+    try flow.proceed(request(revision: 4, action: "beginQuiz")) { replies.append($0) }
+    XCTAssertFalse(flow.matchesWords(initialWords))
     flow.presentBackup(.backupExhausted)
-    XCTAssertEqual(flow.revision, 5)
-    XCTAssertThrowsError(try flow.proceed(request(revision: 5, action: "revealWords")) { _ in XCTFail() })
-    try flow.proceed(request(revision: 5, action: "showWordsAgain")) { replies.append($0) }
-    flow.presentBackup(.backupConfirmed)
+    XCTAssertEqual(flow.revision, 6)
+    XCTAssertThrowsError(try flow.proceed(request(revision: 6, action: "revealWords")) { _ in XCTFail() })
+    try flow.proceed(request(revision: 6, action: "showWordsAgain")) { replies.append($0) }
     XCTAssertEqual(flow.revision, 7)
-    try flow.proceed(request(revision: 7, action: "save")) { replies.append($0) }
-    XCTAssertEqual(actions, [.revealWords, .showWordsAgain, .save])
+    flow.deliveredWords(.init(id: id, generation: 1, revision: 7))
+    try flow.proceed(request(revision: 7, action: "beginQuiz")) { replies.append($0) }
+    flow.presentBackup(.backupConfirmed)
+    XCTAssertEqual(flow.revision, 9)
+    try flow.proceed(request(revision: 9, action: "save")) { replies.append($0) }
+    XCTAssertEqual(actions, [.revealWords, .beginQuiz, .showWordsAgain, .beginQuiz, .save])
     flow.presentBackup(.saving)
-    XCTAssertEqual(flow.revision, 7, "Only native acceptance can publish saving")
+    XCTAssertEqual(flow.revision, 9, "Only native acceptance can publish saving")
     flow.acceptCreateSave(); flow.presentBackup(.saving)
-    XCTAssertEqual(flow.revision, 8)
+    XCTAssertEqual(flow.revision, 10)
     XCTAssertEqual(replies.last?["phase"] as? String, "saving")
   }
 
@@ -182,8 +194,10 @@ final class SetupFlowTests: XCTestCase {
     try flow.proceed(request()) { _ in }
     flow.presentBackup(.backupIntroduction)
     try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
+    flow.deliveredWords(.init(id: id, generation: 1, revision: 4))
+    try flow.proceed(request(revision: 4, action: "beginQuiz")) { _ in }
     flow.presentBackup(.backupConfirmed)
-    try flow.proceed(request(revision: 5, action: "save")) { _ in }
+    try flow.proceed(request(revision: 6, action: "save")) { _ in }
     flow.acceptCreateSave()
     return flow
   }
@@ -192,9 +206,9 @@ final class SetupFlowTests: XCTestCase {
     var cancels = 0, terminal: [[String: Any]] = [], saving: [[String: Any]] = [], cancelled: [[String: Any]] = []
     let flow = try acceptedSave(cancel: { cancels += 1 })
     flow.presentBackup(.saving)
-    XCTAssertThrowsError(try flow.awaitCompletion(request("awaitSetupCompletion", revision: 5)) { _ in XCTFail() })
-    try flow.awaitCompletion(request("awaitSetupCompletion", revision: 6)) { saving.append($0) }
     XCTAssertThrowsError(try flow.awaitCompletion(request("awaitSetupCompletion", revision: 6)) { _ in XCTFail() })
+    try flow.awaitCompletion(request("awaitSetupCompletion", revision: 7)) { saving.append($0) }
+    XCTAssertThrowsError(try flow.awaitCompletion(request("awaitSetupCompletion", revision: 7)) { _ in XCTFail() })
     try flow.awaitTermination(request("awaitSetupTermination")) { terminal.append($0) }
     flow.cancel { cancelled.append($0) }; flow.cancel { cancelled.append($0) }
     XCTAssertEqual(cancels, 1)
@@ -202,21 +216,21 @@ final class SetupFlowTests: XCTestCase {
     flow.settle(.success(())); flow.settle(.failure(.storage))
     XCTAssertEqual(saving.count, 1); XCTAssertEqual(terminal.count, 1); XCTAssertEqual(cancelled.count, 2)
     XCTAssertEqual(terminal[0]["phase"] as? String, "completed")
-    XCTAssertEqual(saving[0]["revision"] as? Int64, 7)
+    XCTAssertEqual(saving[0]["revision"] as? Int64, 8)
     var replay: [String: Any]?
-    try flow.awaitCompletion(request("awaitSetupCompletion", revision: 6)) { replay = $0 }
+    try flow.awaitCompletion(request("awaitSetupCompletion", revision: 7)) { replay = $0 }
     XCTAssertEqual(replay?["phase"] as? String, "completed")
-    XCTAssertThrowsError(try flow.awaitCompletion(request("awaitSetupCompletion", revision: 5)) { _ in XCTFail() })
+    XCTAssertThrowsError(try flow.awaitCompletion(request("awaitSetupCompletion", revision: 6)) { _ in XCTFail() })
   }
 
   func testAcceptedSaveMayCompleteBeforePublishingSaving() throws {
     let flow = try acceptedSave()
     flow.settle(.success(()))
     flow.presentBackup(.saving)
-    XCTAssertEqual(flow.revision, 6)
+    XCTAssertEqual(flow.revision, 7)
     XCTAssertEqual(flow.snapshot["phase"] as? String, "completed")
     var reply: [String: Any]?
-    try flow.awaitCompletion(request("awaitSetupCompletion", revision: 6)) { reply = $0 }
+    try flow.awaitCompletion(request("awaitSetupCompletion", revision: 7)) { reply = $0 }
     XCTAssertEqual(reply?["phase"] as? String, "completed")
   }
 

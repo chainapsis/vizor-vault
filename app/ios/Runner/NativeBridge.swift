@@ -347,6 +347,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self?.autoLock.admitsProtectedWork() == true
   })
   private var protectedDataObserver: NSObjectProtocol?
+  private var wordCoverObserver: NSObjectProtocol?
+  private var wordCoverReason: String?
+  private var wordDisplayCleanupFault = false
   private lazy var autoLock = IOSAutoLockController(
     protectedDataAvailable: { [weak self] in self?.protectedDataAvailable == true },
     requestLock: { [weak self] in
@@ -403,7 +406,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private lazy var privacyCover = IOSAppPrivacyCover(
     safe: { [weak self] in
       guard let self, let window = self.privacyWindow else { return false }
-      return self.lifecycleGate.foregroundActive && self.protectedDataAvailable &&
+      return self.wordDisplayBorrow?.isOpen != true && !self.wordDisplayCleanupFault &&
+        self.lifecycleGate.foregroundActive && self.protectedDataAvailable &&
         self.accountDisplayIsSafe && self.recoveryPresentationSource()?.viewIfLoaded?.window === window
     }, state: { [weak self] in self?.appPrivacyState ?? .unavailable },
     install: { [weak self] in
@@ -416,7 +420,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testCredentialPrompt: IOSCredentialPrompt? { credentialPrompt }
   var testCredentialInputIsActive: Bool { credentialOperations.testAcceptsSubmission }
   func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
-  var testPhraseAwaitsForeground: Bool { phrasePresentationReady != nil }
   var testBackgroundLockIsInFlight: Bool { multiWalletBackgroundLockAttemptInFlight }
   #endif
   private lazy var selectedAuthorizationPresenter = IOSSelectedWalletAuthorizationPresenter(
@@ -444,10 +447,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var testRecoveryCommitter: IOSMultiWalletRecoveryCommitter?
   #endif
   private let phraseAdmission = IOSRecoveryAdmission()
-  private var phrasePresenter: IOSPhraseViewController?
-  private var phraseTerminal: IOSPhraseTerminalObservation?
-  private var phraseCredentialAccepted: (() -> Void)?
-  private var phrasePresentationReady: (() -> Void)?
+  private var phrasePresenter: IOSPhraseDisplayOwner?
+  private var phraseAuthorizationReady: (() -> Void)?
+  private var wordDisplayBorrow: IOSWordDisplayBorrow?
+  private var wordDisplayEngine: ObjectIdentifier?
   private var completedPhraseParents: [String] = []
   private let passphraseAdmission = IOSRecoveryAdmission()
   private var passphrasePresenter: IOSPassphraseViewController?
@@ -745,7 +748,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
     let guidance = privacyCover.publicGuidanceReleased
-    return !protectedDataAvailable || privacyCover.requiresCover ||
+    return !protectedDataAvailable || privacyCover.requiresCover || wordDisplayCleanupFault ||
       (!guidance && (autoLock.requiresCover || multiWalletCleanupFault || multiWalletBackgroundLockPending ||
         recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault)) ||
       biometricSettings?.requiresPrivacyCover == true ||
@@ -753,6 +756,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover
   }
   private var appPrivacyState: IOSAppPrivacyCover.State {
+    if wordDisplayCleanupFault { return .unavailable }
     if multiWalletBackgroundLockPending { return .lockUnconfirmed }
     if multiWalletCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
       passphraseAdmission.hasFault || vault.hasCleanupFault { return .unavailable }
@@ -875,10 +879,19 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   deinit {
     if let protectedDataObserver { NotificationCenter.default.removeObserver(protectedDataObserver) }
+    if let wordCoverObserver { NotificationCenter.default.removeObserver(wordCoverObserver) }
   }
 
   private func installAutoLockProtection() {
     _ = autoLock; _ = lifecycleGate
+    wordCoverObserver = NotificationCenter.default.addObserver(
+      forName: IOSScanPreviewHost.privacyCoverInstalled, object: nil, queue: .main) { [weak self] note in
+        guard let self, let window = note.object as? UIWindow,
+              self.recoveryPresentationSource()?.viewIfLoaded?.window === window,
+              let borrow = self.wordDisplayBorrow, borrow.isOpen, !borrow.closing else { return }
+        self.privacyCover.observeInstalledCover()
+        borrow.end(self.wordCoverReason ?? "interrupted")
+      }
     protectedDataObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
       object: nil, queue: .main) { [weak self] _ in
@@ -1367,7 +1380,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               throw IOSVaultFailure.inactive
             }
             try controller.continuePublicBackup(action)
-            if action != .save { presenter.present(controller, animated: false) }
+            if action == .beginQuiz { presenter.present(controller, animated: false) }
           },
           cancel: { controller.close() })
         accepted = owner
@@ -2170,21 +2183,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     recoveryPresentationSource()
   }
 
-  func selectedAuthorizationPhrasePresenter() -> IOSPhraseViewController? {
-    phrasePresenter
-  }
-
-  func selectedAuthorizationDidAcceptPhraseCredential() {
-    phraseCredentialAccepted?()
-  }
-
-  func selectedAuthorizationDidCancelPhrase(from presenter: UIViewController) {
-    guard lifecycleGate.ticketIfActive() != nil,
-          let phrase = presenter as? IOSPhraseViewController,
-          phrasePresenter === phrase else { return }
-    phrase.selectedPINCancelledByUser()
-  }
-
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
     precondition(Thread.isMainThread)
     let successor = presenter()
@@ -2198,8 +2196,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     credentialOperations.revoke(reason: "detached")
     retireWalletCredentialWork()
     if setupFlow?.isTerminal == false { setupFlow?.interrupt(.recoveryInterrupted) }
-    phraseTerminal?.retire(); phraseTerminal = nil
-    phrasePresentationReady = nil
+    wordDisplayBorrow?.end("interrupted")
+    wordDisplayEngine = nil
+    phraseAuthorizationReady = nil
     phrasePresenter?.interrupt()
     privacyCover.detach()
     if let previous = recoveryPresentationSource(), previous !== successor, let view = previous.viewIfLoaded {
@@ -2230,8 +2229,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             self.bindPrivacyWindow()
             self.privacyCover.attach()
           }
+        } else if method.hasPrefix("wordDisplay.") {
+          self.handleWordDisplay(method, fields: fields, packet: packet, reply: reply)
         } else if method == "privacyReady" {
-          reply(self.privacyCover.ready(fields: fields, packet: packet))
+          if self.wordDisplayBorrow?.isOpen == true { reply(["version": 1, "status": "unsafe"]) }
+          else {
+            let value = self.privacyCover.ready(fields: fields, packet: packet)
+            reply(value)
+            if value["status"] as? String == "released" {
+              DispatchQueue.main.async { [weak self] in self?.phraseAuthorizationReady?() }
+            }
+          }
         } else {
           self.credentialOperations.handle(method, fields: fields, packet: packet, reply: reply)
         }
@@ -2277,6 +2285,92 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       name: "com.keplr.vizor.vault/fixture-network", binaryMessenger: messenger)
     #endif
     connectionPath.rebind(active: lifecycleGate.ticketIfActive() != nil)
+  }
+
+  /// Called before the scene's opaque cover is installed, without interrupting
+  /// the borrow early. The cover-install callback performs the actual retirement.
+  func wordDisplayWillCover(reason: String) { wordCoverReason = reason }
+  func wordDisplayDidCover() { wordCoverReason = nil }
+  var hasDeliveredWordDisplay: Bool { wordDisplayBorrow?.delivered == true && wordDisplayBorrow?.isOpen == true }
+
+  private func handleWordDisplay(_ method: String, fields: [String: IOSCredentialWirePacket.Value],
+                                 packet: IOSCredentialWirePacket, reply: @escaping (Any?) -> Void) {
+    let absent = IOSWordDisplayRequest(id: String(repeating: "0", count: 64), generation: nil, revision: nil)
+    guard let request = IOSWordDisplayRequest.parse(method, fields: fields, packet: packet) else {
+      reply(absent.failed("invalidRequest")); return
+    }
+    if wordDisplayBorrow?.request == request,
+       credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) != wordDisplayEngine {
+      reply(request.failed("staleRead")); return
+    }
+    if wordDisplayBorrow?.request != request {
+      guard wordDisplayBorrow?.isOpen != true, !wordDisplayCleanupFault else {
+        reply(request.failed(wordDisplayCleanupFault ? "cleanupUncertain" : "busy")); return
+      }
+      let source = recoveryPresentationSource()
+      let window = source?.viewIfLoaded?.window
+      let scene = window?.windowScene
+      let engine = credentialMessenger.map { ObjectIdentifier($0 as AnyObject) }
+      let safe: () -> IOSVaultFailure? = { [weak self, weak source, weak window, weak scene] in
+        guard let self, let source, let window, let scene, let messenger = self.credentialMessenger,
+              ObjectIdentifier(messenger as AnyObject) == engine,
+              self.recoveryPresentationSource() === source, source.viewIfLoaded?.window === window,
+              window.windowScene === scene else { return .cancelled }
+        guard !self.wordDisplayCleanupFault, !self.vault.hasCleanupFault,
+              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault else { return .storage }
+        guard self.lifecycleGate.ticketIfActive() != nil, self.protectedDataAvailable else { return .inactive }
+        guard self.accountDisplayIsSafe else { return .screenCaptureActive }
+        // A pre-existing global cover needs a public frame before Ready. Do
+        // not open W there and make that same Ready permanently unsafe.
+        guard !self.privacyCover.requiresCover else { return .inactive }
+        if request.setup {
+          guard self.setupFlow?.matchesWords(request) == true else { return .cancelled }
+        } else {
+          guard self.phrasePresenter?.id == request.id, self.phrasePresenter?.readAuthorized == true,
+                self.vault.phrasePresentationIsCurrent(id: request.id) else { return .cancelled }
+        }
+        return nil
+      }
+      if let failure = safe() { reply(request.failed(IOSWordDisplayBorrow.code(failure))); return }
+      wordDisplayEngine = engine
+      wordDisplayBorrow = IOSWordDisplayBorrow(request: request, safe: safe,
+        read: { [weak self] completion in
+          guard let self else { completion(.failure(.cancelled)); return }
+          if request.setup {
+            do {
+              guard let controller = self.recoveryPresenter else { throw IOSVaultFailure.cancelled }
+              let packet = try controller.wordDisplayPacket(request)
+              self.setupFlow?.deliveredWords(request)
+              completion(.success(packet))
+            } catch { completion(.failure((error as? IOSVaultFailure) ?? .native)) }
+          } else if let owner = self.phrasePresenter, owner.id == request.id { owner.consume(completion) }
+          else { completion(.failure(.cancelled)) }
+        }, cleanup: { [weak self] reason, complete in
+          guard let self else { complete(false); return }
+          if request.setup {
+            guard let flow = self.setupFlow, flow.id == request.id, flow.generation == request.generation else {
+              complete(false); return
+            }
+            self.recoveryPresenter?.retireWordDisplay()
+            if reason == "continued" { complete(true); return }
+            let failure: IOSVaultFailure = reason == "exposure" ? .recoveryScreenshotExposure :
+              reason == "capture" ? .screenCaptureActive : reason == "expired" ? .expired :
+              reason == "cancelled" ? .cancelled : .recoveryInterrupted
+            flow.interrupt(failure)
+            flow.cancel { value in complete(value["code"] as? String != "vault_storage") }
+          } else if let owner = self.phrasePresenter, owner.id == request.id {
+            owner.close { outcome in if case .success = outcome { complete(true) } else { complete(false) } }
+          } else { complete(!self.phraseAdmission.hasFault && !self.vault.hasCleanupFault) }
+        }, settled: { [weak self] confirmed in
+          guard let self else { return }
+          if !confirmed { self.wordDisplayCleanupFault = true }
+          self.privacyCover.observeOperationSettlement()
+        })
+      guard wordDisplayBorrow != nil else { reply(request.failed("busy")); return }
+    }
+    guard let borrow = wordDisplayBorrow else { reply(request.failed("staleRead")); return }
+    if method.hasSuffix(".awaitTerminal") { borrow.observe(reply) }
+    else { borrow.consume(reply) }
   }
 
   private func readAutoLockDelay() throws -> Int {
@@ -2398,7 +2492,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     // Temporary inactivity (for example Control Center) keeps native setup
     // behind the privacy cover. Actual background retires it in resetSensitiveState().
     vault.willResignActive(allowIdleReset: !externalOwner)
-    phrasePresenter?.willResignActive()
     passphrasePresenter?.willResignActive()
     // SceneDelegate's opaque cover conceals a transient inactive interval.
     // Actual background still retires these owners in didEnterBackground().
@@ -2427,8 +2520,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     vault.didBecomeActive()
     privacyCover.require(republish: true)
     biometricSettings?.resume()
-    if let present = phrasePresentationReady { present() }
-    else { phrasePresenter?.didBecomeActive() }
     cameraPermission.didBecomeActive()
     NotificationCenter.default.post(name: Self.custodyResumed, object: nil)
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -2450,6 +2541,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func revokePrivatePresentation() {
+    wordCoverReason = "capture"
+    defer { wordCoverReason = nil }
     privacyCover.require()
     credentialOperations.revoke(reason: "capture")
     walletPasscodeChange?.cancel()
@@ -2461,6 +2554,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// A capture-trait transition may arrive during the exact phrase OS handoff.
   /// Every other private owner retains its existing strict interruption policy.
   func captureProtectionChanged() {
+    wordCoverReason = "capture"
+    defer { wordCoverReason = nil }
     if !accountDisplayIsSafe {
       privacyCover.require()
       credentialOperations.revoke(reason: "capture")
@@ -2473,7 +2568,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       setupFlow?.interrupt(.screenCaptureActive)
     }
     revokePrivatePresentation(closePhrase: false)
-    phrasePresenter?.captureProtectionChanged()
+    if !accountDisplayIsSafe { wordDisplayBorrow?.end("capture") }
     biometricSettings?.captureProtectionChanged()
   }
 
@@ -2541,8 +2636,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     credentialOperations.revoke(reason: "detached")
     retireWalletCredentialWork()
     if setupFlow?.isTerminal == false { setupFlow?.interrupt(.recoveryInterrupted) }
-    phraseTerminal?.retire(); phraseTerminal = nil
-    phrasePresentationReady = nil
+    wordDisplayBorrow?.end("interrupted")
     phrasePresenter?.interrupt()
     privacyWindow = next
     privacyCover.require(republish: true)
@@ -3579,14 +3673,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           result(Self.flutterError(code: failure.channelCode, message: "Hidden vault did not close."))
         }
       }
-    case "awaitPhraseViewTerminal":
-      guard let id = IOSAccountReveal.parse(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid phrase terminal observation.")); return
-      }
-      guard let observation = phraseTerminal, let messenger = credentialMessenger else {
-        result(Self.flutterError(code: "vault_cancelled", message: "Phrase viewing is no longer current.")); return
-      }
-      observation.observe(id: id, engine: ObjectIdentifier(messenger as AnyObject), reply: result)
     case "launchPhraseView":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid phrase viewing request.")); return
@@ -3608,20 +3694,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             !presenter.isBeingDismissed, !presenter.isBeingPresented, presenter.presentedViewController == nil else {
         result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
       }
-      // Capture presentation metadata before the protected read owns the
-      // admission mutex. The PIN uses it only for the same selected session.
-      let pinWallet: (session: IOSWalletSelectionSession, name: String)?
-      if let selected = try? selectedWalletPresentationForRead().1 {
-        if !selected.name.isEmpty {
-          pinWallet = (selected.session, selected.name)
-        } else if let summary = try? multiWallet.selectedWalletSummary(session: selected.session) {
-          pinWallet = (selected.session, IOSNativeCopy.walletPINNumberedWalletName(summary.number))
-        } else {
-          pinWallet = nil
-        }
-      } else {
-        pinWallet = nil
-      }
       let root: IOSVaultStorageGate.Owner
       do { root = try storageGate.reserveOwner() }
       catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
@@ -3631,66 +3703,53 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: failure.channelCode, message: "Phrase viewing is unavailable now.")); return
       }
       credentialOperations.didAdmitSecurityOwner()
-      guard let messenger = credentialMessenger, let credentialID = credentialOperations.operationID else {
+      guard credentialMessenger != nil, let credentialID = credentialOperations.operationID else {
         root.close(); phraseAdmission.finish(.failure(.cancelled))
         result(Self.flutterError(code: "vault_cancelled", message: "Phrase authorization is no longer current.")); return
       }
-      let observation = IOSPhraseTerminalObservation(id: id, engine: ObjectIdentifier(messenger as AnyObject))
       var authenticated = false
-      var presented: IOSPhraseViewController!
-      let controller = IOSPhraseViewController(
-        id: id, coordinator: vault, storageOwner: root, pinWallet: pinWallet
-      ) { [weak self] completion in
+      var presented: IOSPhraseDisplayOwner!
+      let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root) { [weak self] completion in
         guard let self else { return }
-        if self.phrasePresenter === presented { self.phrasePresenter = nil; self.phraseCredentialAccepted = nil; self.phrasePresentationReady = nil }
+        if self.phrasePresenter === presented { self.phrasePresenter = nil; self.phraseAuthorizationReady = nil }
         self.phraseAdmission.finish(completion)
+        if self.wordDisplayBorrow?.request.id == id {
+          let cause: String
+          switch completion {
+          case .success: cause = "closed"
+          case .failure(let failure): cause = IOSWordDisplayBorrow.reason(failure)
+          }
+          self.wordDisplayBorrow?.end(cause)
+        }
         self.privacyCover.observeOperationSettlement()
-        if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
         self.completedPhraseParents.append(id)
         if self.completedPhraseParents.count > 8 { self.completedPhraseParents.removeFirst() }
-        let value: Any
-        switch completion {
-        case .success: value = ["version": 1, "id": id, "status": "closed"]
-        case .failure(.cancelled) where authenticated || presented.cancelledByUser:
-          value = ["version": 1, "id": id, "status": "cancelled"]
-        case .failure(let failure):
-          value = Self.flutterError(code: failure.channelCode, message: "Phrase viewing did not complete.",
-            diagnostic: presented.supportDiagnostic)
+        if !authenticated {
+          if case .failure(let failure) = completion {
+            result(Self.flutterError(code: failure.channelCode, message: "Phrase authorization did not complete."))
+          } else { result(["version": 1, "id": id, "status": "cancelled"]) }
         }
-        if authenticated { observation.finish(value) }
-        else { result(value) }
       }
-      presented = controller
-      rustAdmission.transition { phrasePresenter = controller }
-      let acceptCredential: () -> Void = { [weak self] in
-        guard let self, !authenticated, self.phrasePresenter === controller,
-              self.credentialOperations.operationID == credentialID, !self.credentialOperations.isRevoked else { return }
-        authenticated = true
-        self.phraseTerminal = observation
-        self.credentialOperations.complete(id: credentialID, value: nil)
-        self.privacyCover.observeOperationSettlement()
-      }
-      phraseCredentialAccepted = acceptCredential
-      let sourceWindow = presenter.viewIfLoaded?.window
-      let sourceScene = sourceWindow?.windowScene
-      controller.prepare { [weak self, weak presenter, weak controller, weak sourceWindow, weak sourceScene] outcome in
-        guard let self, let presenter, let controller else { return }
-        guard case .success = outcome, self.phrasePresenter === controller else { return }
-        acceptCredential()
-        guard authenticated else { controller.close(); return }
-        self.phrasePresentationReady = { [weak self, weak presenter, weak controller, weak sourceWindow, weak sourceScene] in
-          guard let self, let presenter, let controller, self.phrasePresenter === controller else { return }
-          guard self.lifecycleGate.ticketIfActive() != nil else { return }
-          self.phrasePresentationReady = nil
-          guard let sourceWindow, let sourceScene, self.accountDisplayIsSafe,
-                self.recoveryPresentationSource() === presenter,
-                presenter.viewIfLoaded?.window === sourceWindow, sourceWindow.windowScene === sourceScene,
-                presenter.presentedViewController == nil, !presenter.isBeingDismissed, !presenter.isBeingPresented else {
-            controller.interrupt(.unavailable); return
-          }
-          presenter.present(controller, animated: false)
+      presented = owner
+      rustAdmission.transition { phrasePresenter = owner }
+      owner.prepare { [weak self, weak owner] in
+        guard let self, let owner, !authenticated, self.phrasePresenter === owner,
+              self.credentialOperations.operationID == credentialID,
+              !self.credentialOperations.isRevoked else { owner?.close(); return }
+        // Keep the original bounded grant while the existing global public
+        // frame becomes safe. No W borrow or new acknowledgement is introduced.
+        self.phraseAuthorizationReady = { [weak self, weak owner] in
+          guard let self, let owner, !authenticated, self.phrasePresenter === owner,
+                self.credentialOperations.operationID == credentialID,
+                !self.credentialOperations.isRevoked,
+                self.vault.phrasePresentationIsCurrent(id: id),
+                self.lifecycleGate.ticketIfActive() != nil,
+                !self.privacyCover.requiresCover else { return }
+          self.phraseAuthorizationReady = nil
+          authenticated = true
+          result(["version": 1, "id": id, "status": "readAuthorized"])
         }
-        self.phrasePresentationReady?()
+        self.phraseAuthorizationReady?()
       }
     case "cancelPhraseView":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
@@ -3702,6 +3761,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         } else { result(["version": 1, "id": id, "status": "absent"]) }
         return
       }
+      if wordDisplayBorrow?.request.id == id { wordDisplayBorrow?.cancel() }
       presenter.close { cleanup in
         switch cleanup {
         case .success: result(["version": 1, "id": id, "status": "closed"])
@@ -3720,7 +3780,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       switch call.method {
       case "readSetupFlow": result(flow.snapshot)
-      case "cancelSetupFlow": flow.cancel { result($0) }
+      case "cancelSetupFlow":
+        if wordDisplayBorrow?.request.id == flow.id { wordDisplayBorrow?.end("cancelled") }
+        flow.cancel { result($0) }
       case "awaitSetupTermination":
         do { try flow.awaitTermination(request) { result($0) } }
         catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .native).channelCode,
@@ -3733,6 +3795,21 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe else {
           flow.interrupt(.inactive)
           result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
+        }
+        if request.action == .revealWords || request.action == .showWordsAgain,
+           privacyCover.requiresCover {
+          result(Self.flutterError(code: "vault_inactive", message: "Setup is awaiting its safe public frame.")); return
+        }
+        if request.action == .beginQuiz {
+          let words = IOSWordDisplayRequest(id: request.id, generation: request.generation, revision: request.revision)
+          guard let borrow = wordDisplayBorrow, borrow.request == words, borrow.delivered,
+                !borrow.closing, flow.matchesWords(words) else {
+            result(Self.flutterError(code: "invalid_argument", message: "Backup read does not match.")); return
+          }
+          borrow.end("continued")
+          guard !borrow.isOpen else {
+            result(Self.flutterError(code: "vault_busy", message: "Backup cleanup is pending.")); return
+          }
         }
         do { try flow.proceed(request, admitted: { self.credentialOperations.didAdmitSecurityOwner() }) { result($0) } }
         catch { result(Self.flutterError(code: "invalid_argument", message: "Setup step was not admitted.")) }

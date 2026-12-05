@@ -43,6 +43,17 @@ final class IOSAppPrivacyCover {
   func require(selectionChanged: Bool = false, republish: Bool = false) {
     precondition(Thread.isMainThread)
     install()
+    recordInstalledCover(selectionChanged: selectionChanged, republish: republish)
+  }
+
+  /// OS/window owners can install the same global cover directly. Record that
+  /// fact before W cleanup so its settlement still requires a fresh safe frame.
+  func observeInstalledCover() {
+    precondition(Thread.isMainThread)
+    recordInstalledCover(selectionChanged: false, republish: false)
+  }
+
+  private func recordInstalledCover(selectionChanged: Bool, republish: Bool) {
     let next = state()
     let changed = !requiresCover || next != observedState || selectionChanged || republish
     requiresCover = true

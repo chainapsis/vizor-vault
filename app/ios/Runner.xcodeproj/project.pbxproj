@@ -92,7 +92,7 @@
 		F822E40A280C87C415E05493 /* review.json in Resources */ = {isa = PBXBuildFile; fileRef = 01FFDF511171A56F4325DDBC /* review.json */; };
 		7D5345414C00000100000022 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
 		7D5345414C00000100000023 /* VaultPhrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000023 /* VaultPhrase.swift */; };
-		7D5345414C00000100000024 /* PhraseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000024 /* PhraseViewController.swift */; };
+		7D5345414C00000100000024 /* WordDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000024 /* WordDisplay.swift */; };
 		7D5041535300000100000060 /* VaultPassphrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000060 /* VaultPassphrase.swift */; };
 		7D5041535300000100000061 /* PassphraseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000061 /* PassphraseViewController.swift */; };
 		7D5041535300000100000062 /* PassphraseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000062 /* PassphraseTests.swift */; };
@@ -235,7 +235,7 @@
 		0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSCurrentSharedPairingE2E.swift; sourceTree = "<group>"; };
 		B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppFlowUITests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000023 /* VaultPhrase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPhrase.swift; sourceTree = "<group>"; };
-		7D5345414C00000200000024 /* PhraseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhraseViewController.swift; sourceTree = "<group>"; };
+		7D5345414C00000200000024 /* WordDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordDisplay.swift; sourceTree = "<group>"; };
 		A52500000000000200000001 /* ScanPreviewPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPreviewPresentation.swift; sourceTree = "<group>"; };
 		A52500000000000200000002 /* ScanPreviewRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPreviewRenderer.swift; sourceTree = "<group>"; };
 		F25000000000000200000001 /* SelectedScanState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectedScanState.swift; sourceTree = "<group>"; };
@@ -413,7 +413,7 @@
 				7D5345414C00000200000091 /* QrLifetime.swift */,
 				7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */,
 				7D5345414C0000020000002A /* VaultRetirement.swift */,
-				7D5345414C00000200000024 /* PhraseViewController.swift */,
+				7D5345414C00000200000024 /* WordDisplay.swift */,
 				7D5041535300000200000060 /* VaultPassphrase.swift */,
 				7D5041535300000200000061 /* PassphraseViewController.swift */,
 				7D5345414C00000200000023 /* VaultPhrase.swift */,
@@ -746,7 +746,7 @@
 				7D5345414C00000100000091 /* QrLifetime.swift in Sources */,
 				7D5345414C00000100000090 /* QrAutoClosePreferenceTransaction.swift in Sources */,
 				7D5345414C0000010000002A /* VaultRetirement.swift in Sources */,
-				7D5345414C00000100000024 /* PhraseViewController.swift in Sources */,
+				7D5345414C00000100000024 /* WordDisplay.swift in Sources */,
 				7D5041535300000100000060 /* VaultPassphrase.swift in Sources */,
 				7D5041535300000100000061 /* PassphraseViewController.swift in Sources */,
 				7D5345414C00000100000023 /* VaultPhrase.swift in Sources */,

@@ -5,7 +5,7 @@ enum IOSSetupBackupPhase: String {
 }
 
 enum IOSSetupBackupAction: String {
-  case revealWords, showWordsAgain, save
+  case revealWords, showWordsAgain, beginQuiz, save
 }
 
 /// Public UI correlation only. Custody tokens, credentials and word data are
@@ -89,7 +89,7 @@ final class IOSSetupFlowOwner {
   typealias Reply = (Snapshot) -> Void
   typealias Start = (IOSWalletCredentialMethod, Bool, @escaping () -> Void) throws -> Void
   private enum Phase: String {
-    case lockChoice, nativeFlow, backupIntroduction, backupExhausted, backupConfirmed, saving
+    case lockChoice, nativeFlow, backupIntroduction, wordsReady, backupExhausted, backupConfirmed, saving
     case completed, cancelled, cancelledAfterBackupExhaustion, failed
   }
   private enum NativeReturn { case credentials, words }
@@ -114,6 +114,7 @@ final class IOSSetupFlowOwner {
   private var backupActionInFlight = false
   private var nativeReturn: NativeReturn?
   private var biometricNoticeLater = false
+  private var deliveredWordsRevision: Int64?
   private var cancellationWaiters: [Reply] = []
   private var cancelling = false
   private var failure: IOSVaultFailure?
@@ -139,6 +140,13 @@ final class IOSSetupFlowOwner {
     }
   }
   var isPublicChoice: Bool { !isTerminal && phase != .nativeFlow }
+  func matchesWords(_ request: IOSWordDisplayRequest) -> Bool {
+    mode == .create && phase == .wordsReady && !cancelling &&
+      request.id == id && request.generation == generation && request.revision == revision
+  }
+  func deliveredWords(_ request: IOSWordDisplayRequest) {
+    if matchesWords(request) { deliveredWordsRevision = revision }
+  }
 
   func matches(_ request: IOSSetupFlowRequest) -> Bool {
     id == request.id && generation == request.generation
@@ -186,15 +194,24 @@ final class IOSSetupFlowOwner {
             !cancelling, !backupActionInFlight, pendingContinue == nil,
             (phase == .backupIntroduction && action == .revealWords)
               || (phase == .backupExhausted && action == .showWordsAgain)
+              || (phase == .wordsReady && action == .beginQuiz && deliveredWordsRevision == revision)
               || (phase == .backupConfirmed && action == .save) else { throw IOSVaultFailure.invalidInput }
       admitted()
       pendingContinue = reply
       backupActionInFlight = true
-      if action != .save {
+      if action == .beginQuiz {
         phase = .nativeFlow; revision += 1
         nativeReturn = .words
       }
-      do { try continueBackup(action) }
+      do {
+        try continueBackup(action)
+        if action == .revealWords || action == .showWordsAgain {
+          phase = .wordsReady; revision += 1; deliveredWordsRevision = nil
+          backupActionInFlight = false
+          pendingContinue = nil
+          reply(snapshot)
+        }
+      }
       catch { interrupt((error as? IOSVaultFailure) ?? .native) }
       return
     }

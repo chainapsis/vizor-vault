@@ -62,6 +62,12 @@ class SceneDelegate: FlutterSceneDelegate {
       observer.accessibilityElementsHidden = true
       observer.onUnsafe = { [weak self] in
         guard let self, self.nativeBridge.hasPrivatePresentation else { return }
+        if self.nativeBridge.hasDeliveredWordDisplay {
+          self.nativeBridge.wordDisplayWillCover(reason: "exposure")
+          self.installPrivacyCover()
+          self.nativeBridge.wordDisplayDidCover()
+          return
+        }
         // The phrase observer knows whether words were visible. Do not replace
         // its screenshot exposure result with a generic cancellation first.
         guard !self.nativeBridge.hasPhrasePresentation else { return }
@@ -71,8 +77,10 @@ class SceneDelegate: FlutterSceneDelegate {
       observer.onCaptureChange = { [weak self, weak observer] in
         guard let self, let observer else { return }
         if !observer.isSafe, self.nativeBridge.hasPrivatePresentation {
+          self.nativeBridge.wordDisplayWillCover(reason: "capture")
           self.installPrivacyCover()
           self.nativeBridge.captureProtectionChanged()
+          self.nativeBridge.wordDisplayDidCover()
         } else if observer.isSafe {
           self.nativeBridge.resumeCredentialVisualProtectionIfSafe()
         }

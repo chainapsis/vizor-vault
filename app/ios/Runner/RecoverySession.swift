@@ -266,6 +266,13 @@ final class IOSRecoverySession {
     }
   }
 
+  /// Retire W's indices before mounting Q. The same Rust draft still owns the
+  /// challenge; only its explicit beginQuiz may supply native candidate words.
+  func discardDisplayWords() {
+    guard mode == .create, phase == .revealing else { return }
+    indices.erase(); selectedCount = 0
+  }
+
   func quizOption(_ position: Int) -> String? {
     guard phase == .confirming, quizIndex != nil, (0..<5).contains(position) else { return nil }
     return dictionary[quizOptions.index(at: position)]

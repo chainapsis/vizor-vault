@@ -228,8 +228,10 @@ final class IOSScanPreviewHost: UIView {
     return host
   }
 
+  static let privacyCoverInstalled = Notification.Name("vault.privacy-cover-installed")
   static func installPrivacyCover(in window: UIWindow) {
     privacyCoverAppearance.install(in: window, tag: privacyCoverTag)
+    NotificationCenter.default.post(name: privacyCoverInstalled, object: window)
   }
 
   static func makePrivacyCover(frame: CGRect) -> UIView {
