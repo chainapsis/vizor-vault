@@ -170,69 +170,74 @@ class _WalletNamePageState extends State<WalletNamePage> {
       },
       title: 'Name and picture',
       content: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _focus.requestFocus,
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: c.darkCard,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.circular(28),
+        TextFieldTapRegion(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _focus.requestFocus,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: c.darkCard,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(28),
+                ),
               ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-              child: Column(
-                children: [
-                  SizedBox.square(
-                    dimension: 72,
-                    child: Swap(
-                      scale: .9,
-                      child: AccountAvatarImage(
-                        key: ValueKey(_avatar),
-                        avatar: _avatar,
-                        size: 72,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  VaultIdentifiedSemantics(
-                    identifier: VaultSemanticIds.settingsNameInput,
-                    child: TextField(
-                      controller: _name,
-                      focusNode: _focus,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      enableIMEPersonalizedLearning: false,
-                      smartQuotesType: SmartQuotesType.disabled,
-                      smartDashesType: SmartDashesType.disabled,
-                      spellCheckConfiguration:
-                          const SpellCheckConfiguration.disabled(),
-                      autofillHints: null,
-                      enableInteractiveSelection: false,
-                      contextMenuBuilder: null,
-                      textAlign: TextAlign.center,
-                      textInputAction: TextInputAction.done,
-                      textCapitalization: TextCapitalization.words,
-                      onChanged: (_) => setState(() {}),
-                      onSubmitted: (_) => unawaited(_save()),
-                      style: nameStyle,
-                      cursorColor: c.onDarkCard,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                        contentPadding: EdgeInsets.zero,
-                        hintText: 'Vault name',
-                        hintStyle: nameStyle.copyWith(
-                          color: c.onDarkCard.withValues(alpha: .6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 40,
+                ),
+                child: Column(
+                  children: [
+                    SizedBox.square(
+                      dimension: 72,
+                      child: Swap(
+                        scale: .9,
+                        child: AccountAvatarImage(
+                          key: ValueKey(_avatar),
+                          avatar: _avatar,
+                          size: 72,
                         ),
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 24),
+                    VaultIdentifiedSemantics(
+                      identifier: VaultSemanticIds.settingsNameInput,
+                      child: TextField(
+                        controller: _name,
+                        focusNode: _focus,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        enableIMEPersonalizedLearning: false,
+                        smartQuotesType: SmartQuotesType.disabled,
+                        smartDashesType: SmartDashesType.disabled,
+                        spellCheckConfiguration:
+                            const SpellCheckConfiguration.disabled(),
+                        autofillHints: null,
+                        enableInteractiveSelection: false,
+                        contextMenuBuilder: null,
+                        textAlign: TextAlign.center,
+                        textInputAction: TextInputAction.done,
+                        textCapitalization: TextCapitalization.words,
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => unawaited(_save()),
+                        style: nameStyle,
+                        cursorColor: c.onDarkCard,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          contentPadding: EdgeInsets.zero,
+                          hintText: 'Vault name',
+                          hintStyle: nameStyle.copyWith(
+                            color: c.onDarkCard.withValues(alpha: .6),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
