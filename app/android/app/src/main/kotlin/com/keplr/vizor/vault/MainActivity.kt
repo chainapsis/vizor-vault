@@ -1988,6 +1988,7 @@ open class MainActivity : FlutterActivity() {
     ): Boolean = false
 
     private var homePresentationEffects: HomePresentationEffects? = null
+    private var keyboardFrame: KeyboardFrame? = null
     private val credentialNativeCover by lazy { CredentialNativeCover(this) }
     private var flutterCredentialHost: FlutterCredentialHost? = null
     private var credentialFlutterEngine: FlutterEngine? = null
@@ -2041,6 +2042,8 @@ open class MainActivity : FlutterActivity() {
             retired = ::retireFlutterCredential, publicWaiting = ::publishCredentialWaiting)
         homePresentationEffects?.dispose()
         homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger)
+        keyboardFrame?.dispose()
+        keyboardFrame = KeyboardFrame(this, flutterEngine.dartExecutor.binaryMessenger)
         qrAutoClose.read()
         oneTimeVerification.bootstrap()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
@@ -2630,6 +2633,8 @@ open class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         if (credentialFlutterEngine === flutterEngine) {
+            keyboardFrame?.dispose()
+            keyboardFrame = null
             flutterCredentialHost?.close()
             walletPublicPresentationHost?.close()
             walletPublicPresentationHost = null
@@ -2844,6 +2849,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        keyboardFrame?.dispose()
+        keyboardFrame = null
         flutterCredentialHost?.close()
         flutterCredentialHost = null
         walletPublicPresentationHost?.close()
