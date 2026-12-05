@@ -4,6 +4,118 @@ import UIKit
 
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
+/// Process-wide selection-lock timing, separate from immediate private-input retirement.
+/// The clock and protected-data check also run on worker admission, not just timers.
+final class IOSAutoLockController {
+  typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
+  private let mutex = NSLock()
+  private let now: () -> TimeInterval
+  private let protectedDataAvailable: () -> Bool
+  private let schedule: Schedule
+  private let requestLock: () -> Void
+  private var background = false
+  private var deadline: TimeInterval?
+  private var epoch: UInt64 = 0
+  private var cancelTimer: (() -> Void)?
+  private var lockIssued = false
+  private var blocked = false
+
+  init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+       protectedDataAvailable: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
+       schedule: @escaping Schedule = { delay, callback in
+         let work = DispatchWorkItem(block: callback)
+         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+         return { work.cancel() }
+       }, requestLock: @escaping () -> Void) {
+    self.now = now; self.protectedDataAvailable = protectedDataAvailable
+    self.schedule = schedule; self.requestLock = requestLock
+  }
+  deinit { cancelTimer?() }
+
+  var requiresCover: Bool {
+    mutex.lock(); defer { mutex.unlock() }
+    return blocked || !protectedDataAvailable()
+  }
+
+  @discardableResult
+  func didEnterBackground(delaySeconds: Int, retirePrivate: () -> Void = {}) -> Bool {
+    precondition([0, 30, 60].contains(delaySeconds))
+    mutex.lock()
+    guard !background else { mutex.unlock(); return false }
+    background = true; epoch &+= 1
+    deadline = now() + Double(delaySeconds)
+    let observed = epoch
+    mutex.unlock()
+    retirePrivate()
+    checkTimer(observed)
+    return true
+  }
+
+  func didBecomeActive() {
+    mutex.lock()
+    let notify = enforceLocked()
+    background = false; deadline = nil; epoch &+= 1
+    cancelTimer?(); cancelTimer = nil
+    mutex.unlock()
+    if notify { requestLock() }
+  }
+
+  func admitsProtectedWork() -> Bool {
+    mutex.lock()
+    let notify = enforceLocked()
+    let allowed = !background && !blocked && protectedDataAvailable()
+    if allowed { lockIssued = false }
+    mutex.unlock()
+    if notify { requestLock() }
+    return allowed
+  }
+
+  func lockImmediately() {
+    mutex.lock(); let notify = requireLockLocked(); mutex.unlock()
+    if notify { requestLock() }
+  }
+
+  /// Called only after the existing native lock/drain actually succeeds.
+  func didLock() {
+    mutex.lock(); blocked = false; mutex.unlock()
+  }
+
+  private func enforceLocked() -> Bool {
+    let instant = now()
+    if !protectedDataAvailable() || !instant.isFinite || deadline.map({ instant >= $0 }) == true {
+      return requireLockLocked()
+    }
+    return false
+  }
+
+  private func requireLockLocked() -> Bool {
+    let notify = !lockIssued
+    lockIssued = true; deadline = nil; epoch &+= 1
+    if notify { blocked = true }
+    cancelTimer?(); cancelTimer = nil
+    return notify
+  }
+
+  private func checkTimer(_ observed: UInt64) {
+    mutex.lock()
+    guard background, observed == epoch, let deadline else { mutex.unlock(); return }
+    let notify = enforceLocked()
+    guard self.deadline != nil else {
+      mutex.unlock()
+      if notify { requestLock() }
+      return
+    }
+    let remaining = deadline - now()
+    mutex.unlock()
+    if notify { requestLock(); return }
+    let cancel = schedule(max(0, remaining)) { [weak self] in self?.checkTimer(observed) }
+    mutex.lock()
+    if background, observed == epoch, self.deadline != nil { cancelTimer = cancel }
+    else { cancel() }
+    mutex.unlock()
+  }
+}
+
 enum IOSQrAutoClosePolicy: Equatable { case untimed, timed }
 
 struct IOSQrAutoClosePreferenceObservation: Equatable {
@@ -89,6 +201,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
   private let qrFault: (IOSQrAutoCloseStoreFaultPoint) throws -> Void
   private let oneTimeFault: (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void
   private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
+  private var autoLockURL: URL { directory.appendingPathComponent("auto-lock.v1") }
   private var oneTimeAddressVerificationURL: URL {
     directory.appendingPathComponent("one-time-address-verification.v1")
   }
@@ -102,6 +215,26 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
        oneTimeFault: @escaping (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void = { _ in }) {
     self.directory = directory; self.removeItem = removeItem; self.qrFault = qrFault
     self.oneTimeFault = oneTimeFault
+  }
+
+  func readAutoLockDelay() throws -> Int {
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+      if errno == ENOENT { return 30 }
+      throw IOSPresentationFailure.storage
+    }
+    try validateDirectoryForQrPreference()
+    guard let bytes = try read(autoLockURL, maximum: 2) else { return 30 }
+    guard bytes.count == 2, bytes[0] == 1, [0, 30, 60].contains(bytes[1]) else {
+      throw IOSPresentationFailure.storage
+    }
+    return Int(bytes[1])
+  }
+
+  func writeAutoLockDelay(_ seconds: Int) throws {
+    guard [0, 30, 60].contains(seconds) else { throw IOSPresentationFailure.invalid }
+    try write(autoLockURL, bytes: Data([1, UInt8(seconds)]))
+    guard try readAutoLockDelay() == seconds else { throw IOSPresentationFailure.storage }
   }
 
   func readOneTimeAddressVerification() throws -> Bool {
@@ -577,6 +710,14 @@ enum IOSPresentationRequest {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "enabled"],
           isVersionOne(source["version"]) else { return nil }
     return strictBoolean(source["enabled"])
+  }
+  static func autoLockSet(_ value: Any?) -> Int? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "delaySeconds"],
+          isVersionOne(source["version"]), let number = source["delaySeconds"] as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(),
+          ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: number.objCType)),
+          [0, 30, 60].contains(number.int64Value) else { return nil }
+    return number.intValue
   }
   static func selectedRead(_ value: Any?) -> Bool {
     guard let source = value as? [String: Any], Set(source.keys) == ["version"],

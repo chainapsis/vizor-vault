@@ -50,7 +50,7 @@ import UIKit
   }
 
   override func applicationDidEnterBackground(_ application: UIApplication) {
-    NativeBridge.shared.resetSensitiveState()
+    NativeBridge.shared.didEnterBackground()
     super.applicationDidEnterBackground(application)
   }
 
