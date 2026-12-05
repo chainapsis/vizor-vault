@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
+import '../theme/vault_icons.dart';
 import 'pressable.dart';
 
 /// Current password input only: no restoration, editing history or comparison.
@@ -81,6 +82,7 @@ class VaultSecretTextField extends StatefulWidget {
     required this.enabled,
     this.error = false,
     this.identifier,
+    this.semanticLabel,
     this.focusNode,
     this.onChanged,
     this.onSubmitted,
@@ -94,6 +96,9 @@ class VaultSecretTextField extends StatefulWidget {
 
   /// A static public control role, never an input or operation identity.
   final String? identifier;
+
+  /// Static public purpose when the visible label uses shorter interface copy.
+  final String? semanticLabel;
   final FocusNode? focusNode;
   final VoidCallback? onChanged, onSubmitted;
   final TextInputAction textInputAction;
@@ -402,22 +407,37 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     final textSize = painter.size;
     painter.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateGeometry());
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ExcludeSemantics(
-          child: Text(widget.label, style: context.type.callout),
+    final purpose = widget.semanticLabel ?? widget.label;
+    return GestureDetector(
+      onTap: _enabled ? _requestInput : null,
+      excludeFromSemantics: true,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        key: _editorKey,
+        padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
+        decoration: ShapeDecoration(
+          color: c.surface,
+          shadows: VaultShadows.raised(c),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(VaultRadius.row),
+            side: BorderSide(
+              color: widget.error
+                  ? c.danger
+                  : focused
+                  ? c.ink
+                  : Colors.transparent,
+              width: VaultStroke.outline,
+            ),
+          ),
         ),
-        const SizedBox(height: 8),
-        Row(
+        child: Row(
           children: [
             Expanded(
               child: Semantics(
                 identifier: widget.identifier,
-                label: widget.label,
-                // A native text-field semantics proxy can expose its live input
-                // even when the Dart semantics value is empty.
+                label: purpose,
+                // A native text-field proxy can expose live input despite an
+                // empty Dart value. The public purpose remains a button.
                 button: true,
                 enabled: _enabled,
                 focusable: _enabled,
@@ -438,95 +458,82 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                     focusNode: _focusNode,
                     canRequestFocus: _enabled,
                     includeSemantics: false,
-                    child: GestureDetector(
-                      onTap: _enabled ? _requestInput : null,
-                      excludeFromSemantics: true,
-                      behavior: HitTestBehavior.opaque,
-                      child: Container(
-                        key: _editorKey,
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        foregroundDecoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: widget.error
-                                ? c.danger
-                                : focused
-                                ? c.ink
-                                : c.inkTertiary,
-                            width: focused || widget.error
-                                ? VaultStroke.outline
-                                : 1,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          widget.label,
+                          style: context.type.footnote.copyWith(
+                            color: c.inkSecondary,
                           ),
                         ),
-                        child: ClipRect(
-                          key: _viewportKey,
-                          child: SelectionContainer.disabled(
-                            child: SingleChildScrollView(
-                              controller: _scroll,
-                              scrollDirection: Axis.horizontal,
-                              child: SizedBox(
-                                width: textSize.width + 2,
-                                height: textSize.height,
-                                child: Stack(
-                                  children: [
-                                    Text(
-                                      display,
-                                      style: style,
-                                      textDirection: TextDirection.ltr,
-                                    ),
-                                    Positioned(
-                                      left: caretX,
-                                      top: 0,
-                                      child: SizedBox(
-                                        key: _caretKey,
-                                        width: 2,
-                                        height: textSize.height,
-                                        child: ColoredBox(
-                                          color: focused
-                                              ? c.ink
-                                              : Colors.transparent,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: ClipRect(
+                            key: _viewportKey,
+                            child: SelectionContainer.disabled(
+                              child: SingleChildScrollView(
+                                controller: _scroll,
+                                scrollDirection: Axis.horizontal,
+                                child: SizedBox(
+                                  width: textSize.width + 2,
+                                  height: textSize.height,
+                                  child: Stack(
+                                    children: [
+                                      Text(
+                                        display,
+                                        style: style,
+                                        textDirection: TextDirection.ltr,
+                                      ),
+                                      Positioned(
+                                        left: caretX,
+                                        top: 0,
+                                        child: SizedBox(
+                                          key: _caretKey,
+                                          width: 2,
+                                          height: textSize.height,
+                                          child: ColoredBox(
+                                            color: focused
+                                                ? c.ink
+                                                : Colors.transparent,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
             Pressable(
               semanticLabel:
-                  '${_revealed ? 'Hide' : 'Show'} ${widget.label.toLowerCase()}',
+                  '${_revealed ? 'Hide' : 'Show'} ${purpose.toLowerCase()}',
               onPressed: _enabled
                   ? () {
                       setState(() => _revealed = !_revealed);
                       _requestInput();
                     }
                   : null,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                child: Center(
-                  child: Text(
-                    _revealed ? 'Hide' : 'Show',
-                    style: context.type.callout,
-                  ),
+              child: SizedBox.square(
+                dimension: 48,
+                child: Icon(
+                  _revealed ? VaultIcons.eyeOff : VaultIcons.eye,
+                  size: 22,
+                  color: c.inkSecondary,
                 ),
               ),
             ),
           ],
         ),
-      ],
+      ),
     );
   }
 }

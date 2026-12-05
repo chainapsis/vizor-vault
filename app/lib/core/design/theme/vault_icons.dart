@@ -38,6 +38,10 @@ abstract final class VaultIcons {
   static const warnLine = IconData(0xf8b6, fontFamily: _symbols); // error
   static const info = IconData(0xe88e, fontFamily: _symbols); // info
   static const eye = IconData(0xe8f4, fontFamily: _symbols); // visibility
+  static const eyeOff = IconData(
+    0xe8f5,
+    fontFamily: _symbols,
+  ); // visibility_off
   static const forbid = IconData(0xf08c, fontFamily: _symbols); // block
   static const key = IconData(0xe73c, fontFamily: _symbols); // key
   static const qrCode = IconData(0xe00a, fontFamily: _symbols); // qr_code_2
