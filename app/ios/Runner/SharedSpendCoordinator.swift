@@ -360,7 +360,6 @@ final class IOSSigningRoundReview {
           let total = Self.uint(content["total_leaving_zat"], maximum: 2_100_000_000_000_000),
           let fee = Self.uint(content["fee_zat"], maximum: 2_100_000_000_000_000),
           total >= fee else { return nil }
-    if total == fee { return ["kind": "request"] }
     let fraction = String(format: "%08d", total % 100_000_000)
       .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
     let whole = String(total / 100_000_000)

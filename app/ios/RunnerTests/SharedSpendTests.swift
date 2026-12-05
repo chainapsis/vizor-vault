@@ -350,13 +350,25 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(parsed.pinSigningDetail?["display"] as? String, "0.0003 ZEC")
     XCTAssertEqual(Set(parsed.pinSigningDetail?.keys.map { $0 } ?? []), ["kind", "display"])
 
-    // A fee-only internal movement is an ordinary request, without an invented
-    // recipient-derived amount. The immutable Rust aggregate remains authority.
+    // An internal movement displays the same Rust total, which is only the fee.
+    // Do not derive a replacement amount from its owned outputs.
     content["total_leaving_zat"] = content["fee_zat"]
     review["content"] = content
     let internalMove = try XCTUnwrap(parseRustSchemaTwoRound(review, binding: fixture.binding))
-    XCTAssertEqual(internalMove.pinSigningDetail?["kind"] as? String, "request")
-    XCTAssertEqual(Set(internalMove.pinSigningDetail?.keys.map { $0 } ?? []), ["kind"])
+    XCTAssertEqual(internalMove.pinSigningDetail?["kind"] as? String, "amount")
+    XCTAssertEqual(internalMove.pinSigningDetail?["display"] as? String, "0.0002 ZEC")
+    XCTAssertEqual(Set(internalMove.pinSigningDetail?.keys.map { $0 } ?? []), ["kind", "display"])
+
+    content["total_leaving_zat"] = 0
+    review["content"] = content
+    let invalidTotal = try XCTUnwrap(parseRustSchemaTwoRound(review, binding: fixture.binding))
+    XCTAssertNil(invalidTotal.pinSigningDetail)
+  }
+
+  func testCredentialSummaryKeepsVoteWithoutAnAmount() throws {
+    let vote = try XCTUnwrap(parseVotingRound(votingRoundProjection()))
+    XCTAssertEqual(vote.pinSigningDetail?["kind"] as? String, "vote")
+    XCTAssertEqual(Set(vote.pinSigningDetail?.keys.map { $0 } ?? []), ["kind"])
   }
 
   func testSigningRoundRustSchemaTwoFixtureAndDerivedResponseBounds() {
