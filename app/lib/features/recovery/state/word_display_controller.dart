@@ -93,7 +93,9 @@ final class WordDisplayController extends ChangeNotifier
       try {
         await _cancel();
       } catch (_) {
-        if (error is WordDisplayTerminationFailure) {
+        if (error is NativeFailure &&
+            (error is WordDisplayTerminationFailure ||
+                error.code == 'vault_recovery_screenshot_exposure')) {
           throw WordDisplayTerminationFailure(error.code, true);
         }
         throw const WordDisplayTerminationFailure('vault_storage', true);
