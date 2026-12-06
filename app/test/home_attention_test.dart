@@ -395,7 +395,26 @@ void main() {
           expect(find.byType(ResultScaffold), findsOneWidget);
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
-          expect(find.text(ScreenCopy.close).hitTestable(), findsOneWidget);
+          final homeActions = const {
+            'binding_mismatch',
+            'network_mismatch',
+            'unsupported_version',
+            'one_time_address_verification_disabled',
+          }.contains(code);
+          final exitLabel = homeActions
+              ? ScreenCopy.backToHome
+              : ScreenCopy.close;
+          final exit = find.bySemanticsIdentifier(
+            VaultSemanticIds.actionCloseRequest,
+          );
+          expect(exit.hitTestable(), findsOneWidget);
+          expect(find.text(exitLabel).hitTestable(), findsOneWidget);
+          expect(
+            find
+                .bySemanticsIdentifier(VaultSemanticIds.actionClose)
+                .hitTestable(),
+            homeActions ? findsOneWidget : findsNothing,
+          );
           expect(
             find.bySemanticsIdentifier(VaultSemanticIds.actionScanRequest),
             findsNothing,
@@ -417,7 +436,7 @@ void main() {
             scenario: '$scenario-home$suffix',
             viewport: viewport,
             primaryControls: [
-              ScreenCopy.close,
+              exitLabel,
               if (code == 'invalid_input' || code == 'network_mismatch')
                 ScreenCopy.scanAgain,
               if (code == 'binding_mismatch') ScreenCopy.lockVault,
@@ -454,7 +473,7 @@ void main() {
             await tester.pumpAndSettle();
           } else {
             expect(find.text(ScreenCopy.scanAgain), findsNothing);
-            await tester.tap(find.text(ScreenCopy.close));
+            await tester.tap(exit);
             await tester.pumpAndSettle();
           }
           expect(app.pendingHomeAttention, isNull);

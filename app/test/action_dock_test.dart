@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
@@ -17,12 +19,15 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/phrase_fakes.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -48,7 +53,11 @@ void main() {
   ]) {
     for (final (scenario, label, compactLabel) in const [
       ('account', 'Show account QR', null),
-      ('phrase', 'Slide to view secret passphrase', 'View secret passphrase'),
+      (
+        'phrase-retry',
+        'Slide to view secret passphrase',
+        'View secret passphrase',
+      ),
       ('address', 'Close', null),
       ('request', 'Cancel scan', null),
       ('preparation', 'Check this phone', null),
@@ -68,6 +77,9 @@ void main() {
         final native = CustodyObservationNative();
         final signer = VaultController(native);
         final accounts = RecordingAccountService();
+        final phrase = RecordingPhraseService()
+          ..onLaunch = () =>
+              Future.error(const NativeFailure('vault_unavailable'));
         final requests = RecordingSharedSpendService()..installChannel();
         addTearDown(requests.dispose);
         final app = AppController(
@@ -84,6 +96,7 @@ void main() {
                 : RecoveryProfile.androidStrongBox.wireId,
           ),
           accountService: accounts,
+          phraseService: phrase,
           sharedSpendService: requests,
           requestCameraService: RequestCamera(),
         );
@@ -95,7 +108,7 @@ void main() {
         switch (scenario) {
           case 'account':
             app.openAccountReveal();
-          case 'phrase':
+          case 'phrase-retry':
             app.openPhraseView();
           case 'address':
             app.openAddressCheck();
@@ -133,10 +146,11 @@ void main() {
               'removal',
               'address',
               'storage',
+              'phrase-retry',
             }.contains(scenario);
         final primary = scenario == 'account'
             ? vaultControl(VaultSemanticIds.accountExportApprove)
-            : const {'phrase', 'removal'}.contains(scenario)
+            : const {'phrase-retry', 'removal'}.contains(scenario)
             ? find.byType(SlideToApprove)
             : scenario == 'address'
             ? vaultControl(VaultSemanticIds.actionPageClose)
@@ -180,7 +194,8 @@ void main() {
           greaterThanOrEqualTo(
             scenario == 'request'
                 ? 44
-                : usesFoundationDock && scenario != 'removal'
+                : usesFoundationDock &&
+                      !const {'removal', 'phrase-retry'}.contains(scenario)
                 ? 50
                 : 56,
           ),
@@ -198,6 +213,8 @@ void main() {
           );
           final lowerAction = scenario == 'storage'
               ? vaultControl(VaultSemanticIds.recoverySteps)
+              : scenario == 'phrase-retry'
+              ? vaultControl(VaultSemanticIds.phraseClose)
               : find.byKey(const ValueKey('review-cancel-request'));
           final lowerActionRect = lowerAction.evaluate().isEmpty
               ? null
@@ -239,10 +256,12 @@ void main() {
         }
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
-        if (scenario == 'account' || scenario == 'phrase') {
+        if (scenario == 'account' || scenario == 'phrase-retry') {
           expect(find.byType(CheckboxListTile), findsNothing);
-          if (scenario == 'phrase') {
+          if (scenario == 'phrase-retry') {
             expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
+            expect(phrase.launches, hasLength(1));
+            expect(app.phraseBusy, isFalse);
           } else {
             expect(
               tester
@@ -262,11 +281,75 @@ void main() {
           expect(slide.label, label);
           expect(slide.compactLabel, compactLabel);
           expect(find.bySemanticsLabel(label).hitTestable(), findsOneWidget);
-          expect(find.text(label).hitTestable(), findsOneWidget);
+          if (scenario == 'phrase-retry') {
+            expect(slide.presentationLabel, 'Slide to view');
+            expect(find.text('Slide to view').hitTestable(), findsOneWidget);
+          } else {
+            expect(find.text(label).hitTestable(), findsOneWidget);
+          }
         }
         expect(tester.takeException(), isNull);
         if (scenario == 'request') await app.closeRequestReview();
       });
     }
+    testWidgets(
+      'phrase native handoff Close stays reachable at ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final signer = VaultController(CustodyObservationNative());
+        final outcome = Completer<PhraseOutcome>();
+        final phrase = RecordingPhraseService();
+        phrase.onLaunch = () => outcome.future;
+        phrase.onCancel = () async {
+          if (!outcome.isCompleted) {
+            outcome.complete(PhraseOutcome.cancelled);
+          }
+        };
+        final app = AppController(
+          signer,
+          phraseService: phrase,
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        app.openPhraseView();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            home: ProductShell(controller: app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.phraseView);
+        expect(app.phraseBusy, isTrue);
+        expect(phrase.launches, hasLength(1));
+        expect(find.byType(SlideToApprove), findsNothing);
+        expect(find.byType(foundation.Dock), findsNothing);
+        expect(find.byType(VaultActionDock), findsNothing);
+        final close = vaultControl(VaultSemanticIds.phraseClose);
+        expect(close.hitTestable(), findsOneWidget);
+        final before = tester.getRect(close);
+        expect(before.height, greaterThanOrEqualTo(44));
+        expect(before.top, greaterThanOrEqualTo(tester.view.padding.top));
+        expect(before.right, lessThanOrEqualTo(viewport.size.width));
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.getRect(close), before);
+        expect(phrase.launches, hasLength(1));
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+        expect(phrase.cancellations, [phrase.launches.single]);
+        expect(app.stage, AppStage.shell);
+        expect(app.busy, isFalse);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   }
 }
