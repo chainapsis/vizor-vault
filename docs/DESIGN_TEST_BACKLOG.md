@@ -54,6 +54,12 @@ Why: Choose crimson text and symbol roles by semantic context. A universal token
 
 Why: Terminology and identifier naming remain editorial/API review rules: fixed-string tests cannot judge every future phrase or whether an identifier is a stored contract. Existing concrete copy assertions remain in their screen tests.
 
+**Unresolved implementation difference.**
+
+> Payment review, receive address and address verdicts share aligned address columns.
+
+Observed: Primary payment PayeeCard/AddressBlock, receive and designed verdicts use aligned columns, but some reachable payment review details still use ordinary VaultChunkedValue wrapping (for example SpendReviewDetails retained-output addresses and SigningIntentReview transaction details). Keep the broad rule rather than treating signing-account alignment as address coverage; no product layout is changed.
+
 ### Settings presentation
 
 **Judgment retained.** Native shadow roles are platform adaptations rather than a proven four-layer shadow match. The exact-space warning keeps its existing native label treatment; exact comparison alone does not supply a designed warning. Do not add screen-specific title fitting or size overrides.

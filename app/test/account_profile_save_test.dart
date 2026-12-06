@@ -9,6 +9,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/motion/swap.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
@@ -85,7 +86,7 @@ void main() {
       testWidgets(
         'profile Save $mode preserves selection and destination on $platform',
         (tester) async {
-          tester.view.physicalSize = const Size(375, 812);
+          tester.view.physicalSize = const Size(375, 640);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           final native = _MetadataNative(generation += 10);
@@ -205,6 +206,26 @@ void main() {
                 .dy,
             greaterThan(tester.getTopLeft(darkCard).dy),
           );
+          final saveControl = vaultControl(VaultSemanticIds.settingsNameSave);
+          expect(
+            find.ancestor(of: saveControl, matching: find.byType(Dock)),
+            findsOneWidget,
+          );
+          expect(
+            find.ancestor(of: saveControl, matching: find.byType(Scrollable)),
+            findsNothing,
+          );
+          final saveBeforeScroll = tester.getRect(saveControl);
+          final scroll = find
+              .ancestor(of: nameInput, matching: find.byType(Scrollable))
+              .first;
+          final scrollPosition = tester.state<ScrollableState>(scroll).position;
+          expect(scrollPosition.maxScrollExtent, greaterThan(0));
+          scrollPosition.jumpTo(scrollPosition.maxScrollExtent);
+          await pumpFrames(tester);
+          expect(tester.getRect(saveControl), saveBeforeScroll);
+          scrollPosition.jumpTo(0);
+          await pumpFrames(tester);
           if (mode != 'name only') {
             final picture = vaultControl(
               VaultSemanticIds.settingsProfileImageOption('02'),
@@ -227,6 +248,13 @@ void main() {
           }
           tester.view.viewInsets = const FakeViewPadding(bottom: 300);
           await pumpFrames(tester);
+          expect(saveControl.hitTestable(), findsOneWidget);
+          final keyboardDock = tester.getRect(saveControl);
+          expect(keyboardDock.bottom, lessThanOrEqualTo(640 - 300));
+          final keyboardScroll = tester.state<ScrollableState>(scroll).position;
+          keyboardScroll.jumpTo(keyboardScroll.maxScrollExtent);
+          await pumpFrames(tester);
+          expect(tester.getRect(saveControl), keyboardDock);
           final editedSession = native.session;
           if (mode == 'stale') {
             // Even a newer globally observed session cannot retarget this editor.

@@ -16,12 +16,17 @@ import 'package:vizor_vault/features/account/screens/receive_address_screen.dart
 import 'package:vizor_vault/core/qr/widgets/qr_presentation_surface.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultChunkedValue;
+import 'package:vizor_vault/features/signing/review/review_presentation.dart'
+    show reviewAddressGroups;
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/address_layout_expectations.dart';
 
 String _publicAddress(String seed) =>
     '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${seed * 76}';
@@ -274,6 +279,21 @@ void main() {
         await tester.pumpAndSettle();
         final revealed = vaultControl(VaultSemanticIds.receiveAddressValue);
         expect(revealed, findsOneWidget);
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.ensureVisible(revealed);
+          await tester.pumpAndSettle();
+          expectAddressLayout(
+            tester,
+            find.descendant(
+              of: revealed,
+              matching: find.byType(VaultChunkedValue),
+            ),
+            groups: reviewAddressGroups(oldDisplay.receiveAddress!),
+          );
+        } finally {
+          semantics.dispose();
+        }
         final qr = find.byType(QrFramePlayer);
         expect(tester.widget<QrFramePlayer>(qr).maxSide, 200);
         final owner = find.text(

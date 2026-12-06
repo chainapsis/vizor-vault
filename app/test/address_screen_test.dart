@@ -34,6 +34,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
+import 'support/address_layout_expectations.dart';
 import 'support/address_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/custody_fakes.dart';
@@ -841,6 +842,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(fullAddress.hitTestable(), findsOneWidget);
+      expectAddressLayout(
+        tester,
+        fullAddress,
+        groups: reviewAddressGroups(address),
+      );
 
       await tester.longPress(fullAddress);
       await tester.pumpAndSettle();
