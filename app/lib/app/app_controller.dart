@@ -760,7 +760,10 @@ class AppController extends ChangeNotifier {
       }
     } else if (cover.state == PrivacyState.unavailable) {
       _privacyLockPending = false;
+      // A later state publication is not consent to retry failed cleanup.
+      _walletLockFailed = true;
       _walletLockPending = true;
+      _pendingInventory = null;
       _dispatch(AppEvent.storageFault);
       recoveryMessage = AppMessage.custodyCleanupUncertain;
     } else if (cover.state == PrivacyState.locked && _privacyLockPending) {
@@ -3362,6 +3365,7 @@ class AppController extends ChangeNotifier {
     final removedTerminal = stage == AppStage.walletRemoved;
     if (!selectionRetired &&
         _walletEntryState == WalletEntryState.opened &&
+        !_walletLockFailed &&
         !removedTerminal) {
       // Retire private work immediately. Only native decides whether the
       // already-open selected session survives its background deadline.
@@ -3379,10 +3383,17 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final privacyLockPending = _privacyLockPending;
+    final lockFailed = _walletLockFailed;
     _retireWalletPresentation();
+    // Native retirement invalidates presentation, not the pending Lock's
+    // completion. Its current locked publication still settles that fence.
+    _privacyLockPending = privacyLockPending;
+    _walletLockFailed = lockFailed;
+    if (lockFailed) recoveryMessage = AppMessage.custodyCleanupUncertain;
     _walletLockPending = !removedTerminal;
     _restartAfterBackground = true;
-    if (!removedTerminal) _dispatch(AppEvent.walletEntryClosed);
+    if (!removedTerminal && !lockFailed) _dispatch(AppEvent.walletEntryClosed);
     notifyListeners();
   }
 
@@ -3433,7 +3444,7 @@ class AppController extends ChangeNotifier {
       }
     }
     if (state == AppLifecycleState.resumed && _restartAfterBackground) {
-      _dispatch(AppEvent.walletEntryClosed);
+      if (!_walletLockFailed) _dispatch(AppEvent.walletEntryClosed);
       _coldEntryAttempted = false;
       _restartAfterBackground = false;
     }
