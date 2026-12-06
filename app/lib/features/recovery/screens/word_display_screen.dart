@@ -12,6 +12,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/word_display_contract.dart';
+import '../../../core/native/quiz_display_contract.dart';
 import '../../setup/native/recovery_client.dart';
 import '../../setup/state/setup_flow_controller.dart';
 import '../state/word_display_controller.dart';
@@ -298,8 +299,15 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
   }
 
   void _continue() {
-    _words.beginContinuation();
-    unawaited(widget.flow.continueBackup(SetupBackupAction.beginQuiz));
+    unawaited(
+      widget.flow.startQuiz(widget.frame, () async {
+        final client = widget.client;
+        if (client is! QuizDisplayClient) {
+          throw const NativeFailure('recovery_unavailable');
+        }
+        await _words.releaseForQuiz(client);
+      }),
+    );
   }
 
   @override
