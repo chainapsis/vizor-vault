@@ -515,8 +515,19 @@ final class QuizDisplayTests: XCTestCase {
     XCTAssertEqual(value["status"] as? String, "choices")
     XCTAssertEqual((value["choices"] as? [String])?.count, 5)
     XCTAssertEqual(value["triesLeft"] as? Int, 3)
+    var rejectedErases = 0
+    IOSWordDisplayPacket.testAfterErase = { bytes in
+      XCTAssertEqual(bytes.count, 4096); XCTAssertTrue(bytes.allSatisfy { $0 == 0 }); rejectedErases += 1
+    }
+    defer { IOSWordDisplayPacket.testAfterErase = nil }
     XCTAssertThrowsError(try IOSWordDisplayPacket(request: request, dictionary: dictionary, triesLeft: 0, index: { $0 }))
     XCTAssertThrowsError(try IOSWordDisplayPacket(request: request, dictionary: dictionary, triesLeft: 3, index: { _ in 0 }))
+    var firstReads = 0
+    XCTAssertThrowsError(try IOSWordDisplayPacket(request: request, dictionary: dictionary, triesLeft: 3, index: { position in
+      if position == 0 { firstReads += 1; if firstReads > 1 { return nil } }
+      return position
+    }))
+    XCTAssertEqual(rejectedErases, 3)
     dictionary.removeAll()
   }
 

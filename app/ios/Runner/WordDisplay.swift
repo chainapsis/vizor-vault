@@ -76,10 +76,14 @@ final class IOSWordDisplayPacket {
       }
       try string("status"); try string(quiz ? "choices" : "words")
       try string(quiz ? "choices" : "words"); try byte(12); try byte(quiz ? 5 : 24)
-      var seen = Set<Int>()
       for position in 0..<(quiz ? 5 : 24) {
         guard let word = try index(position), dictionary.indices.contains(word) else { throw IOSVaultFailure.cancelled }
-        guard !quiz || seen.insert(word).inserted else { throw IOSVaultFailure.native }
+        // Re-read protected indices rather than retaining secret heap scratch.
+        if quiz {
+          for previous in 0..<position {
+            guard let other = try index(previous), other != word else { throw IOSVaultFailure.native }
+          }
+        }
         let ascii = dictionary[word].utf8
         guard (1...8).contains(ascii.count), ascii.allSatisfy({ (97...122).contains($0) }) else {
           throw IOSVaultFailure.native
