@@ -424,17 +424,21 @@ bounded password input client, obscured by default, with its persistent public
 label above the input inside the raised card and a trailing eye/eye-off reveal
 button. Use row-radius geometry, the footnote label and body input roles, and a
 48-point reveal target with a 22-point glyph. At ordinary text scale the card
-interpolates from 76 to 64 points as the keyboard rises; outer padding changes
-from 16/10/8/7 to 16/8/8/2 and input vertical padding from 4 to 1. Enlarged text
-can grow beyond those minimums. Only focus
+keeps its 76-point minimum while the keyboard moves; outer padding remains
+16/10/8/7 and input vertical padding remains 4. Enlarged text can grow beyond
+that minimum. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
-password card, prompt-mark, spacing and dock geometry, with no independent
+body scrolling, spacing and dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
-Retarget interruption/reversal from current progress. Floating/hardware absence
+Keep the password card and prompt mark at their resting size; scroll the hero
+above the clipped body when space is needed. Reserve full feedback space in
+both normal and failed states. Retarget interruption/reversal from current
+progress and scroll offset. Apply viewport corrections during layout so the
+first painted frame follows the current keyboard inset. Floating/hardware absence
 has zero docked inset; Android receives geometry without an iOS check control.
 Ordinary focus loss retains the chosen reveal state; submission, route exit,
 input retirement, lock and lifecycle interruption still clear and hide it.
