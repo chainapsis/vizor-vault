@@ -125,6 +125,7 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
+            expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
             expect(tester.takeException(), isNull);
             if (surface.endsWith('guide')) {
               expect(

@@ -13,6 +13,7 @@ import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/presentation/device_check_projection.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/features/settings/screens/settings_screen.dart';
 import 'package:vizor_vault/features/setup/native/screen_lock_advice_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
@@ -734,6 +735,14 @@ void main() {
       expect(find.text('This phone is not offline'), findsOneWidget);
       final groups = find.byType(GroupCard);
       expect(groups, findsNWidgets(2));
+      expect(
+        tester.getBottomLeft(find.text('This phone is not offline')).dy,
+        lessThan(tester.getTopLeft(groups.first).dy),
+      );
+      expect(
+        tester.getBottomLeft(find.byType(ConnectionSignalPanel)).dy,
+        lessThan(tester.getTopLeft(groups.first).dy),
+      );
       for (final group in groups.evaluate()) {
         final decoration = tester
             .widgetList<DecoratedBox>(

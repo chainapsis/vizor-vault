@@ -17,6 +17,7 @@ import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -521,6 +522,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Vizor Wallet · 2nd phone'), findsNWidgets(2));
     expect(find.text('Vizor Vault · This phone'), findsOneWidget);
+    expect(find.byType(WalletAppIcon), findsNWidgets(2));
+    expect(find.byType(VaultAppIcon), findsOneWidget);
+    expect(
+      find.text('Go to Import account › Connect Vizor Vault.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Scan the QR, then pick when the wallet started.'),
+      findsOneWidget,
+    );
+    for (final number in [1, 2, 3]) {
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label == 'Step $number of 3.',
+        ),
+        findsOneWidget,
+      );
+    }
     final step = find.text('Tap Show account QR below.');
     await tester.ensureVisible(step);
     expect(step.hitTestable(), findsOneWidget);

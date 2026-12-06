@@ -149,6 +149,18 @@ void main() {
       expect(find.byType(SecurityLogEntry), findsNWidgets(20));
       expect(
         tester
+            .getRect(
+              find.text('Local events only. No amounts or addresses stored.'),
+            )
+            .bottom,
+        lessThan(tester.getRect(find.byType(SecurityLogEntry).first).top),
+      );
+      expect(
+        tester.getRect(find.text('Vizor Vault keeps the last 20 events.')).top,
+        greaterThan(tester.getRect(find.byType(SecurityLogEntry).last).bottom),
+      );
+      expect(
+        tester
             .widgetList<SecurityLogEntry>(find.byType(SecurityLogEntry))
             .first
             .event

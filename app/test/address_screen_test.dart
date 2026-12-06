@@ -648,6 +648,21 @@ void main() {
       final badge = tester.widget<ResultBadge>(find.byType(ResultBadge));
       expect(badge.tone, ResultTone.danger);
       expect(badge.size, 72);
+      final badgeFinder = find.byType(ResultBadge);
+      final title = find.text(ScreenCopy.addressNotFromVault);
+      final guidance = find.text(ScreenCopy.doNotReceiveAtForeignAddress);
+      expect(
+        tester.getTopLeft(title).dy - tester.getBottomLeft(badgeFinder).dy,
+        24,
+      );
+      expect(
+        tester.getTopLeft(guidance).dy - tester.getBottomLeft(title).dy,
+        20,
+      );
+      final style = tester.widget<Text>(guidance).style!;
+      expect(style.fontSize, 20);
+      expect(style.height, 26 / 20);
+      expect(style.color, tester.element(guidance).colors.ink);
       expect(find.byType(CurrentAddressBlock), findsNothing);
       expect(find.byType(AddressBlock), findsOneWidget);
       expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
@@ -913,6 +928,26 @@ void main() {
         expect(find.text(ScreenCopy.addressResultShielded), findsOneWidget);
         expect(find.text('Vault 1'), findsOneWidget);
         expect(find.text('Orchard'), findsNothing);
+        final badge = find.byType(ResultBadge);
+        final title = find.text(_externalTitle);
+        final card = find.byKey(const ValueKey('address-verified-facts'));
+        expect(
+          tester.getTopLeft(badge).dy -
+              tester.getBottomLeft(find.byType(AppBar)).dy,
+          32,
+        );
+        expect(
+          tester.getTopLeft(title).dy - tester.getBottomLeft(badge).dy,
+          24,
+        );
+        expect(tester.getTopLeft(card).dy - tester.getBottomLeft(title).dy, 28);
+        expect(
+          tester
+              .widget<Text>(find.text(ScreenCopy.addressResultShielded))
+              .style!
+              .fontSize,
+          17,
+        );
         await controller.close();
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

@@ -14,6 +14,8 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_presentation_surface.dart';
+import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -213,9 +215,9 @@ void main() {
     },
   );
 
-  for (final scale in [1.0, 2.0]) {
+  for (final (scale, reduced) in [(1.0, false), (2.0, false), (2.0, true)]) {
     testWidgets(
-      'rotation preserves layout while releasing the exact old presentation at ${scale}x',
+      'rotation preserves layout while releasing the exact old presentation at ${scale}x reduced=$reduced',
       (tester) async {
         tester.view.physicalSize = const Size(393, 852);
         tester.view.devicePixelRatio = 1;
@@ -258,9 +260,13 @@ void main() {
             theme: buildAppTheme(Brightness.light),
             home: ListenableBuilder(
               listenable: controller,
-              builder: (_, _) => ReceiveAddressScreen(
-                controller: controller,
-                presentationService: presentation,
+              builder: (context, _) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(disableAnimations: reduced),
+                child: ReceiveAddressScreen(
+                  controller: controller,
+                  presentationService: presentation,
+                ),
               ),
             ),
           ),
@@ -268,6 +274,31 @@ void main() {
         await tester.pumpAndSettle();
         final revealed = vaultControl(VaultSemanticIds.receiveAddressValue);
         expect(revealed, findsOneWidget);
+        final qr = find.byType(QrFramePlayer);
+        expect(tester.widget<QrFramePlayer>(qr).maxSide, 200);
+        final owner = find.text(
+          ScreenCopy.shieldedReceiveWallet(controller.homeWalletName),
+        );
+        final ownerRow = find
+            .ancestor(of: owner, matching: find.byType(Row))
+            .first;
+        final addressCard = find
+            .ancestor(of: revealed, matching: find.byType(GroupCard))
+            .first;
+        expect(
+          tester.getTopLeft(addressCard).dy - tester.getBottomLeft(ownerRow).dy,
+          24,
+        );
+        final addressPadding = tester.widget<Padding>(
+          find.ancestor(of: revealed, matching: find.byType(Padding)).first,
+        );
+        expect(addressPadding.padding, const EdgeInsets.all(16));
+        final rotate = vaultControl(VaultSemanticIds.receiveAddressRotate);
+        expect(
+          tester.getTopLeft(rotate).dy - tester.getBottomLeft(addressCard).dy,
+          8,
+        );
+        expect(tester.getCenter(rotate).dx, tester.getCenter(addressCard).dx);
         expect(
           find.text(
             ScreenCopy.shieldedReceiveWallet(controller.homeWalletName),
@@ -329,6 +360,59 @@ void main() {
         expect(account.cancellations, [oldId]);
         expect(account.receiveAddressReveals, [oldId]);
         cancellation.complete();
+        for (var tick = 0; tick < 5; tick++) {
+          await tester.pump();
+        }
+        expect(revealed, findsOneWidget);
+        final scaleTransform = tester.widget<Transform>(
+          find.ancestor(of: qr, matching: find.byType(Transform)).first,
+        );
+        expect(
+          scaleTransform.transform.entry(0, 0),
+          closeTo(reduced ? 1 : .96, .00001),
+        );
+        final incomingText = tester.widget<Transform>(
+          find.descendant(of: revealed, matching: find.byType(Transform)).first,
+        );
+        expect(
+          incomingText.transform.entry(1, 3),
+          closeTo(reduced ? 0 : 6, .00001),
+        );
+        final qrMotion = tester.widget<TweenAnimationBuilder<double>>(
+          find
+              .ancestor(
+                of: qr,
+                matching: find.byType(TweenAnimationBuilder<double>),
+              )
+              .first,
+        );
+        expect(
+          qrMotion.duration,
+          reduced ? Duration.zero : const Duration(milliseconds: 240),
+        );
+        final textMotion = tester.widget<TweenAnimationBuilder<double>>(
+          find
+              .descendant(
+                of: revealed,
+                matching: find.byType(TweenAnimationBuilder<double>),
+              )
+              .first,
+        );
+        expect(
+          textMotion.duration,
+          reduced ? Duration.zero : const Duration(milliseconds: 240),
+        );
+        final iconMotion = tester.widget<TweenAnimationBuilder<double>>(
+          find.descendant(
+            of: rotate,
+            matching: find.byType(TweenAnimationBuilder<double>),
+          ),
+        );
+        expect(
+          iconMotion.duration,
+          reduced ? Duration.zero : const Duration(milliseconds: 300),
+        );
+        expect(iconMotion.tween.end, .5);
         await tester.pumpAndSettle();
         expect(
           account.reveals,

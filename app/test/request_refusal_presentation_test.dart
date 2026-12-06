@@ -26,7 +26,7 @@ void main() {
   };
 
   for (final code in {...explained, ...otherRefusals}) {
-    for (final supportRoute in [false, true]) {
+    for (final supportRoute in [false, true, null]) {
       testWidgets('${code.name} result with support route=$supportRoute', (
         tester,
       ) async {
@@ -43,22 +43,44 @@ void main() {
               close: () {},
               closeIdentifier: 'test.close',
               homeIdentifier: 'test.home',
-              onOpenSupport: supportRoute ? () {} : null,
-              support: supportRoute ? null : const Text('Code: synthetic'),
+              onOpenSupport: supportRoute == true ? () {} : null,
+              support: supportRoute == false
+                  ? const Text('Code: synthetic')
+                  : null,
             ),
           ),
         );
         await tester.pumpAndSettle();
         expect(
           find.text(ScreenCopy.detailsForSupport),
-          code == ControllerMessageCode.signingNetworkUnverified
+          code == ControllerMessageCode.signingNetworkUnverified &&
+                  supportRoute != null
               ? findsOneWidget
               : findsNothing,
         );
         expect(find.byType(ResultScaffold), findsOneWidget);
+        if (code == ControllerMessageCode.signingNetworkUnverified &&
+            supportRoute != null) {
+          final support = find.text(ScreenCopy.detailsForSupport);
+          expect(
+            find.ancestor(of: support, matching: find.byType(Dock)),
+            findsOneWidget,
+          );
+          expect(
+            tester.getBottomLeft(support).dy,
+            lessThan(tester.getTopLeft(find.text(ScreenCopy.close)).dy),
+          );
+        }
         expect(find.byType(CloseButtonRound), findsNothing);
         expect(find.text(ScreenCopy.close), findsOneWidget);
         expect(find.text(presentation.title), findsOneWidget);
+        if (code == ControllerMessageCode.signingNetworkUnverified) {
+          expect(
+            find.text(ScreenCopy.requestVerificationFailed),
+            findsOneWidget,
+          );
+          expect(find.text(ScreenCopy.wrongNetwork), findsNothing);
+        }
         expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
