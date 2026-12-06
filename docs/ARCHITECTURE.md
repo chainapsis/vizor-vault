@@ -234,17 +234,18 @@ Only the global privacyReady handshake can acknowledge the app privacy frame.
 
 The W cutover builds on the credential stage and the individual display-word
 exception in [Security](SECURITY.md#flutter-recovery-word-display). R (including
-View entered), E and Q remain native. W replaces the native viewing renderer;
+View entered) and E remain native; W and Q use the accepted display-word boundary.
+W replaces the native viewing renderer;
 its purpose terminal observation is separate from the credential child.
 
 Settings authentication completes with word-free
 `{version:1,id,status:readAuthorized}` in the child purpose value. Create
 `continueSetupFlow` actions `revealWords|showWordsAgain` return public
 `wordsReady` at an increased revision of the same parent/generation. Only an
-exact create wordsReady snapshot accepts `beginQuiz`; dispose W before that
-request. It stays pending while native Q runs and then returns
-`backupConfirmed|backupExhausted` at a later revision. No new setup step or
-native rendering acknowledgement is introduced.
+exact create wordsReady snapshot accepts W release and then `beginQuiz` through
+the joined handoff below. It promptly returns `quizReady`, never mounts native
+Q and never waits for quiz completion. Draft 1 credential messages and
+CredentialPurpose are unchanged; choices never enter CredentialResult.value.
 
 All W messages use StandardMethodCodec on the existing bounded `/secret`
 transport, with one incoming credential/privacy handler:
@@ -273,7 +274,8 @@ admission must not serialize behind the parked reply or count it as busy
 channel/credential work. Native admits the read only with the original intent,
 selection or prepared draft, grant, deadline, safe foreground and cleanup
 state; consumes authority once and owns actual drain. Close uses the existing
-exact-purpose cancel commands; beginQuiz closes the setup borrow. Never retry
+exact-purpose cancel commands; the setup advance W branch closes that borrow.
+Never retry
 an ambiguous consume automatically.
 
 Cap every request/reply at 4 KiB before decoding. Native writes individual
@@ -309,10 +311,117 @@ N3: uncertain cleanup keeps the native fence and opaque unavailable cover;
 only public fault guidance is allowed until native confirms cleanup. Resume
 never restores words. Create need not have an open selected-vault privacy state.
 
-Physical iOS VoiceOver/recording, paired protection/residue observations and
-integrated native/signing gates remain cutover requirements, not host-test
-claims. The coordinator's phase-1 gate timing and Q-native exemption await
-Rowan confirmation; this Dart Draft changes neither native Q nor device state.
+Physical iOS VoiceOver/recording, paired protection observations and integrated
+native/signing gates remain cutover requirements, not host-test claims.
+
+### Backup quiz boundary
+
+Q uses W's accepted display-word/residue exception; R/E remain native.
+Native/Rust owns the exact create draft, RNG/exclusions, challenge generation,
+slot verification, three shared mistakes across 24 rounds, completion proof
+and erase. Flutter owns presentation, feedback and reference retirement.
+The shared closed contracts are fixtures/app/quiz_display_v1.json and
+fixtures/app/setup_display_advance_v1.json. word_display_v1.json is unchanged.
+
+Retire W synchronously and call wordDisplay.setup.advance with its exact
+wordsReady tuple. Native transfers the existing setup parent's idle/wake hold
+to the quiz scope before closing the delivered W borrow as continued. It
+retains the wordsReady revision and one-use continued/settled fact, starting
+no quiz. Await both this actual exchange and the original awaitTerminal
+exchange, whose Futures finish after owned packet wiping in finally. A
+synthetic controller terminal is not this barrier. Bound the join to five
+seconds; any error, timeout or uncertain cleanup cancels the exact parent
+and starts no Q. Pending packets still wipe when cancellation/replies drain.
+Only one coordinator may then invoke continueSetupFlow(action:beginQuiz)
+with the existing fresh credential child. Native consumes that settled fact
+and rechecks the same parent and safe state before returning quizReady.
+Remove beginQuiz from the general public continueBackup entry. Failed
+beginQuiz cancels the parent; never replay W or a lost/ambiguous action.
+
+All new messages use the same /secret StandardMethodCodec and 4096-byte
+pre-decode request/reply cap, including failures. B is exactly
+{version:1,id,generation,revision}: existing 64-lowercase-hex id, positive
+int64 generation/revision. P is B plus round:1..24, a public word position,
+not another challenge ID. Overflow fails closed. Use only two new names:
+
+| Method and parent phase | Exact request | Exact success |
+| --- | --- | --- |
+| wordDisplay.setup.advance at wordsReady | B | B + status:retired,cleanup:settled\|uncertain |
+| wordDisplay.setup.advance at quizReady | P | S + status:choices,choices:[five strings]; or terminal public S + status:advanced,cleanup:settled |
+| quizDisplay.setup.choose at quizReady | P + slot:1..5 | P + status:answered,feedback:correct\|wrong,triesLeft:0..3 |
+
+Native selects advance's branch from the current parent phase, never from
+an untrusted request shape. A shape mismatching that branch is invalidRequest;
+both fixtures include this case. Every failure echoes the request tuple
+(B or P, excluding choose's slot) plus status:failed,code, with exactly
+invalidRequest|denied|staleRead|busy|inactive|capture|exposure|expired|
+unavailable|cleanupUncertain. No error-envelope text or extra fields is accepted.
+
+S is the exact public SetupFlowSnapshot. quizReady adds round:1..24 and
+triesLeft:1..3 to B + phase:quizReady, with no feedback, slot or choices.
+Existing backupConfirmed/backupExhausted keep their fields. A choices reply
+has precisely these seven quizReady fields plus status and choices. Exactly
+five distinct lowercase ASCII choices of 1..8 bytes are sent individually;
+no phrase, dictionary indices, seed/root, native token/read grant or correct
+slot before answering crosses. Reuse the direct native writer and packet
+copy/wipe ownership, never an ordered native String list or generic word encoder.
+
+Register/retain the existing setup-wide awaitSetupTermination(id,generation)
+before Q admission. No Q/per-round terminal exchange is added. Native internally
+observes each existing WordDisplayOwner/IOSWordDisplayBorrow before consume.
+The first Q advance keeps the admitted revision. choose requires exact P,
+delivered read and unanswered state, reserves its one use before session.chooseQuiz
+and maps slot minus one to Rust. It changes neither public revision nor current
+read during feedback. Wrong replies have triesLeft:0..2; correct preserves
+the prior tries. Native may prepare the next challenge, but installs no successor
+borrow until advance closes and actually cleans the old one. Never erase the
+newly prepared challenge. A later advance increments revision exactly once,
+returns the verified next round or retry, and lazily installs/consumes one new
+borrow; normal terminal advance publishes backupConfirmed/backupExhausted.
+
+Retire local choices/slot before advance. Bound every Q advance exchange to
+the same five seconds; timeout/error/uncertainty cancels the exact parent.
+Await its actual finally/wipe before adopting choices or terminal public frames,
+Save or showWordsAgain. Only the terminal advance reply may supply a post-Q
+backupConfirmed/backupExhausted frame to Dart; readSetupFlow cannot adopt it
+earlier. Native refuses Save/showWordsAgain and unsolicited reads while a Q
+read is open. busy/staleRead spend no attempt and cancel no different parent;
+the route cancels its own parent on unexpected rejection. No concurrent
+advance or automatic replay of an ambiguous answer/advance is permitted.
+
+Q-caused failed/cancelled receipts alone add paired quizEnd and cleanup.
+quizEnd is cancelled|interrupted|capture|exposure|expired|unavailable; cleanup
+is settled|uncertain; failed retains its existing setup code. Preserve capture/
+exposure as vault_screen_capture_active/vault_recovery_screenshot_exposure,
+not vault_recovery_interrupted. Derive cleanup from the actual native erase
+result, known before ending the parent; settle the read before emitting parent
+termination. Do not derive cleanup from a parent receipt callback, which would
+create a cycle. Uncertain cleanup keeps the fence without losing quizEnd.
+Normal terminal advance ends the Q scope, not the still-pending setup observer.
+
+The same parent's Q scope answers privacyReady unsafe and owns the uninterrupted
+idle/wake hold throughout W release, open reads, feedback and between rounds.
+Every cover/inactive/pause/stop/screen-off/detach interrupts it even if Dart is
+stalled; creation is cancelled on both platforms and restart uses new words.
+iOS screenshot classification uses Q scope active and global cover not
+concealing it, including gaps, with its exposure latch retained until the
+existing global public-return privacyReady epoch. No per-screen ACK is added.
+Native cleanup/cover cannot depend on Dart. Resume restores no choices.
+Q has no independent TTL: preserve existing expiry errors and Auto-lock;
+the Rust five-minute confirming-draft timer starts only at completion transfer.
+
+One route-local disposable choice owner holds five references and selected
+ordinal. Retire it synchronously/idempotently on hide/advance/cancel/replace,
+fence taps/adoption, remove render/semantics/focus references and dispose late
+owners. No history/provider cache, restoration, word-derived key or diagnostics.
+Android options expose only ordinal semantics; iOS preserves one word-title
+label, no extra word value/hint/announcement. Feedback adds no option checked,
+selected, result, enabled/disabled, value/hint/tooltip semantics; announce public
+tries only after wrong answers. Use ordinal widget/test identifiers and no
+editable/selectable/copy/autofill path. No outgoing secret animation/snapshot.
+Immutable String, layout, semantics and engine copies cannot be reliably wiped;
+reference retirement is not zeroization. Follow the paired exposure cutover
+gate in Security; the ended heap/owner-zero study is not a gate.
 
 ## Validation and signing
 

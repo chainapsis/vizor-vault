@@ -233,13 +233,49 @@ The display can place all 24 words in Dart at once. This accepts weaker memory
 assurance than a native-only display for the most sensitive secret Vault holds;
 Dart and text-layout copies cannot be zeroized.
 
-Backup quiz, recovery-word entry and passphrase/extra-word screens remain
-native. A same-condition accessibility comparison showed visible Flutter entry
+The backup quiz uses Flutter under the same accepted immutable display-word
+and residual-memory exception as W. Five distractor/answer candidates and the
+chosen ordinal introduce additional copies and associations, not a new class
+of secret. Native/Rust retains randomization, draft authority, exact generation
+and slot checks, the three-mistake budget across all 24 rounds, completion
+proof, cleanup and lifecycle protection. No correct slot before answering,
+dictionary index, root, native token or read grant reaches Dart.
+
+Keep one route-local disposable choice owner and selected ordinal, clear them
+before advance/cancel/hide, and dispose late replies. No history, restoration,
+word-derived identifiers, clipboard or diagnostic words/hashes. Dropping Dart,
+layout, semantics or transport references is not erasure. Android options have
+ordinal-only accessibility; iOS keeps the native word-title label without an
+extra word value/hint/announcement. Feedback adds no option result, selection,
+enabled/disabled or checked semantics. Announce only public remaining tries
+after a wrong answer. Flutter's missing Android API34 data-sensitive-node flag
+has the same accepted W delta: non-tool services can see ordinal-only nodes.
+
+The same setup parent's quiz protection/idle scope starts before W release and
+continues through feedback and between reads. Any global cover installation,
+including transient iOS inactivity, cancels creation with new words required
+on restart, independently of Dart progress. Native cleanup uncertainty keeps
+the unavailable fence and preserves the specific capture/exposure cause.
+Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
+
+After implementation, cutover requires paired native/Flutter accessibility,
+capture and keyboard comparisons on the same public fixture, device/OS,
+viewport/scale/locale, IME/provider and tool/non-tool observer configuration:
+three cold and three warm alternating pairs. An independent reviewer pins
+the harness/thresholds and live controls succeed before and after. Compare
+each node/event field; the Android ordinal-only visibility delta above is the
+sole exception. Cover feedback, exhaustion/show-again, 24 rounds/Save, large
+text/tablet, capture/recording/mirroring/Recents/switcher and absence of input,
+autofill, learning and clipboard paths. Use the assigned physical iOS VoiceOver
+procedure and sanitized RAM-only observations, retaining no word image/audio/
+tree. Host tests do not establish this gate. No heap/owner-zero study is required.
+
+Recovery-word entry and passphrase/extra-word screens remain native. A
+same-condition accessibility comparison showed visible Flutter entry
 fields publishing typed text to accessibility-tool services where the native
 screens published none, and hiding the field from semantics removed its edit
 role. Moving an entry screen needs a Flutter input that exposes no typed value
-while staying editable. The quiz needs its own same-condition comparison
-against the native screen before any change.
+while staying editable.
 
 ## Authorization and shared attempt budget
 
