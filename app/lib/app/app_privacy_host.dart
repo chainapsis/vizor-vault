@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/native/credential_operation_contract.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import 'privacy_cover_controller.dart';
 
@@ -58,8 +57,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
           ),
           if (privacy.covered)
             WalletEntryPublicScreen(
-              state:
-                  tuple?.state == PrivacyState.unavailable && widget.lockFailure
+              state: widget.lockFailure
                   ? WalletEntryPublicState.lockFailure
                   : WalletEntryPublicState.waiting,
             ),
