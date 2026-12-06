@@ -673,7 +673,10 @@ allowed. No forensic-erasure claim follows deletion.
 
 Observed offline risks block new Scan, Connect/account QR, My address and
 address-verification entry until the person explicitly chooses **Ignore until
-Vizor Vault locks**. The ignore choice is memory-only and bound to the opened
+Vizor Vault locks**. Blocking causes are enabled Wi-Fi, Bluetooth or Location
+Services on Android, and a detected network path or enabled Location Services
+on iOS. Airplane Mode and USB-debugging advice are not Home blocking causes.
+The ignore choice is memory-only and bound to the opened
 wallet presentation epoch; Lock or wallet retirement invalidates it. It does
 not change native authorization or turn a connection observation into an air-gap
 guarantee. Unknown checks remain incomplete rather than observed unsafe states.
