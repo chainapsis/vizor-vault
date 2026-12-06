@@ -449,10 +449,10 @@ class AppController extends ChangeNotifier {
                 notifyListeners();
                 return;
               }
-              if (_walletLockInFlight) {
+              if (_walletLockInFlight || _walletLockFailed) {
                 // This Lock already retired presentation and drained children.
-                // Keep private retirement, but let its actual reply settle the
-                // pending fence instead of scheduling another Lock.
+                // Its ACK or explicit retry owns the fence. Native publication
+                // cannot abandon that reply or retry a failed Lock.
                 _retirePrivateContextForBackground();
                 notifyListeners();
                 return;
@@ -622,6 +622,7 @@ class AppController extends ChangeNotifier {
   int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
   bool _walletLockInFlight = false;
+  bool _walletLockFailed = false;
   bool _backgroundSelectionPending = false;
   bool get walletEntryBusy =>
       _privateOwner.isKind(PrivateOperationKind.walletLock) ||
@@ -734,21 +735,29 @@ class AppController extends ChangeNotifier {
       _privacySelectionEpoch = cover.selectionEpoch;
       if (replace && !hasWalletAdditionRoute && !setupFlow.active) {
         _retirePrivateContextForBackground();
-        _retireWalletPresentation();
-        _walletLockPending = false;
-        _dispatch(AppEvent.walletEntryClosed);
-        _pendingInventory = (
-          reason: _InventoryReason.coldEntry,
-          authenticate: false,
-        );
+        final lockPublication =
+            (cover.state == PrivacyState.lockUnconfirmed ||
+                cover.state == PrivacyState.locked) &&
+            (_walletLockInFlight || _walletLockFailed);
+        if (!lockPublication) {
+          _retireWalletPresentation();
+          _walletLockPending = false;
+          _dispatch(AppEvent.walletEntryClosed);
+          _pendingInventory = (
+            reason: _InventoryReason.coldEntry,
+            authenticate: false,
+          );
+        }
       }
     }
     if (cover.state == PrivacyState.lockUnconfirmed) {
       // A published Lock can still be draining. Its ACK owns success/failure;
       // the transient privacy fence is not evidence of failed cleanup.
-      _privacyLockPending = true;
       _walletLockPending = true;
-      if (!_walletLockInFlight) _dispatch(AppEvent.walletEntryClosed);
+      if (!_walletLockFailed) {
+        _privacyLockPending = true;
+        if (!_walletLockInFlight) _dispatch(AppEvent.walletEntryClosed);
+      }
     } else if (cover.state == PrivacyState.unavailable) {
       _privacyLockPending = false;
       _walletLockPending = true;
@@ -759,6 +768,7 @@ class AppController extends ChangeNotifier {
       // An explicit caller still owns its ACK. A later privacy observation
       // cannot erase a real failed/lost Lock reply or start its retry.
       if (!_walletLockInFlight &&
+          !_walletLockFailed &&
           recoveryMessage != AppMessage.custodyCleanupUncertain) {
         _walletLockPending = false;
         _pendingInventory ??= (
@@ -1969,6 +1979,7 @@ class AppController extends ChangeNotifier {
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
     _privacyLockPending = false;
+    _walletLockFailed = false;
     _settingsPresentation = null;
     _settingsNavigation = null;
     _preparationSettingsVisit = null;
@@ -2059,6 +2070,11 @@ class AppController extends ChangeNotifier {
         // No custody file mutation is involved. Keep a retryable lock fence,
         // rather than turning a missing ACK into a permanent storage fault.
         _walletLockPending = !locked;
+        if (!locked) {
+          _walletLockFailed = true;
+          _privacyLockPending = false;
+          _pendingInventory = null;
+        }
         _inventoryRequiresAuthentication = true;
         _dispatch(AppEvent.storageFault);
         recoveryMessage = AppMessage.custodyCleanupUncertain;
@@ -2211,6 +2227,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (_walletLockPending) {
+      if (_walletLockFailed) return;
       await _lockAndEnterWallet();
       return;
     }
