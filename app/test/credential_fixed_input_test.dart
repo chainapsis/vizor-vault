@@ -110,6 +110,47 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} zero-inset confirmation stays visible after resize, focus and text-scale changes',
+      (tester) async {
+        await mount(tester, platform, setup: true);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        Future<void> expectVisible(Finder focused) async {
+          await _paint(tester);
+          final scroll = Scrollable.of(
+            tester.element(focused),
+            axis: Axis.vertical,
+          );
+          final viewport = tester.getRect(find.byWidget(scroll.widget));
+          final field = tester.getRect(focused);
+          expect(
+            tester.widget<VaultSecretTextField>(focused).focusNode!.hasFocus,
+            isTrue,
+          );
+          expect(field.top, greaterThanOrEqualTo(viewport.top));
+          expect(field.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+          expect(tester.view.viewInsets.bottom, 0);
+        }
+
+        tester.view.physicalSize = const Size(812, 375);
+        await expectVisible(_fields.last);
+        tester
+            .widget<VaultSecretTextField>(_fields.first)
+            .focusNode!
+            .requestFocus();
+        await expectVisible(_fields.first);
+        tester
+            .widget<VaultSecretTextField>(_fields.last)
+            .focusNode!
+            .requestFocus();
+        await expectVisible(_fields.last);
+        tester.view.physicalSize = const Size(375, 500);
+        await expectVisible(_fields.last);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        await expectVisible(_fields.last);
+        expect(tester.takeException(), isNull);
+      },
+    );
     for (final setup in [false, true]) {
       for (final failed in [false, true]) {
         testWidgets(

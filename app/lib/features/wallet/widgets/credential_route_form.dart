@@ -62,6 +62,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   int _scrollDirection = 0;
   bool _revealRequested = true;
   double? _lastViewport;
+  double? _lastViewportWidth;
+  TextScaler? _lastTextScaler;
   final _passwordRules = GlobalKey();
   final _passwordInputGroup = Object();
   late final VoidCallback _unregister;
@@ -647,14 +649,15 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     final restBottom = math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0);
     // Predict the same viewport at the OS-announced docked endpoint. Body
     // overlap, header gap and dock footer also follow this single progress.
-    final endpointViewport =
-        constraints.viewportMainAxisExtent -
-        math.max(0, shown - inset) +
-        (restBottom -
-                12 +
-                (frame.purpose == CredentialPurpose.unlock ? 52 : 0) +
-                (frame.isSetup ? 8 : 0)) *
-            (1 - progress);
+    final endpointViewport = progress == 0
+        ? constraints.viewportMainAxisExtent
+        : constraints.viewportMainAxisExtent -
+              math.max(0, shown - inset) +
+              (restBottom -
+                      12 +
+                      (frame.purpose == CredentialPurpose.unlock ? 52 : 0) +
+                      (frame.isSetup ? 8 : 0)) *
+                  (1 - progress);
     var end = field.bottom;
     final message = _passwordContentRect(_passwordMessage);
     if (message != null &&
@@ -663,13 +666,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     }
     final rules = _passwordContentRect(_passwordRules);
     if (rules != null) {
-      final dockedRulesBottom = rules.bottom - 30 * (1 - progress);
+      final dockedRulesBottom =
+          rules.bottom - (progress > 0 ? 30 * (1 - progress) : 0);
       if (dockedRulesBottom - field.top <= endpointViewport - 12) {
         end = dockedRulesBottom;
       }
     }
     var target = math.max(0.0, end - endpointViewport + 12);
-    if (frame.isSetup && fieldKey == _confirmationField) {
+    if (progress == 0) {
+      // Hardware and floating keyboards have no docked motion. Still reveal
+      // the focused group after focus, window or text-scale changes.
+      target = current.clamp(target, math.max(target, field.top));
+    } else if (frame.isSetup && fieldKey == _confirmationField) {
       target = math.max(target, field.top);
     } else if (!frame.isSetup) {
       final mark = _passwordContentRect(_passwordMark);
@@ -690,12 +698,19 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         _scrollDirection = direction;
       }
     }
-    final resized = _lastViewport != constraints.viewportMainAxisExtent;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final resized =
+        _lastViewport != constraints.viewportMainAxisExtent ||
+        _lastViewportWidth != constraints.crossAxisExtent ||
+        _lastTextScaler != textScaler;
     if (_revealRequested && progress > 0 && progress < 1) {
       _anchorProgress = progress;
       _anchorOffset = current;
     }
-    if (changed || (progress > 0 && (_revealRequested || resized))) {
+    if (progress == 0 && !changed && (_revealRequested || resized)) {
+      _passwordScroll.layoutOffset = target;
+      _restOffset = target;
+    } else if (changed || (progress > 0 && (_revealRequested || resized))) {
       final rising = _scrollDirection >= 0;
       final fraction = rising
           ? (progress - _anchorProgress) / (1 - _anchorProgress)
@@ -712,6 +727,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     }
     _lastProgress = progress;
     _lastViewport = constraints.viewportMainAxisExtent;
+    _lastViewportWidth = constraints.crossAxisExtent;
+    _lastTextScaler = textScaler;
     _revealRequested = false;
     // Only the measured tail needed to reveal the focused group is scrollable.
     final tail = math.max(
