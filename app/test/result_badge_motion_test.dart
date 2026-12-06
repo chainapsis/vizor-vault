@@ -169,6 +169,11 @@ void _expectGlyph(WidgetTester tester, ResultTone tone, int ms) {
       isFalse,
       reason: 'The second danger stroke starts 45ms after the first.',
     );
+    expect(
+      path.contains(const Offset(21, 15)),
+      isFalse,
+      reason: 'The first stroke must not expose a second-stroke spur.',
+    );
   }
 }
 

@@ -156,9 +156,9 @@ class _ResultBadgeState extends State<ResultBadge>
       final strokes = icon == VaultIcons.check
           ? [
               _Stroke(const [
-                Offset(.18, .50),
-                Offset(.40, .72),
-                Offset(.84, .28),
+                Offset(.20, .48),
+                Offset(.40, .68),
+                Offset(.79, .29),
               ], progress),
             ]
           : [
@@ -182,7 +182,11 @@ class _ResultBadgeState extends State<ResultBadge>
             clipper: const _GlyphRegion(Rect.fromLTWH(0, 0, 1, .66)),
             child: ClipPath(
               clipper: _StrokeReveal([
-                _Stroke(const [Offset(.5, .22), Offset(.5, .61)], progress),
+                _Stroke(
+                  const [Offset(.5, .22), Offset(.5, .61)],
+                  progress,
+                  radius: .10,
+                ),
               ]),
               child: child,
             ),
@@ -243,10 +247,11 @@ class _ResultDisc extends CustomPainter {
       old.fill != fill || old.ink != ink || old.elapsed != elapsed;
 }
 
+/// Normalized reveal bands fitted to the existing Material Symbols glyphs.
 class _Stroke {
-  const _Stroke(this.points, this.progress);
+  const _Stroke(this.points, this.progress, {this.radius = .043});
   final List<Offset> points;
-  final double progress;
+  final double progress, radius;
 }
 
 /// Reveals the existing font glyph; it does not replace its product outline.
@@ -260,9 +265,9 @@ class _StrokeReveal extends CustomClipper<Path> {
       return Path()..addRect(Offset.zero & size);
     }
     final reveal = Path();
-    final radius = size.shortestSide * .14;
     for (final stroke in strokes) {
       if (stroke.progress <= 0) continue;
+      final radius = size.shortestSide * stroke.radius;
       final points = stroke.points
           .map((p) => Offset(p.dx * size.width, p.dy * size.height))
           .toList();
@@ -292,12 +297,17 @@ class _StrokeReveal extends CustomClipper<Path> {
   }
 
   @override
-  bool shouldReclip(_StrokeReveal old) =>
-      old.strokes.length != strokes.length ||
-      List.generate(
-        strokes.length,
-        (i) => old.strokes[i].progress != strokes[i].progress,
-      ).any((changed) => changed);
+  bool shouldReclip(_StrokeReveal old) {
+    if (old.strokes.length != strokes.length) return true;
+    for (var i = 0; i < strokes.length; i++) {
+      if (old.strokes[i].progress != strokes[i].progress ||
+          old.strokes[i].radius != strokes[i].radius ||
+          old.strokes[i].points != strokes[i].points) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 class _GlyphRegion extends CustomClipper<Rect> {
