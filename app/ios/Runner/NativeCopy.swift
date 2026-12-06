@@ -141,14 +141,6 @@ enum IOSNativeCopy {
     format("native_recovery_time_remaining", minutes, seconds)
   }
   static var saveWallet: String { text("native_recovery_save_wallet") }
-  static func backupQuizSelectWord(_ index: Int) -> String {
-    String.localizedStringWithFormat(text("native_recovery_quiz_select"), index)
-  }
-  static var backupQuizInstructions: String { text("native_recovery_quiz_instructions") }
-  static func backupQuizTries(_ remaining: Int) -> String {
-    remaining == 1 ? text("native_recovery_quiz_one_try")
-      : String.localizedStringWithFormat(text("native_recovery_quiz_tries"), remaining)
-  }
   static var confirmBackup: String { text("native_recovery_confirm_title") }
   static var confirmBackupHeading: String { text("native_recovery_confirm_heading") }
   static var confirmBackupSaved: String { text("native_recovery_confirm_saved") }

@@ -360,46 +360,6 @@
         }
       }
     },
-    "native_recovery_quiz_select": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select word %d"
-          }
-        }
-      }
-    },
-    "native_recovery_quiz_instructions": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find it on your paper.\nAfter 3 wrong picks, the check restarts."
-          }
-        }
-      }
-    },
-    "native_recovery_quiz_one_try": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 wrong pick left"
-          }
-        }
-      }
-    },
-    "native_recovery_quiz_tries": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d wrong picks left"
-          }
-        }
-      }
-    },
     "native_cancel": {
       "extractionState": "manual",
       "localizations": {

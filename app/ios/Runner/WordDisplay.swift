@@ -5,11 +5,30 @@ struct IOSWordDisplayRequest: Equatable {
   let id: String
   let generation: Int64?
   let revision: Int64?
+  var round: Int64? = nil
   var setup: Bool { generation != nil }
   var fields: [String: Any] {
     var value: [String: Any] = ["version": 1, "id": id]
     if let generation, let revision { value["generation"] = generation; value["revision"] = revision }
+    if let round { value["round"] = round }
     return value
+  }
+  static func parseSetupDisplay(_ method: String, fields: [String: IOSCredentialWirePacket.Value],
+                               packet: IOSCredentialWirePacket) -> Self? {
+    var keys: Set<String> = ["version", "id", "generation", "revision"]
+    if fields["round"] != nil { keys.insert("round") }
+    if method == "quizDisplay.setup.choose" { keys.insert("slot") }
+    guard method == "wordDisplay.setup.advance" || method == "quizDisplay.setup.choose",
+          Set(fields.keys) == keys, case .integer(1)? = fields["version"],
+          let id = packet.string(fields["id"], maximum: 64), IOSCredentialOperationOwner.validID(id),
+          case .integer(let generation)? = fields["generation"], generation > 0,
+          case .integer(let revision)? = fields["revision"], revision > 0 else { return nil }
+    var request = Self(id: id, generation: generation, revision: revision)
+    if fields["round"] != nil {
+      guard case .integer(let round)? = fields["round"], (1...24).contains(round) else { return nil }
+      request.round = round
+    }
+    return request
   }
   func failed(_ code: String) -> [String: Any] {
     var value = fields; value["status"] = "failed"; value["code"] = code; return value
@@ -39,18 +58,28 @@ final class IOSWordDisplayPacket {
   static var testAfterErase: ((UnsafeBufferPointer<UInt8>) -> Void)?
   #endif
 
-  init(request: IOSWordDisplayRequest, dictionary: [String],
+  init(request: IOSWordDisplayRequest, dictionary: [String], triesLeft: Int? = nil,
        index: (Int) throws -> Int?) throws {
     do {
       guard dictionary.count == 2048 else { throw IOSVaultFailure.native }
-      try byte(0); try byte(13); try byte(request.setup ? 6 : 4)
+      let quiz = request.round != nil
+      guard !quiz || request.setup && (1...3).contains(triesLeft ?? 0) else { throw IOSVaultFailure.native }
+      try byte(0); try byte(13); try byte(quiz ? 9 : request.setup ? 6 : 4)
       try string("version"); try integer(1); try string("id"); try string(request.id)
       if let generation = request.generation, let revision = request.revision {
         try string("generation"); try integer(generation); try string("revision"); try integer(revision)
       }
-      try string("status"); try string("words"); try string("words"); try byte(12); try byte(24)
-      for position in 0..<24 {
+      if let round = request.round, let triesLeft {
+        try string("round"); try integer(round)
+        try string("phase"); try string("quizReady")
+        try string("triesLeft"); try integer(Int64(triesLeft))
+      }
+      try string("status"); try string(quiz ? "choices" : "words")
+      try string(quiz ? "choices" : "words"); try byte(12); try byte(quiz ? 5 : 24)
+      var seen = Set<Int>()
+      for position in 0..<(quiz ? 5 : 24) {
         guard let word = try index(position), dictionary.indices.contains(word) else { throw IOSVaultFailure.cancelled }
+        guard !quiz || seen.insert(word).inserted else { throw IOSVaultFailure.native }
         let ascii = dictionary[word].utf8
         guard (1...8).contains(ascii.count), ascii.allSatisfy({ (97...122).contains($0) }) else {
           throw IOSVaultFailure.native
@@ -110,8 +139,10 @@ final class IOSWordDisplayBorrow {
   private(set) var closing = false
   private var terminal: [String: Any]?
   private var reason: String?
+  private var cleanupWaiters: [(Bool) -> Void] = []
   private let wakeOwner = "wordDisplay:\(UUID().uuidString)"
   var isOpen: Bool { terminal == nil }
+  func currentFailure() -> IOSVaultFailure? { safe() }
 
   init?(request: IOSWordDisplayRequest, safe: @escaping () -> IOSVaultFailure?,
         read: @escaping (@escaping (Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void) -> Void,
@@ -150,9 +181,10 @@ final class IOSWordDisplayBorrow {
     }
     reply(request.failed(Self.code(failure))); end(Self.reason(failure))
   }
-  func end(_ cause: String) {
+  func end(_ cause: String, complete: ((Bool) -> Void)? = nil) {
     precondition(Thread.isMainThread)
-    guard isOpen else { return }
+    guard isOpen else { complete?(terminal?["cleanup"] as? String == "settled"); return }
+    if let complete { cleanupWaiters.append(complete) }
     // Never downgrade a known exposure/capture/expiry to generic interruption.
     if reason == nil || Self.rank(cause) > Self.rank(reason!) { reason = cause }
     guard !closing else { return }
@@ -167,6 +199,8 @@ final class IOSWordDisplayBorrow {
       settled(confirmed)
       let reply = observer; observer = nil
       reply?(value)
+      let waiters = cleanupWaiters; cleanupWaiters.removeAll()
+      waiters.forEach { $0(confirmed) }
     }
   }
   func cancel() { end(delivered ? "closed" : "cancelled") }

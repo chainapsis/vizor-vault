@@ -4101,36 +4101,33 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.setup.backup.reveal_words")
     XCTAssertTrue(element("Your secret passphrase").isHittable)
     XCTAssertEqual((1...24).filter {
-      element(identifier: "vault.native.recovery.word.\($0)").exists
+      element(identifier: "vault.wordDisplay.position.\($0)").exists
     }.count, 24)
-    XCTAssertTrue(element(identifier: "vault.native.recovery.backup_written").isHittable)
-    XCTAssertEqual(readNativeWordGrid(expectedPublic: true),
-      [String](repeating: "abandon", count: 23) + ["art"])
-    XCTAssertEqual(element(identifier: "vault.native.recovery.backup_written").label, "I wrote them down")
-    recordDesignScreen("vault-create-seed-phrase.png")
-    tap(identifier: "vault.native.recovery.backup_written")
+    XCTAssertTrue(element(identifier: "vault.wordDisplay.continue").isHittable)
+    assertFlutterWordDisplay()
+    XCTAssertEqual(element(identifier: "vault.wordDisplay.continue").label, "I wrote them down")
+    tap(identifier: "vault.wordDisplay.continue")
     wait("Select word 1")
-    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
+    XCTAssertTrue(element(identifier: "vault.quizDisplay.setup").exists)
+    XCTAssertFalse(element(identifier: "vault.native.recovery.screen").exists)
     XCTAssertEqual((1...5).filter {
-      element(identifier: "vault.native.recovery.quiz_option_\($0)").exists
+      element(identifier: "vault.quizDisplay.option.\($0)").exists
     }.count, 5)
-    recordDesignScreen("pilot-backup-quiz")
     if exhaustFirst {
-      for _ in 0..<3 { tap(identifier: "vault.native.recovery.quiz_option_2") }
+      for remaining in stride(from: 2, through: 0, by: -1) { chooseQuizOption(2, remainingWrongPicks: remaining) }
       waitForScreen(identifier: "vault.screen.setup_backup_exhausted", expectedText: "Check your paper")
       XCTAssertFalse(element(identifier: "vault.native.recovery.screen").exists)
       XCTAssertFalse(element(identifier: "vault.action.back").exists)
       recordDesignScreen("create-backup-exhausted")
       tap(identifier: "vault.setup.backup.show_words_again")
-      XCTAssertEqual(readNativeWordGrid(expectedPublic: true),
-        [String](repeating: "abandon", count: 23) + ["art"])
-      tap(identifier: "vault.native.recovery.backup_written")
+      assertFlutterWordDisplay()
+      tap(identifier: "vault.wordDisplay.continue")
       wait("Select word 1")
     }
     if finishSetup {
       for position in 1...24 {
         reveal("Select word \(position)")
-        tap(identifier: "vault.native.recovery.quiz_option_1")
+        chooseQuizOption(1, expectedRound: position)
       }
       waitForScreen(identifier: "vault.screen.setup_backup_confirmed", expectedText: "Backup confirmed")
       recordDesignScreen("create-backup-confirmed")
@@ -5432,15 +5429,13 @@ final class AppFlowUITests: XCTestCase {
     enterFlowMotionPIN("123456")
     waitForPublicBackupIntroduction()
     tap(identifier: "vault.setup.backup.reveal_words")
-    XCTAssertEqual(
-      readNativeWordGrid(expectedPublic: true),
-      [String](repeating: "abandon", count: 23) + ["art"])
+    assertFlutterWordDisplay()
     flowMotionEvent("public-words-ready")
     flowMotionEvent("backup-written-action-start")
-    tap(identifier: "vault.native.recovery.backup_written")
+    tap(identifier: "vault.wordDisplay.continue")
     for position in 1...24 {
       reveal("Select word \(position)")
-      tap(identifier: "vault.native.recovery.quiz_option_1")
+      chooseQuizOption(1, expectedRound: position)
     }
     flowMotionEvent("confirmation-action-start")
     wait("Backup confirmed")
@@ -6315,6 +6310,31 @@ final class AppFlowUITests: XCTestCase {
     // Only a cold relaunch may inspect the now-empty current document.
     launchOnFixtureNetwork()
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+  }
+
+  private func assertFlutterWordDisplay() {
+    for position in 1...24 {
+      let item = element(identifier: "vault.wordDisplay.position.\(position)")
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      XCTAssertEqual(item.label, "Word \(position)")
+      XCTAssertTrue(item.value == nil || item.value as? String == "",
+        "Flutter W exposes positions, never a word-bearing accessibility value")
+    }
+    XCTAssertFalse(element(identifier: "vault.native.recovery.screen").exists)
+  }
+
+  private func chooseQuizOption(_ slot: Int, expectedRound: Int? = nil, remainingWrongPicks: Int? = nil) {
+    let ready = element(identifier: "vault.quizDisplay.ready")
+    XCTAssertTrue(ready.waitForExistence(timeout: 10))
+    tap(identifier: "vault.quizDisplay.option.\(slot)")
+    if let expectedRound {
+      if expectedRound == 24 { wait("Backup confirmed") }
+      else { wait("Select word \(expectedRound + 1)") }
+    } else if let remainingWrongPicks {
+      if remainingWrongPicks == 0 { wait("Check your paper"); return }
+      wait(remainingWrongPicks == 1 ? "1 wrong pick left" : "\(remainingWrongPicks) wrong picks left")
+    }
+    if expectedRound != 24 { XCTAssertTrue(ready.waitForExistence(timeout: 10)) }
   }
 
   private func readNativeWordGrid(

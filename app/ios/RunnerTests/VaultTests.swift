@@ -2697,8 +2697,18 @@ final class VaultTests: XCTestCase {
   func testGlobalCoverCaptureRetiresCreatedWordBorrowAndExactSetupParentWithoutQuiz() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, captureWords: true)
   }
+  func testQuizCoverInWordsReleaseGapCancelsExactParentWithoutNativeMount() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "captureGap")
+  }
+  func testQuizTransientInactiveCoverCancelsOpenReadWithFlutterStalled() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "inactiveRead")
+  }
+  func testQuizScreenshotExposureDuringFeedbackPreservesCauseThroughNativeDrain() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "exposureFeedback")
+  }
 
-  private func checkSetupCreatePublicIntroduction(interruptBackup: Bool, captureWords: Bool = false) throws {
+  private func checkSetupCreatePublicIntroduction(interruptBackup: Bool, captureWords: Bool = false,
+                                                quizInterruption: String? = nil) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
@@ -2833,26 +2843,105 @@ final class VaultTests: XCTestCase {
       }
       return
     }
-    let quizEnded = expectation(description: "Explicit Q request waits for native terminal")
+    let parentEnded = expectation(description: "Q parent waits for actual cancellation cleanup")
+    var parentResult: [String: Any]?
+    onMain {
+      messenger.call("awaitSetupTermination", arguments: owner) {
+        parentResult = $0 as? [String: Any]; parentEnded.fulfill()
+      }
+    }
+    let retired = expectation(description: "Explicit W advance starts no Q")
+    onMain {
+      messenger.wordCall("wordDisplay.setup.advance", arguments: wordFields) {
+        let value = $0 as? [String: Any]
+        XCTAssertEqual(value?["status"] as? String, "retired")
+        XCTAssertEqual(value?["cleanup"] as? String, "settled")
+        retired.fulfill()
+      }
+    }
+    wait(for: [observed, retired], timeout: 8)
+    XCTAssertTrue(onMainValue { bridge.hasDeliveredWordDisplay }, "The parent scope covers the W-to-Q gap")
+    func interruptQuiz(_ reason: String) {
+      onMain {
+        messenger.automaticPrivacyReady = false
+        bridge.wordDisplayWillCover(reason: reason)
+        IOSScanPreviewHost.installPrivacyCover(in: window)
+        bridge.wordDisplayDidCover()
+      }
+      wait(for: [parentEnded], timeout: 8)
+      let cause = reason == "interrupted" ? "interrupted" : reason
+      XCTAssertEqual(parentResult?["quizEnd"] as? String, cause)
+      XCTAssertEqual(parentResult?["cleanup"] as? String, "settled")
+      XCTAssertEqual(parentResult?["code"] as? String, reason == "capture" ? "vault_screen_capture_active" :
+        reason == "exposure" ? "vault_recovery_screenshot_exposure" : "vault_recovery_interrupted")
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+      onMain {
+        XCTAssertNil(presenter.presentedViewController); XCTAssertNil(recovery.viewIfLoaded?.window)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        XCTAssertFalse(bridge.hasDeliveredWordDisplay)
+      }
+    }
+    if quizInterruption == "captureGap" { interruptQuiz("capture"); return }
+    let quizReady = expectation(description: "Explicit beginQuiz promptly returns a public quizReady frame")
     var quizResult: [String: Any]?
     onMain {
       messenger.call("continueSetupFlow", arguments: wordFields.merging(["action": "beginQuiz"]) { _, new in new }) {
-        quizResult = $0 as? [String: Any]; quizEnded.fulfill()
+        quizResult = $0 as? [String: Any]; quizReady.fulfill()
       }
     }
-    wait(for: [observed], timeout: 8)
-    let quizMounted = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { recovery.viewIfLoaded?.window === window &&
-        NativeRecoveryTestUI.descendants(recovery.view).filter {
-          $0.accessibilityIdentifier?.hasPrefix("vault.native.recovery.quiz_option_") == true
-        }.count == 5 }
-    }, evaluatedWith: nil)
-    wait(for: [quizMounted], timeout: 8)
-    XCTAssertNil(quizResult)
+    wait(for: [quizReady], timeout: 8)
+    let frame = try XCTUnwrap(quizResult)
+    XCTAssertEqual(frame["phase"] as? String, "quizReady")
+    XCTAssertEqual(frame["round"] as? Int, 1)
+    XCTAssertEqual(frame["triesLeft"] as? Int, 3)
+    XCTAssertEqual(Set(frame.keys), ["version", "id", "generation", "revision", "phase", "round", "triesLeft"])
+    onMain {
+      XCTAssertNil(presenter.presentedViewController); XCTAssertNil(recovery.viewIfLoaded?.window)
+      XCTAssertTrue(recovery.view.accessibilityElementsHidden)
+    }
+    let readFields = owner.merging(["revision": try XCTUnwrap(frame["revision"]), "round": 1]) { _, new in new }
+    func quizCall(_ name: String, _ fields: [String: Any]) -> [String: Any]? {
+      let done = expectation(description: "Bounded quiz exchange")
+      var response: [String: Any]?
+      onMain { messenger.wordCall(name, arguments: fields) { response = $0 as? [String: Any]; done.fulfill() } }
+      wait(for: [done], timeout: 8)
+      return response
+    }
+    var choices = try XCTUnwrap(quizCall("wordDisplay.setup.advance", readFields))
+    XCTAssertEqual(choices["status"] as? String, "choices")
+    XCTAssertEqual((choices["choices"] as? [String])?.count, 5)
+    choices.removeAll()
+    let malformed = quizCall("wordDisplay.setup.advance", readFields.merging(["unknown": true]) { _, new in new })
+    XCTAssertEqual(malformed?["code"] as? String, "invalidRequest")
+    XCTAssertEqual(malformed?["revision"] as? Int, readFields["revision"] as? Int)
+    XCTAssertEqual(malformed?["round"] as? Int, 1)
+    XCTAssertEqual(quizCall("wordDisplay.setup.advance", readFields.filter { $0.key != "round" })?["code"] as? String, "invalidRequest")
+    if quizInterruption == "inactiveRead" { interruptQuiz("interrupted"); return }
+    XCTAssertEqual(quizCall("wordDisplay.setup.advance", readFields)?["code"] as? String, "staleRead")
+    XCTAssertEqual(quizCall("quizDisplay.setup.choose", readFields.merging(["slot": 0]) { _, new in new })?["code"] as? String, "invalidRequest")
+    let answerFields = readFields.merging(["slot": 1]) { _, new in new }
+    let answered = try XCTUnwrap(quizCall("quizDisplay.setup.choose", answerFields))
+    XCTAssertEqual(answered["status"] as? String, "answered")
+    XCTAssertTrue(["correct", "wrong"].contains(answered["feedback"] as? String ?? ""))
+    XCTAssertEqual(answered["revision"] as? Int, frame["revision"] as? Int)
+    XCTAssertEqual(quizCall("quizDisplay.setup.choose", answerFields)?["code"] as? String, "staleRead")
+    XCTAssertEqual((bridgeCall(messenger, "readSetupFlow", owner) as? FlutterError)?.code, "vault_busy")
+    XCTAssertNil(parentResult)
+    if quizInterruption == "exposureFeedback" { interruptQuiz("exposure"); return }
+    var successor = try XCTUnwrap(quizCall("wordDisplay.setup.advance", readFields))
+    XCTAssertEqual(successor["status"] as? String, "choices")
+    XCTAssertEqual((successor["choices"] as? [String])?.count, 5, "Retiring the old read must preserve the next native challenge")
+    XCTAssertEqual(successor["revision"] as? Int, (frame["revision"] as? Int).map { $0 + 1 })
+    XCTAssertEqual(successor["round"] as? Int, answered["feedback"] as? String == "correct" ? 2 : 1)
+    XCTAssertEqual(successor["triesLeft"] as? Int, answered["triesLeft"] as? Int)
+    successor.removeAll()
+    XCTAssertEqual(quizCall("quizDisplay.setup.choose", answerFields)?["code"] as? String, "staleRead")
     let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
-    wait(for: [quizEnded], timeout: 8)
+    wait(for: [parentEnded], timeout: 8)
     XCTAssertEqual(terminal["phase"] as? String, "cancelled")
-    XCTAssertEqual(quizResult?["phase"] as? String, "cancelled")
+    XCTAssertEqual(parentResult?["quizEnd"] as? String, "cancelled")
+    XCTAssertEqual(parentResult?["cleanup"] as? String, "settled")
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -9572,41 +9661,16 @@ final class VaultTests: XCTestCase {
               try ui.startBackupQuiz()
               if stage == .quizComplete {
                 for index in 0..<24 {
-                  let views = NativeRecoveryTestUI.descendants(recovery.view)
-                  XCTAssertTrue(views.compactMap { ($0 as? UILabel)?.text }
-                    .contains(IOSNativeCopy.backupQuizSelectWord(index + 1)))
-                  let choice = try XCTUnwrap(views.compactMap { $0 as? UIButton }.first {
-                    $0.accessibilityIdentifier == "vault.native.recovery.quiz_option_1"
-                  })
-                  let expectedWord = index == 23 ? "art" : "abandon"
-                  XCTAssertTrue(choice.configuration?.title == expectedWord || choice.currentTitle == expectedWord)
-                  try ui.click(expectedWord)
+                  XCTAssertEqual(ui.quizRound, index + 1)
+                  XCTAssertNil(recovery.viewIfLoaded?.window)
+                  XCTAssertNil(ui.presenter.presentedViewController)
+                  try ui.answerQuiz(option: 0)
+                  XCTAssertThrowsError(try ui.answerQuiz(option: 0))
+                  try ui.advanceQuiz()
                   XCTAssertEqual(native.confirmationChecks, index + 1)
-                  XCTAssertFalse(choice.isUserInteractionEnabled)
-                  // Match the existing bounded wait for the source feedback swap.
-                  let deadline = Date().addingTimeInterval(1.5)
-                  while choice.isDescendant(of: recovery.view), Date() < deadline {
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-                  }
-                  XCTAssertFalse(choice.isDescendant(of: recovery.view))
-                  if index == 23 {
-                    // Clearing the old choice precedes UIKit's detach callback.
-                    // Keep the same budget while waiting for the actual frame.
-                    while (ui.publicBackupPhase != .backupConfirmed || !recovery.testPublicBackupDetached),
-                          !recovery.testIsClosed, Date() < deadline {
-                      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-                    }
-                    XCTAssertEqual(ui.publicBackupPhase, .backupConfirmed)
-                    XCTAssertTrue(recovery.testPublicBackupDetached)
-                    XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
-                      $0 is IOSSecretWordCell || $0 is UITextField
-                    })
-                  } else {
-                    let labels = NativeRecoveryTestUI.descendants(recovery.view)
-                      .compactMap { ($0 as? UILabel)?.text }
-                    XCTAssertTrue(labels.contains(IOSNativeCopy.backupQuizSelectWord(index + 2)))
-                  }
                 }
+                XCTAssertEqual(ui.publicBackupPhase, .backupConfirmed)
+                XCTAssertTrue(recovery.testPublicBackupDetached)
                 XCTAssertEqual(native.confirmationChecks, 24)
               }
             case .restoreComplete:

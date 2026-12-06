@@ -473,6 +473,68 @@ final class WordDisplayTests: XCTestCase {
   }
 }
 
+@MainActor
+final class QuizDisplayTests: XCTestCase {
+  private let codec = FlutterStandardMethodCodec.sharedInstance()
+  private let request = IOSWordDisplayRequest(id: String(repeating: "b", count: 64), generation: 7, revision: 10, round: 1)
+
+  func testClosedQuizAndWordsAdvanceSchemasRetainBoundedInt64Identity() throws {
+    func parse(_ name: String, _ value: [String: Any]) -> IOSWordDisplayRequest? {
+      guard let packet = IOSCredentialWirePacket(codec.encode(FlutterMethodCall(methodName: name, arguments: value))) else { return nil }
+      defer { packet.finish() }
+      guard let (method, fields) = packet.methodCall() else { return nil }
+      return IOSWordDisplayRequest.parseSetupDisplay(method, fields: fields, packet: packet)
+    }
+    XCTAssertEqual(parse("wordDisplay.setup.advance", request.fields), request)
+    XCTAssertEqual(parse("quizDisplay.setup.choose", request.fields.merging(["slot": 5]) { _, new in new }), request)
+    var words = request; words.round = nil
+    XCTAssertEqual(parse("wordDisplay.setup.advance", words.fields), words)
+    for patch in [["round": 0], ["round": 25], ["round": true], ["round": 1.0],
+                  ["revision": 0], ["generation": true], ["choices": []], ["correctSlot": 1]] as [[String: Any]] {
+      XCTAssertNil(parse("wordDisplay.setup.advance", request.fields.merging(patch) { _, new in new }))
+    }
+    XCTAssertNil(parse("quizDisplay.setup.choose", request.fields))
+    XCTAssertNil(parse("quizDisplay.setup.consume", request.fields))
+    XCTAssertNil(IOSCredentialWirePacket(Data(repeating: 0, count: 4097)))
+  }
+
+  func testFiveChoicePacketCopiesBeforeFullWipeAndContainsOnlyExactPublicFrame() throws {
+    var dictionary = Array(repeating: "fixture", count: 2048)
+    for (index, value) in ["fixture", "sample", "canary", "public", "marker"].enumerated() { dictionary[index] = value }
+    let packet = try IOSWordDisplayPacket(request: request, dictionary: dictionary, triesLeft: 3, index: { $0 })
+    var wiped = false
+    packet.afterErase = { wiped = $0.count == 4096 && $0.allSatisfy { $0 == 0 } }
+    let transport = try XCTUnwrap(packet.transportCopy())
+    packet.close(); packet.close()
+    XCTAssertTrue(wiped); XCTAssertNil(packet.transportCopy())
+    XCTAssertLessThanOrEqual(transport.count, 4096)
+    var value = try XCTUnwrap(codec.decodeEnvelope(transport) as? [String: Any])
+    defer { value.removeAll() }
+    XCTAssertEqual(Set(value.keys), ["version", "id", "generation", "revision", "round", "phase", "triesLeft", "status", "choices"])
+    XCTAssertEqual(value["phase"] as? String, "quizReady")
+    XCTAssertEqual(value["status"] as? String, "choices")
+    XCTAssertEqual((value["choices"] as? [String])?.count, 5)
+    XCTAssertEqual(value["triesLeft"] as? Int, 3)
+    XCTAssertThrowsError(try IOSWordDisplayPacket(request: request, dictionary: dictionary, triesLeft: 0, index: { $0 }))
+    XCTAssertThrowsError(try IOSWordDisplayPacket(request: request, dictionary: dictionary, triesLeft: 3, index: { _ in 0 }))
+    dictionary.removeAll()
+  }
+
+  func testAdvanceWaitsForActualReadDrainBeforeInstallingSuccessor() throws {
+    var drain: ((Bool) -> Void)?, events: [String] = []
+    let old = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in },
+      cleanup: { _, done in drain = done }, settled: { _ in events.append("settled") }))
+    old.observe { _ in events.append("observed") }
+    old.end("continued") { confirmed in XCTAssertTrue(confirmed); events.append("advance") }
+    XCTAssertTrue(events.isEmpty)
+    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
+    drain?(true); drain = nil
+    XCTAssertEqual(events, ["settled", "observed", "advance"])
+    let next = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
+    next.cancel()
+  }
+}
+
 private final class WordDisplayTestMessenger: NSObject, FlutterBinaryMessenger {
   var handler: FlutterBinaryMessageHandler?
   func send(onChannel channel: String, message: Data?) {}
