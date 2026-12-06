@@ -770,7 +770,9 @@ class AppController extends ChangeNotifier {
       _walletLockPending = true;
       if (!_walletLockFailed) {
         _privacyLockPending = true;
-        if (!_walletLockInFlight) _dispatch(AppEvent.walletEntryClosed);
+        if (!_walletLockInFlight && !hasWalletAdditionRoute) {
+          _dispatch(AppEvent.walletEntryClosed);
+        }
       }
     } else if (cover.state == PrivacyState.unavailable) {
       if (_completedInventorySerial == 0 &&
@@ -2202,6 +2204,8 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     _retireWalletPresentation();
     _walletLockPending = !locked;
+    // An unconfirmed addition cleanup has the same retry owner as failed Lock.
+    _walletLockFailed = !locked;
     _inventoryRequiresAuthentication = true;
     recoveryMessage = AppMessage.custodyCleanupUncertain;
     _dispatch(AppEvent.storageFault);
