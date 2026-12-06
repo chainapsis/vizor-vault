@@ -111,6 +111,7 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: AppPrivacyHost(
             privacy: privacy,
+            lockFailure: false,
             child: const Scaffold(body: Text('Private route')),
           ),
         ),
@@ -146,6 +147,7 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: AppPrivacyHost(
             privacy: privacy,
+            lockFailure: state == PrivacyState.unavailable,
             child: const Scaffold(body: Text('Private route')),
           ),
         ),

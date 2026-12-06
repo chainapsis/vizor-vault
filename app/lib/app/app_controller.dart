@@ -726,8 +726,21 @@ class AppController extends ChangeNotifier {
 
   int _privacySelectionEpoch = 0;
   bool _privacyLockPending = false;
+  bool _privacyUnavailable = false;
+  bool get privacyLockFailure => _walletLockFailed;
+
+  void _failPrivacyLock() {
+    _privacyLockPending = false;
+    _walletLockFailed = true;
+    _walletLockPending = true;
+    _pendingInventory = null;
+    _dispatch(AppEvent.storageFault);
+    recoveryMessage = AppMessage.custodyCleanupUncertain;
+  }
+
   void onNativePrivacyCover(PrivacyCover cover) {
     if (_disposed || cover.selectionEpoch < _privacySelectionEpoch) return;
+    _privacyUnavailable = cover.state == PrivacyState.unavailable;
     if (cover.selectionEpoch > _privacySelectionEpoch) {
       final replace =
           _privacySelectionEpoch != 0 ||
@@ -736,9 +749,10 @@ class AppController extends ChangeNotifier {
       if (replace && !hasWalletAdditionRoute && !setupFlow.active) {
         _retirePrivateContextForBackground();
         final lockPublication =
-            (cover.state == PrivacyState.lockUnconfirmed ||
-                cover.state == PrivacyState.locked) &&
-            (_walletLockInFlight || _walletLockFailed);
+            _walletLockFailed ||
+            ((cover.state == PrivacyState.lockUnconfirmed ||
+                    cover.state == PrivacyState.locked) &&
+                _walletLockInFlight);
         if (!lockPublication) {
           _retireWalletPresentation();
           _walletLockPending = false;
@@ -759,13 +773,18 @@ class AppController extends ChangeNotifier {
         if (!_walletLockInFlight) _dispatch(AppEvent.walletEntryClosed);
       }
     } else if (cover.state == PrivacyState.unavailable) {
-      _privacyLockPending = false;
-      // A later state publication is not consent to retry failed cleanup.
-      _walletLockFailed = true;
-      _walletLockPending = true;
-      _pendingInventory = null;
-      _dispatch(AppEvent.storageFault);
-      recoveryMessage = AppMessage.custodyCleanupUncertain;
+      if (_completedInventorySerial == 0 &&
+          stage == AppStage.loading &&
+          _walletEntryState != WalletEntryState.opened &&
+          !_walletLockInFlight &&
+          !_walletLockFailed) {
+        // Android publishes an unknown initial tuple before its first read.
+        // Keep protection without diagnosing a cleanup failure from a default.
+        _privacyLockPending = true;
+        _walletLockPending = true;
+      } else {
+        _failPrivacyLock();
+      }
     } else if (cover.state == PrivacyState.locked && _privacyLockPending) {
       _privacyLockPending = false;
       // An explicit caller still owns its ACK. A later privacy observation
@@ -2056,6 +2075,9 @@ class AppController extends ChangeNotifier {
       }
       locked = true;
       if (_disposed || epoch != _walletEntryEpoch) return;
+      // This exact ACK confirms cleanup even if its privacy publication is
+      // delivered later on the separate event channel.
+      _privacyUnavailable = false;
       _walletLockPending = false;
       _emptyEntryInspectionEpoch = epoch;
       if (!_active) return;
@@ -2382,6 +2404,17 @@ class AppController extends ChangeNotifier {
     if (route != _state.stamp) {
       notifyListeners();
       return _InventoryReadOutcome.stale;
+    }
+    if (_privacyUnavailable) {
+      // A completed read cannot publish Welcome/Home while native still
+      // reports unavailable. The initial unknown has now become a real fault.
+      if (settledFailure case final CustodyFault fault) {
+        _ownCustodyFault ??= fault;
+      }
+      _failPrivacyLock();
+      ++_completedInventorySerial;
+      notifyListeners();
+      return _InventoryReadOutcome.completed;
     }
     if (entryRequested && settledFailure == null) {
       _emptyEntryInspectionEpoch = null;
