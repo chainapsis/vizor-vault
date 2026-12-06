@@ -724,6 +724,7 @@ class AppController extends ChangeNotifier {
   }
 
   int _privacySelectionEpoch = 0;
+  bool _privacyLockPending = false;
   void onNativePrivacyCover(PrivacyCover cover) {
     if (_disposed || cover.selectionEpoch < _privacySelectionEpoch) return;
     if (cover.selectionEpoch > _privacySelectionEpoch) {
@@ -742,11 +743,29 @@ class AppController extends ChangeNotifier {
         );
       }
     }
-    if (cover.state == PrivacyState.lockUnconfirmed ||
-        cover.state == PrivacyState.unavailable) {
+    if (cover.state == PrivacyState.lockUnconfirmed) {
+      // A published Lock can still be draining. Its ACK owns success/failure;
+      // the transient privacy fence is not evidence of failed cleanup.
+      _privacyLockPending = true;
+      _walletLockPending = true;
+      if (!_walletLockInFlight) _dispatch(AppEvent.walletEntryClosed);
+    } else if (cover.state == PrivacyState.unavailable) {
+      _privacyLockPending = false;
       _walletLockPending = true;
       _dispatch(AppEvent.storageFault);
       recoveryMessage = AppMessage.custodyCleanupUncertain;
+    } else if (cover.state == PrivacyState.locked && _privacyLockPending) {
+      _privacyLockPending = false;
+      // An explicit caller still owns its ACK. A later privacy observation
+      // cannot erase a real failed/lost Lock reply or start its retry.
+      if (!_walletLockInFlight &&
+          recoveryMessage != AppMessage.custodyCleanupUncertain) {
+        _walletLockPending = false;
+        _pendingInventory ??= (
+          reason: _InventoryReason.coldEntry,
+          authenticate: false,
+        );
+      }
     }
     notifyListeners();
     if (_active && _pendingInventory != null && !_walletLockPending) {
@@ -1949,6 +1968,7 @@ class AppController extends ChangeNotifier {
   /// Drops display caches and publication epochs, without editing stored metadata
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
+    _privacyLockPending = false;
     _settingsPresentation = null;
     _settingsNavigation = null;
     _preparationSettingsVisit = null;
