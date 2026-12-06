@@ -79,8 +79,12 @@ class RecoveryPublicHandoffTest {
             action("beginQuiz")
         }
         fun answer(option: Int) {
-            val button = descendants(overlay).filterIsInstance<Button>().single { it.tag == "backup-option-${option + 1}" }
-            assertTrue(button.performClick())
+            val choices = overlay.consumePublicQuiz(WordDisplayRequest("1".repeat(64), 1,
+                phases.size.toLong(), checkNotNull(overlay.quizRound)))
+            val packet = WordDisplayPacket.encode(choices)
+            WordDisplayPacket.wipe(packet); choices.erase()
+            overlay.choosePublicQuiz(overlay.quizGeneration, option)
+            overlay.advancePublicQuiz()
             settle()
         }
         override fun close() {
@@ -113,7 +117,9 @@ class RecoveryPublicHandoffTest {
             f.action("beginQuiz")
             assertEquals(1, f.native.challenges)
             assertEquals(AndroidRecoverySession.Phase.CONFIRMING, f.session.phase)
-            assertFalse(f.overlay.isPubliclyDetached)
+            assertTrue(f.overlay.isPubliclyDetached)
+            assertEquals(SetupBackupPhase.QUIZ_READY, f.phases.last())
+            assertTrue(descendants(f.root).none { (it.tag as? String)?.startsWith("backup-option-") == true })
             assertEquals(1, f.native.creates)
             assertTrue(f.results.isEmpty())
         }
@@ -160,6 +166,23 @@ class RecoveryPublicHandoffTest {
             assertEquals(VaultFailureCode.BACKUP_EXHAUSTED, (f.results.single().exceptionOrNull() as VaultFailure).code)
             assertEquals(1, f.native.aborts)
             assertFalse(f.native.owned)
+        }
+    }
+
+    @Test fun latePreviousReplyErasureCannotEraseThePreparedSuccessorChallenge() {
+        Fixture(AndroidRecoverySession.Mode.CREATE).use { f ->
+            f.show(); f.action("revealWords"); f.beginQuiz()
+            val first = f.overlay.consumePublicQuiz(WordDisplayRequest("1".repeat(64), 1, 3, 1))
+            f.overlay.choosePublicQuiz(f.overlay.quizGeneration, 0)
+            f.overlay.advancePublicQuiz()
+            val next = f.overlay.consumePublicQuiz(WordDisplayRequest("1".repeat(64), 1, 4, 2))
+            val before = (0..4).map(next.index)
+            first.erase()
+            assertEquals(before, (0..4).map(next.index))
+            val packet = WordDisplayPacket.encode(next)
+            WordDisplayPacket.wipe(packet); next.erase()
+            assertEquals(2, f.session.quizIndex?.plus(1))
+            assertEquals(1, f.native.quizChoices)
         }
     }
 

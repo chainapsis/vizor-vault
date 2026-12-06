@@ -450,8 +450,8 @@ class RecoveryInputPresentationTest {
 
     @Test fun invalidRestoreInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(false, false)
     @Test fun invalidRestoreInputUsesDarkErrorInk() = checkPresentation(false, true)
-    @Test fun backupQuizHasFivePrivateChoicesAndAVisibleRetry() = checkPresentation(true, false)
-    @Test fun backupQuizUsesTheDarkOverlay() = checkPresentation(true, true)
+    @Test fun backupQuizHandsFiveChoicesToFlutterAndKeepsRetryAuthority() = checkPresentation(true, false)
+    @Test fun backupQuizHasNoNativeRendererInDarkMode() = checkPresentation(true, true)
     @Test fun compactRestoreKeepsTheWholeTitleAndAUsableViewport() =
         checkPresentation(false, false, fontScale = 2f)
     @Test fun compactConfirmationKeepsAViewportWithLargeTextKeyboardAndDock() =
@@ -1009,9 +1009,7 @@ class RecoveryInputPresentationTest {
             .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
         val native = SyntheticRecoveryNative()
         val session by lazy {
-            AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode).also {
-                if (confirmed) it.startQuiz()
-            }
+            AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
         }
         val checkedSetup = CheckedRecoverySetup()
         val coordinator = checkedSetup.coordinator
@@ -1052,10 +1050,17 @@ class RecoveryInputPresentationTest {
         }
         try {
             checkedSetup.present(overlay, parent)
+            if (confirmed) {
+                overlay.continuePublicBackup("revealWords")
+                val words = overlay.consumePublicWords(WordDisplayRequest("1".repeat(64), 1, 2))
+                val packet = WordDisplayPacket.encode(words)
+                WordDisplayPacket.wipe(packet); words.erase()
+                overlay.continuePublicBackup("beginQuiz")
+            }
             parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
             parent.layout(0, 0, 375, 812)
-            val initiallyPublic = mode == AndroidRecoverySession.Mode.CREATE && !confirmed
+            val initiallyPublic = mode == AndroidRecoverySession.Mode.CREATE
             assertEquals(if (initiallyPublic) emptyList<String>() else
                 listOf("This screen hides your secret passphrase from TalkBack."), privacyAnnouncements)
             assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
@@ -1071,19 +1076,23 @@ class RecoveryInputPresentationTest {
                 assertEquals(SetupBackupPhase.WORDS_READY, publicPhases.last())
                 assertEquals(0, native.wordReads)
             }
-            if (confirmed) assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
-            else assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+            // Quiz-wide wake ownership belongs to the parent, not this detached presenter.
+            assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             if (confirmed) {
                 val count = when (backupFailure) { 24 -> 1; 25 -> 3; else -> 24 }
                 repeat(count) { step ->
                     val option = if (backupFailure != null) 2 else 1
-                    val choice = quizButtons(overlay).single { it.tag == "backup-option-$option" }
-                    assertTrue(choice.isEnabled)
+                    assertTrue(quizButtons(overlay).isEmpty())
+                    assertTrue(overlay.isPubliclyDetached)
+                    val choices = overlay.consumePublicQuiz(WordDisplayRequest("1".repeat(64), 1,
+                        publicPhases.size.toLong(), checkNotNull(overlay.quizRound)))
+                    val packet = WordDisplayPacket.encode(choices)
+                    WordDisplayPacket.wipe(packet); choices.erase()
                     assertFalse(descendants(overlay).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" })
-                    choice.performClick()
-                    choice.performClick()
+                    val generation = overlay.quizGeneration
+                    overlay.choosePublicQuiz(generation, option - 1)
+                    overlay.choosePublicQuiz(generation, option - 1)
                     assertEquals(step + 1, native.quizChoices)
-                    assertFalse(choice.isClickable)
                     if (exhaustedExit == "during-feedback") {
                         overlay.close()
                         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600))
@@ -1093,7 +1102,7 @@ class RecoveryInputPresentationTest {
                         assertEquals(1, native.aborts)
                         return
                     }
-                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(if (backupFailure != null) 521 else 261))
+                    overlay.advancePublicQuiz()
                 }
             }
             val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
@@ -1106,8 +1115,9 @@ class RecoveryInputPresentationTest {
                 if (backupFailure == 24) {
                     assertEquals(AndroidRecoverySession.Phase.CONFIRMING, session.phase)
                     assertEquals(0, session.quizIndex)
-                    assertTrue("2 wrong picks left" in labels)
-                    assertEquals(5, quizButtons(overlay).size)
+                    assertEquals(2, session.quizTriesLeft)
+                    assertEquals(SetupBackupPhase.QUIZ_READY, publicPhases.last())
+                    assertTrue(quizButtons(overlay).isEmpty())
                     assertTrue(descendants(overlay).none { it is EditText || it is NativeSecretWordCell })
                     assertTrue(completions.isEmpty())
                 } else {
@@ -1142,7 +1152,7 @@ class RecoveryInputPresentationTest {
                     val read = overlay.consumePublicWords(WordDisplayRequest("1".repeat(64), 1, 2))
                     val packet = WordDisplayPacket.encode(read)
                     WordDisplayPacket.wipe(packet); read.erase()
-                    assertEquals(1, native.wordReads)
+                    assertEquals(2, native.wordReads)
                     assertTrue(completions.isEmpty())
                     assertEquals(1, native.creates)
                     assertEquals(0, native.aborts)
@@ -1231,9 +1241,7 @@ class RecoveryInputPresentationTest {
         val native = SyntheticRecoveryNative()
         val mode = if (confirming) AndroidRecoverySession.Mode.CREATE else AndroidRecoverySession.Mode.RESTORE
         val session by lazy {
-            AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode).also {
-                if (confirming) it.startQuiz()
-            }
+            AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
         }
         val checkedSetup = CheckedRecoverySetup()
         val coordinator = checkedSetup.coordinator
@@ -1248,10 +1256,17 @@ class RecoveryInputPresentationTest {
                 publicPhase = phase
             }) {}
         checkedSetup.present(overlay, root)
+        if (confirming) {
+            overlay.continuePublicBackup("revealWords")
+            val words = overlay.consumePublicWords(WordDisplayRequest("1".repeat(64), 1, 2))
+            val packet = WordDisplayPacket.encode(words)
+            WordDisplayPacket.wipe(packet); words.erase()
+            overlay.continuePublicBackup("beginQuiz")
+        }
         fun layout() = settle(root, if (fontScale >= 1.3f) 320 else 375, if (fontScale >= 1.3f) 568 else 812)
         try {
             layout()
-            if (fontScale >= 1.3f) {
+            if (!confirming && fontScale >= 1.3f) {
                 overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
                     .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24))
                     .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 260)).build())
@@ -1269,40 +1284,35 @@ class RecoveryInputPresentationTest {
             }
             if (confirming) {
                 assertNoInputTimer(overlay)
-                assertTrue(descendants(overlay).none { it is EditText || it is NativeSecretWordCell })
-                val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
-                assertEquals("Step 3 of 3: Back up", progress.createAccessibilityNodeInfo().contentDescription)
-                assertEquals(0.08f, progress.fraction, 0.001f)
-                val choices = quizButtons(overlay)
-                assertEquals(5, choices.size)
-                assertEquals(5, choices.map { it.text.first() }.toSet().size)
-                for ((index, choice) in choices.withIndex()) {
-                    assertTrue(choice.isShown)
-                    assertTrue(choice.height >= 48)
-                    assertNull(choice.createAccessibilityNodeInfo().text)
-                    assertEquals("Option ${index + 1}", choice.createAccessibilityNodeInfo().contentDescription)
-                    assertEquals(if (displayedDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
-                        choice.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+                assertTrue(overlay.isPubliclyDetached)
+                assertEquals(SetupBackupPhase.QUIZ_READY, publicPhase)
+                assertTrue(descendants(root).none { it is EditText || it is NativeSecretWordCell || it.tag?.toString()?.startsWith("backup-option-") == true })
+                fun answer(slot: Int) {
+                    val choices = overlay.consumePublicQuiz(WordDisplayRequest("1".repeat(64), 1,
+                        overlay.quizGeneration, checkNotNull(overlay.quizRound)))
+                    val packet = WordDisplayPacket.encode(choices)
+                    assertTrue(packet.position() <= 4096)
+                    WordDisplayPacket.wipe(packet); choices.erase()
+                    overlay.choosePublicQuiz(overlay.quizGeneration, slot)
+                    assertEquals("Only advance publishes the successor", SetupBackupPhase.QUIZ_READY, publicPhase)
+                    overlay.advancePublicQuiz()
                 }
                 if (completeConfirmation) {
                     for (word in 0..23) {
                         assertEquals(word, session.quizIndex)
-                        assertEquals(0.08f + 0.92f * word / 24,
-                            overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress).fraction, 0.001f)
                         assertFalse(session.quizVerified)
-                        quizButtons(overlay).first().performClick()
-                        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600))
+                        answer(0)
                     }
                     assertTrue(session.quizVerified)
                     assertEquals(SetupBackupPhase.CONFIRMED, publicPhase)
                     assertTrue(overlay.isPubliclyDetached)
                     assertEquals(24, native.quizChoices)
                 } else {
-                    choices.elementAt(1).performClick()
+                    answer(1)
                     assertEquals(0, session.quizIndex)
                     assertEquals(2, session.quizTriesLeft)
                     assertTrue(session.quizWrong)
-                    assertEquals(5, quizButtons(overlay).size)
+                    assertTrue(quizButtons(overlay).isEmpty())
                     assertTrue(descendants(overlay).none { it is EditText || it is NativeSecretWordCell })
                 }
                 return

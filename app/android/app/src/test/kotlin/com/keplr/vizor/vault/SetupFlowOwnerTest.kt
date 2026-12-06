@@ -83,6 +83,7 @@ class SetupFlowOwnerTest {
         val replies = mutableListOf<Map<String, Any>>()
         owner.continueFlow(request(owner), replies::add)
         owner.publishPublic(SetupBackupPhase.INTRODUCTION, true)
+        owner.awaitTermination(SetupFlowRequest(id, owner.generation)) {}
         assertEquals("later", replies.single()["biometricNotice"])
         fun action(revision: Long, value: String) = SetupFlowRequest(id, owner.generation, revision, action = value)
         refused(VaultFailureCode.INVALID_INPUT) { owner.continueFlow(action(3, "save")) {} }
@@ -94,6 +95,13 @@ class SetupFlowOwnerTest {
             installations += it["revision"] as Long
         })
         refused(VaultFailureCode.INVALID_INPUT) { owner.continueFlow(action(5, "save")) {} }
+        refused(VaultFailureCode.CANCELLED) { owner.continueFlow(action(5, "beginQuiz")) {} }
+        fun release(revision: Long) {
+            val display = WordDisplayRequest(id, owner.generation, revision)
+            owner.protectQuizBeforeWordsRelease(display)
+            owner.wordsReleased(display)
+        }
+        release(5)
         owner.continueFlow(action(5, "beginQuiz"), replies::add)
         assertEquals("nativeFlow", owner.snapshot()["phase"])
         assertEquals(2, replies.size)
@@ -101,6 +109,7 @@ class SetupFlowOwnerTest {
         owner.continueFlow(action(7, "showWordsAgain"), replies::add)
         owner.publishPublic(SetupBackupPhase.WORDS_READY, beforeReply = { installations += it["revision"] as Long })
         refused(VaultFailureCode.CANCELLED) { owner.continueFlow(action(5, "beginQuiz")) {} }
+        release(9)
         owner.continueFlow(action(9, "beginQuiz"), replies::add)
         owner.publishPublic(SetupBackupPhase.CONFIRMED)
         owner.continueFlow(action(11, "save"), replies::add)
@@ -192,6 +201,67 @@ class SetupFlowOwnerTest {
             var replay: Map<String, Any>? = null
             owner.awaitTermination(watch) { replay = it }
             assertEquals(observed.single(), replay)
+        }
+    }
+
+    @Test fun quizAnswerKeepsPublicRevisionUntilAnAdvanceAndRetainsProtectionBetweenReads() {
+        val owner = owner()
+        owner.continueFlow(request(owner)) {}
+        owner.publishPublic(SetupBackupPhase.WORDS_READY)
+        val words = WordDisplayRequest(id, owner.generation, 3)
+        owner.awaitTermination(SetupFlowRequest(id, owner.generation)) {}
+        assertEquals(WordDisplayFailure.INVALID_REQUEST, owner.displayFailure(words.copy(round = 1)))
+        refused(VaultFailureCode.CANCELLED) {
+            owner.continueFlow(SetupFlowRequest(id, owner.generation, 3, action = "beginQuiz")) {}
+        }
+        owner.protectQuizBeforeWordsRelease(words)
+        assertTrue(owner.quizProtected)
+        owner.wordsReleased(words)
+        owner.continueFlow(SetupFlowRequest(id, owner.generation, 3, action = "beginQuiz")) {}
+        owner.publishPublic(SetupBackupPhase.QUIZ_READY, round = 1, triesLeft = 3)
+        val first = WordDisplayRequest(id, owner.generation, 5, 1)
+        assertEquals(WordDisplayFailure.INVALID_REQUEST, owner.displayFailure(first.copy(round = null)))
+        owner.reserveQuizAnswer(first)
+        assertTrue(owner.quizReadAnswered)
+        assertEquals(5L, owner.snapshot()["revision"])
+        assertTrue(runCatching { owner.reserveQuizAnswer(first) }.isFailure)
+        assertTrue(owner.quizProtected)
+        owner.beginQuizAdvance(first)
+        owner.publishPublic(SetupBackupPhase.QUIZ_READY, round = 2, triesLeft = 3)
+        owner.endQuizAdvance()
+        assertEquals(6L, owner.snapshot()["revision"])
+        assertEquals(2, owner.snapshot()["round"])
+        assertFalse(owner.quizReadAnswered)
+        assertTrue(owner.quizProtected)
+        assertEquals(setOf("version", "id", "generation", "revision", "phase", "round", "triesLeft"), owner.snapshot().keys)
+        assertEquals(WordDisplayFailure.STALE_READ, owner.displayFailure(first))
+        owner.beginQuizAdvance(first.copy(revision = 6, round = 2))
+        owner.publishPublic(SetupBackupPhase.CONFIRMED)
+        owner.endQuizAdvance()
+        assertFalse(owner.quizProtected)
+        assertEquals("backupConfirmed", owner.snapshot()["phase"])
+    }
+
+    @Test fun nativeSpecificQuizCauseSurvivesUncertainCleanupUntilTheParentActuallyEnds() {
+        for ((cause, code) in listOf(WordDisplayEnd.CAPTURE to "vault_screen_capture_active",
+            WordDisplayEnd.EXPOSURE to "vault_recovery_screenshot_exposure", WordDisplayEnd.EXPIRED to "vault_expired")) {
+            var cancels = 0
+            val owner = owner(cancel = { cancels++ })
+            owner.continueFlow(request(owner)) {}
+            owner.publishPublic(SetupBackupPhase.WORDS_READY)
+            val observed = mutableListOf<Map<String, Any>>()
+            owner.awaitTermination(SetupFlowRequest(id, owner.generation), observed::add)
+            owner.protectQuizBeforeWordsRelease(WordDisplayRequest(id, owner.generation, 3))
+            owner.recordQuizCleanup(cause, true)
+            owner.cancel(VaultFailureCode.RECOVERY_INTERRUPTED)
+            assertEquals(1, cancels)
+            assertTrue(observed.isEmpty())
+            owner.recordQuizCleanup(WordDisplayEnd.INTERRUPTED, false)
+            owner.finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            assertEquals(code, observed.single()["code"])
+            assertEquals(cause.wire, observed.single()["quizEnd"])
+            assertEquals("uncertain", observed.single()["cleanup"])
+            assertFalse(owner.quizProtected)
         }
     }
 

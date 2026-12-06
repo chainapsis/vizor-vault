@@ -34,9 +34,13 @@ internal class CredentialOperationChannel(
                 else {
                     val call = codec.decodeMethodCall(message!!.asReadOnlyBuffer())
                     decoded = call.arguments
-                    if (call.method.startsWith("wordDisplay.")) {
+                    if (call.method.startsWith("wordDisplay.") || call.method.startsWith("quizDisplay.")) {
                         val request = WordDisplayRequest.parse(call.method, decoded)
-                        if (request == null || wordDisplay == null) response.send(null)
+                        if (request == null) {
+                            val identity = WordDisplayRequest.failureIdentity(call.method, decoded)
+                            if (identity == null) response.send(null)
+                            else response.sendWords(WordDisplayReply.Failed(identity, WordDisplayFailure.INVALID_REQUEST))
+                        } else if (wordDisplay == null) response.send(null)
                         else wordDisplay.invoke(call.method, request, response::sendWords)
                     } else {
                         val command = CredentialOperationProtocol.parse(call.method, decoded)
@@ -68,6 +72,9 @@ internal class CredentialOperationChannel(
                 attempted = true
                 binary.reply(packet)
             } catch (_: Exception) {
+                // Cancellation may synchronously settle the parent. Release this reply first.
+                packet?.let(WordDisplayPacket::wipe)
+                if (reply is WordDisplayReply.Words) reply.erase()
                 failTransport()
                 if (!attempted) {
                     packet?.let(WordDisplayPacket::wipe)

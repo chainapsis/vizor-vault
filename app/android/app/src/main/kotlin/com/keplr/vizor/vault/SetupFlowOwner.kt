@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal enum class SetupBackupPhase(val wire: String, val action: String?) {
     INTRODUCTION("backupIntroduction", "revealWords"),
     WORDS_READY("wordsReady", "beginQuiz"),
+    QUIZ_READY("quizReady", null),
     EXHAUSTED("backupExhausted", "showWordsAgain"),
     CONFIRMED("backupConfirmed", "save"),
     SAVING("saving", null),
@@ -98,6 +99,18 @@ internal class SetupFlowOwner(
     private var credentialChoices: Pair<WalletCredentialMethod, Boolean>? = null
     private var credentialRewound = false
     private var credentialConfirmed = false
+    var quizProtected = false
+        private set
+    var quizReadAnswered = false
+        private set
+    var quizAdvancePending = false
+        private set
+    private var releasedWordsRevision: Long? = null
+    private var quizRound: Int? = null
+    private var quizTriesLeft: Int? = null
+    private var quizEnd: String? = null
+    private var quizCleanupCertain = true
+    val hasTerminationObserver get() = terminationWaiter != null
     var savingRevision: Long? = null
         private set
     val isTerminal get() = phase in setOf("completed", "cancelled", "cancelledAfterBackupExhaustion", "failed")
@@ -119,7 +132,57 @@ internal class SetupFlowOwner(
             })
         }
         if (phase == SetupBackupPhase.INTRODUCTION.wire) put("biometricNotice", publicNotice)
+        if (phase == SetupBackupPhase.QUIZ_READY.wire) {
+            put("round", checkNotNull(quizRound)); put("triesLeft", checkNotNull(quizTriesLeft))
+        }
         terminalCode?.let { put("code", it) }
+        if (isTerminal && quizEnd != null) {
+            put("quizEnd", checkNotNull(quizEnd)); put("cleanup", if (quizCleanupCertain) "settled" else "uncertain")
+        }
+    }
+
+    fun displayFailure(request: WordDisplayRequest): WordDisplayFailure? = when {
+        request.id != id || request.generation != generation || retiring || isTerminal -> WordDisplayFailure.STALE_READ
+        phase == SetupBackupPhase.WORDS_READY.wire && request.round != null ||
+            phase == SetupBackupPhase.QUIZ_READY.wire && request.round == null -> WordDisplayFailure.INVALID_REQUEST
+        request.revision != revision || phase == SetupBackupPhase.QUIZ_READY.wire && request.round != quizRound -> WordDisplayFailure.STALE_READ
+        phase !in setOf(SetupBackupPhase.WORDS_READY.wire, SetupBackupPhase.QUIZ_READY.wire) -> WordDisplayFailure.STALE_READ
+        else -> null
+    }
+
+    fun protectQuizBeforeWordsRelease(request: WordDisplayRequest) {
+        check(displayFailure(request) == null && request.round == null && hasTerminationObserver && !quizProtected)
+        quizProtected = true
+    }
+
+    fun wordsReleased(request: WordDisplayRequest) {
+        check(quizProtected && displayFailure(request) == null && request.round == null)
+        releasedWordsRevision = revision
+    }
+
+    fun reserveQuizAnswer(request: WordDisplayRequest) {
+        check(displayFailure(request) == null && request.round != null && !quizReadAnswered && !quizAdvancePending)
+        quizReadAnswered = true
+    }
+
+    fun beginQuizAdvance(request: WordDisplayRequest) {
+        check(displayFailure(request) == null && request.round != null && !quizAdvancePending)
+        quizAdvancePending = true
+    }
+
+    fun endQuizAdvance() { quizAdvancePending = false }
+
+    fun recordQuizCleanup(reason: WordDisplayEnd, clean: Boolean) {
+        if (!quizProtected && quizEnd == null) return
+        val cause = when (reason) {
+            WordDisplayEnd.CAPTURE -> "capture"
+            WordDisplayEnd.EXPOSURE -> "exposure"
+            WordDisplayEnd.EXPIRED -> "expired"
+            WordDisplayEnd.CANCELLED -> "cancelled"
+            else -> "interrupted"
+        }
+        if (quizEnd == null || quizEnd !in setOf("capture", "exposure", "expired") && cause in setOf("capture", "exposure", "expired")) quizEnd = cause
+        quizCleanupCertain = quizCleanupCertain && clean
     }
 
     fun continueFlow(request: SetupFlowRequest, completion: (Map<String, Any>) -> Unit) =
@@ -161,6 +224,11 @@ internal class SetupFlowOwner(
         if (mode != AndroidRecoverySession.Mode.CREATE || public.action == null ||
             request.action != public.action || request.method != null)
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        if (public == SetupBackupPhase.WORDS_READY) {
+            if (releasedWordsRevision != revision || !quizProtected || !hasTerminationObserver)
+                throw VaultFailure(VaultFailureCode.CANCELLED)
+            releasedWordsRevision = null
+        }
         admitted()
         continuation = completion
         actionInFlight = true
@@ -208,14 +276,21 @@ internal class SetupFlowOwner(
 
     /** Called only after the native presenter proved concealment and exact detachment. */
     fun publishPublic(next: SetupBackupPhase, biometricLater: Boolean = false,
+        round: Int? = null, triesLeft: Int? = null,
         beforeReply: (Map<String, Any>) -> Unit = {}) {
         if (retiring || isTerminal) return
-        if (phase != "nativeFlow" && !(phase == SetupBackupPhase.CONFIRMED.wire && actionInFlight && next == SetupBackupPhase.SAVING))
+        if (phase != "nativeFlow" && !(phase == SetupBackupPhase.QUIZ_READY.wire && quizAdvancePending) &&
+            !(phase == SetupBackupPhase.CONFIRMED.wire && actionInFlight && next == SetupBackupPhase.SAVING))
             throw VaultFailure(VaultFailureCode.CANCELLED)
         if (mode != AndroidRecoverySession.Mode.CREATE)
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        if (next == SetupBackupPhase.QUIZ_READY) {
+            require(quizProtected && round != null && round in 1..24 && triesLeft != null && triesLeft in 1..3)
+            quizRound = round; quizTriesLeft = triesLeft; quizReadAnswered = false
+        }
         phase = next.wire
-        revision++
+        revision = Math.addExact(revision, 1)
+        if (next in setOf(SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) quizProtected = false
         publicNotice = if (biometricLater) "later" else "none"
         actionInFlight = false
         if (next == SetupBackupPhase.SAVING) savingRevision = revision
@@ -250,6 +325,18 @@ internal class SetupFlowOwner(
 
     fun finish(outcome: Result<Unit>, publish: (Map<String, Any>) -> Unit = {}): Map<String, Any> {
         if (isTerminal) return snapshot()
+        val failure = (outcome.exceptionOrNull() as? VaultFailure)?.code
+        if (quizProtected || quizEnd != null) {
+            if (quizEnd == null) quizEnd = when (failure) {
+                VaultFailureCode.CANCELLED -> "cancelled"
+                VaultFailureCode.EXPIRED -> "expired"
+                VaultFailureCode.UNAVAILABLE -> "unavailable"
+                VaultFailureCode.INACTIVE, VaultFailureCode.RECOVERY_INTERRUPTED -> "interrupted"
+                else -> "unavailable"
+            }
+            quizCleanupCertain = quizCleanupCertain && failure != VaultFailureCode.STORAGE
+        }
+        quizProtected = false; quizAdvancePending = false; releasedWordsRevision = null
         phase = when ((outcome.exceptionOrNull() as? VaultFailure)?.code) {
             null -> if (outcome.isSuccess) "completed" else "failed"
             VaultFailureCode.CANCELLED -> "cancelled"
@@ -260,6 +347,14 @@ internal class SetupFlowOwner(
             val code = (outcome.exceptionOrNull() as? VaultFailure)?.code
             terminalCode = if (code in allowedFailures) "vault_${code!!.name.lowercase(java.util.Locale.ROOT)}"
                 else "vault_native"
+            if (quizEnd != null) terminalCode = when (quizEnd) {
+                "capture" -> "vault_screen_capture_active"
+                "exposure" -> "vault_recovery_screenshot_exposure"
+                "expired" -> "vault_expired"
+                "unavailable" -> "vault_unavailable"
+                "interrupted" -> "vault_recovery_interrupted"
+                else -> terminalCode
+            }
         }
         revision++
         startNative = null; cancelNative = null; backupAction = null; resumeCredential = null

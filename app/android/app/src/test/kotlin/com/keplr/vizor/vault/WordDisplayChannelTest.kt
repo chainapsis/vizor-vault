@@ -108,7 +108,13 @@ class WordDisplayChannelTest {
         val messenger = Messenger(); val endpoint = Endpoint()
         val packet = ByteArray(52).also { it[51] = 1 }
         var interrupted = 0
-        val channel = CredentialOperationChannel(messenger, endpoint, wordInterrupted = { interrupted++ }) { _, fields, reply ->
+        val channel = CredentialOperationChannel(messenger, endpoint, wordInterrupted = {
+            interrupted++
+            assertTrue(packet.all { it == 0.toByte() })
+            messenger.borrowed.forEach { owned ->
+                assertTrue((0 until owned.capacity()).all { owned.get(it) == 0.toByte() })
+            }
+        }) { _, fields, reply ->
             val words = AndroidPhraseWords(packet)
             reply(WordDisplayReply.Words(fields, listOf("public", "sample"), words::wordIndex, words::close))
         }

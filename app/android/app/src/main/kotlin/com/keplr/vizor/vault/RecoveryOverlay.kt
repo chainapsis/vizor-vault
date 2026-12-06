@@ -129,9 +129,6 @@ internal class AndroidRecoveryOverlay(
     private var enteredWords: ViewGroup? = null
     private val enteredAccessibility = mutableListOf<Pair<View, Int>>()
     private var presentationGeneration = 0L
-    private var quizFeedback: Runnable? = null
-    private var quizBusy = false
-    private var quizShake: android.animation.ValueAnimator? = null
     private var restoreMotion: android.animation.ValueAnimator? = null
     private var safeBottom = 0
     private var inputError: View? = null
@@ -150,7 +147,7 @@ internal class AndroidRecoveryOverlay(
         get() {
             val current = recoverySession ?: return false
             return current.phase == AndroidRecoverySession.Phase.COMMITTING ||
-                (current.phase == AndroidRecoverySession.Phase.CONFIRMING && current.quizVerified && !quizBusy) ||
+                (current.phase == AndroidRecoverySession.Phase.CONFIRMING && current.quizVerified) ||
                 (current.phase == AndroidRecoverySession.Phase.ENTERING && restoreError)
         }
     private var imeVisible = false
@@ -267,7 +264,7 @@ internal class AndroidRecoveryOverlay(
                 session.startQuiz()
                 setupWordsRevealed = false
                 publicBackupPhase = null
-                present(checkNotNull(presentationParent))
+                render()
             }
             "save" -> {
                 if (publicBackupPhase != SetupBackupPhase.CONFIRMED || !session.quizVerified)
@@ -286,6 +283,34 @@ internal class AndroidRecoveryOverlay(
     }
 
     fun clearPublicWords() { recoverySession?.clearDisplayWords() }
+
+    val quizRound get() = session.quizIndex?.plus(1)
+    val quizTriesLeft get() = session.quizTriesLeft
+    val quizGeneration get() = session.quizGeneration
+    val quizWrong get() = session.quizWrong || session.phase == AndroidRecoverySession.Phase.EXHAUSTED
+
+    fun choosePublicQuiz(generation: Long, position: Int) {
+        if (closed || !isPubliclyDetached || publicBackupPhase != SetupBackupPhase.QUIZ_READY)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        session.chooseQuiz(generation, position)
+    }
+
+    fun advancePublicQuiz() {
+        if (closed || !isPubliclyDetached || publicBackupPhase != SetupBackupPhase.QUIZ_READY)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        publicBackupPhase = null
+        render()
+    }
+
+    fun consumePublicQuiz(request: WordDisplayRequest): WordDisplayReply.Words {
+        if (closed || !isPubliclyDetached || publicBackupPhase != SetupBackupPhase.QUIZ_READY || request.round != quizRound)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        val indices = session.takeQuizChoices()
+        return WordDisplayReply.Words(request, session.dictionary, { position ->
+            if (position !in 0..4) null else ((indices[position * 2].toInt() and 255) shl 8) or
+                (indices[position * 2 + 1].toInt() and 255)
+        }, { indices.fill(0) }, session.quizTriesLeft)
+    }
 
     override fun close() = finish(failure(if (recoverySession?.phase == AndroidRecoverySession.Phase.EXHAUSTED)
         VaultFailureCode.BACKUP_EXHAUSTED else VaultFailureCode.CANCELLED))
@@ -326,7 +351,6 @@ internal class AndroidRecoveryOverlay(
     private fun updateKeepAwake() {
         val secretVisible = !closed && parent != null && recoverySession?.phase in setOf(
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.REVEALING,
-            AndroidRecoverySession.Phase.CONFIRMING,
             AndroidRecoverySession.Phase.READY_TO_PROTECT,
         )
         if (secretVisible) idle?.beginSecret(wakeOwner) else idle?.endSecret(wakeOwner)
@@ -343,6 +367,8 @@ internal class AndroidRecoveryOverlay(
             mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.REVEALING ->
                 if (setupWordsRevealed) SetupBackupPhase.WORDS_READY else SetupBackupPhase.INTRODUCTION
             mode == AndroidRecoverySession.Mode.CREATE && session.quizVerified -> SetupBackupPhase.CONFIRMED
+            mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.CONFIRMING &&
+                session.quizIndex != null -> SetupBackupPhase.QUIZ_READY
             mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.EXHAUSTED -> SetupBackupPhase.EXHAUSTED
             mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.COMMITTING && submission.hasAcceptedWork -> SetupBackupPhase.SAVING
             else -> null
@@ -364,8 +390,7 @@ internal class AndroidRecoveryOverlay(
         when (session.phase) {
             AndroidRecoverySession.Phase.REVEALING -> Unit
             AndroidRecoverySession.Phase.ENTERING -> renderInput()
-            AndroidRecoverySession.Phase.CONFIRMING ->
-                renderQuiz()
+            AndroidRecoverySession.Phase.CONFIRMING -> throw VaultFailure(VaultFailureCode.CANCELLED)
             AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
             AndroidRecoverySession.Phase.EXHAUSTED -> Unit
             AndroidRecoverySession.Phase.COMMITTING -> {
@@ -380,133 +405,6 @@ internal class AndroidRecoveryOverlay(
                 accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             }, rowParams(12))
         }
-    }
-
-    private fun renderQuiz() {
-        val index = session.quizIndex ?: return
-        mountBackupProgressBar(NativeSetupProgress.backupFraction(index))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout).apply {
-            text = resources.nativeFormat(R.string.native_recovery_quiz_select, index + 1)
-            gravity = Gravity.CENTER
-            isSaveEnabled = false
-            isAccessibilityHeading = true
-            bindAppearanceText { heading }
-        }, rowParams(16))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.body, trackingScalesWithText = usesNativeResultLayout).apply {
-            text = resources.getString(R.string.native_recovery_quiz_instructions)
-            gravity = Gravity.CENTER
-            isSaveEnabled = false
-            bindAppearanceText { secondary }
-        }, rowParams(10))
-        val generation = session.quizGeneration
-        for (position in 0..4) {
-            val word = checkNotNull(session.quizOption(position))
-            val choice = button(word, false) {
-                if (session.quizGeneration != generation) return@button
-                if (quizBusy) return@button
-                mutate {
-                    // Verification and attempt accounting happen before cosmetic feedback.
-                    session.chooseQuiz(generation, position)
-                    showQuizFeedback(position, generation)
-                }
-            }.apply {
-                tag = "backup-option-" + (position + 1)
-                minHeight = dp(58)
-                textSize = 19f
-                letterSpacing = nativeLogicalTracking(context, -0.2f, textSize)
-                typeface = VaultFoundationTokens.headline.typeface()
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(dp(18), dp(12), dp(18), dp(12))
-                val chevron = context.getDrawable(R.drawable.vault_icon_chevron_right)?.mutate()?.apply {
-                    setBounds(0, 0, dp(22), dp(22))
-                }
-                setCompoundDrawablesRelative(null, null, chevron, null)
-                bindAppearance {
-                    setTextColor(heading)
-                    background = nativeRecoveryControl(base, heading, dp(18).toFloat(), dp(2))
-                    elevation = if (dark) 0f else dp(2).toFloat()
-                    compoundDrawablesRelative[2]?.setTint(secondary)
-                }
-                translationZ = 0f
-                isSaveEnabled = false
-                isSaveFromParentEnabled = false
-                importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-                SensitiveAccessibility.protect(this) {
-                    resources.nativeFormat(R.string.native_recovery_quiz_option, position + 1)
-                }
-            }
-            column.addView(choice, rowParams(if (position == 0) 44 else 8))
-        }
-        val tries = NativeVizorText(context, VaultFoundationTokens.headline, trackingScalesWithText = usesNativeResultLayout).apply {
-            tag = "quiz-tries"
-            text = if (session.quizTriesLeft == 1)
-                resources.getString(R.string.native_recovery_quiz_one_try)
-            else resources.nativeFormat(R.string.native_recovery_quiz_tries, session.quizTriesLeft)
-            gravity = Gravity.CENTER
-            isSaveEnabled = false
-            bindAppearanceText { secondary }
-        }
-        column.addView(tries, rowParams(16))
-        if (session.quizWrong) tries.announceForAccessibility(tries.text)
-    }
-
-    private fun showQuizFeedback(position: Int, sourceGeneration: Long) {
-        quizBusy = true
-        val correct = !session.quizWrong && session.phase != AndroidRecoverySession.Phase.EXHAUSTED
-        val choices = (0 until column.childCount).map { column.getChildAt(it) }
-            .filterIsInstance<Button>().filter { it.tag?.toString()?.startsWith("backup-option-") == true }
-        choices.forEach { it.isClickable = false }
-        choices.getOrNull(position)?.let { selected ->
-            val symbol = context.getDrawable(if (correct) R.drawable.vault_icon_check else R.drawable.vault_icon_close)?.mutate()
-            symbol?.setBounds(0, 0, dp(22), dp(22))
-            selected.setCompoundDrawablesRelative(null, null, symbol, null)
-            selected.bindAppearance {
-                val ink = if (correct) {
-                    if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok
-                } else errorInk
-                val fill = if (correct) {
-                    if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
-                } else if (dark) VaultFoundationTokens.Dark.dangerSoft else VaultFoundationTokens.Light.dangerSoft
-                setTextColor(ink)
-                background = nativeRecoveryControl(fill, ink, dp(18).toFloat(), dp(2))
-                compoundDrawablesRelative[2]?.setTint(ink)
-            }
-            selected.performHapticFeedback(if (correct) android.view.HapticFeedbackConstants.KEYBOARD_TAP
-                else android.view.HapticFeedbackConstants.REJECT)
-            if (!correct && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                quizShake = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 420; interpolator = android.view.animation.LinearInterpolator()
-                    addUpdateListener {
-                        val t = it.animatedValue as Float
-                        val x = (kotlin.math.sin(t * Math.PI * 6) * dp(10) * (1 - t)).toFloat()
-                        choices.forEach { row -> row.translationX = x }
-                    }
-                    start()
-                }
-            }
-        }
-        (column.findViewWithTag<View>("quiz-tries") as? TextView)?.apply {
-            text = if (session.quizTriesLeft == 1) resources.getString(R.string.native_recovery_quiz_one_try)
-                else resources.nativeFormat(R.string.native_recovery_quiz_tries, session.quizTriesLeft)
-            if (!correct) bindAppearanceText { errorInk }
-        }
-        val fence = presentationGeneration
-        val nextGeneration = session.quizGeneration
-        val nextPhase = session.phase
-        quizFeedback = Runnable {
-            if (closed || presentationGeneration != fence || session.quizGeneration != nextGeneration ||
-                session.phase != nextPhase || sourceGeneration >= nextGeneration) return@Runnable
-            quizFeedback = null
-            mutate {
-                render(); scroll.scrollTo(0, 0)
-                if (!publicDetached && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    column.alpha = 0f; column.translationY = dp(8).toFloat()
-                    column.animate().alpha(1f).translationY(0f).setDuration(280)
-                        .setInterpolator(android.view.animation.PathInterpolator(0.23f, 1f, 0.32f, 1f)).start()
-                }
-            }
-        }.also { postDelayed(it, if (correct) 260 else 520) }
     }
 
     private fun addRestoreNavigation() {
@@ -1372,8 +1270,6 @@ internal class AndroidRecoveryOverlay(
         val enteredAccessibilityToRestore = enteredAccessibility.toList()
         enteredAccessibility.clear()
         presentationGeneration++
-        quizFeedback?.let(::removeCallbacks); quizFeedback = null; quizBusy = false
-        quizShake?.cancel(); quizShake?.removeAllUpdateListeners(); quizShake = null
         restoreMotion?.removeAllListeners(); restoreMotion?.removeAllUpdateListeners(); restoreMotion?.cancel(); restoreMotion = null
         enteredWords?.let { it.removeAllViews(); removeView(it) }; enteredWords = null
         previousWord?.let(::removeView); previousWord = null; viewEntered = null; wordStack = null

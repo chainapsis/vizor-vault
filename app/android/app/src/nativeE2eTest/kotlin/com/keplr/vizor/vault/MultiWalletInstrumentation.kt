@@ -289,6 +289,10 @@ class MultiWalletInstrumentation : Instrumentation() {
         val path = java.io.File(location, "last-removal-$phase.json")
         fun onMain(body: () -> Unit) = runOnMainSync(body)
         fun primary() {
+            if (WordDisplayUi(this).isVisible()) {
+                WordDisplayUi(this).continueBackup()
+                return
+            }
             onMain {
                 check(descendants(activity.window.decorView).filterIsInstance<Button>()
                     .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
@@ -516,7 +520,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                             if (stage in setOf("quiz", "quiz-complete")) {
                                 primary()
                                 if (stage == "quiz-complete") {
-                                    repeat(24) { index -> onMain { check(activity.answerGeneratedQuiz() == index + 1) } }
+                                    repeat(24) { index -> check(SetupBackupUi(this).answerGeneratedQuiz(activity) == index + 1) }
                                     awaitCondition(step) { SetupBackupUi(this).confirmedVisible() }
                                 }
                             }
@@ -574,20 +578,12 @@ class MultiWalletInstrumentation : Instrumentation() {
                     SetupBackupUi(this).revealWords()
                     waitForIdleSync()
                     step = "h1-created-words-revealed"
-                    onMain {
-                        val cells = descendants(activity.window.decorView)
-                            .filterIsInstance<NativeSecretWordCell>().toList()
-                        assertNativeWordGridLabels(cells)
-                        check(cells.all { it.createAccessibilityNodeInfo().text == null })
-                    }
+                    WordDisplayUi(this).awaitVisible()
+                    check(WordDisplayUi(this).assertPositionsOnly() == 24)
                     primary()
                     for (question in 1..24) {
-                        awaitCondition("h1-native-backup-question-$question") {
-                            descendants(activity.window.decorView).any { button ->
-                                button is Button && button.isShown && button.isEnabled && button.tag == "backup-option-1"
-                            }
-                        }
-                        onMain { check(activity.answerGeneratedQuiz() == question) }
+                        awaitCondition("h1-Flutter-backup-question-$question") { SetupBackupUi(this).quizReady() }
+                        check(SetupBackupUi(this).answerGeneratedQuiz(activity) == question)
                         waitForIdleSync()
                     }
                     awaitCondition("h1-backup-confirmed") { SetupBackupUi(this).confirmedVisible() }

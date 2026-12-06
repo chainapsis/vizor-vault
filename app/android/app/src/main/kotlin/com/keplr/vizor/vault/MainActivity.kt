@@ -1419,6 +1419,8 @@ open class MainActivity : FlutterActivity() {
             finishScope(scope, verified) {
                 val current = owner
                 if (current != null) {
+                    if (current.quizProtected) wordDisplay?.takeIf { it.request.setup && it.request.id == current.id &&
+                        it.request.generation == current.generation }?.close(wordDisplayEnd(actual.exceptionOrNull()))
                     // Receipt is published before callbacks can begin a successor.
                     if (setupFlow === current) { setupFlow = null; setupScope = null }
                     appPrivacyCover.reconsiderSafety()
@@ -1428,8 +1430,10 @@ open class MainActivity : FlutterActivity() {
                         setupReceiptSavingRevision = current.savingRevision
                         setupReceiptCanAwaitCompletion = presented?.acceptedCreateSave == true
                     }
+                    idlePreferences.endSecret(current)
                     wordDisplay?.takeIf { it.request.setup && it.request.id == current.id &&
                         it.request.generation == current.generation }?.close(wordDisplayEnd(actual.exceptionOrNull()))
+                    appPrivacyCover.wordBorrowSettled()
                 } else setupCallFailure(result, actual.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE))
                 pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, actual, verified && nativeScope == null)
             }
@@ -1505,10 +1509,13 @@ open class MainActivity : FlutterActivity() {
                                     appPrivacyCover.reconsiderSafety()
                                     recoveryBack?.close()
                                     recoveryBack = null
-                                    current.publishPublic(phase, later) { snapshot ->
+                                    current.publishPublic(phase, later,
+                                        if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
+                                        if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizTriesLeft else null) { snapshot ->
                                         if (phase == SetupBackupPhase.WORDS_READY)
                                             installSetupWordDisplay(snapshot, scope, overlay, current)
                                     }
+                                    if (!current.quizProtected) idlePreferences.endSecret(current)
                                 }
                             }) { outcome ->
                             if (recoveryOverlay === overlay) recoveryOverlay = null
@@ -1535,20 +1542,9 @@ open class MainActivity : FlutterActivity() {
                         if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
                         if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
                         val overlay = checkNotNull(presented)
-                        if (action == "beginQuiz") {
-                            val display = wordDisplay?.takeIf { it.request.setup && it.request.id == request.id &&
-                                it.request.generation == checkNotNull(owner).generation && it.delivered }
-                                ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-                            display.close(WordDisplayEnd.CONTINUED) { clean ->
-                                try {
-                                    if (clean) overlay.continuePublicBackup(action)
-                                    else checkNotNull(owner).cancel(VaultFailureCode.STORAGE)
-                                } catch (error: Exception) {
-                                    presentationFailure = Result.failure(VaultFailure(AndroidVaultStore.failureCode(error)))
-                                    presented?.close() ?: report(checkNotNull(presentationFailure))
-                                }
-                            }
-                        } else overlay.continuePublicBackup(action)
+                        if (wordDisplay?.borrowed == true || !wordDisplaySafe(checkNotNull(engine)))
+                            throw VaultFailure(VaultFailureCode.CANCELLED)
+                        overlay.continuePublicBackup(action)
                     } catch (error: Exception) {
                         presentationFailure = Result.failure(VaultFailure(AndroidVaultStore.failureCode(error)))
                         presented?.close() ?: report(checkNotNull(presentationFailure))
@@ -1667,26 +1663,45 @@ open class MainActivity : FlutterActivity() {
         overlay: AndroidRecoveryOverlay, parent: SetupFlowOwner) {
         if (wordDisplay?.isTerminal == false) throw VaultFailure(VaultFailureCode.BUSY)
         val engine = credentialFlutterEngine ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-        val request = WordDisplayRequest(parent.id, parent.generation, snapshot["revision"] as Long)
+        val quiz = snapshot["phase"] == SetupBackupPhase.QUIZ_READY.wire
+        val request = WordDisplayRequest(parent.id, parent.generation, snapshot["revision"] as Long,
+            if (quiz) snapshot["round"] as Int else null)
         lateinit var display: WordDisplayOwner
         display = WordDisplayOwner(request, engine,
             admission = {
                 val current = parent.snapshot()
                 when {
                     setupFlow !== parent || setupScope !== scope || nativeScope !== scope || !scope.owner.isCurrent ||
-                        wordDisplay !== display || parent.isTerminal || current["phase"] != "wordsReady" ||
+                        wordDisplay !== display || parent.isTerminal || current["phase"] != (if (quiz) "quizReady" else "wordsReady") ||
                         current["revision"] != request.revision -> WordDisplayFailure.STALE_READ
                     recoveryCustodyFault() -> WordDisplayFailure.CLEANUP_UNCERTAIN
                     !wordDisplaySafe(engine) -> WordDisplayFailure.INACTIVE
                     else -> null
                 }
             }, read = { reply ->
-                idlePreferences.beginSecret(display)
-                reply(runCatching { overlay.consumePublicWords(request) })
+                if (!quiz) idlePreferences.beginSecret(display)
+                reply(runCatching { if (quiz) overlay.consumePublicQuiz(request) else overlay.consumePublicWords(request) })
             },
             closeNative = { reason, done ->
+                if (quiz) {
+                    // The read's own indices were wiped after synchronous packet encoding.
+                    // Do not erase the successor that Rust prepared during choose.
+                    if (reason != WordDisplayEnd.CONTINUED) parent.recordQuizCleanup(reason, true)
+                    done(true)
+                    if (reason != WordDisplayEnd.CONTINUED) parent.cancel(if (reason == WordDisplayEnd.CANCELLED)
+                        VaultFailureCode.CANCELLED else if (reason == WordDisplayEnd.EXPIRED) VaultFailureCode.EXPIRED
+                        else VaultFailureCode.RECOVERY_INTERRUPTED)
+                    return@WordDisplayOwner
+                }
                 val erased = runCatching(overlay::clearPublicWords).isSuccess
                 if (!erased) recoveryFault = true
+                if (parent.quizProtected && !erased) {
+                    parent.recordQuizCleanup(WordDisplayEnd.INTERRUPTED, false)
+                    idlePreferences.endSecret(display)
+                    done(false)
+                    parent.cancel(VaultFailureCode.STORAGE)
+                    return@WordDisplayOwner
+                }
                 if (reason == WordDisplayEnd.CONTINUED && erased) {
                     idlePreferences.endSecret(display)
                     done(true)
@@ -1699,6 +1714,89 @@ open class MainActivity : FlutterActivity() {
                 }
             }, settled = ::wordBorrowSettled)
         wordDisplay = display
+        if (quiz) display.receive(engine, request, false) { ended ->
+            if (ended is WordDisplayReply.Failed) parent.cancel(VaultFailureCode.RECOVERY_INTERRUPTED)
+        }
+    }
+
+    private fun receiveSetupDisplay(engine: Any, method: String, request: WordDisplayRequest,
+        reply: (WordDisplayReply) -> Unit) {
+        val identity = request.copy(slot = null)
+        fun reject(code: WordDisplayFailure) = reply(WordDisplayReply.Failed(identity, code))
+        val parent = setupFlow
+        val scope = setupScope
+        val overlay = recoveryOverlay
+        if (parent == null || scope == null || overlay == null || request.id != parent.id || request.generation != parent.generation) {
+            reject(WordDisplayFailure.STALE_READ); return
+        }
+        parent.displayFailure(identity)?.let { reject(it); return }
+        if (nativeScope !== scope || !scope.owner.isCurrent || recoveryCustodyFault()) {
+            reject(WordDisplayFailure.CLEANUP_UNCERTAIN); return
+        }
+        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
+        if (parent.quizAdvancePending) { reject(WordDisplayFailure.BUSY); return }
+        val display = wordDisplay
+        try {
+            if (method == "quizDisplay.setup.choose") {
+                if (request.round == null || request.slot == null) { reject(WordDisplayFailure.INVALID_REQUEST); return }
+                if (display?.request != identity || !display.delivered || parent.quizReadAnswered) {
+                    reject(WordDisplayFailure.STALE_READ); return
+                }
+                parent.reserveQuizAnswer(identity)
+                overlay.choosePublicQuiz(overlay.quizGeneration, request.slot - 1)
+                reply(WordDisplayReply.Answered(identity, !overlay.quizWrong, overlay.quizTriesLeft))
+            } else if (request.round == null) {
+                if (display?.request != identity || !display.delivered || parent.quizProtected || !parent.hasTerminationObserver) {
+                    reject(WordDisplayFailure.STALE_READ); return
+                }
+                parent.protectQuizBeforeWordsRelease(identity)
+                idlePreferences.beginSecret(parent)
+                display.close(WordDisplayEnd.CONTINUED) { clean ->
+                    if (clean && setupFlow === parent && parent.displayFailure(identity) == null) parent.wordsReleased(identity)
+                    else parent.cancel(VaultFailureCode.STORAGE)
+                    reply(WordDisplayReply.Retired(identity, !clean))
+                }
+            } else {
+                if (!parent.hasTerminationObserver || !parent.quizProtected) { reject(WordDisplayFailure.STALE_READ); return }
+                val first = display?.request != identity && display?.isTerminal != false
+                if (!first && (display?.request != identity || !display.delivered || !parent.quizReadAnswered)) {
+                    reject(WordDisplayFailure.STALE_READ); return
+                }
+                parent.beginQuizAdvance(identity)
+                fun advance(clean: Boolean) {
+                    try {
+                        if (!clean || setupFlow !== parent || parent.displayFailure(identity) != null || !wordDisplaySafe(engine)) {
+                            if (!clean) parent.cancel(VaultFailureCode.STORAGE)
+                            reject(if (clean) WordDisplayFailure.STALE_READ else WordDisplayFailure.CLEANUP_UNCERTAIN); return
+                        }
+                        if (!first) overlay.advancePublicQuiz()
+                        // Public publication can synchronously install the global cover and
+                        // retire this parent. Never deliver or install its successor after that.
+                        if (setupFlow !== parent || parent.isTerminal || nativeScope !== scope ||
+                            !scope.owner.isCurrent || !wordDisplaySafe(engine)) {
+                            reject(WordDisplayFailure.STALE_READ); return
+                        }
+                        val snapshot = parent.snapshot()
+                        if (snapshot["phase"] == SetupBackupPhase.QUIZ_READY.wire) {
+                            installSetupWordDisplay(snapshot, scope, overlay, parent)
+                            val successor = checkNotNull(wordDisplay)
+                            successor.receive(engine, successor.request, true, reply)
+                        } else {
+                            check(snapshot["phase"] in setOf(SetupBackupPhase.CONFIRMED.wire, SetupBackupPhase.EXHAUSTED.wire))
+                            idlePreferences.endSecret(parent)
+                            reply(WordDisplayReply.Advanced(WordDisplayRequest(parent.id, parent.generation,
+                                snapshot["revision"] as Long), if (snapshot["phase"] == SetupBackupPhase.CONFIRMED.wire)
+                                SetupBackupPhase.CONFIRMED else SetupBackupPhase.EXHAUSTED))
+                        }
+                    } finally { parent.endQuizAdvance() }
+                }
+                if (first) advance(true) else checkNotNull(display).close(WordDisplayEnd.CONTINUED, ::advance)
+            }
+        } catch (error: Exception) {
+            parent.endQuizAdvance()
+            parent.cancel(AndroidVaultStore.failureCode(error))
+            reject(wordDisplayFailure(error))
+        }
     }
 
     internal fun presentPhrase(id: String, admission: CredentialOperationAdmission? = null,
@@ -1910,11 +2008,14 @@ open class MainActivity : FlutterActivity() {
     private var credentialOperationChannel: CredentialOperationChannel? = null
     private val appPrivacyCover by lazy {
         AppPrivacyCover(this, { isForeground && screenIsInteractive() }, {
-            wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true && listOf(recoveryOverlay?.let { !it.isShown || it.privacyReady },
+            setupFlow?.quizProtected != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true && listOf(recoveryOverlay?.let { !it.isShown || it.privacyReady },
                 passphraseOverlay?.let { !it.isShown || it.privacyReady }).none { it == false }
         }, { recoveryOverlay?.takeIf { it.privacyReady }
             ?: passphraseOverlay?.takeIf { it.privacyReady } },
-            { wordDisplay?.takeIf { it.borrowed }?.interrupt() }, { wordDisplay?.borrowed == true })
+            {
+                if (setupFlow?.quizProtected == true) interruptSetupFlow()
+                wordDisplay?.takeIf { it.borrowed }?.interrupt()
+            }, { setupFlow?.quizProtected == true || wordDisplay?.borrowed == true })
     }
 
     private fun readyAppPrivacy(engine: Any, tuple: AppPrivacyTuple): CredentialOperationReply {
@@ -1949,9 +2050,15 @@ open class MainActivity : FlutterActivity() {
                     it.interrupt()
                 }
             }) { method, request, reply ->
-            val owner = wordDisplay
-            if (owner == null) reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ))
-            else owner.receive(flutterEngine, request, method.endsWith(".consume"), reply)
+            if (method == "wordDisplay.setup.advance" || method == "quizDisplay.setup.choose")
+                receiveSetupDisplay(flutterEngine, method, request, reply)
+            else {
+                val owner = wordDisplay
+                if (request.setup && setupFlow?.snapshot()?.get("phase") == SetupBackupPhase.QUIZ_READY.wire)
+                    reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ))
+                else if (owner == null) reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ))
+                else owner.receive(flutterEngine, request, method.endsWith(".consume"), reply)
+            }
         }
         credentialOperationChannel = operationTransport
         appPrivacyCover.bind(flutterEngine) { tuple ->
@@ -2764,7 +2871,7 @@ open class MainActivity : FlutterActivity() {
         val retainedParent = walletFlow?.hasRetainedCredentialCheckpoint == true ||
             setupFlow?.isTerminal == false && nativeScope === setupScope && setupScope?.owner?.isCurrent == true
         if (!stopped && !custodyFault && (credentialOperations?.hasPrivateWork == true || retainedParent) && screenIsInteractive() &&
-            recoveryOverlay?.isShown != true && wordDisplay?.borrowed != true && passphraseOverlay?.isShown != true) {
+            recoveryOverlay?.isShown != true && wordDisplay?.borrowed != true && setupFlow?.quizProtected != true && passphraseOverlay?.isShown != true) {
             isForeground = false
             frozenPreview.clearAll()
             qrPresentation.revokeAll()
