@@ -177,12 +177,12 @@ final class PlatformCredentialOperationClient
     T Function(ByteData) decode, {
     bool wipeReply = false,
   }) async {
-    ByteData? reply;
+    ByteData? ownedReply;
     try {
       if (_disposed || owned.lengthInBytes > credentialEnvelopeLimit) {
         throw const CredentialFailure(CredentialFailureCode.transport);
       }
-      reply = await _messenger.send(credentialChannelName, owned);
+      final reply = await _messenger.send(credentialChannelName, owned);
       // Error-envelope provider strings/details must never be decoded.
       if (_disposed ||
           reply == null ||
@@ -191,14 +191,23 @@ final class PlatformCredentialOperationClient
           reply.getUint8(0) != 0) {
         throw const CredentialFailure(CredentialFailureCode.transport);
       }
-      return decode(reply);
+      if (wipeReply) {
+        // Engine replies are borrowed and may be immutable. Only this bounded
+        // copy is ours to wipe; the engine allocation has no erasure guarantee.
+        ownedReply = ByteData.sublistView(
+          Uint8List.fromList(
+            reply.buffer.asUint8List(reply.offsetInBytes, reply.lengthInBytes),
+          ),
+        );
+      }
+      return decode(ownedReply ?? reply);
     } catch (_) {
       throw const CredentialFailure(CredentialFailureCode.transport);
     } finally {
-      if (wipeReply && reply != null) {
-        reply.buffer
-            .asUint8List(reply.offsetInBytes, reply.lengthInBytes)
-            .fillRange(0, reply.lengthInBytes, 0);
+      if (ownedReply != null) {
+        ownedReply.buffer
+            .asUint8List(ownedReply.offsetInBytes, ownedReply.lengthInBytes)
+            .fillRange(0, ownedReply.lengthInBytes, 0);
       }
       owned.buffer
           .asUint8List(owned.offsetInBytes, owned.lengthInBytes)

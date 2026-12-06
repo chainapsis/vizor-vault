@@ -32,8 +32,7 @@ void main() {
     messenger.setMockMessageHandler(credentialChannelName, (packet) async {
       packets.add(packet!);
       final encoded = codec.encodeSuccessEnvelope(value);
-      packets.add(encoded);
-      return encoded;
+      return encoded.asUnmodifiableView();
     });
   }
 
@@ -41,19 +40,104 @@ void main() {
       .asUint8List(packet.offsetInBytes, packet.lengthInBytes)
       .every((b) => b == 0);
 
-  test('bounded consume transfers one disposable owner and clears borrowed packets', () async {
+  test('immutable engine replies decode consume and terminal without mutating borrows', () async {
     for (final r in [request, setup]) {
-      await reply(words(r));
-      final owner = await client.consumeWords(r) as OwnedWordDisplay;
-      expect(owner.disposed, isFalse);
-      expect(owner.word(23).length, 7);
-      expect(packets.every(wiped), isTrue);
-      owner.dispose();
-      owner.dispose();
-      expect(owner.disposed, isTrue);
-      expect(owner.word(0), isEmpty);
+      for (final terminal in [false, true]) {
+        final encoded = codec.encodeSuccessEnvelope(
+          terminal
+              ? {
+                  ...r.fields,
+                  'status': 'ended',
+                  'reason': 'closed',
+                  'cleanup': 'settled',
+                }
+              : words(r),
+        );
+        // Preserve a nonzero offset and bytes outside the borrowed view.
+        final backing = Uint8List(encoded.lengthInBytes + 12)
+          ..fillRange(0, encoded.lengthInBytes + 12, 77);
+        backing.setRange(
+          4,
+          4 + encoded.lengthInBytes,
+          encoded.buffer.asUint8List(
+            encoded.offsetInBytes,
+            encoded.lengthInBytes,
+          ),
+        );
+        final before = Uint8List.fromList(backing);
+        final borrowed = ByteData.view(
+          backing.buffer,
+          4,
+          encoded.lengthInBytes,
+        ).asUnmodifiableView();
+        ByteData? sent;
+        messenger.setMockMessageHandler(credentialChannelName, (packet) async {
+          sent = packet;
+          return borrowed;
+        });
+        final result = terminal
+            ? await client.awaitWordTerminal(r)
+            : await client.consumeWords(r);
+        if (terminal) {
+          expect(result, isA<WordDisplayTerminal>());
+        } else {
+          final owner = result as OwnedWordDisplay;
+          expect(owner.word(23), 'fixture');
+          owner.dispose();
+        }
+        expect(backing, before);
+        expect(wiped(sent!), isTrue);
+      }
     }
   });
+
+  test('immutable engine rejection replies preserve fixed failures and borrowed bytes', () async {
+    for (final raw in [
+      ByteData(4097),
+      ByteData(1),
+      codec.encodeErrorEnvelope(code: 'denied', message: 'provider-private'),
+      codec.encodeSuccessEnvelope({...words(request), 'id': 'c' * 64}),
+    ]) {
+      final before = Uint8List.fromList(
+        raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
+      );
+      messenger.setMockMessageHandler(
+        credentialChannelName,
+        (_) async => raw.asUnmodifiableView(),
+      );
+      await expectLater(
+        client.consumeWords(request),
+        throwsA(
+          isA<CredentialFailure>().having(
+            (e) => e.code,
+            'fixed code',
+            CredentialFailureCode.transport,
+          ),
+        ),
+      );
+      expect(
+        raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
+        before,
+      );
+    }
+  });
+
+  test(
+    'bounded consume transfers one disposable owner and clears owned requests',
+    () async {
+      for (final r in [request, setup]) {
+        await reply(words(r));
+        final owner = await client.consumeWords(r) as OwnedWordDisplay;
+        expect(owner.disposed, isFalse);
+        expect(owner.word(23).length, 7);
+        expect(packets.every(wiped), isTrue);
+        owner.dispose();
+        owner.dispose();
+        expect(owner.disposed, isTrue);
+        expect(owner.word(0), isEmpty);
+      }
+    },
+  );
   test('one parked observer does not hold consume, credentials or incoming privacy', () async {
     final pending = Completer<ByteData?>();
     final calls = <String>[];
@@ -184,7 +268,7 @@ void main() {
       }
     },
   );
-  test('predecode cap, error envelopes, null, malformed and detached replies fail and wipe', () async {
+  test('predecode cap, error envelopes, null, malformed and detached replies fail without mutating borrows', () async {
     for (final raw in <ByteData?>[
       null,
       ByteData(4097),
@@ -197,6 +281,11 @@ void main() {
       codec.encodeSuccessEnvelope(words(request)),
     ]) {
       final held = Completer<ByteData?>();
+      final before = raw == null
+          ? null
+          : Uint8List.fromList(
+              raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
+            );
       messenger.setMockMessageHandler(
         credentialChannelName,
         (_) => held.future,
@@ -209,9 +298,14 @@ void main() {
           raw.lengthInBytes < 4096) {
         client.dispose();
       }
-      held.complete(raw);
+      held.complete(raw?.asUnmodifiableView());
       await assertion;
-      if (raw != null) expect(wiped(raw), isTrue);
+      if (raw != null) {
+        expect(
+          raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
+          before,
+        );
+      }
     }
   });
 }
