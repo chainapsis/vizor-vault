@@ -1419,6 +1419,7 @@ open class MainActivity : FlutterActivity() {
             finishScope(scope, verified) {
                 val current = owner
                 if (current != null) {
+                    current.recordQuizFailure((outcome.exceptionOrNull() as? VaultFailure)?.code)
                     if (current.quizProtected) wordDisplay?.takeIf { it.request.setup && it.request.id == current.id &&
                         it.request.generation == current.generation }?.close(wordDisplayEnd(actual.exceptionOrNull()))
                     // Receipt is published before callbacks can begin a successor.
@@ -1680,7 +1681,8 @@ open class MainActivity : FlutterActivity() {
                 }
             }, read = { reply ->
                 if (!quiz) idlePreferences.beginSecret(display)
-                reply(runCatching { if (quiz) overlay.consumePublicQuiz(request) else overlay.consumePublicWords(request) })
+                reply(runCatching { if (quiz) overlay.consumePublicQuiz(request) else overlay.consumePublicWords(request) }
+                    .onFailure { if (quiz) parent.recordQuizFailure((it as? VaultFailure)?.code) })
             },
             closeNative = { reason, done ->
                 if (quiz) {

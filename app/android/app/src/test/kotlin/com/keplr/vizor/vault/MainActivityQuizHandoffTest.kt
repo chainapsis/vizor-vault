@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 class MainActivityQuizHandoffTest {
     @Before fun bindBridge() { LockTestDictionaryBridge.__staticInitializer__() }
 
-    private class Fixture : AutoCloseable {
+    private class Fixture(choiceFailure: VaultFailureCode? = null) : AutoCloseable {
         val controller = Robolectric.buildActivity(MainActivity::class.java)
         val activity = controller.get()
         val root = FrameLayout(activity)
@@ -48,7 +48,13 @@ class MainActivityQuizHandoffTest {
                 }
             }
         }
-        val session by lazy { AndroidRecoverySession(native, SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE) }
+        val session by lazy {
+            val source = if (choiceFailure == null) native else object : RecoveryNative by native {
+                override fun chooseQuiz(token: ByteArray, generation: Long, option: Int): ByteArray =
+                    throw VaultFailure(choiceFailure)
+            }
+            AndroidRecoverySession(source, SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE)
+        }
         var cancellation: VaultFailureCode? = null
         val terminal = mutableListOf<Map<String, Any>>()
         lateinit var overlay: AndroidRecoveryOverlay
@@ -211,6 +217,21 @@ class MainActivityQuizHandoffTest {
             assertEquals("staleRead", f.wire("quizDisplay.setup.choose", f.request().copy(id = "b2".repeat(32), slot = 1))["code"])
             assertEquals(0, f.native.quizChoices)
             assertNull(f.cancellation)
+        }
+    }
+
+    @Test fun unavailableChooseKeepsItsNativeCauseThroughReadInterruptionAndUncertainDrain() {
+        for (cause in listOf(VaultFailureCode.UNAVAILABLE, VaultFailureCode.NATIVE)) Fixture(cause).use { f ->
+            f.releaseWords(); f.begin()
+            f.wire("wordDisplay.setup.advance", f.request())
+            assertEquals("unavailable", f.wire("quizDisplay.setup.choose", f.request().copy(slot = 1))["code"])
+            assertEquals(cause, f.cancellation)
+            assertTrue(f.terminal.isEmpty())
+            f.display()!!.close(WordDisplayEnd.INTERRUPTED)
+            f.parent.finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            assertEquals("unavailable", f.terminal.single()["quizEnd"])
+            assertEquals("vault_unavailable", f.terminal.single()["code"])
+            assertEquals("uncertain", f.terminal.single()["cleanup"])
         }
     }
 }

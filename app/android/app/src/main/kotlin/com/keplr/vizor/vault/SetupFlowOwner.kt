@@ -172,6 +172,16 @@ internal class SetupFlowOwner(
 
     fun endQuizAdvance() { quizAdvancePending = false }
 
+    fun recordQuizFailure(failure: VaultFailureCode?) {
+        if (!quizProtected || quizEnd != null) return
+        quizEnd = when (failure) {
+            VaultFailureCode.CANCELLED -> "cancelled"
+            VaultFailureCode.EXPIRED -> "expired"
+            VaultFailureCode.INACTIVE, VaultFailureCode.RECOVERY_INTERRUPTED -> "interrupted"
+            else -> "unavailable"
+        }
+    }
+
     fun recordQuizCleanup(reason: WordDisplayEnd, clean: Boolean) {
         if (!quizProtected && quizEnd == null) return
         val cause = when (reason) {
@@ -317,6 +327,7 @@ internal class SetupFlowOwner(
 
     fun cancel(reason: VaultFailureCode, completion: ((Map<String, Any>) -> Unit)? = null) {
         if (isTerminal) { completion?.invoke(snapshot()); return }
+        recordQuizFailure(reason)
         completion?.let(waiters::add)
         if (retiring) return
         retiring = true
@@ -327,13 +338,7 @@ internal class SetupFlowOwner(
         if (isTerminal) return snapshot()
         val failure = (outcome.exceptionOrNull() as? VaultFailure)?.code
         if (quizProtected || quizEnd != null) {
-            if (quizEnd == null) quizEnd = when (failure) {
-                VaultFailureCode.CANCELLED -> "cancelled"
-                VaultFailureCode.EXPIRED -> "expired"
-                VaultFailureCode.UNAVAILABLE -> "unavailable"
-                VaultFailureCode.INACTIVE, VaultFailureCode.RECOVERY_INTERRUPTED -> "interrupted"
-                else -> "unavailable"
-            }
+            recordQuizFailure(failure)
             quizCleanupCertain = quizCleanupCertain && failure != VaultFailureCode.STORAGE
         }
         quizProtected = false; quizAdvancePending = false; releasedWordsRevision = null
