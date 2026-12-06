@@ -88,31 +88,40 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen> {
     if (!VaultMotion.reduced(context)) {
       options = Shaker(trigger: _shake, child: options);
     }
-    return StepScaffold(
-      progress: SetupStage.backup.at(.08 + .92 * (frame.round! - 1) / 24),
-      title: 'Select word ${frame.round}',
-      subtitle:
-          'Find it on your paper.\nAfter 3 wrong picks, the check restarts.',
-      headingGap: 44,
-      animateContent: false,
-      handlesSystemBack: false,
-      onBack: () => unawaited(controller.close()),
-      content: [
-        options,
-        const SizedBox(height: 20),
-        Center(
-          child: Text(
-            quizTries(answer?.triesLeft ?? frame.triesLeft!),
-            key: const ValueKey('vault.quizDisplay.tries'),
-            textAlign: TextAlign.center,
-            style: context.type.headline.copyWith(
-              color: answer?.feedback == QuizFeedback.wrong
-                  ? context.colors.danger
-                  : context.colors.inkSecondary,
+    return Semantics(
+      identifier: controller.canChoose
+          ? 'vault.quizDisplay.ready'
+          : answer == null
+          ? 'vault.quizDisplay.pending'
+          : 'vault.quizDisplay.feedback',
+      container: true,
+      explicitChildNodes: true,
+      child: StepScaffold(
+        progress: SetupStage.backup.at(.08 + .92 * (frame.round! - 1) / 24),
+        title: 'Select word ${frame.round}',
+        subtitle:
+            'Find it on your paper.\nAfter 3 wrong picks, the check restarts.',
+        headingGap: 44,
+        animateContent: false,
+        handlesSystemBack: false,
+        onBack: () => unawaited(controller.close()),
+        content: [
+          options,
+          const SizedBox(height: 20),
+          Center(
+            child: Text(
+              quizTries(answer?.triesLeft ?? frame.triesLeft!),
+              key: const ValueKey('vault.quizDisplay.tries'),
+              textAlign: TextAlign.center,
+              style: context.type.headline.copyWith(
+                color: answer?.feedback == QuizFeedback.wrong
+                    ? context.colors.danger
+                    : context.colors.inkSecondary,
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

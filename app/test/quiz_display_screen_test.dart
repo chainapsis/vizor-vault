@@ -82,6 +82,10 @@ void main() {
               },
             );
           }
+          expect(
+            find.bySemanticsIdentifier('vault.quizDisplay.ready'),
+            findsOneWidget,
+          );
           expect(find.text('Select word 1'), findsOneWidget);
           expect(find.byType(EditableText), findsNothing);
           expect(find.byType(SelectableText), findsNothing);
@@ -164,6 +168,14 @@ void main() {
           expect(after.flagsCollection, before.flagsCollection);
           expect(after.actions, before.actions);
           expect(quiz.answer?.feedback, feedback);
+          expect(
+            find.bySemanticsIdentifier('vault.quizDisplay.feedback'),
+            findsOneWidget,
+          );
+          expect(
+            find.bySemanticsIdentifier('vault.quizDisplay.ready'),
+            findsNothing,
+          );
           await quiz.close();
           await tester.pump();
           await tester.pumpWidget(const SizedBox());

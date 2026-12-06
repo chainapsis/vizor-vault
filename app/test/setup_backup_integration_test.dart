@@ -1,8 +1,8 @@
 import 'support/credential_terminal_fixture.dart';
-import 'support/word_display_actor.dart';
+import 'support/quiz_display_actor.dart';
 
-import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
+import 'package:vizor_vault/features/recovery/screens/quiz_display_screen.dart';
 
 import 'dart:async';
 
@@ -32,7 +32,7 @@ void main() {
     (tester) async {
       TestWidgetsFlutterBinding.ensureInitialized()
           .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      final words = WordDisplayActor();
+      final words = QuizDisplayActor();
       addTearDown(words.dispose);
       final rig = RetirementRig(
         recoveryClient: PlatformRecoveryClient(
@@ -47,7 +47,6 @@ void main() {
       late String id;
       Map? terminationArguments;
       var revision = 1, phase = 'lockChoice', waits = 0, cancels = 0;
-      final nativeQuiz = Completer<Map<String, Object>>();
       final terminal = Completer<Map<String, Object>>();
       final acceptedSave = Completer<Map<String, Object>>();
       Map<String, Object> packet(String value, int rev) => {
@@ -63,6 +62,7 @@ void main() {
           'biometricAvailability': 'available',
         },
         if (value == 'backupIntroduction') 'biometricNotice': 'later',
+        if (value == 'quizReady') ...{'round': 1, 'triesLeft': 3},
       };
       mockCredentialMethods(messenger, channel, (call) async {
         if (call.method == 'readScreenLockAdvice') {
@@ -89,12 +89,14 @@ void main() {
             }
             if (args['action'] == 'beginQuiz') {
               expect(words.delivered!.disposed, isTrue);
-              words.end(WordDisplayEnd.continued);
-              return nativeQuiz.future;
+              expect(words.releases, 1);
+              phase = 'quizReady';
+              revision = 5;
+              return packet(phase, revision);
             }
             expect(args['action'], 'save');
             phase = 'saving';
-            revision = 6;
+            revision = (args['revision'] as int) + 1;
             return acceptedSave.future;
           case 'awaitSetupCompletion':
             waits++;
@@ -102,7 +104,7 @@ void main() {
               'version': 1,
               'id': id,
               'generation': 11,
-              'revision': 6,
+              'revision': revision,
             });
             return terminal.future;
           case 'cancelSetupFlow':
@@ -143,11 +145,23 @@ void main() {
       await tester.tap(vaultControl('vault.wordDisplay.continue'));
       await tester.pump();
       expect(words.delivered!.disposed, isTrue);
-      expect(rig.app.nativePresentationCovered, isTrue);
-      phase = 'backupConfirmed';
-      revision = 5;
-      nativeQuiz.complete(packet(phase, revision));
       await tester.pumpAndSettle();
+      expect(find.byType(QuizDisplayScreen), findsOneWidget);
+      expect(rig.app.setupFlow.publicFrame!.phase, SetupFlowPhase.quizReady);
+      for (var round = 1; round <= 24; round++) {
+        expect(find.text('Select word $round'), findsOneWidget);
+        await tester.tap(vaultControl('vault.quizDisplay.option.1'));
+        await tester.pump();
+        expect(
+          rig.app.setupFlow.publicFrame!.phase,
+          SetupFlowPhase.quizReady,
+          reason: 'Answer feedback cannot enable Save before terminal advance',
+        );
+        await tester.pump(const Duration(milliseconds: 260));
+        await tester.pumpAndSettle();
+      }
+      expect(words.answers, 24);
+      expect(words.advances, 25);
       expect(
         vaultControl(VaultSemanticIds.screenSetupBackupConfirmed),
         findsOneWidget,
@@ -156,7 +170,7 @@ void main() {
       await tester.pump();
       await rig.app.goBack();
       expect(cancels, 0, reason: 'Save reply handoff also excludes user Back');
-      acceptedSave.complete(packet('saving', 6));
+      acceptedSave.complete(packet('saving', revision));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(SetupBackupConfirmedScreen), findsOneWidget);
@@ -167,7 +181,7 @@ void main() {
       await rig.app.goBack();
       expect(cancels, 0);
       expect(rig.app.recoveryBusy, isTrue);
-      terminal.complete(packet('cancelled', 7));
+      terminal.complete(packet('cancelled', revision + 1));
       await tester.pumpAndSettle();
       await launched;
       expect(rig.app.setupFlow.active, isFalse);
