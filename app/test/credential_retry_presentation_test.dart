@@ -1,0 +1,367 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
+import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
+
+import 'support/credential_operation_actor.dart';
+import 'support/design_capture.dart';
+import 'support/keyboard_geometry_fixture.dart';
+
+// Public synthetic input only; never a stored vault credential.
+const _password = 'Public9!';
+const _operation =
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+Future<void> _paint(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  }
+}
+
+Finder get _primary => find.byType(VaultSecretTextField).first;
+Finder get _confirmation => find.byType(VaultSecretTextField).last;
+
+Color _outline(WidgetTester tester, Finder field) {
+  final card = tester.widget<Container>(
+    find
+        .descendant(
+          of: field,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Container && widget.decoration is ShapeDecoration,
+          ),
+        )
+        .first,
+  );
+  return ((card.decoration! as ShapeDecoration).shape
+          as RoundedSuperellipseBorder)
+      .side
+      .color;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+
+  Future<(CredentialOperationActor, CredentialRouteController)> mount(
+    WidgetTester tester, {
+    required TargetPlatform platform,
+    Brightness brightness = Brightness.light,
+    CredentialMethod method = CredentialMethod.pin,
+    CredentialFlow flow = CredentialFlow.unlock,
+    CredentialPurpose purpose = CredentialPurpose.unlock,
+    CredentialFeedback? initialFeedback,
+    int delay = 0,
+    Duration Function()? now,
+  }) async {
+    debugDefaultTargetPlatformOverride = platform;
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(375, 812)
+      ..padding = const FakeViewPadding(top: 50, bottom: 34)
+      ..viewPadding = const FakeViewPadding(top: 50, bottom: 34);
+    addTearDown(() {
+      tester.view.reset();
+      debugDefaultTargetPlatformOverride = null;
+    });
+    final native = CredentialOperationActor();
+    final controller = CredentialRouteController(
+      native,
+      contextFor: (_) => CredentialContext(
+        flow,
+        signing: flow == CredentialFlow.signing
+            ? const CredentialSigningHeader.request()
+            : null,
+      ),
+      now: now,
+    );
+    native.onSubmit = (operation, _) async => native.need(
+      operation,
+      purpose: purpose,
+      method: method,
+      feedback: purpose == CredentialPurpose.set
+          ? CredentialFeedback.confirmationMismatch
+          : CredentialFeedback.mismatch,
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      await native.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(brightness),
+        builder: (_, child) => VaultKeyboardToolbar(
+          child: CredentialRoutePresenter(
+            credentials: controller,
+            child: child!,
+          ),
+        ),
+        home: const Scaffold(body: Text('Public route')),
+      ),
+    );
+    unawaited(
+      controller.run(
+        _operation,
+        flow,
+        () async => native.need(
+          _operation,
+          purpose: purpose,
+          method: method,
+          feedback: initialFeedback ?? CredentialFeedback.none,
+          delay: delay,
+        ),
+      ),
+    );
+    await _paint(tester);
+    return (native, controller);
+  }
+
+  Future<void> digit(WidgetTester tester) async {
+    await tester.tap(find.text('1'));
+    await _paint(tester);
+  }
+
+  Future<void> enter(WidgetTester tester, Finder field, String value) async {
+    await tester.tap(field);
+    await _paint(tester);
+    tester.testTextInput.enterText(value);
+    await _paint(tester);
+  }
+
+  Future<void> submit(WidgetTester tester) async {
+    await tester.tap(find.byType(VaultButton));
+    await _paint(tester);
+  }
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        '${platform.name} ${brightness.name} PIN retry clears feedback on first digit and restores a fresh rejection',
+        (tester) async {
+          final (native, controller) = await mount(
+            tester,
+            platform: platform,
+            brightness: brightness,
+          );
+          for (var i = 0; i < 6; i++) {
+            await digit(tester);
+          }
+          final failedIdentity = controller.frame!.identity;
+          final message = find.text('That PIN didn’t open a vault.');
+          expect(message, findsOneWidget);
+          expect(
+            tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+            0,
+          );
+          expect(native.comparisons, 1);
+          await digit(tester);
+          final dots = tester.widget<VaultPinDots>(find.byType(VaultPinDots));
+          expect(dots.length, 1);
+          expect(dots.error, isFalse);
+          expect(message, findsNothing);
+          final colors = tester.element(find.byType(VaultPinDots)).colors;
+          final fills = tester
+              .widgetList<Container>(
+                find.descendant(
+                  of: find.byType(VaultPinDots),
+                  matching: find.byType(Container),
+                ),
+              )
+              .map((dot) => (dot.decoration! as BoxDecoration).color);
+          expect(fills, [colors.ink, ...List.filled(5, colors.surfacePressed)]);
+          expect(controller.frame!.feedback, CredentialFeedback.mismatch);
+          expect(controller.frame!.identity, same(failedIdentity));
+          expect(
+            native.comparisons,
+            1,
+            reason: 'Editing never compares a credential',
+          );
+          await tester.tap(
+            find.bySemanticsIdentifier(VaultSemanticIds.credentialPinDelete),
+          );
+          await _paint(tester);
+          expect(
+            tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+            0,
+          );
+          expect(message, findsNothing);
+          for (var i = 0; i < 6; i++) {
+            await digit(tester);
+          }
+          expect(native.comparisons, 2);
+          expect(controller.frame!.identity, isNot(same(failedIdentity)));
+          expect(message, findsOneWidget);
+          expect(
+            tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+            0,
+          );
+          await digit(tester);
+          expect(message, findsNothing);
+          expect(
+            tester.widget<VaultPinDots>(find.byType(VaultPinDots)).error,
+            isFalse,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      for (final combined in [false, true]) {
+        testWidgets(
+          '${platform.name} ${brightness.name} password retry resets outline and message at unchanged keyboard height combined=$combined',
+          (tester) async {
+            final (native, controller) = await mount(
+              tester,
+              platform: platform,
+              brightness: brightness,
+              method: CredentialMethod.password,
+              flow: combined
+                  ? CredentialFlow.setupCreate
+                  : CredentialFlow.unlock,
+              purpose: combined
+                  ? CredentialPurpose.set
+                  : CredentialPurpose.unlock,
+            );
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+            await _paint(tester);
+            await enter(tester, _primary, _password);
+            if (combined) await enter(tester, _confirmation, _password);
+            await submit(tester);
+            final errorField = combined ? _confirmation : _primary;
+            final message = find.text(
+              combined
+                  ? 'Passwords didn’t match. Try again.'
+                  : 'That password didn’t open a vault.',
+            );
+            expect(message, findsOneWidget);
+            expect(
+              _outline(tester, errorField),
+              tester.element(errorField).colors.danger,
+            );
+            expect(tester.getSize(errorField).height, closeTo(64, .01));
+            expect(native.comparisons, 1);
+            // Focus, reveal and rejected input do not constitute re-entry.
+            await tester.tap(errorField);
+            await _paint(tester);
+            expect(message, findsOneWidget);
+            await tester.tap(
+              find.bySemanticsLabel(
+                combined ? 'Show confirm password' : 'Show password',
+              ),
+            );
+            await _paint(tester);
+            expect(message, findsOneWidget);
+            tester.testTextInput.enterText(' ');
+            await _paint(tester);
+            expect(message, findsOneWidget);
+            // Either field can start a combined-form retry.
+            final retryField = combined ? _primary : errorField;
+            final input = tester
+                .widget<VaultSecretTextField>(retryField)
+                .controller;
+            final focus = tester
+                .widget<VaultSecretTextField>(retryField)
+                .focusNode!;
+            await enter(tester, retryField, 'P');
+            expect(message, findsNothing);
+            expect(input.length, 1);
+            expect(focus.hasFocus, isTrue);
+            expect(
+              tester.widget<VaultSecretTextField>(retryField).controller,
+              same(input),
+            );
+            for (final field in find.byType(VaultSecretTextField).evaluate()) {
+              final finder = find.byWidget(field.widget);
+              expect(
+                tester.widget<VaultSecretTextField>(finder).error,
+                isFalse,
+              );
+              expect(
+                _outline(tester, finder),
+                isNot(tester.element(finder).colors.danger),
+              );
+              expect(tester.getSize(finder).height, closeTo(64, .01));
+            }
+            expect(native.comparisons, 1);
+            expect(controller.inputEnabled, isTrue);
+            await enter(tester, _primary, _password);
+            if (combined) await enter(tester, _confirmation, _password);
+            await submit(tester);
+            expect(native.comparisons, 2);
+            expect(message, findsOneWidget);
+            // Also clear the new failure by editing the confirmation itself.
+            await enter(tester, combined ? _confirmation : _primary, 'P');
+            expect(message, findsNothing);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      '${platform.name} signing retry restores its ordinary instruction',
+      (tester) async {
+        final (native, _) = await mount(
+          tester,
+          platform: platform,
+          flow: CredentialFlow.signing,
+          purpose: CredentialPurpose.authorize,
+          initialFeedback: CredentialFeedback.mismatch,
+        );
+        expect(find.text('That PIN didn’t open a vault.'), findsOneWidget);
+        await digit(tester);
+        expect(find.text('That PIN didn’t open a vault.'), findsNothing);
+        expect(find.text('Enter your PIN'), findsOneWidget);
+        expect(find.text('To sign this request'), findsOneWidget);
+        expect(native.comparisons, 0);
+      },
+    );
+
+    testWidgets(
+      '${platform.name} blocked retry cannot dismiss the native delay',
+      (tester) async {
+        var elapsed = Duration.zero;
+        final (native, controller) = await mount(
+          tester,
+          platform: platform,
+          initialFeedback: CredentialFeedback.delayed,
+          delay: 60000,
+          now: () => elapsed,
+        );
+        expect(controller.inputEnabled, isFalse);
+        expect(find.text('Try again in 1:00'), findsOneWidget);
+        await digit(tester);
+        expect(
+          tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+          0,
+        );
+        expect(find.text('Try again in 1:00'), findsOneWidget);
+        elapsed = const Duration(seconds: 60);
+        await tester.pump(const Duration(seconds: 60));
+        await _paint(tester);
+        expect(controller.inputEnabled, isTrue);
+        await digit(tester);
+        expect(
+          tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+          1,
+        );
+        expect(find.textContaining('Try again in'), findsNothing);
+        expect(native.comparisons, 0);
+      },
+    );
+  }
+}
