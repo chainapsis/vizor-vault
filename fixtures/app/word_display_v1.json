@@ -1,0 +1,66 @@
+{
+  "schema": "vault.word-display.v1",
+  "syntheticOnly": true,
+  "fixtureNote": "The repeated non-mnemonic public canary fixture is not a recovery phrase.",
+  "phrase": {
+    "version": 1,
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "setup": {
+    "version": 1,
+    "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "generation": 7,
+    "revision": 9
+  },
+  "words": [
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture",
+    "fixture"
+  ],
+  "failures": [
+    "invalidRequest",
+    "denied",
+    "staleRead",
+    "busy",
+    "inactive",
+    "capture",
+    "exposure",
+    "expired",
+    "unavailable",
+    "cleanupUncertain"
+  ],
+  "terminalReasons": [
+    "closed",
+    "cancelled",
+    "continued",
+    "interrupted",
+    "capture",
+    "exposure",
+    "expired"
+  ],
+  "cleanup": [
+    "settled",
+    "uncertain"
+  ]
+}
