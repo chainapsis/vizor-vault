@@ -36,6 +36,7 @@ pr-captures/
 !/docs/ARCHITECTURE.md
 !/docs/SECURITY.md
 !/docs/QR_TRANSPORT.md
+!/docs/DESIGN_TEST_BACKLOG.md
 
 # Dependency lockfiles are versioned once their build systems exist.
 

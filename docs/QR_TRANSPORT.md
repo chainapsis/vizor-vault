@@ -3,8 +3,7 @@
 Use the canonical [protocol schemas and limits](../crates/vault-protocol/PROTOCOL.md).
 Camera input, reassembly and response conversion stay native; Dart receives
 bounded progress/review/status and typed QR matrices. QR is the only product
-transport. Software fixture lanes do not establish physical camera or custody
-acceptance.
+transport. Apply the [evidence policy](SECURITY.md#threat-model-and-evidence).
 
 ## Accepted request intake
 
@@ -101,7 +100,8 @@ The backup-excluded canonical ON record has verified absence = OFF. Invalid or
 unreadable storage means conservative ON plus presentation retry, not custody
 corruption. OFF commits at exact removal. Postcommit directory-sync failure is
 committed with uncertain durability, not unchanged; ON recovery after power loss
-is allowed. No rollback, journal, migration or compatibility path.
+is allowed. Do not add rollback or a journal; follow the
+[current-contract policy](SECURITY.md#current-contract).
 
 Protected read/authentication/signing actions keep a finite 120s cap, tightened
 by a timed parent. Setup, recovery/passphrase input and cleanup budgets follow
@@ -267,9 +267,9 @@ VAULT_SIGNING_UI_CONFIG=<run-config.json> VAULT_SIGNING_UI_RECEIPTS=<new-directo
 Follow the [gate rules](../AGENTS.md#verification): compile every required native
 target first and preserve the first runtime failure. Signing UI must decode
 actual response captures and verify signatures against original public PCZTs.
-Injected decoded-input/synthetic-custody success is separate from physical
-sensor/pixel decoding, real OS protection, paired Vizor proof/finalization/
-broadcast, chain confirmation and maximum-capacity device measurements.
+Classify decoded-input/synthetic-custody results under the
+[evidence policy](SECURITY.md#threat-model-and-evidence); name which layer was
+actually exercised.
 
 The `vault-test-host` `qr_scan_replay` example models decoded capture timing,
 loss, deduplication and single-flight admission. Exact reassembly is not signing

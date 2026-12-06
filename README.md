@@ -6,7 +6,7 @@ transactions that the Vizor wallet app prepares. The two apps exchange data
 only through QR codes: Vizor builds, proves and broadcasts transactions, and
 Vault reviews and signs them.
 
-Vizor Vault has not been released.
+See the [current contract and release status](docs/SECURITY.md#current-contract).
 
 ## Documentation
 

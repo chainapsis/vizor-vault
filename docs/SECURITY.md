@@ -1,11 +1,10 @@
 # Offline Signer Security and Operations Baseline
 
-Vizor Vault is unreleased. Software checks do not establish physical-device,
-release, distribution or paired-Vizor acceptance.
+## Current contract
 
-This document is the security contract for the current unreleased format. Do
-not add migration, legacy-state handling, fallback custody or weaker platform
-profiles without evidence that a deployed contract requires them.
+Vizor Vault is unreleased. Implement only the current format; do not add
+migration, legacy-state handling, fallback custody or weaker platform profiles
+without evidence that a deployed contract requires them.
 
 ## Threat model and evidence
 
@@ -670,9 +669,17 @@ synchronously dispatches to the main UI queue. The base log is unavailable
 while a hidden vault is active. No export, transport or diagnostics path is
 allowed. No forensic-erasure claim follows deletion.
 
+### Connection warning
+
+Observed offline risks block new Scan, Connect/account QR, My address and
+address-verification entry until the person explicitly chooses **Ignore until
+Vizor Vault locks**. The ignore choice is memory-only and bound to the opened
+wallet presentation epoch; Lock or wallet retirement invalidates it. It does
+not change native authorization or turn a connection observation into an air-gap
+guarantee. Unknown checks remain incomplete rather than observed unsafe states.
+
 Connection advice checks network path, Airplane Mode, Wi-Fi, Bluetooth,
-Location Services and USB debugging separately. Unknown remains unknown and is
-reported as incomplete; advice is memory-only and never gates use. Android
+Location Services and USB debugging separately. Observations are memory-only. Android
 reads settings and Location Services but reports network path unknown because
 release has no network-state permission. iOS uses a foreground `NWPathMonitor`
 without opening a connection and reads Location Services without creating a

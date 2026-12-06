@@ -94,8 +94,8 @@ The current Vault export profile includes the complete 128-byte Sapling DFVK.
 Its inclusion changes the account ID because the canonical UFVK is in that
 preimage. This is viewing authority only: receive generation remains
 Orchard-only, no proof-generation key is disclosed, and Sapling spends follow
-the [pool policy](#pool-policy). There is no old-profile fallback or account
-migration.
+the [pool policy](#pool-policy) and the
+[current-contract policy](../../docs/SECURITY.md#current-contract).
 
 Key 22 identifies the earliest block from which an importer should scan for this
 account's funds. Its meaning follows the viewing-key birthday metadata in
@@ -542,8 +542,8 @@ resource/fee/binding checks remain mandatory.
 After first release, a semantic wire-format change uses a new UR type name.
 No version number is embedded in the message body, manifest, metadata or hash
 preimage. Released hash-domain strings remain fixed, including their existing
-`/v1`, `/v2` and `/v3` suffixes. The current unreleased compaction removes
+`/v1`, `/v2` and `/v3` suffixes. The current compaction removes
 explicit version elements from each semantic preimage and regenerates vectors.
 Consensus transaction/PCZT versions and native bridge/DB schema versions are
-separate contracts. Local database changes after release use versioned,
-data-preserving migrations without account re-import.
+separate contracts. Compatibility work follows the
+[current-contract policy](../../docs/SECURITY.md#current-contract).
