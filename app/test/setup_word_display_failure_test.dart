@@ -29,62 +29,95 @@ Future<void> _paintFailure(WidgetTester tester) async {
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  testWidgets(
-    'lost W consume publishes the real setup failure guidance through AppController',
-    (tester) async {
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      final native = BackupClient();
-      final rig = RetirementRig(recoveryClient: native)..empty();
-      final words = WordDisplayActor()
-        ..heldConsume = Completer<WordDisplayReply>();
-      addTearDown(() async {
-        rig.dispose();
-        words.delivered?.dispose();
-        if (!words.terminal.isCompleted) words.end(WordDisplayEnd.cancelled);
-        await words.dispose();
-      });
-      await rig.app.refreshInventory();
-      await rig.app.begin();
-      rig.app.continueSetupIntroduction();
-      await rig.app.inspectProtection();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: ProductShell(controller: rig.app, wordClient: words),
-        ),
-      );
-      var returned = false;
-      unawaited(
-        rig.app
-            .launchRecovery(RecoveryMode.create)
-            .then((_) => returned = true),
-      );
-      await _paintFailure(tester);
-      native.next = native.receipt(SetupFlowPhase.backupIntroduction, 3);
-      await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
-      await _paintFailure(tester);
-      native.next = native.receipt(SetupFlowPhase.wordsReady, 4);
-      await tester.tap(vaultControl(VaultSemanticIds.setupBackupRevealWords));
-      await _paintFailure(tester);
-      words.heldConsume!.completeError(
-        StateError('synthetic lost consume reply'),
-      );
-      await _paintFailure(tester);
-      expect(returned, isTrue);
-      expect(rig.app.recoveryBusy, isFalse);
-      expect(rig.app.recoveryMessage, AppMessage.setupIncomplete);
-      expect(
-        find.text(AppCopy.message(AppMessage.setupIncomplete)),
-        findsOneWidget,
-      );
-      expect(native.cancellations, 1);
-      expect(words.reads.length, 1);
-      expect(tester.takeException(), isNull);
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pumpAndSettle();
-    },
-  );
-  for (final path in ['consume', 'observer', 'exposureWithCleanupFailure']) {
+  for (final path in [
+    'lostConsume',
+    'exposureCancelThrows',
+    'exposureCancelNonterminal',
+  ]) {
+    testWidgets(
+      'W $path publishes the real setup failure guidance through AppController',
+      (tester) async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        final native = BackupClient();
+        final rig = RetirementRig(recoveryClient: native)..empty();
+        final words = WordDisplayActor()
+          ..heldConsume = Completer<WordDisplayReply>();
+        addTearDown(() async {
+          rig.dispose();
+          words.delivered?.dispose();
+          if (!words.terminal.isCompleted) words.end(WordDisplayEnd.cancelled);
+          await words.dispose();
+        });
+        await rig.app.refreshInventory();
+        await rig.app.begin();
+        rig.app.continueSetupIntroduction();
+        await rig.app.inspectProtection();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: rig.app, wordClient: words),
+          ),
+        );
+        var returned = false;
+        unawaited(
+          rig.app
+              .launchRecovery(RecoveryMode.create)
+              .then((_) => returned = true),
+        );
+        await _paintFailure(tester);
+        native.next = native.receipt(SetupFlowPhase.backupIntroduction, 3);
+        await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
+        await _paintFailure(tester);
+        native.next = native.receipt(SetupFlowPhase.wordsReady, 4);
+        await tester.tap(vaultControl(VaultSemanticIds.setupBackupRevealWords));
+        await _paintFailure(tester);
+        if (path == 'lostConsume') {
+          words.heldConsume!.completeError(
+            StateError('synthetic lost consume reply'),
+          );
+        } else {
+          if (path == 'exposureCancelThrows') {
+            native.cancellationFailure = StateError(
+              'synthetic lost cancellation reply',
+            );
+          } else {
+            native.cancellation = native.receipt(SetupFlowPhase.wordsReady, 20);
+          }
+          words.heldConsume!.complete(words.delivered!);
+          await _paintFailure(tester);
+          words.end(WordDisplayEnd.exposure);
+        }
+        await _paintFailure(tester);
+        expect(returned, isTrue);
+        expect(rig.app.recoveryBusy, isFalse);
+        final expected = path == 'lostConsume'
+            ? AppMessage.setupIncomplete
+            : AppMessage.recoveryScreenshotDiscarded;
+        expect(rig.app.recoveryMessage, expected);
+        expect(rig.app.setupFlow.cleanupUncertain, path != 'lostConsume');
+        if (path == 'lostConsume') {
+          expect(find.text(AppCopy.message(expected)), findsOneWidget);
+        } else {
+          // Uncertain native cleanup keeps the fault surface; preserving the
+          // cause must not reopen setup or keep a word widget mounted.
+          expect(rig.app.canAttemptRecovery, isFalse);
+          expect(find.byType(SetupWordDisplayScreen), findsNothing);
+        }
+        expect(native.cancellations, 1);
+        expect(words.reads.length, 1);
+        expect(tester.takeException(), isNull);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+  for (final path in [
+    'consume',
+    'observer',
+    'exposureWithCleanupFailure',
+    'exposureCancelThrows',
+    'exposureCancelNonterminal',
+  ]) {
     testWidgets(
       'Setup $path failure survives native cancellation and owner retirement',
       (tester) async {
@@ -142,13 +175,21 @@ void main() {
           await _paintFailure(tester);
           words.heldConsume!.complete(words.delivered!);
         } else {
-          native.cancellation = SetupFlowSnapshot(
-            id: frame.id,
-            generation: frame.generation,
-            revision: 20,
-            phase: SetupFlowPhase.failed,
-            code: 'vault_storage',
-          );
+          if (path == 'exposureCancelThrows') {
+            native.cancellationFailure = StateError(
+              'synthetic lost cancellation reply',
+            );
+          } else if (path == 'exposureCancelNonterminal') {
+            native.cancellation = native.receipt(SetupFlowPhase.wordsReady, 20);
+          } else {
+            native.cancellation = SetupFlowSnapshot(
+              id: frame.id,
+              generation: frame.generation,
+              revision: 20,
+              phase: SetupFlowPhase.failed,
+              code: 'vault_storage',
+            );
+          }
           words.heldConsume!.complete(words.delivered!);
           await _paintFailure(tester);
           words.end(WordDisplayEnd.exposure, uncertain: true);
@@ -157,11 +198,23 @@ void main() {
         expect(settled, isA<NativeFailure>());
         expect(
           (settled as NativeFailure).code,
-          path == 'exposureWithCleanupFailure'
+          path.startsWith('exposure')
               ? 'vault_recovery_screenshot_exposure'
               : 'recovery_unavailable',
         );
-        expect(flow.cleanupUncertain, path == 'exposureWithCleanupFailure');
+        expect(flow.cleanupUncertain, path.startsWith('exposure'));
+        if (path.startsWith('exposure')) {
+          await expectLater(
+            flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain),
+            throwsA(
+              isA<NativeFailure>().having(
+                (e) => e.code,
+                'fenced code',
+                'vault_busy',
+              ),
+            ),
+          );
+        }
         expect(native.cancellations, 1);
         expect(flow.active, isFalse);
         expect(flow.publicFrame, isNull);

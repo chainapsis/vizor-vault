@@ -14,6 +14,7 @@ final class BackupClient implements RecoveryClient {
   int generation = 0, cancellations = 0, waits = 0;
   final actions = <SetupBackupAction>[];
   SetupFlowSnapshot? next, cancellation;
+  Object? cancellationFailure;
   Completer<SetupFlowSnapshot> completion = Completer();
   final terminations = <int, Completer<SetupFlowSnapshot>>{};
 
@@ -75,6 +76,7 @@ final class BackupClient implements RecoveryClient {
   @override
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot frame) async {
     cancellations++;
+    if (cancellationFailure case final failure?) throw failure;
     return cancellation ?? receipt(SetupFlowPhase.cancelled, 20);
   }
 

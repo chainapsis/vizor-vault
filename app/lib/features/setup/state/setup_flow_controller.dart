@@ -220,7 +220,8 @@ final class SetupFlowController extends ChangeNotifier {
     } catch (_) {
       if (identical(_terminal, terminal) && !terminal!.isCompleted) {
         cleanupUncertain = true;
-        _fail(const NativeFailure('vault_storage'));
+        // Cleanup uncertainty keeps its fence without replacing W's cause.
+        _fail(_wordFailure ?? const NativeFailure('vault_storage'));
       }
     }
   }();
