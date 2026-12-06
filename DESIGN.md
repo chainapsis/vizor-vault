@@ -355,6 +355,16 @@ changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
 the platform HapticFeedback API.
 
+ResultBadge keeps a fixed circle: its fill fades over Quick, a transient
+1.6-point perimeter draws over Base and fades away by Entrance, and its existing
+glyph reveals with Stagger offsets. Checks draw at90–270ms; warning marks at45–225ms;
+danger strokes start at45/90ms; neutral dots fade at90/135/180ms for90ms each.
+Custom glyphs retain their asset and may fade once. Replacing a moving result
+cancels into the new final mark immediately. Reduce Motion and inactivity
+settle immediately; rebuilds, resume and disabling Reduce Motion do not replay
+the current result. Actions and result delivery never wait for the mark.
+Inline WarnMark remains static.
+
 iOS edge Back follows the source's cut-based navigation without a sliding
 previous page. Start within the leading 20 pt and commit the existing Back
 action on release after 64 pt travel, or a 500 pt/s forward flick with at least

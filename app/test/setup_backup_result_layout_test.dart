@@ -143,21 +143,30 @@ void main() {
                 mark.color,
                 state == 'exhausted' ? colors.onWarn : colors.ok,
               );
-              final plate =
-                  tester
-                          .widget<AnimatedContainer>(
-                            find.descendant(
-                              of: badgeFinder,
-                              matching: find.byType(AnimatedContainer),
-                            ),
-                          )
-                          .decoration!
-                      as BoxDecoration;
-              expect(plate.shape, BoxShape.circle);
-              expect(plate.border, isNull);
+              final plate = tester
+                  .widget<CustomPaint>(
+                    find.descendant(
+                      of: badgeFinder,
+                      matching: find.byType(CustomPaint),
+                    ),
+                  )
+                  .painter!;
+              void paintPlate(Canvas canvas) => plate.paint(canvas, badge.size);
               expect(
-                plate.color,
-                state == 'exhausted' ? colors.warn : colors.okSoft,
+                paintPlate,
+                paints..circle(
+                  x: 36,
+                  y: 36,
+                  radius: 36,
+                  style: PaintingStyle.fill,
+                  color: state == 'exhausted' ? colors.warn : colors.okSoft,
+                ),
+              );
+              expect(paintPlate, paintsExactlyCountTimes(#drawCircle, 1));
+              expect(
+                paintPlate,
+                paintsExactlyCountTimes(#drawArc, 0),
+                reason: 'The settled result has no lasting outline.',
               );
               expect(badge.bottom, lessThan(heading.top));
               expect(heading.bottom, lessThan(description.top));
