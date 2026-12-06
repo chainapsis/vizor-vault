@@ -49,8 +49,52 @@ Each vault has one native credential:
 Every occupied slot is checked. Exactly one match opens that vault, no match is
 a credential mismatch, and multiple matches are a storage fault. Opening keeps
 only the selected slot key and non-spending viewing identity in the session.
-Lock, actual background/phone lock and selection change retire them. Opening a
-vault never authorizes later signing or phrase display.
+Explicit Lock, observed device lock and selection change retire them. Actual
+background follows [Auto-lock and background privacy](#auto-lock-and-background-privacy).
+Opening a vault never authorizes later signing or phrase display.
+
+### Auto-lock and background privacy
+
+Auto-lock is one native-authoritative, app-wide preference: Immediately (0s),
+After 30 seconds (the fresh-install default), or After 1 minute (60s). The
+general native channel accepts exactly `autoLockRead {version:1}` and
+`autoLockSet {version:1,delaySeconds:0|30|60}` and returns exactly
+`{version:1,delaySeconds:0|30|60}` after persistence and readback. Reject bools,
+floats, unknown fields and other values. Errors are `invalid_argument` or
+`auto_lock_unavailable`. Only an absent fresh-install preference means 30s;
+corrupt/unreadable state enforces immediate lock and an explicit settings error.
+Do not silently substitute a Dart preference, migrate development state, or
+persist an unlocked session/deadline. A change applies to the next background
+epoch; restart begins locked.
+
+One process-level native owner coalesces lifecycle callbacks and starts a
+sleep-inclusive monotonic deadline only on actual background, not transient
+inactivity during Control Center or a known OS prompt. A timer callback is not
+deadline authority: recheck expiry before foreground/protected admission.
+Returning before expiry preserves only the already-open selected base-vault
+session, as confirmed by native readback. Flutter cannot infer that authority
+from its stored delay, an elapsed timer or public locked-storage inventory.
+Stale callbacks cannot affect a successor. Deny admission before entering the
+existing idempotent lock/drain path at expiry.
+
+Observed phone/device lock overrides grace immediately. Android observes the
+dynamically registered `ACTION_SCREEN_OFF` non-interactive signal and rechecks
+`PowerManager.isInteractive` and `KeyguardManager.isDeviceLocked`. iOS observes
+`protectedDataWillBecomeUnavailableNotification` and rechecks
+`isProtectedDataAvailable`; public protected-data signals do not establish that
+every physical quick-lock race was observed. Verify that boundary on the target
+phone and retain protection if it cannot be confirmed. Never use private OS
+notifications. Unlocking the phone does not open a vault.
+
+The global native snapshot/capture cover and Android `FLAG_SECURE` remain
+immediate. Clear and hide all in-progress PIN/password, revealed input, editing
+state, recovery/quiz/extra-word data and pending approvals on inactivity or
+background, including during grace. Retire scan/review/QR/phrase/account work
+and hidden passphrase contexts under their existing cleanup/drain rules; no
+protected action, input or approval resumes automatically. Grace delays only
+selection locking, never private-operation retirement. Explicit Lock, removal,
+selection replacement, capture-policy failure and storage faults still lock
+immediately. Keep protected-action deadlines and QR auto-close independent.
 
 The native single writer commits every mutation through a temporary file,
 `fsync`, atomic replacement, directory `fsync` and exact readback before Rust
@@ -84,13 +128,15 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-Roots, seeds, slot keys, entropy, derived keys, recovery words (including
-dictionary indices), passphrases/extra words, read grants and native setup
-tokens never cross Dart. Kotlin/Swift passes their secret bytes or opaque
-native sessions directly across the JNI/C ABI to Rust. Only PIN/app-password
-input has the limited Flutter exception below; other Dart traffic remains
-opaque public handles, fixed statuses, non-secret review data and selected-vault
-display metadata.
+Roots, seeds, slot keys, entropy, derived keys, dictionary indices,
+passphrases/extra words, read grants and native setup tokens never cross Dart.
+Recovery words cross Dart only as individual display words under the
+recovery-word display exception below, and Dart never assembles a phrase
+string. Kotlin/Swift passes their secret bytes or opaque native sessions
+directly across the JNI/C ABI to Rust. PIN/app-password input and the
+recovery-word display have the limited Flutter exceptions below; other Dart
+traffic remains opaque public handles, fixed statuses, non-secret review data
+and selected-vault display metadata.
 Entry and inventory responses expose no slot count, vault names, IDs or
 credentials; unauthenticated addition reports only `locked` or `full`.
 
@@ -137,30 +183,99 @@ input presentation and a bounded submission, not Dart authorization or custody.
   decoded/worker buffers until their last borrow ends and zeroizes them on
   every exit.
 
-Before Flutter can collect input, native code must register the private
-presentation and confirm safe foreground/capture state under its exact owner.
+Before Flutter can collect input, native code must admit the exact credential
+operation and confirm safe foreground/capture state under its existing owner.
 Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
-cover in place before the first Flutter frame. Only the exact safe-frame
-handoff and a native recheck may uncover credential entry. Native lifecycle and
+cover in place before the first Flutter frame. The one global privacy tuple,
+matching opaque app frame and native recheck control that cover. Ordinary
+unlock and same-vault credential changes add no new rendered-frame dependency.
+Native lifecycle and
 capture handlers cover and revoke first, independently of Dart callbacks;
 background or capture never restores an old input or authorization on resume.
-When a Dart non-resumed event disposes input before any native hidden proof,
-the identity-only retirement control asks native to cover/revoke that exact
-presentation and drain its existing owner. An acknowledged empty hidden OS
-prompt remains valid. A resumed readiness signal cannot revive retired input
-or authorization; unlock re-entry follows native selection retirement.
+Temporary inactive disposes input while preserving the admitted operation and
+unused token. Actual background revokes both even during Auto-lock grace.
+Operation revocation drains the existing owner and observes truthful terminal
+state; it cannot undo a durable commit. A resumed readiness signal cannot revive
+retired input or authorization; unlock re-entry follows native selection
+retirement. The exact operation and global-cover schemas live in
+[Architecture](ARCHITECTURE.md#exact-operation-wire).
 
-The durable attempt budget, comparisons, biometrics, Rust calls, key derivation,
-grants and zeroization of native/Rust owned buffers remain native-authoritative.
+Flutter may compare the two active password entries for live match guidance
+and submission readiness. This exposes only a boolean, keeps no comparison
+history, and never replaces native format or confirmation validation.
+
+The durable attempt budget, authoritative comparisons, biometrics, Rust calls,
+key derivation, grants and zeroization of native/Rust owned buffers remain
+native-authoritative.
 Flutter input or a frame acknowledgement grants none of them. Dart strings,
 text-input/engine buffers and codec copies cannot be reliably overwritten or
 zeroized; clearing references or requesting GC is not erasure. This exception
 accepts weaker memory assurance than native-only credential entry.
 
-Recovery-word display, backup quiz, recovery-word entry and passphrase/extra-word
-screens remain native. A second-phase decision requires an accessibility
-comparison under the same conditions against the current native screens, iOS
-physical-device verification and Rowan's explicit approval.
+### Flutter recovery-word display
+
+The 24-word recovery-word display may use Flutter under the registration,
+capture, cover and revocation conditions of credential entry, plus these:
+
+- Native code sends individual display words once for the exact authorized
+  purpose and, for setup, its wordsReady generation/revision. The pending
+  purpose terminal observes actual cleanup; it is not a render ticket or ACK.
+  Use the bounded [W protocol](ARCHITECTURE.md#recovery-word-display-boundary). Never join words into a phrase or pass them
+  back from Dart.
+- Semantics never publish a recovery word. Word cells carry position labels
+  only. Words are not selectable or copyable.
+- Dispose the word list and display state on hide, continue, cancel,
+  background, capture and owner replacement.
+- Before cutover, verify on a physical iOS device with VoiceOver and screen
+  recording that no word is exposed.
+
+The display can place all 24 words in Dart at once. This accepts weaker memory
+assurance than a native-only display for the most sensitive secret Vault holds;
+Dart and text-layout copies cannot be zeroized.
+
+The backup quiz uses Flutter under the same accepted immutable display-word
+and residual-memory exception as W. Five distractor/answer candidates and the
+chosen ordinal introduce additional copies and associations, not a new class
+of secret. Native/Rust retains randomization, draft authority, exact generation
+and slot checks, the three-mistake budget across all 24 rounds, completion
+proof, cleanup and lifecycle protection. No correct slot before answering,
+dictionary index, root, native token or read grant reaches Dart.
+
+Keep one route-local disposable choice owner and selected ordinal, clear them
+before advance/cancel/hide, and dispose late replies. No history, restoration,
+word-derived identifiers, clipboard or diagnostic words/hashes. Dropping Dart,
+layout, semantics or transport references is not erasure. Android options have
+ordinal-only accessibility; iOS keeps the native word-title label without an
+extra word value/hint/announcement. Feedback adds no option result, selection,
+enabled/disabled or checked semantics. Announce only public remaining tries
+after a wrong answer. Flutter's missing Android API34 data-sensitive-node flag
+has the same accepted W delta: non-tool services can see ordinal-only nodes.
+
+The same setup parent's quiz protection/idle scope starts before W release and
+continues through feedback and between reads. Any global cover installation,
+including transient iOS inactivity, cancels creation with new words required
+on restart, independently of Dart progress. Native cleanup uncertainty keeps
+the unavailable fence and preserves the specific capture/exposure cause.
+Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
+
+After implementation, cutover requires paired native/Flutter accessibility,
+capture and keyboard comparisons on the same public fixture, device/OS,
+viewport/scale/locale, IME/provider and tool/non-tool observer configuration:
+three cold and three warm alternating pairs. An independent reviewer pins
+the harness/thresholds and live controls succeed before and after. Compare
+each node/event field; the Android ordinal-only visibility delta above is the
+sole exception. Cover feedback, exhaustion/show-again, 24 rounds/Save, large
+text/tablet, capture/recording/mirroring/Recents/switcher and absence of input,
+autofill, learning and clipboard paths. Use the assigned physical iOS VoiceOver
+procedure and sanitized RAM-only observations, retaining no word image/audio/
+tree. Host tests do not establish this gate. No heap/owner-zero study is required.
+
+Recovery-word entry and passphrase/extra-word screens remain native. A
+same-condition accessibility comparison showed visible Flutter entry
+fields publishing typed text to accessibility-tool services where the native
+screens published none, and hiding the field from semantics removed its edit
+role. Moving an entry screen needs a Flutter input that exposes no typed value
+while staying editable.
 
 ## Authorization and shared attempt budget
 
@@ -323,8 +438,8 @@ occurred, failure or a missing ACK preserves the required factor; retire it only
 after proof that publication did not occur. Home opens only after durable
 storage proof, a fresh native open and inventory check. Pending setup has no
 wall-clock expiry, but explicit exit, actual background/lock, selection
-replacement or process death revokes it. Only an exactly acknowledged charged
-duplicate-credential result returns authority to that same admitted flow.
+replacement or process death revokes it. A charged duplicate-credential result continues only within that same
+admitted flow using a fresh one-use token.
 Finite native action/drain budgets and the shared attempt budget still apply.
 
 Capacity is checked at Welcome, under native transfer ownership and again at
@@ -421,8 +536,10 @@ storage again. Dart stores no inventory-authentication cache.
 Observe public inventory at cold entry, after protected-storage operations, on
 actual foreground return and explicit retry. Temporary busy/inactive results
 preserve the current surface and last verified public snapshot. Actual
-background/lock revokes private operations and selection; return to credential
-entry under the native owner. Returning from account, phrase, address or signing
+background immediately revokes private operations; selection retention follows
+[Auto-lock](#auto-lock-and-background-privacy). Native retirement or an
+unconfirmed retained session returns to confirmed Lock/credential entry.
+Returning from account, phrase, address or signing
 pages does not perform another protected read.
 
 Only exact native `vault_custody_missing` and `vault_custody_corrupt` results
@@ -617,8 +734,10 @@ Upstream Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPri
 Creation uses 256 OS-CSPRNG bits, English BIP-39 with 24 words and an empty
 BIP-39 passphrase, deriving a 64-byte seed and ZIP32 account 0. Words are native
 bounded dictionary indices; never assemble or pass a phrase string through
-Flutter. Validate every word and checksum. The canonical operation-local
-plaintext record is exactly 80 bytes: 8-byte domain, 2-byte version, 1-byte
+Flutter. Individual words reach Dart only as the
+[Flutter recovery-word display](#flutter-recovery-word-display) allows.
+Validate every word and checksum. The canonical operation-local plaintext
+record is exactly 80 bytes: 8-byte domain, 2-byte version, 1-byte
 network, 4-byte account, 1-byte backup flag, 32-byte entropy and 32-byte account
 commitment. Validate length, version, profile, backup and rederived commitment
 on every load; never persist it plaintext.
@@ -643,8 +762,9 @@ words again clears UI success and rechecks the current challenge. No protected
 work clock starts during checking. Clear a known exhausted token before close
 so cleanup cannot reset a replacement.
 
-Recovery-word display is its own native one-use protected intent and 24-word
-grid. Android native entry disables personalized learning/suggestions and
+Recovery-word display retains its native one-use protected intent; Flutter
+may render only under the display exception above. Native word entry disables
+Android personalized learning/suggestions and
 excludes autofill, content capture and view restoration. iOS blocks third-party
 keyboards; disables correction, spelling, smart punctuation, OS autocomplete,
 autofill and restoration; and keeps BIP-39 suggestions and active-prefix
