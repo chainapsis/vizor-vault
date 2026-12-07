@@ -800,7 +800,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       (sum, member) =>
                           sum + member.review.review.paymentDestinations.length,
                     )
-                  : presentationReview?.paymentDestinations.length ?? 1),
+                  : pqTransparent?.payments.length ??
+                        presentationReview?.paymentDestinations.length ??
+                        1),
             );
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'

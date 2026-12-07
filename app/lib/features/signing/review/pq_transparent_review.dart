@@ -74,18 +74,13 @@ class PqTransparentReview extends StatelessWidget {
             address: output.address,
             transparent: true,
             addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
-          ),
-        ),
-        sectionGap,
-        Section(
-          children: [
-            DetailRow(
+            amount: DetailRow(
               label: output.claimedChange
                   ? ScreenCopy.backToYou
                   : ScreenCopy.toRecipient,
               value: formatZat(output.amountZat),
             ),
-          ],
+          ),
         ),
         sectionGap,
       ],

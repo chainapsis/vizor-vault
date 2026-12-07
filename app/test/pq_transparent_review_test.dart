@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -233,6 +235,64 @@ void main() {
     );
     expect(find.text(ScreenCopy.pqTransparentSigningSetting), findsOneWidget);
     expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
+  });
+
+  testWidgets('signing names how many recipients it pays', (tester) async {
+    final signing = Completer<void>();
+    late final RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ..._review(
+          outputs: [
+            _output('transparent', _payee, _sent),
+            _output('pq_transparent', _change, _sent),
+            _output('pq_transparent', _change, _returned, claimed: true),
+          ],
+        ),
+        'operation_id': id,
+        'review_binding': sharedSpendFixtureHandle,
+      },
+    );
+    service.onFinish = (id, binding) async {
+      await signing.future;
+      return service.response(id, binding);
+    };
+    service.installChannel();
+    final controller = SharedRequestController(
+      service,
+      expectedNetwork: SpendNetwork.testnet,
+      camera: _AllowedCamera(),
+      waitForHiddenFrame: () async {},
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    Future<void> frames() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    await controller.start();
+    service.emitScanReady(controller.operationId!);
+    await frames();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedRequestScreen(controller: controller, onExit: () async {}),
+      ),
+    );
+    await frames();
+    final approving = controller.approve();
+    await frames();
+    expect(find.text(ScreenCopy.approvingPayment('0.01', 2)), findsOneWidget);
+    signing.complete();
+    await frames();
+    await approving;
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final scale in [1.0, 2.0]) {
