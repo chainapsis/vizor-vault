@@ -11,6 +11,7 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
@@ -188,7 +189,31 @@ void main() {
             ),
             findsNothing,
           );
-          expect(tester.getSemantics(control).label, back ? 'Back' : 'Close');
+          expect(tester.getSemantics(control).label, back ? 'Back' : 'Cancel');
+          expect(
+            find.byType(CloseButtonRound),
+            back ? findsNothing : findsOneWidget,
+          );
+          expect(
+            find.byType(BackChevron),
+            back ? findsOneWidget : findsNothing,
+          );
+          expect(
+            find.byIcon(
+              back
+                  ? platform == TargetPlatform.iOS
+                        ? VaultIcons.back
+                        : VaultIcons.backAndroid
+                  : VaultIcons.close,
+            ),
+            findsOneWidget,
+          );
+          final scaffold = tester.widget<StepScaffold>(
+            find.byType(StepScaffold),
+          );
+          expect(scaffold.navigationAtEnd, isFalse);
+          expect(tester.getCenter(control).dx, lessThan(60));
+          expect(tester.getSize(control), const Size(48, 48));
           await tester.tap(control);
           await _paint(tester);
           expect(native.revokes, 1);
