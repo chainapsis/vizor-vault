@@ -44,7 +44,7 @@ class CredentialWorkCompletionTest {
         activity.configureFlutterEngine(uninitialized(FlutterEngine::class.java))
     }
 
-    internal fun start(arguments: Any? = mapOf("operation" to operation)): MutableList<Any?> {
+    internal fun start(arguments: Any? = mapOf("operation" to operation, "version" to 1)): MutableList<Any?> {
         val replies = mutableListOf<Any?>()
         WorkDartExecutor.messenger.handlers.getValue("com.keplr.vizor.vault/native").onMessage(
             codec.encodeMethodCall(MethodCall("configureVaultBiometrics", arguments)).apply { flip() },
@@ -57,14 +57,26 @@ class CredentialWorkCompletionTest {
     }
 
     @Test fun operationOnlyBiometricRequestReachesTheNativeSettingsOwner() {
-        val replies = start()
+        val replies = start(mapOf("operation" to operation))
         assertNotNull("Operation-only request must reach native biometric admission: $replies", WorkActivity.pending)
+        assertTrue(replies.isEmpty())
+    }
+
+    @Test fun versionOneCompanionBiometricRequestReachesTheNativeSettingsOwner() {
+        // #196 PlatformVaultClient.configureBiometrics sends version:1 before the runner adds operation.
+        val replies = start(mapOf("operation" to operation, "version" to 1))
+        assertNotNull("Exact companion request must reach native biometric admission: $replies", WorkActivity.pending)
         assertTrue(replies.isEmpty())
     }
 
     @Test fun malformedAndExtraBiometricArgumentsNeverReachNativeSettings() {
         for (arguments in listOf(null, emptyMap<String, Any>(), mapOf("operation" to "bad"),
-            mapOf("operation" to operation, "extra" to true))) {
+            mapOf("operation" to operation, "extra" to true),
+            mapOf("operation" to operation, "version" to 2),
+            mapOf("operation" to operation, "version" to 1L),
+            mapOf("operation" to operation, "version" to 1.0),
+            mapOf("operation" to operation, "version" to true),
+            mapOf("operation" to operation, "version" to 1, "extra" to true))) {
             WorkActivity.pending = null
             assertEquals(listOf("invalid_argument"), start(arguments))
             assertNull(WorkActivity.pending)
