@@ -9,10 +9,17 @@ internal class CredentialOperationAdmission(
     private val reply: MethodChannel.Result,
     private val selectionSession: (Map<String, Any?>?) -> String? = { null },
     private val nativeFailure: (String) -> Unit = {},
+    observeCompletion: (MethodChannel.Result) -> MethodChannel.Result = { it },
 ) : MethodChannel.Result {
     var owner: CredentialOperationOwner? = null
         private set
     private var finished = false
+    // Observe native purpose results before step encoding; challenges and resumed replies bypass this observer.
+    private val completion = observeCompletion(object : MethodChannel.Result {
+        override fun success(result: Any?) = completeSuccess(result)
+        override fun error(code: String, message: String?, details: Any?) = completeError(code, message, details)
+        override fun notImplemented() = completeNotImplemented()
+    })
 
     init { require(CredentialOperationProtocol.operation(operation)) }
 
@@ -29,7 +36,11 @@ internal class CredentialOperationAdmission(
         }
     }
 
-    override fun success(result: Any?) {
+    override fun success(result: Any?) = completion.success(result)
+    override fun error(code: String, message: String?, details: Any?) = completion.error(code, message, details)
+    override fun notImplemented() = completion.notImplemented()
+
+    private fun completeSuccess(result: Any?) {
         if (finished) return
         val fields = result as? Map<*, *>
         // Shared-spend's existing pre-admission refusal is a typed purpose reply.
@@ -57,7 +68,7 @@ internal class CredentialOperationAdmission(
         }
     }
 
-    override fun error(code: String, message: String?, details: Any?) {
+    private fun completeError(code: String, message: String?, details: Any?) {
         if (finished) return
         finished = true
         runCatching { nativeFailure(code) }
@@ -75,7 +86,7 @@ internal class CredentialOperationAdmission(
         })
     }
 
-    override fun notImplemented() {
+    private fun completeNotImplemented() {
         if (owner == null) {
             if (!finished) { finished = true; reply.notImplemented() }
         } else error("invalid_argument", null, null)
