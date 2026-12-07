@@ -22,6 +22,7 @@ abstract final class ScreenCopy {
   static const welcomeToVault = 'Welcome to the Vizor Vault';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
+  static const pqTransparentSigningSetting = 'Quantum-Safe signing';
   static const settingOff = 'Off';
   static const checkThisPhone = 'Check this phone';
   static const setPhoneOffline = 'Set this phone offline';
@@ -662,6 +663,9 @@ abstract final class ScreenCopy {
   static const oneTimeOffRefusal = 'One-time addresses are off';
   static const oneTimeOffRefusalDetail =
       'Turn them on in Settings › Experimental, then scan again.';
+  static const pqTransparentOffRefusal = 'Experimental signing is off';
+  static const pqTransparentOffRefusalDetail =
+      'Turn on Quantum-Safe signing in Settings › Experimental, then scan again.';
   static String wrongNetworkRefusal({
     required String requestNetwork,
     required String walletName,

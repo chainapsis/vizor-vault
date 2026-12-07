@@ -178,7 +178,8 @@ internal class WalletSecurityLog(
 
 internal object SecurityLogSource {
     val methods = setOf("finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
-        "qrAutoCloseSet", "oneTimeAddressVerificationSet", "launchVaultPasscodeChange", "configureVaultBiometrics")
+        "qrAutoCloseSet", "oneTimeAddressVerificationSet", "pqTransparentSigningSet", "launchVaultPasscodeChange",
+        "configureVaultBiometrics")
     fun event(method: String, arguments: Any?, response: Any?, previousEnabled: Boolean? = null, metadataChanged: Boolean = true, eligibleAtStart: Boolean = true): SecurityEventKind? {
         if (!eligibleAtStart) return null
         val value = response as? Map<*, *> ?: return null
@@ -190,7 +191,7 @@ internal object SecurityLogSource {
             "configureVaultBiometrics" -> if (value["status"] == "configured") SecurityEventKind.SETTINGS else null
             "qrAutoCloseSet" -> if (value["outcome"] == "committed" && value["retryRequired"] == false &&
                 value["enabled"] is Boolean && value["enabled"] == args?.get("enabled")) SecurityEventKind.SETTINGS else null
-            "oneTimeAddressVerificationSet" -> if (previousEnabled != null && value["enabled"] is Boolean &&
+            "oneTimeAddressVerificationSet", "pqTransparentSigningSet" -> if (previousEnabled != null && value["enabled"] is Boolean &&
                 value["enabled"] == args?.get("enabled") && previousEnabled != value["enabled"]) SecurityEventKind.SETTINGS else null
             else -> null
         }

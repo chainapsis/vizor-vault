@@ -214,7 +214,8 @@ struct IOSSecurityLogTicket {
 }
 enum IOSSecurityLogSource {
   static let methods: Set<String> = ["finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
-    "qrAutoCloseSet", "oneTimeAddressVerificationSet", "launchVaultPasscodeChange", "configureVaultBiometrics"]
+    "qrAutoCloseSet", "oneTimeAddressVerificationSet", "pqTransparentSigningSet", "launchVaultPasscodeChange",
+    "configureVaultBiometrics"]
   static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true) -> IOSSecurityEventKind? {
     guard eligibleAtStart else { return nil }
     guard let value = response as? [String: Any] else { return nil }
@@ -227,7 +228,7 @@ enum IOSSecurityLogSource {
     case "qrAutoCloseSet":
       guard let enabled = value["enabled"] as? Bool, enabled == args?["enabled"] as? Bool else { return nil }
       return value["outcome"] as? String == "committed" && value["retryRequired"] as? Bool == false ? .settings : nil
-    case "oneTimeAddressVerificationSet":
+    case "oneTimeAddressVerificationSet", "pqTransparentSigningSet":
       guard let previousEnabled, let enabled = value["enabled"] as? Bool,
             enabled == args?["enabled"] as? Bool, previousEnabled != enabled else { return nil }
       return .settings

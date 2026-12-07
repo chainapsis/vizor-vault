@@ -711,6 +711,19 @@ checks; it does not permit blind signing or one-time-note voting. Standard
 signing and voting remain independent. The derivation domain is reserved but
 not formally released; report physical acceptance separately.
 
+### Experimental post-quantum transparent signing
+
+Post-quantum transparent (shown to users as Quantum-Safe) signing is a separate
+explicit Settings opt-in and defaults OFF. Its preference, persistence and
+native publication follow the
+[one-time address verification](#experimental-one-time-address-verification)
+contract, with its own file, pending marker and native policy. Changing either
+setting never changes the other. No request format uses this setting yet: it
+admits, refuses and signs nothing on its own, and a fault reading it never
+refuses an ordinary request. A request that needs it must capture the native
+claim before review and recheck it before signing, so turning it off refuses
+with `PqTransparentSigningDisabled` (`31`) even after review.
+
 ### Receive-address verification
 
 Reserve a separate one-use owner before capture. Use the bounded recognizer and

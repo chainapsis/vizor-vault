@@ -4,6 +4,7 @@ import 'security_log_screen.dart';
 import 'vault_signing_settings_screen.dart';
 import '../native/auto_lock_client.dart';
 import '../state/auto_lock_controller.dart';
+import '../state/experimental_setting_controller.dart';
 
 // Layout adapted from Nikita's lib/features/settings/settings_screen.dart and
 // settings_widgets.dart. Values and actions come from Vault's selected wallet.
@@ -282,6 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     unawaited(controller.qrAutoClose.load());
     unawaited(controller.autoLock.load());
     unawaited(controller.oneTimeAddressVerification.load());
+    unawaited(controller.pqTransparentSigning.load());
     _loadUnlockSettingsWhenAvailable();
   }
 
@@ -490,6 +492,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     unawaited(_push(WalletNamePage(controller: controller)));
   }
+
+  List<Widget> _experimentalRows(
+    ExperimentalSettingController setting, {
+    required String title,
+    required String identifier,
+    required Color iconColor,
+    required String recheckKey,
+    required Future<void> Function(bool) onChanged,
+  }) => [
+    _BoolRow(
+      icon: VaultIcons.experimental,
+      title: title,
+      identifier: identifier,
+      value: setting.enabled,
+      available: setting.available,
+      changing: setting.changing,
+      iconColor: iconColor,
+      onChanged: !controller.busy && !setting.busy && setting.available
+          ? (on) => unawaited(onChanged(on))
+          : null,
+    ),
+    if (setting.message case final message?
+        when !isVaultToastCode(message.code))
+      _PreferenceNotice(text: controllerMessageText(message)),
+    if (!setting.available && !setting.busy && setting.message != null)
+      KeyedSubtree(
+        key: ValueKey(recheckKey),
+        child: _Row(
+          icon: VaultIcons.rotate,
+          title: ShellCopy.checkSettingAgain,
+          onPressed: controller.busy ? null : () => unawaited(setting.load()),
+        ),
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -773,44 +809,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: 'Experimental',
                 footer: 'For small amounts only.',
                 children: [
-                  _BoolRow(
-                    icon: VaultIcons.experimental,
+                  ..._experimentalRows(
+                    controller.oneTimeAddressVerification,
                     title: 'One-time address signing',
                     identifier:
                         VaultSemanticIds.settingsOneTimeAddressVerification,
-                    value: controller.oneTimeAddressVerification.enabled,
-                    available: controller.oneTimeAddressVerification.available,
-                    changing: controller.oneTimeAddressVerification.changing,
                     iconColor: c.warnInk,
-                    onChanged:
-                        !controller.busy &&
-                            !controller.oneTimeAddressVerification.busy &&
-                            controller.oneTimeAddressVerification.available
-                        ? (on) => unawaited(
-                            controller.setOneTimeAddressVerification(on),
-                          )
-                        : null,
+                    recheckKey: 'one-time-address-verification-recheck',
+                    onChanged: controller.setOneTimeAddressVerification,
                   ),
-                  if (controller.oneTimeAddressVerification.message
-                      case final message? when !isVaultToastCode(message.code))
-                    _PreferenceNotice(text: controllerMessageText(message)),
-                  if (!controller.oneTimeAddressVerification.available &&
-                      !controller.oneTimeAddressVerification.busy &&
-                      controller.oneTimeAddressVerification.message != null)
-                    KeyedSubtree(
-                      key: const ValueKey(
-                        'one-time-address-verification-recheck',
-                      ),
-                      child: _Row(
-                        icon: VaultIcons.rotate,
-                        title: ShellCopy.checkSettingAgain,
-                        onPressed: controller.busy
-                            ? null
-                            : () => unawaited(
-                                controller.oneTimeAddressVerification.load(),
-                              ),
-                      ),
-                    ),
+                  ..._experimentalRows(
+                    controller.pqTransparentSigning,
+                    title: ScreenCopy.pqTransparentSigningSetting,
+                    identifier: VaultSemanticIds.settingsPqTransparentSigning,
+                    iconColor: c.warnInk,
+                    recheckKey: 'pq-transparent-signing-recheck',
+                    onChanged: controller.setPqTransparentSigning,
+                  ),
                 ],
               ),
               gap,

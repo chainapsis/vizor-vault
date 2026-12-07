@@ -81,6 +81,9 @@ Future<Object?> _catalogMetadataCall(MethodCall call) async {
   if (call.method == 'oneTimeAddressVerificationRead') {
     return {'version': 1, 'enabled': false};
   }
+  if (call.method == 'pqTransparentSigningRead') {
+    return {'version': 1, 'enabled': false};
+  }
   if (call.method == 'qrAutoCloseRead') {
     return {
       'version': 1,

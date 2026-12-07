@@ -27,7 +27,7 @@ import '../core/native/native_client.dart';
 import '../core/native/app_version_client.dart';
 import '../core/native/native_outcome.dart';
 import '../core/native/native_support_diagnostic.dart';
-import '../features/settings/native/one_time_address_verification_client.dart';
+import '../features/settings/native/experimental_setting_client.dart';
 import '../core/native/privacy_event_client.dart';
 import '../core/native/word_display_contract.dart';
 import '../features/settings/native/qr_auto_close_client.dart';
@@ -51,7 +51,7 @@ import 'navigation/app_state.dart';
 import '../core/native/private_operation.dart';
 import '../features/settings/state/qr_auto_close_controller.dart';
 import '../features/settings/state/auto_lock_controller.dart';
-import '../features/settings/state/one_time_address_verification_controller.dart';
+import '../features/settings/state/experimental_setting_controller.dart';
 
 export 'navigation/app_state.dart' show AppStage;
 import '../features/signing/state/request_phase.dart' show RequestPhase;
@@ -386,7 +386,8 @@ class AppController extends ChangeNotifier {
     SignerNetworkClient? networkService,
     QrAutoCloseClient? qrAutoCloseService,
     AutoLockClient? autoLockService,
-    OneTimeAddressVerificationClient? oneTimeAddressVerificationService,
+    ExperimentalSettingClient? oneTimeAddressVerificationService,
+    ExperimentalSettingClient? pqTransparentSigningService,
     RecoveryClient? recoveryService,
     PhraseViewClient? phraseService,
     PassphraseClient? passphraseService,
@@ -416,9 +417,13 @@ class AppController extends ChangeNotifier {
        autoLock = AutoLockController(
          autoLockService ?? PlatformAutoLockClient(),
        ),
-       oneTimeAddressVerification = OneTimeAddressVerificationController(
+       oneTimeAddressVerification = ExperimentalSettingController(
          oneTimeAddressVerificationService ??
-             PlatformOneTimeAddressVerificationClient(),
+             const PlatformExperimentalSettingClient.oneTimeAddressVerification(),
+       ),
+       pqTransparentSigning = ExperimentalSettingController(
+         pqTransparentSigningService ??
+             const PlatformExperimentalSettingClient.pqTransparentSigning(),
        ),
        setupFlow = SetupFlowController(
          recoveryService ??
@@ -485,6 +490,7 @@ class AppController extends ChangeNotifier {
     qrAutoClose.addListener(_forwardQrPreferenceChange);
     autoLock.addListener(_forwardQrPreferenceChange);
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
+    pqTransparentSigning.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
     _privacySubscription = _account.privacyRevocations.listen((id) {
@@ -547,7 +553,8 @@ class AppController extends ChangeNotifier {
   final VaultController signer;
   final QrAutoCloseController qrAutoClose;
   final AutoLockController autoLock;
-  final OneTimeAddressVerificationController oneTimeAddressVerification;
+  final ExperimentalSettingController oneTimeAddressVerification;
+  final ExperimentalSettingController pqTransparentSigning;
   late final AccountDisplayNameController accountNames;
   late final AccountAvatarController accountAvatars;
   final SharedRequestController requests;
@@ -1662,6 +1669,7 @@ class AppController extends ChangeNotifier {
       qrAutoClose.changing ||
       autoLock.changing ||
       oneTimeAddressVerification.changing ||
+      pqTransparentSigning.changing ||
       signer.busy ||
       inventoryBusy ||
       _inventoryAuthenticating ||
@@ -4945,14 +4953,23 @@ class AppController extends ChangeNotifier {
     await autoLock.set(value);
   }
 
-  Future<void> setOneTimeAddressVerification(bool value) async {
+  Future<void> setOneTimeAddressVerification(bool value) =>
+      _setExperimental(oneTimeAddressVerification, value);
+
+  Future<void> setPqTransparentSigning(bool value) =>
+      _setExperimental(pqTransparentSigning, value);
+
+  Future<void> _setExperimental(
+    ExperimentalSettingController setting,
+    bool value,
+  ) async {
     if (busy || section != AppSection.settings || stage != AppStage.shell) {
       return;
     }
     final lease = _beginOperation(PrivateOperationKind.experimentalPreference);
     if (lease == null) return;
     try {
-      await oneTimeAddressVerification.set(value);
+      await setting.set(value);
     } finally {
       _settleOperation(lease, PrivateCloseOutcome.released);
       if (!_disposed) notifyListeners();
@@ -5211,6 +5228,8 @@ class AppController extends ChangeNotifier {
     autoLock.dispose();
     oneTimeAddressVerification.removeListener(_forwardAccountNameChange);
     oneTimeAddressVerification.dispose();
+    pqTransparentSigning.removeListener(_forwardAccountNameChange);
+    pqTransparentSigning.dispose();
     accountAvatars.removeListener(_forwardAccountNameChange);
     accountAvatars.dispose();
     accountNames.removeListener(_forwardAccountNameChange);

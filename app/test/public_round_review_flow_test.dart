@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
-import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
@@ -225,15 +225,13 @@ Map<String, dynamic> _round(Map<String, dynamic> source, _Case scenario) {
   return result;
 }
 
-final class _PublicVerificationPreference
-    implements OneTimeAddressVerificationClient {
+final class _PublicVerificationPreference implements ExperimentalSettingClient {
   @override
-  Future<OneTimeAddressVerificationPreference> read() async =>
-      const OneTimeAddressVerificationPreference(enabled: false);
+  Future<ExperimentalPreference> read() async =>
+      const ExperimentalPreference(enabled: false);
   @override
-  Future<OneTimeAddressVerificationPreference> set({
-    required bool enabled,
-  }) async => throw StateError('Capture does not change preferences');
+  Future<ExperimentalPreference> set({required bool enabled}) async =>
+      throw StateError('Capture does not change preferences');
 }
 
 class _Rig {

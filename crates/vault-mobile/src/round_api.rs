@@ -646,7 +646,7 @@ impl RoundRequestIdentity {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RoundOwnerBinding {
-    one_time: crate::one_time_policy::Claim,
+    one_time: crate::experimental_policy::Claim,
     request: RoundRequestIdentity,
     review: SigningRoundReviewBinding,
     prefix: AcceptedPrefixDigest,

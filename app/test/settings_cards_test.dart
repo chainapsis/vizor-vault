@@ -8,7 +8,7 @@ import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/features/settings/native/security_log_client.dart';
@@ -78,23 +78,32 @@ class _Qr implements QrAutoCloseClient {
   Future<void> cancel(String id) async {}
 }
 
-class _Verification implements OneTimeAddressVerificationClient {
+class _Verification implements ExperimentalSettingClient {
   _Verification(this.fail);
   final bool fail;
   @override
-  Future<OneTimeAddressVerificationPreference> read() async {
+  Future<ExperimentalPreference> read() async {
     if (fail) {
       throw const NativeFailure(
         'one_time_address_verification_setting_unavailable',
       );
     }
-    return const OneTimeAddressVerificationPreference(enabled: false);
+    return const ExperimentalPreference(enabled: false);
   }
 
   @override
-  Future<OneTimeAddressVerificationPreference> set({
-    required bool enabled,
-  }) async => OneTimeAddressVerificationPreference(enabled: enabled);
+  Future<ExperimentalPreference> set({required bool enabled}) async =>
+      ExperimentalPreference(enabled: enabled);
+}
+
+class _PqTransparent implements ExperimentalSettingClient {
+  @override
+  Future<ExperimentalPreference> read() async =>
+      const ExperimentalPreference(enabled: false);
+
+  @override
+  Future<ExperimentalPreference> set({required bool enabled}) async =>
+      ExperimentalPreference(enabled: enabled);
 }
 
 class _HeldSecurityLog implements SecurityLogClient {
@@ -125,6 +134,11 @@ const _groups = <String, List<(String, String, IconData?)>>{
     (
       'One-time address signing',
       VaultSemanticIds.settingsOneTimeAddressVerification,
+      VaultIcons.experimental,
+    ),
+    (
+      'Quantum-Safe signing',
+      VaultSemanticIds.settingsPqTransparentSigning,
       VaultIcons.experimental,
     ),
   ],
@@ -172,6 +186,7 @@ Future<GlobalKey> _mount(
           : WalletContextKind.base,
     qrAutoCloseService: _Qr(fail),
     oneTimeAddressVerificationService: _Verification(fail),
+    pqTransparentSigningService: _PqTransparent(),
   );
   addTearDown(() {
     app.dispose();

@@ -10,6 +10,8 @@ enum IOSVaultFailure: Error, Equatable {
   case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, expiryOutOfRange, oneTimeAddressVerificationDisabled
+  /// Status 31. No request path returns it yet; only its code vocabulary exists.
+  case pqTransparentSigningDisabled
   case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
   case bindingMismatch, signingFailed
   case backupMismatch, backupExhausted
@@ -43,6 +45,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .consensusBranchExpiry: return "vault_consensus_branch_expiry"
     case .expiryOutOfRange: return "vault_expiry_out_of_range"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
+    case .pqTransparentSigningDisabled: return "pq_transparent_signing_disabled"
     case .networkMismatch: return "vault_network_mismatch"
     case .recoveryInterrupted: return "vault_recovery_interrupted"
     case .phraseInterrupted: return "vault_phrase_interrupted"

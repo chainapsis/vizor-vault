@@ -62,6 +62,7 @@ void main() {
             'retryRequired': false,
           },
           'oneTimeAddressVerificationRead' => {'version': 1, 'enabled': false},
+          'pqTransparentSigningRead' => {'version': 1, 'enabled': false},
           'readScreenLockAdvice' => {'version': 1, 'state': 'set'},
           'appVersion' => {
             'version': 1,

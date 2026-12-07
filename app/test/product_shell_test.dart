@@ -2010,6 +2010,7 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           return switch (call.method) {
             'oneTimeAddressVerificationRead' => read.future,
+            'pqTransparentSigningRead' => {'version': 1, 'enabled': false},
             'qrAutoCloseRead' => {
               'version': 1,
               'enabled': true,
@@ -2063,6 +2064,8 @@ void main() {
           switch (call.method) {
             case 'oneTimeAddressVerificationRead':
               if (++reads == 1) throw PlatformException(code: 'vault_busy');
+              return {'version': 1, 'enabled': false};
+            case 'pqTransparentSigningRead':
               return {'version': 1, 'enabled': false};
             case 'oneTimeAddressVerificationSet':
               writes++;

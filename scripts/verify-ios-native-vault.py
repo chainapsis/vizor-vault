@@ -30,6 +30,7 @@ MINIMUM_SUITE_PASSES = {
     "NativeWorkTests": 13,
     "OneTimeAddressVerificationPreferenceTests": 14,
     "PassphraseTests": 7,
+    "PqTransparentSigningPreferenceTests": 3,
     "PresentationPreferencesTests": 11,
     "PrivacyCoverAppearanceTests": 8,
     "QrAutoClosePreferenceTransactionTests": 12,

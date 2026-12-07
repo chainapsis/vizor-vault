@@ -74,6 +74,7 @@ enum ControllerMessageCode {
   experimentalSettingUnchecked,
   experimentalSettingSaveFailed,
   oneTimeAddressVerificationDisabled,
+  pqTransparentSigningDisabled,
   connectionSettingsOpenFailed,
   applicationSettingsOpenFailed,
 }

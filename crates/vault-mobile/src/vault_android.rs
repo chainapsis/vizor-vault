@@ -99,6 +99,19 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_oneTimeAddressVer
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_pqTransparentSigningPolicySet(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    enabled: jint,
+) -> jint {
+    if enabled < 0 {
+        VaultNativeStatus::InvalidInput as jint
+    } else {
+        vault_pq_transparent_signing_policy_set(enabled as u32) as jint
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_qrLifetimePolicy<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
