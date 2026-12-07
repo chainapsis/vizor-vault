@@ -80,19 +80,21 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
     with SingleTickerProviderStateMixin {
   final _mark = GlobalKey();
   final _title = GlobalKey();
-  late final _opacity = AnimationController(
+  late final _transition = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 140),
     value: 1,
   );
+  Animation<double> _incomingOpacity = const AlwaysStoppedAnimation(1);
+  Animation<double> _outgoingOpacity = const AlwaysStoppedAnimation(0);
   CredentialMethodShape Function()? _shape;
   CredentialMethodShape? _outgoing;
 
   @override
   void initState() {
     super.initState();
-    _opacity.addStatusListener((status) {
-      if (status == AnimationStatus.completed && _outgoing != null) {
+    _transition.addListener(() {
+      if (_transition.value >= .5 && _outgoing != null) {
         setState(() => _outgoing = null);
       }
     });
@@ -110,8 +112,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
     super.didChangeDependencies();
     if (MediaQuery.disableAnimationsOf(context) && _outgoing != null) {
       _outgoing = null;
-      _opacity.stop();
-      _opacity.value = 1;
+      _finishTransition();
     }
   }
 
@@ -119,7 +120,8 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
   void didUpdateWidget(_CredentialPresentation oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.frame.identity != widget.frame.identity) {
-      final start = _outgoing == null ? 0.0 : 1 - _opacity.value;
+      final incomingFrom = _outgoingOpacity.value;
+      final outgoingFrom = _incomingOpacity.value;
       final shape =
           oldWidget.frame.flow == CredentialFlow.unlock &&
               oldWidget.frame.method != widget.frame.method &&
@@ -129,17 +131,29 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
       _shape = null;
       _outgoing = shape?.hasContent == true ? shape : null;
       if (_outgoing == null) {
-        _opacity.stop();
-        _opacity.value = 1;
+        _finishTransition();
       } else {
-        _opacity.value = start;
-        _opacity.animateTo(
-          1,
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-        );
+        _transition.stop();
+        _transition.value = 0;
+        _incomingOpacity = Tween(
+          begin: incomingFrom,
+          end: 1.0,
+        ).chain(CurveTween(curve: Curves.easeOut)).animate(_transition);
+        _outgoingOpacity = Tween(begin: outgoingFrom, end: 0.0)
+            .chain(
+              CurveTween(curve: const Interval(0, .5, curve: Curves.easeOut)),
+            )
+            .animate(_transition);
+        _transition.forward();
       }
     }
+  }
+
+  void _finishTransition() {
+    _transition.stop();
+    _transition.value = 1;
+    _incomingOpacity = const AlwaysStoppedAnimation(1);
+    _outgoingOpacity = const AlwaysStoppedAnimation(0);
   }
 
   @override
@@ -152,7 +166,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
         frame: widget.frame,
         markKey: _mark,
         titleKey: _title,
-        entryOpacity: _opacity,
+        entryOpacity: _incomingOpacity,
         registerShape: _registerShape,
       ),
       if (_outgoing case final shape?)
@@ -160,7 +174,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
           child: ExcludeFocus(
             child: IgnorePointer(
               child: FadeTransition(
-                opacity: ReverseAnimation(_opacity),
+                opacity: _outgoingOpacity,
                 child: Material(type: MaterialType.transparency, child: shape),
               ),
             ),
@@ -173,7 +187,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
   void dispose() {
     _shape = null;
     _outgoing = null;
-    _opacity.dispose();
+    _transition.dispose();
     super.dispose();
   }
 }

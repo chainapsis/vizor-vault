@@ -66,7 +66,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   final _passwordScroll = _CredentialScrollController();
   final _passwordViewport = GlobalKey();
   final _pageShape = GlobalKey();
-  final _detailShape = GlobalKey();
   final _keypadShape = GlobalKey();
   final _submitShape = GlobalKey();
   final _switchShape = GlobalKey();
@@ -134,8 +133,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     // controller, value, length, feedback or rendered pixels.
     return CredentialMethodShape(
       method: frame.method,
-      detail: _detail ?? '',
-      description: bounds(_detailShape),
       dots: bounds(_shake),
       keypad: bounds(_keypadShape),
       password: bounds(_primaryField),
@@ -402,7 +399,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           _entry(
             Text(
               detail,
-              key: _detailShape,
               textAlign: TextAlign.center,
               style: context.type.body.copyWith(
                 color: context.colors.inkSecondary,
@@ -1369,8 +1365,6 @@ class CredentialMethodShape extends StatelessWidget {
   const CredentialMethodShape({
     super.key,
     required this.method,
-    required this.detail,
-    this.description,
     this.dots,
     this.keypad,
     this.password,
@@ -1378,8 +1372,7 @@ class CredentialMethodShape extends StatelessWidget {
     this.switcher,
   });
   final CredentialMethod method;
-  final String detail;
-  final Rect? description, dots, keypad, password, submit, switcher;
+  final Rect? dots, keypad, password, submit, switcher;
   bool get hasContent =>
       method == CredentialMethod.pin ? keypad != null : password != null;
 
@@ -1387,17 +1380,6 @@ class CredentialMethodShape extends StatelessWidget {
   Widget build(BuildContext context) => Stack(
     clipBehavior: Clip.none,
     children: [
-      if (description case final rect?)
-        Positioned.fromRect(
-          rect: rect,
-          child: Text(
-            detail,
-            textAlign: TextAlign.center,
-            style: context.type.body.copyWith(
-              color: context.colors.inkSecondary,
-            ),
-          ),
-        ),
       if (method == CredentialMethod.pin) ...[
         if (dots case final rect?)
           Positioned.fromRect(rect: rect, child: const VaultPinDots(length: 0)),

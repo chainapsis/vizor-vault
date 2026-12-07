@@ -510,7 +510,10 @@ input identity; never retain the outgoing input for a crossfade. Construct an
 empty public shape from its rectangles and static method copy, with no input
 controller, value or entered count. Crossfade that noninteractive, unfocusable,
 semantics-excluded shape against the incoming input, description and actions
-on one complementary 140ms ease-out timeline; no frame leaves both empty.
+on one 140ms timeline; the incoming input fades in with ease-out while the empty
+outgoing shape finishes in the first 70ms. Retarget both from their current
+opacity on reversal so neither disappears before the other is visible.
+Keep the outgoing description out of the shape so it cannot cross the moving title.
 Reduce Motion replaces them immediately. During a closing IME the PIN heading follows the same progress,
 while its keypad keeps the full resting viewport geometry.
 During submission, keep the filled PIN-dot shape and disabled keypad geometry.

@@ -108,6 +108,43 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} outgoing method copy is absent and shape exits by80ms without a blank frame',
+      (tester) async {
+        final (_, controller) = await mount(
+          tester,
+          platform,
+          method: CredentialMethod.password,
+        );
+        await controller.perform(CredentialAction.switchToPin);
+        await paint(tester);
+        expect(find.text("Enter a vault's password"), findsNothing);
+        double alpha(Finder child) => child.evaluate().isEmpty
+            ? 0
+            : tester
+                  .widget<FadeTransition>(
+                    find
+                        .ancestor(
+                          of: child,
+                          matching: find.byType(FadeTransition),
+                        )
+                        .first,
+                  )
+                  .opacity
+                  .value;
+        final incoming = find.byType(VaultPinKeypad);
+        final outgoing = find.byType(CredentialMethodShape);
+        for (final elapsed in [0, 35, 35, 10]) {
+          await tester.pump(Duration(milliseconds: elapsed));
+          expect(alpha(incoming) + alpha(outgoing), greaterThan(.5));
+        }
+        expect(alpha(outgoing), closeTo(0, .0001));
+        await tester.pump(const Duration(milliseconds: 80));
+        await paint(tester);
+        expect(outgoing, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
     for (final reduced in [false, true]) {
       testWidgets(
         '${platform.name} method crossfade keeps only an empty public outgoing shape, reduced=$reduced',
@@ -150,21 +187,23 @@ void main() {
               ),
               findsNothing,
             );
-            double alpha(Finder child) => tester
-                .widget<FadeTransition>(
-                  find
-                      .ancestor(
-                        of: child,
-                        matching: find.byType(FadeTransition),
+            double alpha(Finder child) => child.evaluate().isEmpty
+                ? 0
+                : tester
+                      .widget<FadeTransition>(
+                        find
+                            .ancestor(
+                              of: child,
+                              matching: find.byType(FadeTransition),
+                            )
+                            .first,
                       )
-                      .first,
-                )
-                .opacity
-                .value;
+                      .opacity
+                      .value;
             for (var frame = 0; frame < 3; frame++) {
               expect(
                 alpha(field) + alpha(find.byType(VaultPinKeypad)),
-                closeTo(1, .0001),
+                greaterThan(.5),
               );
               await tester.pump(const Duration(milliseconds: 35));
             }
