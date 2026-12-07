@@ -138,7 +138,15 @@ void main() {
           await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
         }
         await tester.pump();
-        expect(find.byType(SetupLockScreen), findsNothing);
+        // Native admission/cancellation keeps safe public paint, but no local
+        // choice can be changed or submitted again while its owner drains.
+        expect(find.byType(SetupLockScreen), findsOneWidget);
+        final held = tester.widget<SetupLockScreen>(
+          find.byType(SetupLockScreen),
+        );
+        expect(held.onContinue, isNull);
+        expect(held.onMethodChanged, isNull);
+        expect(held.onUseBiometricsChanged, isNull);
         expect(rig.app.recoveryBusy, isTrue);
         expect(rig.app.nativePresentationCovered, isTrue);
         expect(commands.last, back ? 'cancelSetupFlow' : 'continueSetupFlow');

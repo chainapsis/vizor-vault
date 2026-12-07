@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -128,9 +129,15 @@ void main() {
             expect(recovery!.calls, hasLength(1));
             expect(recovery.calls.single.$1, RecoveryMode.restore);
             expect(app.recoveryBusy, isTrue);
-            expect(app.recoveryPresentationCovered, isTrue);
-            // Native restore is pending. Capture its ground-colour underlay,
-            // not controls from the obsolete protection screen behind it.
+            expect(app.nativePresentationCovered, isTrue);
+            // Native restore is pending. Keep the last safe public Lock
+            // frame, with choices and Continue disabled until it settles.
+            final held = tester.widget<SetupLockScreen>(
+              find.byType(SetupLockScreen),
+            );
+            expect(held.onContinue, isNull);
+            expect(held.onMethodChanged, isNull);
+            expect(held.onUseBiometricsChanged, isNull);
             expect(find.text('Restore vault'), findsNothing);
             expect(find.text('Create wallet'), findsNothing);
             for (final element in find.byType(Scrollable).evaluate()) {
