@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -241,8 +243,9 @@ void main() {
             );
           }
           if (scene == 'home' || scene == 'hidden-home') {
+            expect(find.text('Close now').hitTestable(), findsNothing);
             expect(
-              find.text('Close now').hitTestable(),
+              find.byType(PassphraseWalletBadge),
               scene == 'hidden-home' ? findsOneWidget : findsNothing,
             );
           }
