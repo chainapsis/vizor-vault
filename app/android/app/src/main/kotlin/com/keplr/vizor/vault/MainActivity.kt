@@ -1981,7 +1981,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (call.method == "configureVaultBiometrics") {
-                    if (call.arguments != emptyMap<String, Any?>()) {
+                    if (call.arguments != emptyMap<String, Any?>() && call.arguments != mapOf("version" to 1)) {
                         result.error("invalid_argument", "Biometric configuration takes no arguments.", null)
                     } else configureVaultBiometrics(result)
                     return@setMethodCallHandler

@@ -90,7 +90,7 @@ class CredentialWorkSecurityLogTest {
     @Test fun cancelledHiddenAndReplacedSelectionsNeverWriteSettingsEvents() {
         for (change in listOf("cancelled", "hidden", "wallet", "session")) {
             WorkNativeBridge.context = 1; WorkNativeBridge.session = 1; WorkNativeBridge.wallet = 11
-            driver.start(mapOf("operation" to (when (change) {
+            driver.start(mapOf("version" to 1, "operation" to (when (change) {
                 "cancelled" -> "1"; "hidden" -> "2"; "wallet" -> "3"; else -> "4"
             }).repeat(64)))
             when (change) {
