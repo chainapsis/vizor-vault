@@ -501,6 +501,7 @@ void main() {
       'sapling_new_funds',
       'expiry_out_of_range',
       'one_time_address_verification_disabled',
+      'pq_transparent_signing_disabled',
     ]) {
       final refusal = UnifiedScanEvent.fromNative({
         'version': 1,
@@ -683,6 +684,7 @@ void main() {
         'unsupported_request',
         'unsupported_version',
         'one_time_address_verification_disabled',
+        'pq_transparent_signing_disabled',
       ]) {
         platformCode = 'vault_$code';
         await expectLater(

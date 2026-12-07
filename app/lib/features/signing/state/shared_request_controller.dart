@@ -71,6 +71,7 @@ const _responseFailureCodes = {
   'orchard_inflow',
   'sapling_new_funds',
   'one_time_address_verification_disabled',
+  'pq_transparent_signing_disabled',
   'consensus_branch_expiry',
   'expiry_out_of_range',
   'round_continuation_unavailable',
@@ -236,6 +237,9 @@ final class SharedRequestController extends ChangeNotifier {
   );
   static const oneTimeAddressVerificationDisabledMessage = ControllerMessage(
     ControllerMessageCode.oneTimeAddressVerificationDisabled,
+  );
+  static const pqTransparentSigningDisabledMessage = ControllerMessage(
+    ControllerMessageCode.pqTransparentSigningDisabled,
   );
   static const consensusBranchExpiryMessage = ControllerMessage(
     ControllerMessageCode.consensusBranchExpiry,
@@ -1945,6 +1949,8 @@ final class SharedRequestController extends ChangeNotifier {
       unsupportedAddressMessage,
     NativeFailure(code: 'one_time_address_verification_disabled') =>
       oneTimeAddressVerificationDisabledMessage,
+    NativeFailure(code: 'pq_transparent_signing_disabled') =>
+      pqTransparentSigningDisabledMessage,
     NativeFailure(code: 'consensus_branch_expiry') when !signing =>
       consensusBranchExpiryMessage,
     NativeFailure(code: 'expiry_out_of_range') when !signing =>

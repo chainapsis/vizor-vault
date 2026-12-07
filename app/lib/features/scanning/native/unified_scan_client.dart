@@ -30,6 +30,7 @@ const _stableUnifiedFailureCodes = {
   'unsupported_version',
   'round_continuation_unavailable',
   'one_time_address_verification_disabled',
+  'pq_transparent_signing_disabled',
   'storage',
   'native',
   'invalid_input',

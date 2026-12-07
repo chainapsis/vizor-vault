@@ -779,7 +779,7 @@ class AppController extends ChangeNotifier {
     final header = review is SharedRoundReviewReady
         ? review.review.isVoting
               ? const CredentialSigningHeader.vote()
-              : review.review.isPayment && review.review.totalLeavingZat > 0
+              : review.review.totalLeavingZat > 0
               ? CredentialSigningHeader.amount(
                   formatZat(review.review.totalLeavingZat),
                 )
