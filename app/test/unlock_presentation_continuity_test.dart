@@ -14,6 +14,7 @@ import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
 
@@ -29,6 +30,139 @@ Future<void> _paint(WidgetTester tester) async {
 }
 
 void main() {
+  for (final outcome in ['ready', 'cancelToPin', 'failure']) {
+    testWidgets('biometric $outcome keeps a logo until its real successor', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final native = CredentialOperationActor()
+        ..terminal = const CredentialResult(
+          CredentialOutcome.completed,
+          '0100000000000000',
+          false,
+          null,
+        );
+      final biometric = Completer<CredentialStep>();
+      final adoption = Completer<VaultEntryResult>();
+      final context = Completer<WalletContextKind>();
+      late AppController app;
+      final credentials = CredentialRouteController(
+        native,
+        contextFor: (flow) => app.credentialContext(flow),
+      );
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final operation = '2'.padLeft(64, '0');
+      vault.onEntry = () async {
+        await credentials.run(
+          operation,
+          CredentialFlow.unlock,
+          () => biometric.future,
+        );
+        return adoption.future;
+      };
+      final signer = VaultController(CustodyObservationNative());
+      app = AppController(
+        signer,
+        vaultService: vault,
+        credentialOperations: credentials,
+        passphraseService: PassphraseFake()..onContext = () => context.future,
+        accountDisplayNameStore: EditorStore(),
+        networkService: RemovalNetworkService(),
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        credentials.dispose();
+        app.dispose();
+        signer.dispose();
+        if (!biometric.isCompleted) {
+          biometric.complete(
+            CredentialDone(
+              operation,
+              const CredentialResult(
+                CredentialOutcome.cancelled,
+                null,
+                false,
+                null,
+              ),
+            ),
+          );
+        }
+        if (!adoption.isCompleted) {
+          adoption.complete(const VaultEntryCancelled());
+        }
+        if (!context.isCompleted) context.complete(WalletContextKind.base);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await native.dispose();
+      });
+      final inventory = app.refreshInventory();
+      await _paint(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          builder: (_, child) =>
+              CredentialRoutePresenter(credentials: credentials, child: child!),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await _paint(tester);
+      expect(find.byType(CredentialRouteForm), findsNothing);
+      expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+      expect(tester.getSize(find.byType(Image)), const Size(56, 56));
+      if (outcome == 'failure') {
+        biometric.complete(
+          CredentialFailed(operation, CredentialFailureCode.unavailable),
+        );
+        await inventory;
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsNothing);
+        expect(find.byType(StorageScreen), findsOneWidget);
+        expect(find.byType(HomeContent), findsNothing);
+        expect(native.comparisons, 0);
+        return;
+      }
+      if (outcome == 'cancelToPin') {
+        biometric.complete(
+          native.need(
+            operation,
+            feedback: CredentialFeedback.biometricCancelled,
+          ),
+        );
+        await _paint(tester);
+        expect(find.byType(CredentialRouteForm), findsOneWidget);
+        expect(credentials.inputEnabled, isTrue);
+        await credentials.submit(
+          SecretPayload.pin(Uint8List.fromList([49, 50, 51, 52, 53, 54])),
+        );
+      } else {
+        biometric.complete(CredentialDone(operation, native.terminal));
+      }
+      for (var frame = 0; frame < 4; frame++) {
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        expect(find.byType(HomeContent), findsNothing);
+      }
+      adoption.complete(VaultEntryOpened(await vault.inventory()));
+      for (var frame = 0; frame < 4; frame++) {
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        expect(find.byType(HomeContent), findsNothing);
+      }
+      context.complete(WalletContextKind.base);
+      await inventory;
+      for (var frame = 0; frame < 4; frame++) {
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsNothing);
+        expect(find.byType(CredentialRouteForm), findsNothing);
+        expect(find.byType(HomeContent), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      expect(native.comparisons, outcome == 'cancelToPin' ? 1 : 0);
+      expect(native.readyCalls, isEmpty);
+    });
+  }
   for (final method in CredentialMethod.values) {
     for (final outcome in ['ready', 'failure', 'expired', 'contextExpired']) {
       testWidgets('${method.name} retains cleared paint until $outcome', (

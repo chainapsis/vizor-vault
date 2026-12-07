@@ -1223,6 +1223,8 @@ class AppController extends ChangeNotifier {
   bool inventoryBusy = false;
   _InventoryRequest? _pendingInventory;
   _InventoryFlight? _inventoryFlight;
+  bool get preparingWalletEntry =>
+      _inventoryFlight?.presentationDeadline != null;
   bool get recoveryBusy => _privateOwner.isKind(PrivateOperationKind.recovery);
   // Native dismissal must uncover ground, not the obsolete protection page,
   // while the completed setup's existing inventory proof is still in flight.
@@ -2434,8 +2436,12 @@ class AppController extends ChangeNotifier {
     try {
       outcome = await _readInventory(authenticate: request.authenticate);
     } finally {
+      final retained =
+          identical(_inventoryFlight, flight) &&
+          flight.presentationDeadline != null;
       if (identical(_inventoryFlight, flight)) _inventoryFlight = null;
       flight.presented();
+      if (retained && !_disposed) notifyListeners();
     }
     if (outcome == _InventoryReadOutcome.deferred) {
       _pendingInventory ??= (reason: request.reason, authenticate: false);

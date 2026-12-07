@@ -28,6 +28,7 @@ import '../features/settings/screens/offline_update_screen.dart';
 import '../features/account/screens/receive_address_screen.dart';
 import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
+import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/address_check/screens/address_screen.dart';
 import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
@@ -708,6 +709,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             _ when controller.setupFlow.publicFrame != null =>
               _setupPublicFrame(controller.setupFlow.publicFrame!),
             _ when controller.recoveryPresentationCovered => const Scaffold(),
+            _ when controller.preparingWalletEntry =>
+              const WalletEntryPublicScreen(
+                state: WalletEntryPublicState.waiting,
+              ),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),
             AppStage.welcome => ScanPresentationCommit(
@@ -882,9 +887,11 @@ class StorageScreen extends StatelessWidget {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
     if (loading) {
-      // Cold entry retains the platform launch screen. Credential reentry
-      // retains its native public waiting layout until the final frame ACK.
-      return const Scaffold();
+      // Cover native biometric admission and preparation without an input form.
+      // The platform launch screen keeps its existing native release rules.
+      return const WalletEntryPublicScreen(
+        state: WalletEntryPublicState.waiting,
+      );
     }
     final recoveryPrimary = problem.requiresRestart || !problem.canInspect;
     final explained =

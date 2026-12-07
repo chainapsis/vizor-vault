@@ -399,6 +399,9 @@ After native unlock succeeds, retain the cleared input presentation for at most
 15 seconds while adopting destination data. Expiry uses the existing failure
 and Retry surface and rejects late adoption. This local presentation limit
 neither times input nor changes the native authentication deadline.
+When biometric entry has no credential form, use the same logo-only public
+surface during admission and destination preparation. Cancellation returns to
+the native-admitted PIN/password form; failures retain their existing Retry.
 
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
