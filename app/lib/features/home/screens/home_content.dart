@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
+import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -78,7 +79,6 @@ class HomeContent extends StatefulWidget {
     this.effects,
     this.isHidden = false,
     this.scrollStorageKey,
-    this.passphraseClose,
     this.warning,
     this.autoShowWarning = true,
     this.admittedWithRisk = false,
@@ -91,7 +91,6 @@ class HomeContent extends StatefulWidget {
   final FutureOr<void> Function()? onScan;
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
-  final VoidCallback? passphraseClose;
   final bool animateEntrance;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
@@ -1207,7 +1206,7 @@ class _HomeContentState extends State<HomeContent>
     final c = context.colors;
     final t = context.type;
     final blocked = widget.warning != null && !widget.admittedWithRisk;
-    final passphrase = widget.isHidden || widget.passphraseClose != null;
+    final passphrase = widget.isHidden;
     final ignoredStatusHeight =
         widget.warning != null && widget.admittedWithRisk
         ? 12 +
@@ -1454,39 +1453,7 @@ class _HomeContentState extends State<HomeContent>
             maintainSize: true,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    'Closes when Vizor Vault locks.',
-                    style: t.callout.copyWith(color: c.inkSecondary),
-                  ),
-                  Pressable(
-                    semanticLabel: 'Close hidden vault now',
-                    scale: 0.94,
-                    onPressed: widget.passphraseClose == null
-                        ? null
-                        : () {
-                            Haptics.tap();
-                            widget.passphraseClose!.call();
-                          },
-                    builder: (context, pressed) => Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 8,
-                      ),
-                      child: Text(
-                        'Close now',
-                        style: t.callout.copyWith(
-                          color: pressed ? c.inkSecondary : c.ink,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              child: const Center(child: PassphraseWalletBadge()),
             ),
           ),
         ],
@@ -1919,24 +1886,4 @@ class _ShockRing extends CustomPainter {
   @override
   bool shouldRepaint(_ShockRing old) =>
       old.centre != centre || old.radius != radius || old.color != color;
-}
-
-/// Fades its child in once, when first built.
-class PassphraseWalletAvatar extends StatelessWidget {
-  const PassphraseWalletAvatar({super.key});
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 40,
-    height: 40,
-    decoration: BoxDecoration(
-      color: context.colors.darkCard,
-      shape: BoxShape.circle,
-    ),
-    child: Icon(
-      VaultIcons.password,
-      size: 22,
-      color: context.colors.onDarkCard,
-    ),
-  );
 }

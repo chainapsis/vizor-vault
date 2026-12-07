@@ -1023,6 +1023,7 @@ class AppController extends ChangeNotifier {
       _privateOwner.owns(lease) && !_backgroundRetiredOwners.contains(lease);
 
   void _retirePrivateContextForBackground() {
+    _hiddenBaseProfile = null;
     _retainHomePresentationForForegroundRefresh(endsPassphraseContext: true);
     ++_walletContextEpoch;
     _walletContext = WalletContextKind.unavailable;
@@ -1337,6 +1338,7 @@ class AppController extends ChangeNotifier {
   var _accountNameEpoch = 0;
   int? _presentationRefreshEpoch;
   var _accountNameAvailable = false;
+  ({String name, AccountAvatar? avatar})? _hiddenBaseProfile;
   var _homePresentationSettled = false;
   ({AccountDisplayName name, int networkEpoch})? _settingsNamePresentation;
   VaultSetupMetadata? setupMetadata;
@@ -1401,6 +1403,17 @@ class AppController extends ChangeNotifier {
       !addresses.hasOwner &&
       _walletContext != WalletContextKind.unavailable;
   AccountAvatar? get accountAvatar => accountAvatars.value;
+
+  /// Confirmed base identity for display only while this hidden context is open.
+  /// This snapshot never grants profile editing or identifies a signing account.
+  ({String name, AccountAvatar? avatar})? get hiddenBaseProfile =>
+      !_disposed &&
+          _active &&
+          stage == AppStage.shell &&
+          hasLockedVault &&
+          homeShowsPassphraseBadge
+      ? _hiddenBaseProfile
+      : null;
   bool get canEditAccountAvatar =>
       !busy &&
       !accountNames.busy &&
@@ -2848,6 +2861,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> _loadPresentationForVerifiedVault() async {
+    if (hasPassphraseWallet) {
+      // Hidden identity uses only the acknowledged public base snapshot.
+      // Never read the base profile store from a hidden viewing session.
+      _settingsNamePresentation = null;
+      _accountNameAvailable = false;
+      _homePresentationSettled = true;
+      return true;
+    }
     _settingsNamePresentation = null;
     final epoch = ++_accountNameEpoch;
     _presentationRefreshEpoch = epoch;
@@ -2932,6 +2953,7 @@ class AppController extends ChangeNotifier {
     }
     accountAvatars.invalidate(preservePresentation: preserveAvatarPresentation);
     if (!preserveHomePresentation) {
+      _hiddenBaseProfile = null;
       _clearHomePresentation();
       _homePresentationSettled = false;
     }
@@ -3044,6 +3066,12 @@ class AppController extends ChangeNotifier {
     if (close) {
       _retainHomePresentationForForegroundRefresh(endsPassphraseContext: false);
     }
+    if (!close) {
+      _hiddenBaseProfile = (
+        name: homeWalletName,
+        avatar: accountAvatars.presentationValue,
+      );
+    }
     final epoch = ++_passphraseEpoch;
     ++_walletContextEpoch;
     ++_accountNameEpoch;
@@ -3092,6 +3120,7 @@ class AppController extends ChangeNotifier {
         throw const NativeFailure('invalid_passphrase_result');
       }
       _walletContext = selected;
+      if (selected != WalletContextKind.passphrase) _hiddenBaseProfile = null;
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _passphraseEpoch) return;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
