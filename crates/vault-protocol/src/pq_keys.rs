@@ -15,8 +15,8 @@ use crate::{
     pq_transparent::{PqTransparentReassembler, check_envelope, encode_exact},
 };
 
-/// Public keys in one request. A wallet asks for at most ten.
-pub const MAX_PQ_KEYS: usize = 20;
+/// Public keys in one request. An upstream wallet stores at most this many at once.
+pub const MAX_PQ_KEYS: usize = 10;
 /// Exact length of one Bonsai public key.
 pub const PQ_PUBLIC_KEY_BYTES: usize = 40;
 /// The first key index that no range may include.

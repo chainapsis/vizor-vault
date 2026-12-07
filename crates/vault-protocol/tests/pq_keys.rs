@@ -78,7 +78,7 @@ fn the_documented_maps_are_the_exact_encodings() {
 }
 
 #[test]
-fn a_range_has_1_to_20_keys_and_stays_below_the_last_index() {
+fn a_range_has_1_to_10_keys_and_stays_below_the_last_index() {
     let last = MAX_PQ_KEYS as u32;
     for (start, count) in [
         (0, 1),
@@ -91,7 +91,7 @@ fn a_range_has_1_to_20_keys_and_stays_below_the_last_index() {
     }
     for (start, count) in [
         (0, 0),
-        (0, last + 1),
+        (0, 11),
         (0, 255),
         (PQ_KEY_INDEX_END, 1),
         (PQ_KEY_INDEX_END - 1, 2),

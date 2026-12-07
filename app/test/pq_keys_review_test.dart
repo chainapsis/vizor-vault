@@ -129,7 +129,7 @@ void main() {
     final changes = <String, void Function(Map<String, dynamic>)>{
       'mainnet': (v) => _member(v)['network'] = 'mainnet',
       'no keys': (v) => _member(v)['key_count'] = 0,
-      'too many keys': (v) => _member(v)['key_count'] = 21,
+      'too many keys': (v) => _member(v)['key_count'] = 11,
       'an unknown field': (v) => _member(v)['extra'] = 1,
       'a missing field': (v) => _member(v).remove('account_commitment'),
       'an amount': (v) => v['content']['total_leaving_zat'] = 0,

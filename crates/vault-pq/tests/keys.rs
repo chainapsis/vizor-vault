@@ -129,7 +129,7 @@ fn an_approval_exports_only_the_request_it_reviewed() {
     let approved = review_keys(account(), &request(0, 10)).unwrap();
     for other in [
         request(1, 10),
-        request(0, 11),
+        request(0, 9),
         PqKeysRequest::new(
             RequestId::new([10; 32]),
             NetworkId::Testnet,

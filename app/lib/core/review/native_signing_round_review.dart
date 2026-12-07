@@ -11,7 +11,7 @@ const _maximumRoundNameBytes = 384;
 const _maximumAddressBytes = 128;
 const _votingUnitZat = 12500000;
 const _maximumPqOutputs = 16;
-const _maximumPqKeys = 20;
+const _maximumPqKeys = 10;
 const _maximumBallots = _maximumMoney ~/ _votingUnitZat;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 

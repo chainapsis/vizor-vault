@@ -372,7 +372,7 @@ A wallet cannot derive these keys from viewing data. These families follow the
 rules above for native classification and transport.
 
 Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:start_index u32,
-6:count u8}`. `count` is 1 to 20, and `start_index + count` is at most
+6:count u8}`. `count` is 1 to 10, and `start_index + count` is at most
 `2^31 - 1`. Every key is required.
 
 Response: `{2:request_id b32, 3:request_hash b32, 4:network u8,
@@ -380,7 +380,7 @@ Response: `{2:request_id b32, 3:request_hash b32, 4:network u8,
 9:start_index u32, 10:[public_key b40]}`. It holds exactly `count` keys, in index
 order. `seed_fingerprint` is the ZIP 32 fingerprint of the seed the keys came
 from. `scheme` is `1`, Bonsai, and `profile` is `0`, regular, as in the key
-derivation. The canonical body is at most 995 bytes: 3, 5 and 10 frames.
+derivation. The canonical body is at most 575 bytes: 2, 3 and 6 frames.
 
 Review refuses, without the seed, and derivation refuses again, Mainnet in the
 request or the selected account, and any other account. The keys are those that

@@ -169,7 +169,7 @@ fn every_projected_response_size_is_exact() {
     enable(true);
     // Each width of the start index, and a response of one frame.
     for (id, (start, count)) in (1..).zip([
-        (0, 20),
+        (0, 10),
         (24, 1),
         (256, 1),
         (65_536, 1),
@@ -335,7 +335,7 @@ fn another_network_account_or_seed_is_refused() {
 #[test]
 fn a_bad_range_is_refused_as_unreadable() {
     // `ResourceLimit` would advise sending a smaller amount.
-    for (start, count) in [(0, 0), (0, 21), (PQ_KEY_INDEX_END, 1), (u32::MAX, 1)] {
+    for (start, count) in [(0, 0), (0, 11), (PQ_KEY_INDEX_END, 1), (u32::MAX, 1)] {
         let error = PqKeysRequest::new(
             RequestId::new([0x61; 32]),
             NetworkId::Testnet,
