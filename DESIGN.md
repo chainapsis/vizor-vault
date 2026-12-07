@@ -435,7 +435,9 @@ retain the shared raised shadow in light mode. Fit PIN keys to both the availabl
 width and the remaining height after the rendered heading and method action,
 within 44–76 points. Ordinary 375×812 PIN entry has no vertical overflow;
 shorter windows and enlarged text keep scrolling with full-size guidance and
-at least 44-point targets. `VaultSecretTextField` uses a
+at least 44-point targets. PIN layout uses the full safe-area viewport from its
+first frame while a previous password keyboard closes; its keys do not resize
+or move with that keyboard inset. `VaultSecretTextField` uses a
 bounded password input client, obscured by default, with its persistent public
 label above the input inside the raised card and a trailing eye/eye-off reveal
 button. Use row-radius geometry, the footnote label and body input roles, and a
@@ -469,6 +471,11 @@ error message and danger styling; retry dots use normal ink. Focus, reveal,
 selection-only updates and rejected or blocked edits leave feedback visible.
 A new native rejection restores feedback on a fresh empty form. Dismissing
 presentation feedback never changes the native attempt budget or delay gate.
+Switching the unlock method clears input-error presentation across subsequent
+switches and resume; a fresh native rejection supplies new feedback. A native
+delay still blocks entry and method switching until its original wait expires.
+Keep the method-switch action centered with symmetric clearance for the iOS
+keyboard-dismiss control, and keep the unlock button centered at full dock width.
 The PIN delete control has no raised circle. On iOS, use the exported default-
 weight `delete.backward.fill` at its natural 35⅔×29⅓-point extent (28-point
 symbol configuration), with platform button press feedback. Android retains

@@ -18,6 +18,7 @@ final class _CredentialRun {
   final terminal = Completer<CredentialResult>();
   NeedCredential? challenge;
   CredentialMethod? localMethod;
+  CredentialFeedback feedback = CredentialFeedback.none;
   bool revoked = false, revoking = false;
 }
 
@@ -145,7 +146,7 @@ final class CredentialRouteController extends ChangeNotifier
       purpose: step.purpose,
       method: method ?? run.localMethod ?? step.method,
       remainingMs: remaining,
-      feedback: remaining > 0 ? CredentialFeedback.delayed : step.feedback,
+      feedback: remaining > 0 ? CredentialFeedback.delayed : run.feedback,
     );
     _phase = CredentialRoutePhase.active;
     _changed();
@@ -172,6 +173,7 @@ final class CredentialRouteController extends ChangeNotifier
           }
           run.challenge?.token.dispose();
           run.challenge = step;
+          run.feedback = step.feedback;
           _challengedAt = _now();
           _phase = CredentialRoutePhase.active;
           if (_foreground && !_disposed) _show(run, step);
@@ -309,6 +311,9 @@ final class CredentialRouteController extends ChangeNotifier
     run.localMethod = action == CredentialAction.switchToPin
         ? CredentialMethod.pin
         : CredentialMethod.password;
+    if (run.feedback != CredentialFeedback.delayed) {
+      run.feedback = CredentialFeedback.none;
+    }
     _show(run, step);
   }
 

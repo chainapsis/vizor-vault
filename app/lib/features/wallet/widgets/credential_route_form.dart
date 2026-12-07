@@ -1056,7 +1056,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               );
             },
           );
-    return Semantics(
+    final page = Semantics(
       container: true,
       explicitChildNodes: true,
       identifier: VaultSemanticIds.screenCredential,
@@ -1122,8 +1122,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                   ),
                   for (final action in _switches(context))
                     Padding(
-                      padding: EdgeInsets.only(
-                        right: Theme.of(context).platform == TargetPlatform.iOS
+                      padding: EdgeInsets.symmetric(
+                        horizontal:
+                            Theme.of(context).platform == TargetPlatform.iOS
                             ? 64 * progress
                             : 0,
                       ),
@@ -1132,6 +1133,17 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                 ],
         ),
       ),
+    );
+    if (!pin) return page;
+    final media = MediaQuery.of(context);
+    // The old password IME may still be closing. PIN uses its final viewport,
+    // including the bottom safe area that the IME temporarily consumed.
+    return MediaQuery(
+      data: media.copyWith(
+        viewInsets: media.viewInsets.copyWith(bottom: 0),
+        padding: media.padding.copyWith(bottom: media.viewPadding.bottom),
+      ),
+      child: page,
     );
   }
 
