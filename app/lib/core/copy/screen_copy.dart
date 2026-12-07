@@ -298,7 +298,7 @@ abstract final class ScreenCopy {
   static const finishingOnThisPhone = 'Finishing on this phone…';
   static const closeCheckFailed = 'This step could not be closed safely';
   static const retryCloseCheck =
-      'Try the check again.\nIf it still fails, close and reopen the app.';
+      'Try again. If it still fails,\nclose and reopen the app.';
   static const checkingAgain = 'Checking again';
   static const waitBeforeContinuing = 'Please wait before continuing.';
   static const checkingAgainAction = 'Checking…';

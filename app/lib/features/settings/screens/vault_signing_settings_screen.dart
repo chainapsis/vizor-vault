@@ -308,16 +308,20 @@ class _VaultSigningSettingsScreenState
               ),
             ],
             const SizedBox(height: 20),
-            Text(
-              'Wrong ${settings.usesPassword ? 'password' : 'PIN'} adds wait time only. Vizor Vault never erases itself.',
-              textAlign: TextAlign.center,
-              style: secondary,
+            Center(
+              child: Text(
+                'Wrong ${settings.usesPassword ? 'password' : 'PIN'} adds wait time only. Vizor Vault never erases itself.',
+                textAlign: TextAlign.center,
+                style: secondary,
+              ),
             ),
             const SizedBox(height: 12),
-            Text(
-              'The same check protects your account QR.',
-              textAlign: TextAlign.center,
-              style: secondary,
+            Center(
+              child: Text(
+                'The same check protects your account QR.',
+                textAlign: TextAlign.center,
+                style: secondary,
+              ),
             ),
           ] else if (_failed)
             VaultButton.plain(
