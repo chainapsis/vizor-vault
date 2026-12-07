@@ -1,0 +1,66 @@
+import 'dart:typed_data';
+
+import 'secret_route_contract.dart';
+
+/// Takes ownership of mutable input, exposing it only for one synchronous encode.
+/// Clearing this allocation does not erase prior Dart/engine/codec copies.
+final class SecretPayload {
+  SecretPayload._(this.method, Uint8List primary, Uint8List? confirmation)
+    : _primary = primary,
+      _confirmation = confirmation {
+    final valid = method == CredentialMethod.pin
+        ? primary.length == 6 &&
+              primary.every((v) => v >= 0x30 && v <= 0x39) &&
+              confirmation == null
+        : _password(primary) &&
+              (confirmation == null || _password(confirmation));
+    if (!valid) {
+      dispose();
+      throw const SecretRouteFailure(SecretRouteError.invalidPayload);
+    }
+  }
+
+  factory SecretPayload.pin(Uint8List owned) =>
+      SecretPayload._(CredentialMethod.pin, owned, null);
+  factory SecretPayload.password(Uint8List owned, {Uint8List? confirmation}) =>
+      SecretPayload._(CredentialMethod.password, owned, confirmation);
+
+  final CredentialMethod method;
+  Uint8List? _primary;
+  Uint8List? _confirmation;
+  bool _consumed = false;
+  bool get isDisposed => _primary == null;
+  bool get hasConfirmation => _confirmation != null;
+
+  static bool _password(Uint8List value) =>
+      value.length >= 8 &&
+      value.length <= 64 &&
+      value.every((v) => v >= 0x21 && v <= 0x7e);
+
+  /// The encoder must finish all reads before returning and retain no input view.
+  ByteData encodeOnce(
+    ByteData Function(Uint8List primary, Uint8List? confirmation) encode,
+  ) {
+    if (_consumed || _primary == null) {
+      throw const SecretRouteFailure(SecretRouteError.payloadConsumed);
+    }
+    _consumed = true;
+    try {
+      return encode(_primary!, _confirmation);
+    } finally {
+      dispose();
+    }
+  }
+
+  void dispose() {
+    final primary = _primary;
+    final confirmation = _confirmation;
+    _primary = null;
+    _confirmation = null;
+    primary?.fillRange(0, primary.length, 0);
+    confirmation?.fillRange(0, confirmation.length, 0);
+  }
+
+  @override
+  String toString() => 'SecretPayload';
+}

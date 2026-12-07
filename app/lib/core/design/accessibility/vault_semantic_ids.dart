@@ -23,6 +23,24 @@ abstract final class VaultSemanticIds {
   static const screenPhrase = 'vault.screen.phrase';
   static const screenWalletEntryWaiting = 'vault.screen.wallet_entry_waiting';
   static const screenWalletLockFailure = 'vault.screen.wallet_lock_failure';
+  static const screenCredential = 'vault.screen.credential';
+  static const credentialPasswordPrimary = 'vault.credential.password.primary';
+  static const credentialPasswordConfirmation =
+      'vault.credential.password.confirmation';
+  static const credentialSubmit = 'vault.credential.submit';
+  static const credentialPinDelete = 'vault.credential.pin.delete';
+  static const credentialPinKeys = [
+    'vault.credential.pin.key.0',
+    'vault.credential.pin.key.1',
+    'vault.credential.pin.key.2',
+    'vault.credential.pin.key.3',
+    'vault.credential.pin.key.4',
+    'vault.credential.pin.key.5',
+    'vault.credential.pin.key.6',
+    'vault.credential.pin.key.7',
+    'vault.credential.pin.key.8',
+    'vault.credential.pin.key.9',
+  ];
 
   static const screenSetupLock = 'vault.screen.setup_lock';
   static const setupLockMethodPin = 'vault.setup.lock.method.pin';

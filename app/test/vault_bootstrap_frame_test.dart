@@ -104,8 +104,10 @@ void main() {
           'com.keplr.vizor.vault/native',
           codec.encodeMethodCall(
             const MethodCall('walletEntryPresentation', {
-              'version': 1,
+              'version': 2,
               'epoch': 91,
+              'revision': 1,
+              'surface': 'home',
             }),
           ),
           (value) =>
@@ -123,7 +125,13 @@ void main() {
       await _paint(tester);
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(replies, [
-        {'version': 1, 'epoch': 91, 'surface': 'home'},
+        {
+          'version': 2,
+          'epoch': 91,
+          'revision': 1,
+          'surface': 'home',
+          'rendered': true,
+        },
       ]);
     },
   );

@@ -46,6 +46,8 @@ class StepScaffold extends StatelessWidget {
     this.onBack,
     this.backFenced = false,
     this.handlesSystemBack = true,
+    this.navigationControl,
+    this.navigationAtEnd = false,
   }) : assert(!close || onClose != null);
 
   final StepPosition? progress;
@@ -96,6 +98,13 @@ class StepScaffold extends StatelessWidget {
 
   /// The product shell already owns Back for its state-machine pages.
   final bool handlesSystemBack;
+
+  /// Presentation only; the caller retains the same action and semantics.
+  final Widget? navigationControl;
+  final bool navigationAtEnd;
+
+  // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
+  static const _iosKeyboardDismissExtent = 48.0 + 16.0;
 
   /// Tasks without setup progress or an illustration use a navigation title.
   bool get titleInBar =>
@@ -177,76 +186,127 @@ class StepScaffold extends StatelessWidget {
     final barTitle = navigationTitle ?? (titleInBar ? title : null);
     final barHeight = _TopBar.heightFor(context, barTitle);
     final under = topInset + barHeight;
-    final page = AnnotatedRegion<SystemUiOverlayStyle>(
-      value: c.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-      child: Scaffold(
-        backgroundColor: c.canvas,
-        body: SafeArea(
-          top: false,
-          bottom: false,
-          child: Column(
-            children: [
-              Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      // Scrolling pixels stop below the pinned title and controls.
-                      top: under,
-                      child: MediaQuery.removePadding(
-                        context: context,
-                        removeTop: true,
-                        child:
-                            body ??
-                            EdgeFade(
-                              topExtent: 12,
-                              bottom: actions.isNotEmpty,
-                              child: SingleChildScrollView(
-                                padding: EdgeInsets.fromLTRB(
-                                  VaultSpace.page,
-                                  16,
-                                  VaultSpace.page,
-                                  40,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: align,
-                                  children: [
-                                    ...header,
-                                    if (header.isNotEmpty && content.isNotEmpty)
-                                      SizedBox(height: headingGap),
-                                    for (final child in content)
-                                      Reveal(
-                                        index: revealIndex++,
-                                        enabled: animateContent,
-                                        child: child,
+    final contentRevealStart = revealIndex;
+    final page = Actions(
+      actions: <Type, Action<Intent>>{
+        EditableTextTapOutsideIntent:
+            CallbackAction<EditableTextTapOutsideIntent>(
+              onInvoke: (intent) {
+                intent.focusNode.unfocus();
+                return null;
+              },
+            ),
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: c.isDark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+        child: Scaffold(
+          backgroundColor: c.canvas,
+          resizeToAvoidBottomInset: false,
+          body: SafeArea(
+            top: false,
+            bottom: false,
+            child: LayoutBuilder(
+              builder: (context, pageBounds) => Column(
+                children: [
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, bodyBounds) {
+                        final dockHeight =
+                            pageBounds.maxHeight - bodyBounds.maxHeight;
+                        final keyboard = MediaQuery.viewInsetsOf(context)
+                            .bottom;
+                        final controlReserve =
+                            keyboard > 0 &&
+                                Theme.of(context).platform == TargetPlatform.iOS
+                            ? _iosKeyboardDismissExtent
+                            : 0;
+                        final keyboardOverlap = math.max(
+                          0.0,
+                          keyboard + controlReserve - dockHeight,
+                        );
+                        return Padding(
+                          padding: EdgeInsets.only(bottom: keyboardOverlap),
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                // Scrolling pixels stop below the pinned title and controls.
+                                top: under,
+                                child: MediaQuery.removePadding(
+                                  context: context,
+                                  removeTop: true,
+                                  child:
+                                      body ??
+                                      EdgeFade(
+                                        topExtent: 12,
+                                        bottom: actions.isNotEmpty,
+                                        child: SingleChildScrollView(
+                                          padding: EdgeInsets.fromLTRB(
+                                            VaultSpace.page,
+                                            16,
+                                            VaultSpace.page,
+                                            40,
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment: align,
+                                            children: [
+                                              ...header,
+                                              if (header.isNotEmpty &&
+                                                  content.isNotEmpty)
+                                                SizedBox(height: headingGap),
+                                              for (final (index, child)
+                                                  in content.indexed)
+                                                Reveal(
+                                                  index:
+                                                      contentRevealStart +
+                                                      index,
+                                                  enabled: animateContent,
+                                                  child: child,
+                                                ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
-                                  ],
                                 ),
                               ),
-                            ),
-                      ),
+                              Positioned(
+                                top: topInset,
+                                left: 0,
+                                right: 0,
+                                child: VaultToastAnchor(
+                                  child: _TopBar(
+                                    height: barHeight,
+                                    title: barTitle,
+                                    showBack: showBack,
+                                    progress: progress,
+                                    close: close,
+                                    closeIdentifier: closeIdentifier,
+                                    onAction: close ? onClose : onBack,
+                                    backFenced: backFenced,
+                                    navigationControl: navigationControl,
+                                    navigationAtEnd: navigationAtEnd,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
-                    Positioned(
-                      top: topInset,
-                      left: 0,
-                      right: 0,
-                      child: VaultToastAnchor(
-                        child: _TopBar(
-                          height: barHeight,
-                          title: barTitle,
-                          showBack: showBack,
-                          progress: progress,
-                          close: close,
-                          closeIdentifier: closeIdentifier,
-                          onAction: close ? onClose : onBack,
-                          backFenced: backFenced,
+                  ),
+                  if (actions.isNotEmpty)
+                    MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        padding: MediaQuery.paddingOf(context).copyWith(
+                          bottom: MediaQuery.viewPaddingOf(context).bottom,
                         ),
                       ),
+                      child: Dock(children: actions),
                     ),
-                  ],
-                ),
+                ],
               ),
-              if (actions.isNotEmpty) Dock(children: actions),
-            ],
+            ),
           ),
         ),
       ),
@@ -317,6 +377,8 @@ class _TopBar extends StatelessWidget {
     this.backFenced = false,
     required this.height,
     this.title,
+    this.navigationControl,
+    this.navigationAtEnd = false,
   });
 
   final bool showBack;
@@ -327,6 +389,8 @@ class _TopBar extends StatelessWidget {
   final bool backFenced;
   final String? title;
   final double height;
+  final Widget? navigationControl;
+  final bool navigationAtEnd;
 
   static double heightFor(BuildContext context, String? title) {
     if (title == null) return 52;
@@ -358,23 +422,20 @@ class _TopBar extends StatelessWidget {
     final canPop =
         showBack &&
         (onAction != null || (ModalRoute.of(context)?.canPop ?? false));
+    final control =
+        navigationControl ??
+        (close
+            ? CloseButtonRound(identifier: closeIdentifier, onPressed: onAction)
+            : canPop
+            ? BackChevron(onPressed: onAction, enabled: !backFenced)
+            : null);
     return SizedBox(
       height: height,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(
           children: [
-            SizedBox(
-              width: 48,
-              child: close
-                  ? CloseButtonRound(
-                      identifier: closeIdentifier,
-                      onPressed: onAction,
-                    )
-                  : canPop
-                  ? BackChevron(onPressed: onAction, enabled: !backFenced)
-                  : null,
-            ),
+            SizedBox(width: 48, child: navigationAtEnd ? null : control),
             Expanded(
               child: Center(
                 child: progress != null
@@ -393,7 +454,7 @@ class _TopBar extends StatelessWidget {
                       ),
               ),
             ),
-            const SizedBox(width: 48),
+            SizedBox(width: 48, child: navigationAtEnd ? control : null),
           ],
         ),
       ),

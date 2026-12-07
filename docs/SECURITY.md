@@ -33,7 +33,8 @@ ChaCha20-Poly1305 and a fresh 12-byte CSPRNG nonce. The document has five fixed
 slots. Each occupied slot contains a random vault ID, slot generation and inner
 ciphertext for BIP-39 entropy, name, avatar and setup metadata. Slot occupancy
 is public. The unauthenticated empty/nonempty startup hint may choose Welcome or
-native credential entry; it never authorizes Home, initialization or overwrite.
+credential entry under the native owner; it never authorizes Home,
+initialization or overwrite.
 
 Each vault has one native credential:
 
@@ -143,6 +144,11 @@ cover in place before the first Flutter frame. Only the exact safe-frame
 handoff and a native recheck may uncover credential entry. Native lifecycle and
 capture handlers cover and revoke first, independently of Dart callbacks;
 background or capture never restores an old input or authorization on resume.
+When a Dart non-resumed event disposes input before any native hidden proof,
+the identity-only retirement control asks native to cover/revoke that exact
+presentation and drain its existing owner. An acknowledged empty hidden OS
+prompt remains valid. A resumed readiness signal cannot revive retired input
+or authorization; unlock re-entry follows native selection retirement.
 
 The durable attempt budget, comparisons, biometrics, Rust calls, key derivation,
 grants and zeroization of native/Rust owned buffers remain native-authoritative.

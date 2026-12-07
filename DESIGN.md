@@ -174,8 +174,10 @@ a hero or a custom body, place the title there in 17/22 semibold system type
 and omit the duplicate body title. Allow the bar to grow for large text so
 the full title remains readable. Measure and render it with the same full
 system text scale. Use a single
-navigation action. A chevron goes back and an X cancels a task. Android Back
-and the iOS edge gesture use the screen's same action and availability.
+navigation action. A chevron goes back and an X cancels a task. A native-owned
+flow may supply its public control and leading/trailing placement independently
+of its existing callback, identifier, accessibility label and enabled fence.
+Android Back and the iOS edge gesture use the screen's same action and availability.
 
 Clip the body viewport below the measured top bar, including the status-bar
 inset, so scrolling content never paints behind its pinned title or controls.
@@ -183,7 +185,16 @@ Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
 action dock reserves its controls, 12 points between actions and the greater of the
 bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
-actions remain legible and reachable while content or the keyboard moves.
+actions remain legible and reachable while content moves. The dock stays at the
+original screen bottom, including the bottom safe area, behind the keyboard.
+The body alone avoids the reported keyboard and, on iOS, the native dismiss
+control's 48-point height and 16-point gap. Closing the keyboard reveals the same
+full-width dock. A shared outside-tap action unfocuses editable input on touch
+as well as pointer devices; composite input regions preserve their hit groups
+without consuming navigation or submit actions.
+When revealing a focused form and its guidance, keep the complete heading in
+view when it fits. Otherwise scroll the complete heading beyond the pinned
+header rather than leaving a partially clipped line.
 Use the compact layout where needed and preserve the reading order when
 columns or rows stack.
 
@@ -398,8 +409,8 @@ Keep all 24 words, backup quiz, recovery-word entry and extra-word screens nativ
 pending that contract's second-phase decision. Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 
-The shared PIN/password components are staged without product route callers.
-They do not attach themselves to native operations. `VaultPinKeypad` emits
+The shared PIN/password components render through the global credential route;
+native code owns admission and authorization. `VaultPinKeypad` emits
 digit indices with key feedback disabled and static, value-free semantics;
 it never opens system text input. Empty dots use `surfacePressed`; digit keys
 retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
@@ -409,6 +420,11 @@ button. Use row-radius geometry, 16/10/8/8 card padding, the footnote label and
 body input roles, and a 48-point reveal target with a 22-point glyph. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
+The global credential form scrolls the focused label, entire input and reveal
+control into the body viewport with at least 12 points above its visible bottom
+(the keyboard or action dock)
+after focus or viewport changes. Use the reported keyboard inset; do not infer
+system-keyboard visibility from input focus or bypass the inset.
 Its purpose-only activation button never advertises a text-field semantics
 role: a native text-input proxy can expose live input despite an empty Dart
 semantics value. Keep its static public purpose, focus and activation; an optional
@@ -419,6 +435,9 @@ ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Platform replacement edits and focused Backspace/Delete share the same bounded
 current value and selection; key repeats never add editing history.
+For every purpose, enable password submission only when each submitted field
+meets the native password format. Native still compares confirmation and
+credentials under the existing attempt policy.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
@@ -435,9 +454,9 @@ The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
 520 pt content maximum. The native setup owner remains admitted while this
 public page is visible. Enable Continue after its exact rendered-frame ACK;
-for native credential entry, conceal Flutter input and semantics first. On iOS,
-Set Back erases native fields and returns to the same owner's Flutter Lock;
-Confirm Back returns to native Set. Android Set/password Back cancels setup,
+conceal the preceding input and semantics before credential entry. On iOS,
+Set Back erases input and returns to the same owner's Flutter Lock;
+Confirm Back returns to Set. Android Set/password Back cancels setup,
 while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
 uses opaque ground, never a captured secret image. Creation's covered-word
 introduction, Check your paper and Backup confirmed use the shared Flutter

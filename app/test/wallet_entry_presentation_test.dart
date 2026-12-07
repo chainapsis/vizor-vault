@@ -1,15 +1,31 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/features/home/screens/home_status_content.dart';
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
+import 'package:vizor_vault/core/native/secret_route_client.dart';
+import 'package:vizor_vault/core/native/secret_route_contract.dart';
+import 'package:vizor_vault/core/qr/qr_lifetime.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
+import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
+import 'package:vizor_vault/features/setup/model/setup_lock_options.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
@@ -22,6 +38,8 @@ import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/current_account_display_fixture.dart';
+import 'setup_flow_controller_test.dart' show ControlledSetupClient;
 
 class _EntryEvents implements WalletEntryPresentationClient {
   final events = StreamController<WalletEntryPresentation>.broadcast(
@@ -30,8 +48,16 @@ class _EntryEvents implements WalletEntryPresentationClient {
   @override
   Stream<WalletEntryPresentation> get walletEntryPresentations => events.stream;
 
-  _Reply emit(int epoch) {
-    final frame = WalletEntryPresentation(epoch);
+  _Reply emit(
+    int epoch, {
+    int revision = 1,
+    WalletEntrySurface surface = WalletEntrySurface.home,
+  }) {
+    final frame = WalletEntryPresentation(
+      epoch,
+      revision: revision,
+      surface: surface,
+    );
     final reply = _Reply(frame);
     events.add(frame);
     return reply;
@@ -68,7 +94,11 @@ class _Names implements AccountDisplayNameClient {
 }
 
 class _Rig {
-  _Rig() {
+  _Rig({
+    RecoveryClient? recovery,
+    bool Function()? presentationBlocked,
+    bool Function(SecretRouteTicket)? credentialOwnerIsHidden,
+  }) {
     request.installChannel();
     app = AppController(
       signer,
@@ -79,9 +109,11 @@ class _Rig {
       walletSelectionEvents: selections,
       walletEntryEvents: entries,
       passphraseService: passphrase,
-      recoveryService: RecordingRecoveryService(),
-      phraseService: RecordingPhraseService(),
-      retirementService: RecordingRetirementService(),
+      recoveryService: recovery ?? RecordingRecoveryService(),
+      phraseService: phrase,
+      retirementService: retirement,
+      credentialPresentationBlocked: presentationBlocked,
+      credentialOwnerIsHidden: credentialOwnerIsHidden,
       accountService: account,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
@@ -100,6 +132,8 @@ class _Rig {
   final selections = RecordingWalletSelectionEvents();
   final passphrase = PassphraseFake();
   final account = RecordingAccountService();
+  final phrase = RecordingPhraseService();
+  final retirement = RecordingRetirementService();
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
   late final AppController app;
@@ -145,6 +179,1177 @@ void main() {
     addTearDown(value.dispose);
     return value;
   }
+
+  void bind(_Rig r, String flow, {String purpose = 'authorize'}) {
+    r.app.bindCredentialPresentation(
+      CredentialRouteFrame.parse({
+        'version': 1,
+        'id': 1,
+        'generation': 1,
+        'revision': 1,
+        'flow': flow,
+        'purpose': purpose,
+        'method': 'pin',
+        'actions': ['cancel'],
+        'feedback': 'none',
+        'remainingMs': 0,
+        'vault': null,
+        'signing': flow == 'signing' ? {'kind': 'request'} : null,
+      })!,
+    );
+  }
+
+  test(
+    'account waiting completes its reveal child while the QR owner stays live',
+    () async {
+      final r = rig();
+      await r.app.refreshInventory();
+      r.app.openAccountReveal();
+      r.app.acknowledgeAccount(true);
+      final result = Completer<AccountDisplay>();
+      r.account.onReveal = () => result.future;
+      final reveal = r.app.revealAccount();
+      bind(r, 'account');
+      final waiting = r.entries.emit(201, surface: WalletEntrySurface.waiting);
+      expect(r.app.canRetireCredentialWaiting, isFalse);
+      result.complete(
+        AccountDisplay.fromNative(
+          currentAccountDisplayFixture(),
+          lifetime: const UntimedQrLifetime(),
+        ),
+      );
+      await reveal;
+      expect(r.app.accountDisplay, isNotNull);
+      expect(r.account.cancellations, isEmpty);
+      expect(r.app.canRetireCredentialWaiting, isTrue);
+      r.app.acknowledgeCredentialSuccessor(waiting.frame);
+      expect(r.app.pendingPublicWalletEntryFrame, isNull);
+    },
+  );
+
+  for (final returnHome in [true, false]) {
+    test(
+      'account close before successor ACK follows drained destination, returnHome=$returnHome',
+      () async {
+        final r = rig();
+        await r.app.refreshInventory();
+        r.app.openAccountReveal();
+        r.app.acknowledgeAccount(true);
+        final result = Completer<AccountDisplay>();
+        r.account.onReveal = () => result.future;
+        final reveal = r.app.revealAccount();
+        bind(r, 'account');
+        final waiting = r.entries.emit(
+          205,
+          surface: WalletEntrySurface.waiting,
+        );
+        result.complete(
+          AccountDisplay.fromNative(
+            currentAccountDisplayFixture(),
+            lifetime: const UntimedQrLifetime(),
+          ),
+        );
+        await reveal;
+        expect(r.app.canRetireCredentialWaiting, isTrue);
+        final drained = Completer<void>();
+        r.account.onCancel = () => drained.future;
+        final closing = r.app.closeAccountReveal(returnHome: returnHome);
+        expect(r.app.accountDisplay, isNull);
+        expect(r.app.canRetireCredentialWaiting, isFalse);
+        r.app.acknowledgeCredentialSuccessor(waiting.frame);
+        expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+        drained.complete();
+        await closing;
+        expect(r.account.cancellations, hasLength(1));
+        expect(
+          r.app.stage,
+          returnHome ? AppStage.shell : AppStage.accountReveal,
+        );
+        expect(r.app.canRetireCredentialWaiting, isTrue);
+        r.app.acknowledgeCredentialSuccessor(waiting.frame);
+        expect(r.app.pendingPublicWalletEntryFrame, isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'closing an account before its successor paints releases waiting onto Home',
+    (tester) async {
+      final r = rig();
+      await r.app.refreshInventory();
+      r.app.openAccountReveal();
+      r.app.acknowledgeAccount(true);
+      final result = Completer<AccountDisplay>();
+      r.account.onReveal = () => result.future;
+      final reveal = r.app.revealAccount();
+      bind(r, 'account');
+      final waiting = r.entries.emit(206, surface: WalletEntrySurface.waiting);
+      result.complete(
+        AccountDisplay.fromNative(
+          currentAccountDisplayFixture(),
+          lifetime: const UntimedQrLifetime(),
+        ),
+      );
+      await reveal;
+      final drained = Completer<void>();
+      r.account.onCancel = () => drained.future;
+      final closing = r.app.closeAccountReveal();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(
+        secretRouteChannelName,
+        (_) async => const StandardMethodCodec().encodeSuccessEnvelope(
+          Uint8List.fromList([1, 0]),
+        ),
+      );
+      final client = PlatformSecretRouteClient();
+      final credentials = CredentialRouteController(client);
+      addTearDown(() {
+        credentials.dispose();
+        client.dispose();
+        messenger.setMockMessageHandler(secretRouteChannelName, null);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          builder: (_, child) => CredentialRoutePresenter(
+            credentials: credentials,
+            app: r.app,
+            child: child!,
+          ),
+          home: ProductShell(controller: r.app, acknowledgeEntryFrames: false),
+        ),
+      );
+      await _paint(tester);
+      expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+      expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+      drained.complete();
+      await tester.runAsync(() => closing);
+      await _paint(tester);
+      await _paint(tester);
+      expect(r.app.stage, AppStage.shell);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(WalletEntryPublicScreen), findsNothing);
+      expect(r.app.pendingPublicWalletEntryFrame, isNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test('signing waiting follows the completed authorization result, not scan readiness', () async {
+    final r = rig();
+    await r.app.refreshInventory();
+    await r.app.openRequestReview();
+    final id = r.app.requests.operationId!;
+    r.request.emitScanReady(id);
+    await _flush();
+    await r.request.emitReview(id);
+    final result = Completer<SharedSpendResponse>();
+    r.request.onFinish = (_, _) => result.future;
+    final approval = r.app.requests.approve();
+    bind(r, 'signing');
+    final waiting = r.entries.emit(202, surface: WalletEntrySurface.waiting);
+    expect(r.app.canRetireCredentialWaiting, isFalse);
+    result.complete(
+      await r.request.response(id, r.request.approvalBindings.single),
+    );
+    await approval;
+    expect(r.app.requests.hasOwner, isTrue);
+    expect(r.app.canRetireCredentialWaiting, isTrue);
+    r.app.acknowledgeCredentialSuccessor(waiting.frame);
+    expect(r.app.pendingPublicWalletEntryFrame, isNull);
+  });
+
+  for (final status in [RetirementStatus.removed, RetirementStatus.cancelled]) {
+    test(
+      'removal waiting preserves exact $status successor through wallet retirement',
+      () async {
+        final r = rig();
+        await r.app.refreshInventory();
+        r.app.openRetirement();
+        final result = Completer<RetirementStatus>();
+        r.retirement.onLaunch = (_) => result.future;
+        final removing = r.app.launchRetirement();
+        bind(r, 'removal', purpose: 'delete');
+        final waiting = r.entries.emit(
+          203,
+          surface: WalletEntrySurface.waiting,
+        );
+        expect(r.app.canRetireCredentialWaiting, isFalse);
+        result.complete(status);
+        await removing;
+        expect(
+          r.app.stage,
+          status == RetirementStatus.removed
+              ? AppStage.walletRemoved
+              : AppStage.retirement,
+        );
+        expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+        expect(r.app.canRetireCredentialWaiting, isTrue);
+      },
+    );
+  }
+
+  testWidgets(
+    'setup public successor is a child result and ACK waits for actual visibility',
+    (tester) async {
+      final native = ControlledSetupClient();
+      var blocked = true;
+      final r = _Rig(recovery: native, presentationBlocked: () => blocked);
+      addTearDown(r.dispose);
+      r.vault.state = VaultState.empty;
+      r.vault.profile = null;
+      await r.app.refreshInventory();
+      await r.app.begin();
+      r.app.continueSetupIntroduction();
+      await r.app.inspectProtection();
+      expect(r.app.canAttemptRecovery, isTrue);
+      final running = r.app.launchRecovery(RecoveryMode.create);
+      await tester.runAsync(_flush);
+      final choice = r.app.setupFlow.publicFrame!;
+      await r.app.setupFlow.acknowledgeFrame(choice);
+      native.continueReply = Completer<SetupFlowSnapshot>();
+      final choosing = r.app.setupFlow.continueFlow();
+      bind(r, 'setupCreate', purpose: 'set');
+      r.entries.emit(204, surface: WalletEntrySurface.waiting);
+      expect(r.app.canRetireCredentialWaiting, isFalse);
+      final intro = native.receipt(SetupFlowPhase.backupIntroduction);
+      native.continueReply!.complete(intro);
+      await tester.runAsync(() => choosing);
+      expect(r.app.setupFlow.active, isTrue);
+      expect(r.app.recoveryBusy, isTrue);
+      expect(r.app.canRetireCredentialWaiting, isTrue);
+      final ack = r.app.acknowledgeSetupFrame(intro);
+      await _paint(tester);
+      expect(native.acks, [choice]);
+      blocked = false;
+      r.app.credentialPresentationChanged();
+      await _paint(tester);
+      await ack;
+      expect(native.acks, [choice, intro]);
+      await r.app.setupFlow.cancel();
+      await tester.runAsync(() => running);
+    },
+  );
+
+  for (final (waitingBeforeInspect, refusal, dartOnly) in const [
+    (true, 'none', false),
+    (false, 'none', false),
+    (true, 'inactive', false),
+    (true, 'stale', false),
+    (true, 'foreign', false),
+    (true, 'cleanup', false),
+    (true, 'foreignAfterReceive', false),
+    (true, 'cleanupAfterReceive', false),
+    (false, 'inactive', false),
+    (false, 'stale', false),
+    (false, 'foreign', false),
+    (false, 'cleanup', false),
+    (false, 'foreignAfterReceive', false),
+    (false, 'cleanupAfterReceive', false),
+    (true, 'none', true),
+    (false, 'none', true),
+  ]) {
+    testWidgets(
+      'revoked unlock waiting preserves only hidden owner, early=$waitingBeforeInspect refusal=$refusal dartOnly=$dartOnly',
+      (tester) async {
+        tester.view.physicalSize = const Size(393, 852);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        PadlockPreload.debugReset();
+        addTearDown(PadlockPreload.debugReset);
+        late CredentialRouteController credentials;
+        final r = _Rig(
+          credentialOwnerIsHidden: (owner) => credentials.isHiddenOwner(owner),
+        );
+        addTearDown(r.dispose);
+        const codec = StandardMethodCodec();
+        final engine = TestDefaultBinaryMessenger(
+          tester.binding.defaultBinaryMessenger,
+        );
+        final actions = <String>[];
+        VoidCallback? nativeRetire;
+        var retirementRequests = 0;
+        engine.setMockMessageHandler(secretRouteChannelName, (packet) async {
+          final call = codec.decodeMethodCall(packet!);
+          actions.add(call.method);
+          if (dartOnly && call.method == 'retireCredential') {
+            expect(call.arguments, {
+              'version': 1,
+              'id': 1,
+              'generation': 1,
+              'revision': 3,
+            });
+            retirementRequests++;
+            scheduleMicrotask(nativeRetire!);
+          }
+          return codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0]));
+        });
+        final client = PlatformSecretRouteClient(messenger: engine);
+        credentials = CredentialRouteController(client);
+        void forwardCredential() {
+          final frame = credentials.frame;
+          if (frame != null) r.app.bindCredentialPresentation(frame);
+          r.app.credentialPresentationChanged();
+        }
+
+        credentials.addListener(forwardCredential);
+        addTearDown(() {
+          credentials.removeListener(forwardCredential);
+          credentials.dispose();
+          client.dispose();
+          engine.setMockMessageHandler(secretRouteChannelName, null);
+        });
+        final nativeReleased = Completer<void>();
+        Future<Object?> event(String method, Map<String, Object?> value) {
+          final reply = Completer<Object?>();
+          unawaited(
+            engine.handlePlatformMessage(
+              secretRouteChannelName,
+              codec.encodeMethodCall(MethodCall(method, value)),
+              (bytes) {
+                final result = codec.decodeEnvelope(bytes!);
+                if (method == 'releaseCredential' &&
+                    (result as Map)['rendered'] == true) {
+                  nativeReleased.complete();
+                }
+                reply.complete(result);
+              },
+            ),
+          );
+          return reply.future;
+        }
+
+        Map<String, Object?> frame(int id, int revision, String method) => {
+          'version': 1,
+          'id': id,
+          'generation': 1,
+          'revision': revision,
+          'flow': 'unlock',
+          'purpose': 'unlock',
+          'method': method,
+          'actions': [method == 'pin' ? 'switchToPassword' : 'switchToPin'],
+          'feedback': 'none',
+          'remainingMs': 0,
+          'vault': null,
+          'signing': null,
+        };
+        Map<String, Object?> identity(int id, int revision) => {
+          'version': 1,
+          'id': id,
+          'generation': 1,
+          'revision': revision,
+        };
+
+        final initialEntry = Completer<VaultEntryResult>();
+        r.vault.onEntry = () => initialEntry.future;
+        unawaited(r.app.refreshInventory());
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => CredentialRoutePresenter(
+              credentials: credentials,
+              app: r.app,
+              child: child!,
+            ),
+            home: ProductShell(
+              controller: r.app,
+              acknowledgeEntryFrames: false,
+            ),
+          ),
+        );
+        await _paint(tester);
+        final pin = event('presentCredential', frame(1, 1, 'pin'));
+        await _paint(tester);
+        expect((await pin as Map)['rendered'], isTrue);
+        expect(
+          (await event('activateCredential', identity(1, 1))
+              as Map)['accepted'],
+          isTrue,
+        );
+        await _paint(tester);
+        await tester.tap(find.text('Use a password'));
+        await _paint(tester);
+        final switching = event('concealCredential', {
+          ...identity(1, 2),
+          'reason': 'replaced',
+        });
+        await _paint(tester);
+        expect((await switching as Map)['rendered'], isTrue);
+        final password = event('presentCredential', frame(1, 3, 'password'));
+        await _paint(tester);
+        expect((await password as Map)['rendered'], isTrue);
+        expect(
+          (await event('activateCredential', identity(1, 3))
+              as Map)['accepted'],
+          isTrue,
+        );
+        await _paint(tester);
+        await tester.tap(find.byType(VaultSecretTextField));
+        tester.testTextInput.enterText('Public1!example');
+        await _paint(tester);
+        expect(
+          tester
+              .widget<VaultSecretTextField>(find.byType(VaultSecretTextField))
+              .controller
+              .length,
+          15,
+        );
+        await tester.tap(find.bySemanticsLabel('Show password'));
+        await _paint(tester);
+        expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
+        if (refusal == 'cleanup') {
+          credentials.registerInputRetirement(
+            credentials.ticket!,
+            () => throw StateError('public test cleanup failure'),
+          );
+        }
+        final locked = Completer<void>();
+        r.vault.onLock = () => locked.future;
+        final freshEntry = Completer<VaultEntryResult>();
+        Future<Object?>? freshPresented;
+        r.vault.onEntry = () async {
+          await nativeReleased.future;
+          freshPresented = event('presentCredential', frame(2, 1, 'password'));
+          return freshEntry.future;
+        };
+        void retireNative() {
+          r.selections.retire(1);
+          initialEntry.completeError(const NativeFailure('vault_inactive'));
+        }
+
+        nativeRetire = retireNative;
+        credentials.setForeground(false);
+        r.app.onLifecycle(
+          dartOnly ? AppLifecycleState.inactive : AppLifecycleState.paused,
+        );
+        if (!dartOnly) retireNative();
+        await _paint(tester);
+        if (dartOnly) expect(retirementRequests, 1);
+        expect(find.byType(VaultSecretTextField), findsNothing);
+        credentials.setForeground(true);
+        r.app.onLifecycle(AppLifecycleState.resumed);
+        await _paint(tester);
+        final hidden = event('concealCredential', {
+          ...identity(1, 4),
+          'reason': 'background',
+        });
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], refusal != 'cleanup');
+        if (!waitingBeforeInspect) {
+          locked.complete();
+          await _paint(tester);
+        }
+        Future<void> replaceOwner() async {
+          final foreign = event('presentCredential', {
+            ...frame(2, 1, 'password'),
+            'flow': 'account',
+            'purpose': 'authorize',
+            'actions': ['cancel'],
+          });
+          await _paint(tester);
+          expect((await foreign as Map)['rendered'], isTrue);
+          final foreignHidden = event('concealCredential', {
+            ...identity(2, 2),
+            'reason': 'completed',
+          });
+          await _paint(tester);
+          expect((await foreignHidden as Map)['rendered'], isTrue);
+        }
+
+        if (refusal == 'inactive') {
+          credentials.setForeground(false);
+          r.app.onLifecycle(AppLifecycleState.inactive);
+        } else if (refusal == 'stale') {
+          r.entries.emit(501, surface: WalletEntrySurface.welcome);
+        } else if (refusal == 'foreign') {
+          await replaceOwner();
+        }
+        final waiting = r.entries.emit(
+          500,
+          surface: WalletEntrySurface.waiting,
+        );
+        if (refusal == 'foreignAfterReceive') {
+          await replaceOwner();
+        } else if (refusal == 'cleanupAfterReceive') {
+          client.markRendererCleanupUncertain();
+        }
+        await _paint(tester);
+        if (refusal != 'none') {
+          expect(waiting.completed, isTrue);
+          expect(waiting.surface, isNull);
+          expect(nativeReleased.isCompleted, isFalse);
+          expect(freshPresented, isNull);
+          expect(r.app.hasViewingContext, isFalse);
+          expect(find.byType(HomeScreen), findsNothing);
+          if (!locked.isCompleted) locked.complete();
+          await tester.pumpWidget(const SizedBox());
+          return;
+        }
+        expect(waiting.surface, WalletEntrySurface.waiting);
+        expect(r.app.canRetireCredentialWaiting, isFalse);
+        if (waitingBeforeInspect) {
+          locked.complete();
+          await _paint(tester);
+        }
+        expect(r.vault.authenticatedInspections, 2);
+        expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+        expect(nativeReleased.isCompleted, isFalse);
+        expect(freshPresented, isNull);
+        final prematureHome = r.entries.emit(502);
+        await _paint(tester);
+        expect(prematureHome.completed, isFalse);
+        expect(r.app.walletEntryPresentationSurface, isNull);
+        final released = event('releaseCredential', identity(1, 4));
+        await _paint(tester);
+        expect((await released as Map)['rendered'], isTrue);
+        await _paint(tester);
+        expect((await freshPresented as Map)['rendered'], isTrue);
+        expect(credentials.inputEnabled, isFalse);
+        expect(
+          (await event('activateCredential', identity(2, 1))
+              as Map)['accepted'],
+          isTrue,
+        );
+        await _paint(tester);
+        expect(credentials.inputEnabled, isTrue);
+        expect(
+          tester
+              .widget<VaultSecretTextField>(find.byType(VaultSecretTextField))
+              .controller
+              .isEmpty,
+          isTrue,
+        );
+        expect(actions.where((x) => x == 'credentialAction'), hasLength(1));
+        expect(actions, isNot(contains('submitCredential')));
+        if (dartOnly) expect(retirementRequests, 1);
+        expect(r.app.hasViewingContext, isFalse);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(prematureHome.completed, isFalse);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  for (final (holdLock, waitingFirst, cleanupFault) in const [
+    (true, true, false),
+    (true, false, false),
+    (false, true, false),
+    (false, false, false),
+    (true, true, true),
+    (true, false, true),
+  ]) {
+    testWidgets(
+      'aborted addition waiting handoff respects cleanup and entry, holdLock=$holdLock waitingFirst=$waitingFirst cleanupFault=$cleanupFault',
+      (tester) async {
+        PadlockPreload.debugReset();
+        addTearDown(PadlockPreload.debugReset);
+        final native = ControlledSetupClient();
+        late CredentialRouteController credentials;
+        late _Rig r;
+        r = _Rig(
+          recovery: native,
+          presentationBlocked: () =>
+              credentials.phase != CredentialRoutePhase.absent ||
+              (r.app.publicWalletEntrySurface != null &&
+                  !r.app.canRetireCredentialWaiting),
+        );
+        addTearDown(r.dispose);
+        const codec = StandardMethodCodec();
+        final engine = TestDefaultBinaryMessenger(
+          tester.binding.defaultBinaryMessenger,
+        );
+        final actions = <String>[];
+        engine.setMockMessageHandler(secretRouteChannelName, (packet) async {
+          final call = codec.decodeMethodCall(packet!);
+          actions.add(call.method);
+          return codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0]));
+        });
+        final client = PlatformSecretRouteClient(messenger: engine);
+        credentials = CredentialRouteController(client);
+        void forwardCredential() {
+          final frame = credentials.frame;
+          if (frame != null) r.app.bindCredentialPresentation(frame);
+          r.app.credentialPresentationChanged();
+        }
+
+        credentials.addListener(forwardCredential);
+        addTearDown(() {
+          credentials.removeListener(forwardCredential);
+          credentials.dispose();
+          client.dispose();
+          engine.setMockMessageHandler(secretRouteChannelName, null);
+        });
+        final nativeReleased = Completer<void>();
+        Future<Object?> event(String method, Map<String, Object?> value) {
+          final reply = Completer<Object?>();
+          unawaited(
+            engine.handlePlatformMessage(
+              secretRouteChannelName,
+              codec.encodeMethodCall(MethodCall(method, value)),
+              (bytes) {
+                final result = codec.decodeEnvelope(bytes!);
+                if (method == 'releaseCredential' &&
+                    value['id'] == 1 &&
+                    (result as Map)['rendered'] == true) {
+                  nativeReleased.complete();
+                }
+                reply.complete(result);
+              },
+            ),
+          );
+          return reply.future;
+        }
+
+        await r.app.refreshInventory();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => CredentialRoutePresenter(
+              credentials: credentials,
+              app: r.app,
+              child: child!,
+            ),
+            home: ProductShell(
+              controller: r.app,
+              acknowledgeEntryFrames: false,
+            ),
+          ),
+        );
+        await r.app.addWallet();
+        await r.app.begin();
+        await _paint(tester);
+        r.app.continueSetupIntroduction();
+        await r.app.inspectProtection();
+        expect(r.app.walletEntryState, WalletEntryState.adding);
+        expect(r.app.canAttemptRecovery, isTrue);
+        final running = r.app.launchRecovery(RecoveryMode.restore);
+        await _paint(tester);
+        final choice = r.app.setupFlow.publicFrame!;
+        await r.app.setupFlow.acknowledgeFrame(choice);
+        r.app.setupFlow.selectMethod(SetupCredentialMethod.password);
+        native.continueReply = Completer<SetupFlowSnapshot>();
+        final choosing = r.app.setupFlow.continueFlow();
+        await _paint(tester);
+        const identity = {
+          'version': 1,
+          'id': 1,
+          'generation': 1,
+          'revision': 1,
+        };
+        final presented = event('presentCredential', {
+          ...identity,
+          'flow': 'setupRestore',
+          'purpose': 'set',
+          'method': 'password',
+          'actions': ['back'],
+          'feedback': 'none',
+          'remainingMs': 0,
+          'vault': null,
+          'signing': null,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await presented as Map)['rendered'], isTrue);
+        expect(
+          (await event('activateCredential', identity) as Map)['accepted'],
+          isTrue,
+        );
+        await _paint(tester);
+        final back = find.descendant(
+          of: find.byType(CredentialRouteForm),
+          matching: find.bySemanticsIdentifier('vault.action.back'),
+        );
+        await tester.tap(back);
+        await _paint(tester);
+        expect(actions.where((x) => x == 'credentialAction'), hasLength(1));
+        expect(actions, isNot(contains('submitCredential')));
+        final hidden = event('concealCredential', {
+          ...identity,
+          'revision': 2,
+          'reason': 'completed',
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], isTrue);
+
+        final locked = Completer<void>();
+        if (!holdLock) locked.complete();
+        r.vault.onLock = () => locked.future;
+        final freshEntry = Completer<VaultEntryResult>();
+        Future<Object?>? freshPresented;
+        r.vault.onEntry = () async {
+          await nativeReleased.future;
+          freshPresented = event('presentCredential', {
+            ...identity,
+            'id': 2,
+            'flow': 'unlock',
+            'purpose': 'unlock',
+            'method': 'password',
+            'actions': ['switchToPin'],
+            'feedback': 'none',
+            'remainingMs': 0,
+            'vault': null,
+            'signing': null,
+          });
+          return freshEntry.future;
+        };
+        _Reply? waiting;
+        if (waitingFirst) {
+          waiting = r.entries.emit(500, surface: WalletEntrySurface.waiting);
+        }
+        native.continueReply!.complete(
+          cleanupFault
+              ? SetupFlowSnapshot(
+                  id: native.owner!.id,
+                  generation: native.owner!.generation,
+                  revision: 3,
+                  phase: SetupFlowPhase.failed,
+                  code: 'vault_storage',
+                )
+              : native.receipt(SetupFlowPhase.cancelled),
+        );
+        await tester.runAsync(() => choosing);
+        await tester.runAsync(_flush);
+        await tester.runAsync(_flush);
+        waiting ??= r.entries.emit(500, surface: WalletEntrySurface.waiting);
+        await tester.runAsync(_flush);
+        expect(r.vault.walletLocks, 1);
+        if (cleanupFault) {
+          expect(r.app.pendingPublicWalletEntryFrame, isNull);
+          expect(waiting.completed, isTrue);
+          expect(waiting.surface, isNull);
+          locked.completeError(const NativeFailure('vault_storage'));
+          await tester.runAsync(() => running);
+          expect(r.app.stage, AppStage.storageBlocked);
+          expect(r.app.hasViewingContext, isFalse);
+          expect(r.vault.authenticatedInspections, 1);
+          expect(freshPresented, isNull);
+          expect(nativeReleased.isCompleted, isFalse);
+          final guidance = r.entries.emit(
+            501,
+            surface: WalletEntrySurface.lockFailure,
+          );
+          await _paint(tester);
+          await _paint(tester);
+          expect(guidance.surface, WalletEntrySurface.lockFailure);
+          expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+          expect(find.byType(HomeScreen), findsNothing);
+          expect(credentials.inputEnabled, isFalse);
+          expect(actions, isNot(contains('submitCredential')));
+          await tester.pumpWidget(const SizedBox.shrink());
+          expect(tester.takeException(), isNull);
+          return;
+        }
+        expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+        expect(
+          waiting.completed,
+          isFalse,
+          reason: 'Lock must not NACK the unpainted opaque handoff',
+        );
+        expect(nativeReleased.isCompleted, isFalse);
+        expect(r.app.canRetireCredentialWaiting, isFalse);
+        await _paint(tester);
+        await _paint(tester);
+        expect(waiting.surface, WalletEntrySurface.waiting);
+        expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(r.app.hasViewingContext, isFalse);
+        if (holdLock) locked.complete();
+        await _paint(tester);
+        expect(r.vault.authenticatedInspections, 2);
+        expect(
+          r.app.pendingPublicWalletEntryFrame,
+          same(waiting.frame),
+          reason: 'inspect must retain waiting until actual credential release',
+        );
+        expect(freshPresented, isNull);
+        final released = event('releaseCredential', {
+          ...identity,
+          'revision': 2,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await released as Map)['rendered'], isTrue);
+        await _paint(tester);
+        await _paint(tester);
+        expect((await freshPresented! as Map)['rendered'], isTrue);
+        expect(
+          (await event('activateCredential', {...identity, 'id': 2})
+              as Map)['accepted'],
+          isTrue,
+        );
+        await _paint(tester);
+        expect(credentials.inputEnabled, isTrue);
+        expect(credentials.ticket!.id, 2);
+        expect(find.byType(CredentialRouteForm), findsOneWidget);
+        expect(find.byType(WalletEntryPublicScreen), findsNothing);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(r.app.hasViewingContext, isFalse);
+        expect(actions, isNot(contains('submitCredential')));
+        freshEntry.complete(const VaultEntryCancelled());
+        await tester.runAsync(() => running);
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final terminalFirst in [true, false]) {
+    testWidgets(
+      'Settings waiting needs terminal result and secret release, terminalFirst=$terminalFirst',
+      (tester) async {
+        final r = rig();
+        await r.app.refreshInventory();
+        r.app.selectSection(AppSection.settings);
+        expect(r.app.canManageWalletSecurity, isTrue);
+        const codec = StandardMethodCodec();
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMessageHandler(
+          secretRouteChannelName,
+          (_) async => codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0])),
+        );
+        final client = PlatformSecretRouteClient();
+        final credentials = CredentialRouteController(client);
+        addTearDown(() {
+          credentials.dispose();
+          client.dispose();
+          messenger.setMockMessageHandler(secretRouteChannelName, null);
+        });
+        Future<Object?> event(String method, Map<String, Object?> value) {
+          final result = Completer<Object?>();
+          unawaited(
+            messenger.handlePlatformMessage(
+              secretRouteChannelName,
+              codec.encodeMethodCall(MethodCall(method, value)),
+              (reply) => result.complete(codec.decodeEnvelope(reply!)),
+            ),
+          );
+          return result.future;
+        }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => CredentialRoutePresenter(
+              credentials: credentials,
+              app: r.app,
+              child: child!,
+            ),
+            home: ProductShell(
+              controller: r.app,
+              acknowledgeEntryFrames: false,
+            ),
+          ),
+        );
+        final terminal = Completer<PasscodeChangeOutcome>();
+        r.vault.onChangePasscode = (_) => terminal.future;
+        final change = r.app.changeVaultCredential();
+        const identity = {
+          'version': 1,
+          'id': 1,
+          'generation': 1,
+          'revision': 1,
+        };
+        final presented = event('presentCredential', {
+          ...identity,
+          'flow': 'change',
+          'purpose': 'current',
+          'method': 'pin',
+          'actions': ['back'],
+          'feedback': 'none',
+          'remainingMs': 0,
+          'vault': null,
+          'signing': null,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await presented as Map)['rendered'], isTrue);
+        final hidden = event('concealCredential', {
+          ...identity,
+          'revision': 2,
+          'reason': 'completed',
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], isTrue);
+        final waiting = r.entries.emit(
+          200,
+          surface: WalletEntrySurface.waiting,
+        );
+        await _paint(tester);
+        await _paint(tester);
+        expect(waiting.surface, WalletEntrySurface.waiting);
+        expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        if (terminalFirst) {
+          terminal.complete(PasscodeChangeOutcome.cancelled);
+          await tester.runAsync(() => change);
+          await _paint(tester);
+          expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        }
+        final released = event('releaseCredential', {
+          ...identity,
+          'revision': 2,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await released as Map)['rendered'], isTrue);
+        if (!terminalFirst) {
+          expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+          terminal.complete(PasscodeChangeOutcome.cancelled);
+          await tester.runAsync(() => change);
+        }
+        await _paint(tester);
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsNothing);
+        expect(r.app.pendingPublicWalletEntryFrame, isNull);
+        expect(r.app.section, AppSection.settings);
+        expect(r.app.hasLockedVault, isTrue);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final contextFails in [false, true]) {
+    testWidgets(
+      'waiting stays painted until secret release with final entry ready, contextFails=$contextFails',
+      (tester) async {
+        final r = rig();
+        final context = Completer<WalletContextKind>();
+        r.passphrase.onContext = () => context.future;
+        final loading = r.app.refreshInventory();
+        await tester.runAsync(_flush);
+        const codec = StandardMethodCodec();
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMessageHandler(
+          secretRouteChannelName,
+          (_) async => codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0])),
+        );
+        final client = PlatformSecretRouteClient();
+        final credentials = CredentialRouteController(client);
+        addTearDown(() {
+          credentials.dispose();
+          client.dispose();
+          messenger.setMockMessageHandler(secretRouteChannelName, null);
+        });
+        Future<Object?> event(String method, Map<String, Object?> value) {
+          final result = Completer<Object?>();
+          unawaited(
+            messenger.handlePlatformMessage(
+              secretRouteChannelName,
+              codec.encodeMethodCall(MethodCall(method, value)),
+              (reply) => result.complete(codec.decodeEnvelope(reply!)),
+            ),
+          );
+          return result.future;
+        }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => CredentialRoutePresenter(
+              credentials: credentials,
+              app: r.app,
+              child: child!,
+            ),
+            home: ProductShell(
+              controller: r.app,
+              acknowledgeEntryFrames: false,
+            ),
+          ),
+        );
+        const identity = {
+          'version': 1,
+          'id': 1,
+          'generation': 1,
+          'revision': 1,
+        };
+        final presented = event('presentCredential', {
+          ...identity,
+          'flow': 'unlock',
+          'purpose': 'unlock',
+          'method': 'pin',
+          'actions': ['switchToPassword'],
+          'feedback': 'none',
+          'remainingMs': 0,
+          'vault': null,
+          'signing': null,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await presented as Map)['rendered'], isTrue);
+        final hidden = event('concealCredential', {
+          ...identity,
+          'revision': 2,
+          'reason': 'completed',
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], isTrue);
+        final waiting = r.entries.emit(
+          300,
+          surface: WalletEntrySurface.waiting,
+        );
+        await _paint(tester);
+        await _paint(tester);
+        expect(waiting.surface, WalletEntrySurface.waiting);
+        final finalFrame = r.entries.emit(300, revision: 2);
+        if (contextFails) {
+          context.completeError(const NativeFailure('vault_unavailable'));
+        } else {
+          context.complete(WalletContextKind.base);
+        }
+        await tester.runAsync(() => loading);
+        await _paint(tester);
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        expect(finalFrame.completed, isFalse);
+        final released = event('releaseCredential', {
+          ...identity,
+          'revision': 2,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await released as Map)['rendered'], isTrue);
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsNothing);
+        expect(
+          finalFrame.surface,
+          contextFails
+              ? WalletEntrySurface.entryFailure
+              : WalletEntrySurface.home,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final eventFirst in [true, false]) {
+    testWidgets(
+      'Welcome ACK needs the EMPTY inspect result and actual paint, eventFirst=$eventFirst',
+      (tester) async {
+        final r = rig();
+        r.vault.state = VaultState.empty;
+        r.vault.profile = null;
+        final native = Completer<VaultEntryResult>();
+        r.vault.onEntry = () => native.future;
+        final inspecting = r.app.inspectStorage();
+        await tester.runAsync(_flush);
+        expect(r.vault.authenticatedInspections, 1);
+        _Reply? reply;
+        if (eventFirst) {
+          reply = r.entries.emit(400, surface: WalletEntrySurface.welcome);
+        }
+        await tester.pumpWidget(_host(r.app));
+        await _paint(tester);
+        expect(r.app.walletEntryPresentationSurface, isNull);
+        expect(reply?.completed, isNot(true));
+        native.complete(VaultEntryObserved(await r.vault.inventory()));
+        await tester.runAsync(() => inspecting);
+        reply ??= r.entries.emit(400, surface: WalletEntrySurface.welcome);
+        expect(
+          r.app.walletEntryPresentationSurface,
+          WalletEntrySurface.welcome,
+        );
+        expect(reply.completed, isFalse);
+        expect(r.app.hasLockedVault, isFalse);
+        expect(r.app.hasViewingContext, isFalse);
+        await _paint(tester);
+        expect(find.byType(WelcomeScreen), findsOneWidget);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(reply.surface, WalletEntrySurface.welcome);
+        expect(reply.completed, isTrue);
+        expect(r.app.setupFlow.active, isFalse);
+      },
+    );
+  }
+
+  test('an EMPTY inventory hint cannot admit a Welcome frame proof', () async {
+    final r = rig();
+    r.vault.state = VaultState.empty;
+    r.vault.profile = null;
+    await r.app.refreshInventory();
+    expect(r.app.stage, AppStage.welcome);
+    expect(r.vault.authenticatedInspections, 0);
+    final reply = r.entries.emit(401, surface: WalletEntrySurface.welcome);
+    await _flush();
+    expect(reply.completed, isTrue);
+    expect(reply.surface, isNull);
+    expect(r.app.walletEntryPresentationSurface, isNull);
+  });
+
+  testWidgets(
+    'empty background return performs a fresh inspect before Welcome ACK',
+    (tester) async {
+      final r = rig();
+      r.vault.state = VaultState.empty;
+      r.vault.profile = null;
+      await r.app.refreshInventory();
+      expect(r.vault.authenticatedInspections, 0);
+      final native = Completer<VaultEntryResult>();
+      r.vault.onEntry = () => native.future;
+      r.app.onLifecycle(AppLifecycleState.paused);
+      r.app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pumpWidget(_host(r.app));
+      await _paint(tester);
+      expect(r.vault.walletLocks, 1);
+      expect(r.vault.authenticatedInspections, 1);
+      final reply = r.entries.emit(404, surface: WalletEntrySurface.welcome);
+      expect(reply.completed, isFalse);
+      native.complete(VaultEntryObserved(await r.vault.inventory()));
+      await _paint(tester);
+      await _paint(tester);
+      expect(find.byType(WelcomeScreen), findsOneWidget);
+      expect(reply.surface, WalletEntrySurface.welcome);
+      expect(reply.completed, isTrue);
+      expect(r.app.hasViewingContext, isFalse);
+      await tester.runAsync(r.app.refreshInventory);
+      expect(r.vault.authenticatedInspections, 1);
+    },
+  );
+
+  for (final state in [VaultState.locked, VaultState.corrupt]) {
+    test('a $state inspection cannot acknowledge Welcome', () async {
+      final r = rig();
+      r.vault.state = state;
+      r.vault.profile = state == VaultState.locked ? 'android-strongbox' : null;
+      await r.app.inspectStorage();
+      final reply = r.entries.emit(402, surface: WalletEntrySurface.welcome);
+      r.app.acknowledgeWalletEntryFrame(
+        reply.frame,
+        WalletEntrySurface.welcome,
+      );
+      await _flush();
+      expect(reply.completed, isFalse);
+      expect(
+        r.app.walletEntryPresentationSurface,
+        isNot(WalletEntrySurface.welcome),
+      );
+    });
+  }
+
+  test(
+    'leaving Welcome before its paint cannot reuse the EMPTY proof',
+    () async {
+      final r = rig();
+      r.vault.state = VaultState.empty;
+      r.vault.profile = null;
+      await r.app.inspectStorage();
+      final reply = r.entries.emit(403, surface: WalletEntrySurface.welcome);
+      expect(r.app.walletEntryPresentationSurface, WalletEntrySurface.welcome);
+      await r.app.begin();
+      expect(r.app.stage, AppStage.checklist);
+      r.app.acknowledgeWalletEntryFrame(
+        reply.frame,
+        WalletEntrySurface.welcome,
+      );
+      await _flush();
+      expect(reply.completed, isFalse);
+      expect(r.app.walletEntryPresentationSurface, isNull);
+    },
+  );
 
   testWidgets(
     'event before inspect result ACKs only a rendered confirmed Home',
@@ -236,7 +1441,7 @@ void main() {
       r.vault.onEntry = () => native.future;
       final loading = r.app.refreshInventory();
       await tester.runAsync(_flush);
-      final reply = r.entries.emit(4);
+      final reply = r.entries.emit(4, surface: WalletEntrySurface.entryFailure);
       await tester.pumpWidget(_host(r.app));
       expect(reply.completed, isFalse);
       if (outcome == 'cancelled') {
@@ -265,7 +1470,8 @@ void main() {
       r.passphrase.onContext = () => context.future;
       final loading = r.app.refreshInventory();
       await tester.runAsync(_flush);
-      final reply = r.entries.emit(5);
+      final waiting = r.entries.emit(5, surface: WalletEntrySurface.waiting);
+      final reply = r.entries.emit(5, revision: 2);
       await tester.pumpWidget(_host(r.app));
       context.completeError(const NativeFailure('vault_unavailable'));
       await tester.runAsync(() => loading);
@@ -274,15 +1480,17 @@ void main() {
       expect(r.app.hasViewingContext, isFalse);
       expect(r.app.stage, AppStage.shell);
       expect(r.app.homeAccessUnavailable, isTrue);
+      expect(r.app.publicWalletEntrySurface, isNull);
       expect(find.text(ShellCopy.checkThisWallet), findsOneWidget);
       expect(find.byType(HomeStatusContent), findsOneWidget);
       expect(reply.completed, isTrue);
       expect(reply.surface, WalletEntrySurface.entryFailure);
+      expect(waiting.surface, isNull);
     },
   );
 
   testWidgets(
-    'inactive native completion waits for resumed readiness and paint',
+    'inactive frame NACKs and resumed final revision needs fresh paint',
     (tester) async {
       final r = rig();
       final native = Completer<VaultEntryResult>();
@@ -294,14 +1502,16 @@ void main() {
       final reply = r.entries.emit(6);
       native.complete(VaultEntryOpened(await r.vault.inventory()));
       await _paint(tester);
-      expect(reply.completed, isFalse);
+      expect(reply.completed, isTrue);
+      expect(reply.surface, isNull);
       expect(r.app.walletEntryPresentationSurface, isNull);
       r.app.onLifecycle(AppLifecycleState.resumed);
       await tester.runAsync(() => loading);
-      expect(reply.completed, isFalse);
+      final resumed = r.entries.emit(6, revision: 2);
+      expect(resumed.completed, isFalse);
       await _paint(tester);
-      expect(reply.completed, isTrue);
-      expect(reply.surface, WalletEntrySurface.home);
+      expect(resumed.completed, isTrue);
+      expect(resumed.surface, WalletEntrySurface.home);
     },
   );
 

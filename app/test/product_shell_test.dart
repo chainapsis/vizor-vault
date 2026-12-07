@@ -816,6 +816,8 @@ void main() {
 
     vault.profile = null;
     vault.state = VaultState.inconsistent;
+    // Each app root owns the one credential renderer for its messenger.
+    await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(
       VaultApp(
         connectionStateService: ConnectionFake(),
@@ -832,6 +834,7 @@ void main() {
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     vault.state = VaultState.missing;
+    await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(
       VaultApp(
         connectionStateService: ConnectionFake(),
