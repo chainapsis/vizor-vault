@@ -43,6 +43,9 @@ class _VaultSigningSettingsScreenState
   late VaultSigningSettings? _settings = widget.initial;
   late VaultSigningPolicy? _draft = widget.initial?.policy;
   late bool _failed = widget.initialReadFailed;
+  bool _hasEntered = false;
+  bool _onStage = false;
+  bool _revealFirstEntry = false;
   bool _reading = false;
   bool _saving = false;
   bool _openingUnlockMethod = false;
@@ -66,6 +69,19 @@ class _VaultSigningSettingsScreenState
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_current) unawaited(_refresh());
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final onStage = TickerMode.valuesOf(context).enabled;
+    if (onStage && !_onStage) {
+      _revealFirstEntry = !_hasEntered;
+      _hasEntered = true;
+    } else if (!onStage) {
+      _revealFirstEntry = false;
+    }
+    _onStage = onStage;
   }
 
   void _controllerChanged() {
@@ -228,115 +244,125 @@ class _VaultSigningSettingsScreenState
         onBack: () => Navigator.of(context).pop(),
         backFenced: _openingUnlockMethod,
         title: 'Ask before signing',
-        animateContent: false,
+        animateContent: _revealFirstEntry,
+        // One stable region keeps metadata and policy updates from starting
+        // new reveals. Returning from Unlock method keeps it fully visible.
         content: [
-          Text(
-            'Vizor Vault asks for this every time it signs.',
-            textAlign: TextAlign.center,
-            style: context.type.body.copyWith(
-              color: context.colors.inkSecondary,
-            ),
-          ),
-          const SizedBox(height: 28),
-          if (settings != null) ...[
-            _SigningChoice(
-              identifier: VaultSemanticIds.settingsSigningCredential,
-              title: settings.credentialLabel,
-              detail: 'Default. Works without ${settings.biometricName}.',
-              icon: settings.usesPassword
-                  ? VaultIcons.password
-                  : VaultIcons.pin,
-              selected: _draft == VaultSigningPolicy.credential,
-              onPressed: active
-                  ? () => setState(() => _draft = VaultSigningPolicy.credential)
-                  : null,
-            ),
-            const SizedBox(height: 10),
-            _SigningChoice(
-              identifier: VaultSemanticIds.settingsSigningBiometrics,
-              title:
-                  '${settings.credentialLabel}, then ${settings.biometricName}',
-              detail: settings.biometricEnabled
-                  ? 'Both checks, every time.'
-                  : '${settings.biometricName} is off for this vault.',
-              icon: VaultIcons.shield,
-              enabled: settings.biometricEnabled,
-              selected: _draft == VaultSigningPolicy.credentialThenBiometrics,
-              onPressed: active && settings.biometricEnabled
-                  ? () => setState(
-                      () =>
-                          _draft = VaultSigningPolicy.credentialThenBiometrics,
-                    )
-                  : null,
-            ),
-            if (!settings.biometricEnabled) ...[
-              const SizedBox(height: 4),
-              Center(
-                child: Pressable(
-                  identifier: VaultSemanticIds.settingsSigningUnlockMethod,
-                  semanticLabel: 'Turn on in Unlock method',
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Vizor Vault asks for this every time it signs.',
+                textAlign: TextAlign.center,
+                style: context.type.body.copyWith(
+                  color: context.colors.inkSecondary,
+                ),
+              ),
+              const SizedBox(height: 28),
+              if (settings != null) ...[
+                _SigningChoice(
+                  identifier: VaultSemanticIds.settingsSigningCredential,
+                  title: settings.credentialLabel,
+                  detail: 'Default. Works without ${settings.biometricName}.',
+                  icon: settings.usesPassword
+                      ? VaultIcons.password
+                      : VaultIcons.pin,
+                  selected: _draft == VaultSigningPolicy.credential,
                   onPressed: active
-                      ? () => unawaited(_openUnlockMethod())
+                      ? () => setState(
+                          () => _draft = VaultSigningPolicy.credential,
+                        )
                       : null,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 44),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              'Turn on in Unlock method',
-                              style: context.type.body.copyWith(
-                                color: context.colors.inkSecondary,
-                                fontWeight: FontWeight.w500,
+                ),
+                const SizedBox(height: 10),
+                _SigningChoice(
+                  identifier: VaultSemanticIds.settingsSigningBiometrics,
+                  title:
+                      '${settings.credentialLabel}, then ${settings.biometricName}',
+                  detail: settings.biometricEnabled
+                      ? 'Both checks, every time.'
+                      : '${settings.biometricName} is off for this vault.',
+                  icon: VaultIcons.shield,
+                  enabled: settings.biometricEnabled,
+                  selected:
+                      _draft == VaultSigningPolicy.credentialThenBiometrics,
+                  onPressed: active && settings.biometricEnabled
+                      ? () => setState(
+                          () => _draft =
+                              VaultSigningPolicy.credentialThenBiometrics,
+                        )
+                      : null,
+                ),
+                if (!settings.biometricEnabled) ...[
+                  const SizedBox(height: 4),
+                  Center(
+                    child: Pressable(
+                      identifier: VaultSemanticIds.settingsSigningUnlockMethod,
+                      semanticLabel: 'Turn on in Unlock method',
+                      onPressed: active
+                          ? () => unawaited(_openUnlockMethod())
+                          : null,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  'Turn on in Unlock method',
+                                  style: context.type.body.copyWith(
+                                    color: context.colors.inkSecondary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                VaultIcons.chevronRight,
+                                size: 22,
+                                color: context.colors.inkTertiary,
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            VaultIcons.chevronRight,
-                            size: 22,
-                            color: context.colors.inkTertiary,
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
+                ],
+                const SizedBox(height: 20),
+                Center(
+                  child: Text(
+                    'Wrong ${settings.usesPassword ? 'password' : 'PIN'} adds wait time only. Vizor Vault never erases itself.',
+                    textAlign: TextAlign.center,
+                    style: secondary,
+                  ),
                 ),
-              ),
+                const SizedBox(height: 12),
+                Center(
+                  child: Text(
+                    'The same check protects your account QR.',
+                    textAlign: TextAlign.center,
+                    style: secondary,
+                  ),
+                ),
+              ] else if (_failed)
+                VaultButton.plain(
+                  identifier: VaultSemanticIds.settingsSigningRetry,
+                  label: ShellCopy.couldnTLoadTapToRetry,
+                  onPressed: active && !_reading
+                      ? () => unawaited(_refresh())
+                      : null,
+                )
+              else
+                Text(
+                  ShellCopy.loading,
+                  textAlign: TextAlign.center,
+                  style: secondary,
+                ),
             ],
-            const SizedBox(height: 20),
-            Center(
-              child: Text(
-                'Wrong ${settings.usesPassword ? 'password' : 'PIN'} adds wait time only. Vizor Vault never erases itself.',
-                textAlign: TextAlign.center,
-                style: secondary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Center(
-              child: Text(
-                'The same check protects your account QR.',
-                textAlign: TextAlign.center,
-                style: secondary,
-              ),
-            ),
-          ] else if (_failed)
-            VaultButton.plain(
-              identifier: VaultSemanticIds.settingsSigningRetry,
-              label: ShellCopy.couldnTLoadTapToRetry,
-              onPressed: active && !_reading
-                  ? () => unawaited(_refresh())
-                  : null,
-            )
-          else
-            Text(
-              ShellCopy.loading,
-              textAlign: TextAlign.center,
-              style: secondary,
-            ),
+          ),
         ],
         actions: [
           VaultButton(
