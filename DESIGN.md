@@ -743,6 +743,8 @@ selecting an entered word clears the prefix and the selected word and tail,
 without prefilling an old word. Suggestions replace the disabled Continue dock;
 the input accepts a complete word through the keyboard's Next action or Space.
 Suggestion and entered-word accessibility labels expose only public ordinals.
+On iOS this field explicitly hides keyboard accessories so the Passwords strip
+and floating Done control cannot occupy or cover its continuation dock.
 After word 24 the keyboard closes. Show **All 24 words entered.**
 on the same screen, with **Continue** to check the checksum and commit. If
 the checksum fails, show the invalid-phrase message in that status line and

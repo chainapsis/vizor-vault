@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/foundation.dart';
@@ -77,6 +78,237 @@ void main() {
     });
   });
 
+  for (final exit in ['unfocused', 'disabled', 'replaced', 'backgrounded']) {
+    testWidgets('pending secure keyboard never shows after $exit', (
+      tester,
+    ) async {
+      final ready = Completer<void>();
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (
+        call,
+      ) async {
+        calls.add(call);
+        if (call.method == 'prepareSecretInput') await ready.future;
+        return null;
+      });
+      final input = VaultPasswordController.extraWord(), focus = FocusNode();
+      addTearDown(input.dispose);
+      addTearDown(focus.dispose);
+      var enabled = true;
+      late StateSetter rebuild;
+      await _mount(
+        tester,
+        StatefulBuilder(
+          builder: (context, setState) {
+            rebuild = setState;
+            return VaultSecretTextField(
+              label: 'Extra word',
+              controller: input,
+              focusNode: focus,
+              enabled: enabled,
+              showKeyboardAccessories: false,
+            );
+          },
+        ),
+      );
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.method == 'prepareSecretInput'),
+        hasLength(1),
+      );
+      expect(tester.testTextInput.setClientArgs!['autofill'], isNull);
+      expect(tester.testTextInput.isVisible, false);
+      switch (exit) {
+        case 'unfocused':
+          focus.unfocus();
+        case 'disabled':
+          rebuild(() => enabled = false);
+        case 'replaced':
+          await tester.pumpWidget(const SizedBox.shrink());
+        case 'backgrounded':
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      }
+      await tester.pumpAndSettle();
+      ready.complete();
+      await tester.pumpAndSettle();
+      expect(
+        tester.testTextInput.log.where(
+          (call) => call.method == 'TextInput.show',
+        ),
+        isEmpty,
+      );
+      expect(tester.testTextInput.isVisible, false);
+    });
+  }
+
+  testWidgets(
+    'open keyboard focus replacement ignores the outgoing preparation',
+    (tester) async {
+      final pending = <Completer<void>>[];
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (
+        call,
+      ) async {
+        calls.add(call);
+        if (call.method == 'prepareSecretInput') {
+          final ready = Completer<void>();
+          pending.add(ready);
+          await ready.future;
+        }
+        return null;
+      });
+      final primary = VaultPasswordController.extraWord(),
+          confirmation = VaultPasswordController.extraWord();
+      final first = FocusNode(), second = FocusNode();
+      for (final value in [primary, confirmation, first, second]) {
+        addTearDown(value.dispose);
+      }
+      await _mount(
+        tester,
+        Column(
+          children: [
+            VaultSecretTextField(
+              label: 'Extra word',
+              controller: primary,
+              focusNode: first,
+              enabled: true,
+              showKeyboardAccessories: false,
+            ),
+            VaultSecretTextField(
+              label: 'Confirm extra word',
+              controller: confirmation,
+              focusNode: second,
+              enabled: true,
+              showKeyboardAccessories: false,
+            ),
+          ],
+        ),
+      );
+      first.requestFocus();
+      await tester.pumpAndSettle();
+      pending.single.complete();
+      await tester.pumpAndSettle();
+      tester.testTextInput.enterText('demo');
+      second.requestFocus();
+      await tester.pumpAndSettle();
+      expect(pending, hasLength(2));
+      final shown = tester.testTextInput.log
+          .where((call) => call.method == 'TextInput.show')
+          .length;
+      first.requestFocus();
+      await tester.pumpAndSettle();
+      expect(pending, hasLength(3));
+      pending[1].complete();
+      await tester.pumpAndSettle();
+      expect(
+        tester.testTextInput.log.where(
+          (call) => call.method == 'TextInput.show',
+        ),
+        hasLength(shown),
+      );
+      pending[2].complete();
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, true);
+      expect(primary.length, 4);
+      expect(confirmation.length, 0);
+    },
+  );
+
+  testWidgets('secure reconfiguration prepares a fresh client before show', (
+    tester,
+  ) async {
+    final pending = <Completer<void>>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (
+      call,
+    ) async {
+      calls.add(call);
+      if (call.method == 'prepareSecretInput') {
+        final ready = Completer<void>();
+        pending.add(ready);
+        await ready.future;
+      }
+      return null;
+    });
+    final input = VaultPasswordController.extraWord(), focus = FocusNode();
+    addTearDown(input.dispose);
+    addTearDown(focus.dispose);
+    var action = TextInputAction.next;
+    late StateSetter rebuild;
+    await _mount(
+      tester,
+      StatefulBuilder(
+        builder: (context, setState) {
+          rebuild = setState;
+          return VaultSecretTextField(
+            label: 'Extra word',
+            controller: input,
+            focusNode: focus,
+            enabled: true,
+            showKeyboardAccessories: false,
+            textInputAction: action,
+          );
+        },
+      ),
+    );
+    focus.requestFocus();
+    await tester.pumpAndSettle();
+    pending.single.complete();
+    await tester.pumpAndSettle();
+    tester.testTextInput.enterText('demo');
+    final shown = tester.testTextInput.log
+        .where((call) => call.method == 'TextInput.show')
+        .length;
+    rebuild(() => action = TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(pending, hasLength(2));
+    expect(
+      tester.testTextInput.setClientArgs!['inputAction'],
+      'TextInputAction.done',
+    );
+    expect(
+      tester.testTextInput.log.where((call) => call.method == 'TextInput.show'),
+      hasLength(shown),
+    );
+    pending.last.complete();
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, true);
+    expect(input.length, 4);
+  });
+
+  testWidgets('failed secure preparation retries on the next field tap', (
+    tester,
+  ) async {
+    var attempts = 0;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (
+      call,
+    ) async {
+      calls.add(call);
+      if (call.method == 'prepareSecretInput' && ++attempts == 1) {
+        throw PlatformException(code: 'unavailable');
+      }
+      return null;
+    });
+    final input = VaultPasswordController.extraWord();
+    addTearDown(input.dispose);
+    await _mount(
+      tester,
+      VaultSecretTextField(
+        label: 'Extra word',
+        controller: input,
+        enabled: true,
+        showKeyboardAccessories: false,
+      ),
+    );
+    await tester.tap(find.byType(VaultSecretTextField));
+    await tester.pumpAndSettle();
+    expect(attempts, 1);
+    expect(tester.testTextInput.isVisible, false);
+    expect(tester.testTextInput.hasAnyClients, false);
+    await tester.tap(find.byType(VaultSecretTextField));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(tester.testTextInput.isVisible, true);
+  });
+
   testWidgets(
     'dismiss stays hidden until the announced keyboard endpoint settles',
     (tester) async {
@@ -125,7 +357,11 @@ void main() {
     expect(calls.last.arguments['visible'], false);
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
-    expect(calls.last.arguments, {'visible': true, 'dark': false});
+    expect(calls.last.arguments, {
+      'visible': true,
+      'dark': false,
+      'hideAccessories': false,
+    });
     expect(tester.getSize(find.byType(Scaffold)).height, 812);
     expect(
       MediaQuery.viewInsetsOf(tester.element(find.byType(Scaffold))).bottom,
@@ -180,7 +416,11 @@ void main() {
       tester.testTextInput.enterText(_fixture);
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       await tester.pumpAndSettle();
-      expect(calls.last.arguments, {'visible': true, 'dark': true});
+      expect(calls.last.arguments, {
+        'visible': true,
+        'dark': true,
+        'hideAccessories': false,
+      });
       await _dismiss(tester);
       expect(primary.length, _fixture.length);
       expect(tester.testTextInput.hasAnyClients, false);
@@ -210,7 +450,11 @@ void main() {
           continue;
         }
         expect(call.method, 'update');
-        expect((call.arguments as Map).keys.toSet(), {'visible', 'dark'});
+        expect((call.arguments as Map).keys.toSet(), {
+          'visible',
+          'dark',
+          'hideAccessories',
+        });
         expect(
           (call.arguments as Map).values.every((value) => value is bool),
           true,
@@ -251,6 +495,115 @@ void main() {
       expect(tester.testTextInput.hasAnyClients, false);
     },
   );
+
+  testWidgets(
+    'opted-out fields reapply policy when focus moves with the keyboard open',
+    (tester) async {
+      final primary = VaultPasswordController.extraWord();
+      final confirmation = VaultPasswordController.extraWord();
+      final primaryFocus = FocusNode(), confirmationFocus = FocusNode();
+      for (final value in [
+        primary,
+        confirmation,
+        primaryFocus,
+        confirmationFocus,
+      ]) {
+        addTearDown(value.dispose);
+      }
+      await _mount(
+        tester,
+        Column(
+          children: [
+            VaultSecretTextField(
+              label: 'Extra word',
+              controller: primary,
+              focusNode: primaryFocus,
+              enabled: true,
+              showKeyboardAccessories: false,
+            ),
+            VaultSecretTextField(
+              label: 'Confirm extra word',
+              controller: confirmation,
+              focusNode: confirmationFocus,
+              enabled: true,
+              showKeyboardAccessories: false,
+            ),
+          ],
+        ),
+      );
+      primaryFocus.requestFocus();
+      await tester.pumpAndSettle();
+      tester.testTextInput.enterText('aban');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      final before = calls.where((call) => call.method == 'update').length;
+      confirmationFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.method == 'update').length,
+        greaterThan(before),
+      );
+      expect(calls.last.arguments, {
+        'visible': false,
+        'dark': false,
+        'hideAccessories': true,
+      });
+      expect(tester.testTextInput.setClientArgs!['autofill'], isNull);
+      expect(primary.length, 4);
+      expect(confirmation.isEmpty, true);
+    },
+  );
+
+  for (final (name, create, hide)
+      in <(String, VaultPasswordController Function(), bool)>[
+        ('password', VaultPasswordController.new, false),
+        ('recovery', VaultPasswordController.recoveryWord, true),
+        ('extra word', VaultPasswordController.extraWord, true),
+      ]) {
+    testWidgets(
+      '$name keeps Flutter autofill disabled with its explicit accessory choice',
+      (tester) async {
+        final input = create();
+        final focus = FocusNode();
+        addTearDown(input.dispose);
+        addTearDown(focus.dispose);
+        await _mount(
+          tester,
+          VaultSecretTextField(
+            label: name,
+            controller: input,
+            focusNode: focus,
+            enabled: true,
+            showKeyboardAccessories: !hide,
+          ),
+        );
+        focus.requestFocus();
+        await tester.pumpAndSettle();
+        tester.testTextInput.enterText('aban');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.setClientArgs!['autofill'], isNull);
+        expect(tester.testTextInput.setClientArgs!['obscureText'], true);
+        expect(calls.last.arguments, {
+          'visible': !hide,
+          'dark': false,
+          'hideAccessories': hide,
+        });
+        await _visibility(tester, {
+          'visible': true,
+          'left': 300.0,
+          'top': 450.0,
+          'width': 48.0,
+          'height': 48.0,
+        });
+        expect(
+          find.bySemanticsLabel('Done'),
+          hide ? findsNothing : findsOneWidget,
+        );
+        expect(input.isEmpty, false);
+      },
+    );
+  }
 
   testWidgets('sheet text input uses the global native dismiss bridge', (
     tester,

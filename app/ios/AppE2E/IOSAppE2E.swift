@@ -3796,6 +3796,40 @@ enum IOSAppE2E {
   static var welcomeFlow: Bool {
     ProcessInfo.processInfo.arguments.contains("--vault-welcome-flow-e2e")
   }
+  private static var welcomeKeyboardObservers: [NSObjectProtocol] = []
+  private static var welcomeKeyboardEvents: [String: Int] = [:]
+  private static func installWelcomeKeyboardActor() {
+    for (name, event) in [(UIResponder.keyboardWillShowNotification, "willShow"),
+                          (UIResponder.keyboardWillHideNotification, "willHide")] {
+      welcomeKeyboardObservers.append(NotificationCenter.default.addObserver(
+        forName: name, object: nil, queue: .main) { _ in
+          welcomeKeyboardEvents[event, default: 0] += 1
+          let data = try! JSONSerialization.data(withJSONObject: welcomeKeyboardEvents, options: [.sortedKeys])
+          try! data.write(to: URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("welcome-keyboard-motion.json"), options: .atomic)
+        })
+    }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, name, _, _ in
+        guard let name, IOSAppE2E.welcomeFlow else { return }
+        DispatchQueue.main.async {
+          guard let host = NativeBridge.shared.selectedAuthorizationPresentationSource()?.viewIfLoaded else {
+            preconditionFailure("Public keyboard fixture host is absent")
+          }
+          func focusedInput(_ view: UIView) -> UITextInput? {
+            if view.isFirstResponder, let input = view as? UITextInput { return input }
+            return view.subviews.lazy.compactMap(focusedInput).first
+          }
+          guard let input = focusedInput(host), input.isSecureTextEntry == true, !input.hasText else {
+            preconditionFailure("Public keyboard fixture requires an empty secure focused input")
+          }
+          input.insertText("aban")
+          CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("\(name.rawValue)-written" as CFString), nil, nil, true)
+        }
+      }, "com.keplr.vizor.vault.welcome-keyboard-e2e.public-prefix" as CFString,
+      nil, .deliverImmediately)
+  }
   static var usesWalletRoot: Bool {
     IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled || welcomeFlow ||
       IOSCanonicalPairedE2E.isEnabled || passphraseE2E
@@ -3922,6 +3956,7 @@ enum IOSAppE2E {
     if passphraseE2E || IOSSigningRoundE2E.usesHiddenContext {
       installPassphraseObservers()
     }
+    if welcomeFlow { installWelcomeKeyboardActor() }
     if let twoApp {
       precondition(!FileManager.default.fileExists(atPath: twoApp.directory.path))
       try! FileManager.default.createDirectory(at: twoApp.directory, withIntermediateDirectories: true)

@@ -288,7 +288,14 @@ string, serialize the owner, restore it, or add clipboard/undo/edit-history path
 Use the existing value-free `VaultSecretTextField` purpose button with a visibly
 clear prefix and excluded accessibility value. Block paste, selection and text
 actions; keep correction, suggestions and personalized learning disabled. The
-suggestion buttons expose only their ordinal to accessibility, and entered-word
+recovery field explicitly hides iOS keyboard accessories. Keep Flutter autofill
+disabled while applying the native recovery editor's `oneTimeCode` content type
+after the secure input is attached and before it becomes first responder. A
+retired, unfocused or replaced client must not show after that asynchronous OS
+setup. Do not enable an autofill configuration or group
+to obtain that native trait. This per-field policy excludes the app-password
+entry's existing keyboard accessory behavior. The suggestion buttons expose
+only their ordinal to accessibility, and entered-word
 cells expose only their position. Closing the sheet preserves an unfinished
 prefix; selecting a position erases that prefix and the selected word and tail,
 without prefilling an old word. The same-condition historical
@@ -318,7 +325,7 @@ An iOS screenshot interrupts with generic wording: native cannot distinguish
 empty from partial Flutter input before submission. Do not add an input-progress
 RPC or per-route rendering acknowledgment to make that distinction.
 
-This explicitly accepts Dart/framework/IME memory residue that cannot be
+This approach leaves Dart/framework/IME memory residue that cannot be
 reliably zeroized. Erase every owned mutable index, token, submission and packet
 buffer on success, rejection and cancellation; reference retirement is not heap
 erasure. The extra-word entry exception is owned by its separate migration.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -215,6 +216,7 @@ class VaultSecretTextField extends StatefulWidget {
     this.onSubmitted,
     this.onEmptyBackspace,
     this.recoveryPosition,
+    this.showKeyboardAccessories = true,
     this.textInputAction = TextInputAction.done,
   });
 
@@ -223,6 +225,10 @@ class VaultSecretTextField extends StatefulWidget {
   final bool enabled;
   final bool error;
   final int? recoveryPosition;
+
+  /// iOS Passwords and the app's floating Done control. Non-password secret
+  /// entry disables these without enabling Flutter autofill.
+  final bool showKeyboardAccessories;
 
   /// A static public control role, never an input or operation identity.
   final String? identifier;
@@ -245,6 +251,10 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   final _caretKey = GlobalKey();
   final _scroll = ScrollController(keepScrollOffset: false);
   TextInputConnection? _connection;
+  TextInputConnection? _preparingConnection, _preparedConnection;
+  static const _keyboardChannel = MethodChannel(
+    'com.keplr.vizor.vault/keyboard_toolbar',
+  );
   bool _retired = false;
   bool _revealed = false;
   FocusNode get _focusNode => widget.focusNode ?? _ownedFocusNode;
@@ -284,11 +294,22 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         (oldWidget.label != widget.label && !widget.controller._recoveryWord)) {
       _retire();
     }
-    if (oldWidget.textInputAction != widget.textInputAction &&
+    if ((oldWidget.textInputAction != widget.textInputAction ||
+            oldWidget.showKeyboardAccessories !=
+                widget.showKeyboardAccessories) &&
         _enabled &&
         _focusNode.hasFocus &&
         (_connection?.attached ?? false)) {
-      _connection!.updateConfig(_configuration);
+      if (_preparesKeyboard ||
+          (defaultTargetPlatform == TargetPlatform.iOS &&
+              !oldWidget.showKeyboardAccessories)) {
+        // Reconfiguration resets UIKit traits. Replace the client while the
+        // keyboard stays open, then prepare the new view before showing it.
+        _closeInput();
+        _openInput();
+      } else {
+        _connection!.updateConfig(_configuration);
+      }
     }
   }
 
@@ -351,12 +372,52 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       _connection = TextInput.attach(this, _configuration);
       _connection!.setEditingState(widget.controller._value);
     }
-    _connection!.show();
+    final connection = _connection!;
+    if (!_preparesKeyboard || identical(_preparedConnection, connection)) {
+      connection.show();
+    } else if (!identical(_preparingConnection, connection)) {
+      _preparingConnection = connection;
+      unawaited(_prepareKeyboardAndShow(connection));
+    }
+  }
+
+  bool get _preparesKeyboard =>
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      !widget.showKeyboardAccessories;
+
+  Future<void> _prepareKeyboardAndShow(TextInputConnection connection) async {
+    try {
+      // attach() installs the secure UIKit input. Set its public content type
+      // before show() lets UIKit choose credential AutoFill accessories.
+      await _keyboardChannel.invokeMethod<void>('prepareSecretInput');
+    } on PlatformException {
+      if (identical(_connection, connection)) _closeInput();
+      return;
+    } on MissingPluginException {
+      if (identical(_connection, connection)) _closeInput();
+      return;
+    } finally {
+      if (identical(_preparingConnection, connection)) {
+        _preparingConnection = null;
+      }
+    }
+    if (!mounted ||
+        !_enabled ||
+        !_focusNode.hasFocus ||
+        !_preparesKeyboard ||
+        !identical(_connection, connection) ||
+        !connection.attached) {
+      return;
+    }
+    _preparedConnection = connection;
+    connection.show();
   }
 
   void _closeInput() {
     final connection = _connection;
     _connection = null;
+    _preparingConnection = null;
+    _preparedConnection = null;
     if (connection?.attached ?? false) {
       connection!.setEditingState(TextEditingValue.empty);
       connection.close();

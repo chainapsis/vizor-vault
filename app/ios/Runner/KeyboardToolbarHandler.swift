@@ -31,7 +31,11 @@ final class VaultKeyboardToolbarHandler {
   private var observers: [NSObjectProtocol] = []
   private var requestedVisible = false
   private var requestedDark = false
+  private var requestedHideAccessories = false
   private var reportedFrame: CGRect?
+  #if VAULT_APP_E2E
+  private var e2ePreparationFailed = false
+  #endif
 
   init(
     messenger: FlutterBinaryMessenger,
@@ -51,6 +55,24 @@ final class VaultKeyboardToolbarHandler {
         DispatchQueue.main.async { [weak self] in self?.reportCurrentKeyboardFrame() }
         return
       }
+      if call.method == "prepareSecretInput", call.arguments == nil || call.arguments is NSNull {
+        #if VAULT_APP_E2E
+        if self?.e2ePreparationFailed == false,
+           ProcessInfo.processInfo.arguments.contains("--vault-welcome-flow-e2e"),
+           ProcessInfo.processInfo.arguments.contains("--vault-keyboard-prepare-fail-once-e2e") {
+          self?.e2ePreparationFailed = true
+          result(FlutterError(code: "unavailable", message: "Synthetic keyboard preparation failure", details: nil))
+          return
+        }
+        #endif
+        guard let view = self?.hostViewProvider(), self?.prepareSecretInputs(in: view) == true else {
+          result(FlutterError(code: "unavailable", message: "Secure keyboard input is unavailable", details: nil))
+          return
+        }
+        self?.button?.isHidden = true
+        result(nil)
+        return
+      }
       guard call.method == "update",
         let arguments = call.arguments as? [String: Any]
       else {
@@ -59,7 +81,8 @@ final class VaultKeyboardToolbarHandler {
       }
       self?.update(
         visible: arguments["visible"] as? Bool ?? false,
-        dark: arguments["dark"] as? Bool ?? false
+        dark: arguments["dark"] as? Bool ?? false,
+        hideAccessories: arguments["hideAccessories"] as? Bool ?? false
       )
       result(nil)
     }
@@ -125,10 +148,35 @@ final class VaultKeyboardToolbarHandler {
     layoutProbe?.removeFromSuperview()
   }
 
-  private func update(visible: Bool, dark: Bool) {
+  private func update(visible: Bool, dark: Bool, hideAccessories: Bool) {
     requestedVisible = visible
     requestedDark = dark
+    requestedHideAccessories = hideAccessories
     applyRequestedState(forceReport: true)
+  }
+
+  private func prepareSecretInputs(in view: UIView) -> Bool {
+    var found = false, ready = true
+    func visit(_ view: UIView) {
+      if let input = view as? UITextInput, input.isSecureTextEntry == true {
+        found = true
+        // Flutter's disabled autofill leaves the native content type empty.
+        // Match the native secret editor before the new client takes focus.
+        if input.textContentType != UITextContentType.oneTimeCode,
+           view.responds(to: #selector(setter: UITextInputTraits.textContentType)) {
+          // The public optional setter is not writable through UITextInput's
+          // Swift existential and Flutter's input view is not KVC-compliant.
+          view.perform(#selector(setter: UITextInputTraits.textContentType),
+            with: UITextContentType.oneTimeCode.rawValue)
+        }
+        ready = ready && input.textContentType == UITextContentType.oneTimeCode
+      }
+      view.subviews.forEach(visit)
+    }
+    // Disabled Flutter autofill can briefly retain an outgoing input while a
+    // new client is attached. Prepare every secure view without reading text.
+    visit(view)
+    return found && ready
   }
 
   private func reportCurrentKeyboardFrame() {
@@ -160,7 +208,8 @@ final class VaultKeyboardToolbarHandler {
   }
 
   private func applyRequestedState(forceReport: Bool = false) {
-    guard requestedVisible, let view = hostViewProvider() else {
+    let currentHost = hostViewProvider()
+    guard requestedVisible, !requestedHideAccessories, let view = currentHost else {
       button?.isHidden = true
       reportVisibility(force: forceReport)
       return

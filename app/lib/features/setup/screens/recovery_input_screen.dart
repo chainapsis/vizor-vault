@@ -331,6 +331,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                   key: ObjectKey(_draft.prefix),
                                   label: 'Word ${count + 1}',
                                   recoveryPosition: count + 1,
+                                  showKeyboardAccessories: false,
                                   identifier: 'vault.recovery.input.word',
                                   semanticLabel: 'Recovery word input',
                                   controller: _draft.prefix,
