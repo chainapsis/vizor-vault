@@ -203,9 +203,14 @@ void main() {
         RecoveryProfile.iosKeychain,
       );
       await nextMicrotasks();
+      final previous = flow.publicFrame;
       final continuing = flow.continueFlow();
       expect(flow.nativeCovered, isTrue);
-      expect(flow.publicFrame, isNull);
+      expect(flow.publicFrame, same(previous));
+      expect(flow.canContinue, isFalse);
+      expect(flow.canGoBack, isFalse);
+      await flow.continueFlow();
+      expect(native.continues, 1);
       final returned = native.receipt(SetupFlowPhase.lockChoice);
       native.continueReply!.complete(returned);
       await continuing;

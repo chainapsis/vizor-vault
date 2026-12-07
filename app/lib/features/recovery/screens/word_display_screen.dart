@@ -15,6 +15,7 @@ import '../../../core/native/word_display_contract.dart';
 import '../../../core/native/quiz_display_contract.dart';
 import '../../setup/native/recovery_client.dart';
 import '../../setup/state/setup_flow_controller.dart';
+import '../../setup/screens/setup_backup_screens.dart';
 import '../state/word_display_controller.dart';
 
 /// Renders a read-only display without word semantics or outgoing snapshots.
@@ -26,19 +27,24 @@ class WordDisplayScreen extends StatelessWidget {
     this.onContinue,
     this.vaultLabel,
     this.showBiometricReminder = false,
+    this.preparing,
   });
   final WordDisplayController controller;
   final VoidCallback onClose;
   final VoidCallback? onContinue;
   final String? vaultLabel;
   final bool showBiometricReminder;
+  final Widget? preparing;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) {
-      final words = controller.words;
-      if (words == null || words.disposed) return const Scaffold();
+      final current = controller.words;
+      final words = current?.disposed == false ? current : null;
+      if (words == null && !controller.hasPublished && preparing != null) {
+        return preparing!;
+      }
       return StepScaffold(
         progress: onContinue == null ? null : SetupStage.backup.at(.08),
         eyebrow: vaultLabel,
@@ -100,10 +106,12 @@ class WordDisplayScreen extends StatelessWidget {
                                         sortKey: OrdinalSortKey(
                                           (row * columns + col).toDouble(),
                                         ),
-                                        label:
-                                            'Word ${row * columns + col + 1}',
-                                        identifier:
-                                            'vault.wordDisplay.position.${row * columns + col + 1}',
+                                        label: words == null
+                                            ? null
+                                            : 'Word ${row * columns + col + 1}',
+                                        identifier: words == null
+                                            ? null
+                                            : 'vault.wordDisplay.position.${row * columns + col + 1}',
                                         excludeSemantics: true,
                                         child: Padding(
                                           padding: const EdgeInsets.only(
@@ -125,10 +133,13 @@ class WordDisplayScreen extends StatelessWidget {
                                                           ),
                                                     ),
                                               ),
-                                              _OwnedWordText(
-                                                owner: words,
-                                                position: row * columns + col,
-                                              ),
+                                              if (words != null)
+                                                _OwnedWordText(
+                                                  owner: words,
+                                                  position: row * columns + col,
+                                                )
+                                              else
+                                                const _ConcealedWord(),
                                             ],
                                           ),
                                         ),
@@ -157,11 +168,34 @@ class WordDisplayScreen extends StatelessWidget {
                 ? 'vault.wordDisplay.done'
                 : 'vault.wordDisplay.continue',
             label: onContinue == null ? 'Hide' : 'I wrote them down',
-            onPressed: onContinue ?? onClose,
+            onPressed: onContinue == null
+                ? onClose
+                : words == null
+                ? null
+                : onContinue,
           ),
         ],
       );
     },
+  );
+}
+
+/// Constant geometry after the word owner has already been wiped.
+class _ConcealedWord extends StatelessWidget {
+  const _ConcealedWord();
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height:
+        MediaQuery.textScalerOf(context).scale(context.type.word.fontSize!) *
+        (context.type.word.height ?? 1.25),
+    child: Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Container(
+        width: 56,
+        height: 8,
+        color: context.colors.onDarkCard.withValues(alpha: .16),
+      ),
+    ),
   );
 }
 
@@ -323,5 +357,13 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
     onClose: () => unawaited(_words.close()),
     onContinue: _continue,
     showBiometricReminder: widget.flow.biometricReminder,
+    preparing:
+        widget.flow.wordPreparationPhase == SetupFlowPhase.backupExhausted
+        ? const SetupBackupExhaustedScreen(onShowWords: null)
+        : SetupBackupIntroductionScreen(
+            onShowWords: null,
+            onBack: null,
+            showBiometricReminder: widget.flow.biometricReminder,
+          ),
   );
 }

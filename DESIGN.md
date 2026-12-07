@@ -403,6 +403,14 @@ When biometric entry has no credential form, use the same logo-only public
 surface during admission and destination preparation. Cancellation returns to
 the native-admitted PIN/password form; failures retain their existing Retry.
 
+Retain a setup public stage with its controls disabled while its existing
+continuation returns. Before the first word payload is adopted, keep the
+preceding backup introduction or exhausted-backup page. Retire word ownership
+immediately when continuing to the quiz or closing; retain only constant masks
+in the word grid until its successor arrives. Masked cells carry no word
+semantics and cannot advance the quiz. These presentation states add no native
+acknowledgment or extension of an existing deadline.
+
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.
