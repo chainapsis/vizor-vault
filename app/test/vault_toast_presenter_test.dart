@@ -50,6 +50,7 @@ Widget _host(RetirementRig rig, _Timing timing) => MaterialApp(
               ? PhraseScreen(
                   controller: app,
                   accountName: app.accountDisplayName,
+                  preparing: const Scaffold(body: Text('Public shell')),
                 )
               : const Scaffold(
                   body: Column(

@@ -32,30 +32,53 @@ void main() {
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
 
-  for (final scale in [1.0, 2.0]) {
+  for (final (platform, brightness, scale) in [
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android])
+      for (final brightness in Brightness.values) (platform, brightness, 1.0),
+    (TargetPlatform.iOS, Brightness.light, 2.0),
+  ]) {
     testWidgets(
-      'phrase row launches native authorization once at text scale $scale',
+      'phrase row retains Settings ${platform.name} ${brightness.name} at text scale $scale',
       (tester) async {
-        configureCaptureViewport(tester, (
-          name: 'mini-light',
+        final view = (
+          name: '${platform.name}-375-${brightness.name}-$scale',
           size: const Size(375, 812),
           textScale: scale,
-          brightness: Brightness.light,
-        ), safeArea: true);
+          brightness: brightness,
+        );
+        configureCaptureViewport(tester, view, safeArea: true);
         final rig = RetirementRig();
         addTearDown(rig.dispose);
         final outcome = Completer<PhraseOutcome>();
         rig.phrase.onLaunch = () => outcome.future;
         await rig.app.refreshInventory();
         rig.app.selectSection(AppSection.settings);
+        final boundary = GlobalKey();
         Widget subject() => MaterialApp(
-          theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
-          home: ProductShell(controller: rig.app),
+          theme: buildAppTheme(brightness, platform: platform),
+          home: RepaintBoundary(
+            key: boundary,
+            child: ProductShell(controller: rig.app),
+          ),
         );
         await tester.pumpWidget(subject());
         await tester.pumpAndSettle();
         final entry = vaultControl(VaultSemanticIds.phraseEntry);
         await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        final entryPosition = tester.getTopLeft(entry);
+        if (scale == 1) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'phrase-origin-settings',
+            viewport: view,
+            primaryControls: const [],
+            evidence: const {
+              'scope': 'Public synthetic Settings, no word display or native authentication',
+            },
+          );
+        }
         await tester.tap(entry);
         await tester.pumpAndSettle();
         expect(rig.app.stage, AppStage.phraseView);
@@ -64,6 +87,20 @@ void main() {
         expect(find.byType(SlideToApprove), findsNothing);
         expect(find.byType(EditableText), findsNothing);
         expect(vaultControl(VaultSemanticIds.screenPhrase), findsOneWidget);
+        expect(find.byType(SettingsScreen), findsOneWidget);
+        expect(tester.getTopLeft(entry), entryPosition);
+        if (scale == 1) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'phrase-pending-settings',
+            viewport: view,
+            primaryControls: const [],
+            evidence: const {
+              'scope': 'Public synthetic pending authorization, no word display or native authentication',
+            },
+          );
+        }
         await tester.pumpWidget(subject());
         await tester.pump(const Duration(seconds: 1));
         expect(rig.phrase.launches, hasLength(1));
@@ -152,6 +189,7 @@ void main() {
             builder: (_, _) => PhraseScreen(
               controller: app,
               accountName: app.accountDisplayName,
+              preparing: SettingsScreen(controller: app),
             ),
           ),
         ),

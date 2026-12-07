@@ -16,12 +16,14 @@ final class WordDisplayController extends ChangeNotifier
     required this.cancelNative,
     required this.isCurrent,
     this.beforeFailureCleanup,
+    this.onPublished,
   });
   final WordDisplayClient client;
   final WordDisplayRequest request;
   final Future<void> Function() cancelNative;
   final bool Function() isCurrent;
   final void Function(NativeFailure)? beforeFailureCleanup;
+  final VoidCallback? onPublished;
   OwnedWordDisplay? _words;
   OwnedWordDisplay? get words => _words;
   bool _hasPublished = false;
@@ -86,6 +88,9 @@ final class WordDisplayController extends ChangeNotifier
           _words = reply;
           _hasPublished = true;
           _notify();
+          if (identical(_words, reply) && !reply.disposed) {
+            onPublished?.call();
+          }
         }
       } else {
         _end(reply);

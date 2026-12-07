@@ -120,6 +120,11 @@ class _PrivateRead {
   _PrivateRead(this.id, this.lease);
   final String id;
   final PrivateOperationLease lease;
+  final presentation = Completer<void>();
+  void presented() {
+    if (!presentation.isCompleted) presentation.complete();
+  }
+
   ProtectedReadReturn readReturn = ProtectedReadReturn.notAttempted;
   bool inventoryObservationRequested = false;
   Future<void>? cleanup;
@@ -768,7 +773,12 @@ class AppController extends ChangeNotifier {
               number,
             ),
       signing: flow == CredentialFlow.signing ? header : null,
-      resultPresentation: entry?.presentation.future,
+      resultPresentation: switch (flow) {
+        CredentialFlow.unlock => entry?.presentation.future,
+        CredentialFlow.account => _accountRead?.presentation.future,
+        CredentialFlow.phrase => _phraseRead?.presentation.future,
+        _ => null,
+      },
       accept: (result) {
         if (_disposed ||
             route != _state.stamp ||
@@ -1249,6 +1259,7 @@ class AppController extends ChangeNotifier {
   _RetirementAttempt? _retirementAttempt;
   AppStage _retirementOrigin = AppStage.shell;
   AppStage _phraseOrigin = AppStage.shell;
+  bool get phraseFromStorage => _phraseOrigin == AppStage.storageBlocked;
   String? _phraseId;
   int _phraseEpoch = 0;
   bool get _phraseClosing =>
@@ -3247,6 +3258,20 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Releases cleared credential paint after the route adopts its word owner.
+  /// The opaque id has no read or native presentation authority.
+  void phraseWordsPublished(String id) {
+    final read = _phraseRead;
+    if (!_disposed &&
+        _active &&
+        stage == AppStage.phraseView &&
+        read?.id == id &&
+        _phraseId == id &&
+        _operationIsCurrent(read!.lease)) {
+      read.presented();
+    }
+  }
+
   Future<void> launchPhraseView({
     Future<PhraseOutcome> Function(
       String,
@@ -3402,6 +3427,7 @@ class AppController extends ChangeNotifier {
           notifyListeners();
         }
       }
+      read.presented();
     }
   }
 
@@ -3474,6 +3500,7 @@ class AppController extends ChangeNotifier {
       if (!_disposed && epoch == _phraseEpoch && read != null) {
         await _observePhraseRead(read);
       }
+      read?.presented();
       done.complete();
     }());
     return done.future;
@@ -4188,6 +4215,7 @@ class AppController extends ChangeNotifier {
           notifyListeners();
         }
       }
+      read.presented();
     }
   }
 
@@ -4260,6 +4288,7 @@ class AppController extends ChangeNotifier {
         }
         notifyListeners();
       }
+      read?.presented();
       done.complete();
     }());
     return done.future;
@@ -5061,6 +5090,8 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _inventoryFlight?.presented();
+    _phraseRead?.presented();
+    _accountRead?.presented();
     _walletLockObservation?.settle(false);
     _settingsPresentation = null;
     _settingsNavigation = null;

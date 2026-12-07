@@ -767,6 +767,16 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.phraseView => PhraseScreen(
               controller: controller,
               accountName: controller.accountDisplayName,
+              preparing: controller.phraseFromStorage
+                  ? StorageScreen(controller: controller)
+                  : controller.section == AppSection.settings
+                  ? SettingsScreen(
+                      controller: controller,
+                      connectionState: widget.connectionState,
+                      onBack: () => unawaited(controller.closePhraseView()),
+                      backIdentifier: VaultSemanticIds.phraseClose,
+                    )
+                  : _mainShell(),
               wordClient: widget.wordClient,
               registerWordRetirement: _registerWordRetirement,
             ),

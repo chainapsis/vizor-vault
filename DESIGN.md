@@ -407,6 +407,13 @@ through successful result adoption. Do not return to the keypad or the unlock
 heading between the operating-system biometric prompt and Home. Cancellation
 returns to a fresh empty credential challenge after normal foreground checks.
 
+Account QR and My address release cleared authorization only when their checked
+display is adopted, or their existing close/failure completes. Recovery-word
+viewing retains the originating public screen through admission and the first
+bounded word payload, then releases authorization at valid word-owner adoption,
+not at the end of viewing. Settings keeps its Back control available to cancel
+that pending read. Neither path adds a native acknowledgment or read grant.
+
 Retain a setup public stage with its controls disabled while its existing
 continuation returns. Before the first word payload is adopted, keep the
 preceding backup introduction or exhausted-backup page. Retire word ownership

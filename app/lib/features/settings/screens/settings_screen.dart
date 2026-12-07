@@ -48,10 +48,14 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.connectionState,
+    this.onBack,
+    this.backIdentifier = VaultSemanticIds.actionBack,
   });
 
   final AppController controller;
   final ConnectionStateController? connectionState;
+  final VoidCallback? onBack;
+  final String backIdentifier;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -528,12 +532,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: 'Settings',
             handlesSystemBack: false,
             animateContent: false,
-            backFenced: controller.busy || controller.accountNames.busy,
-            onBack: () {
-              if (!controller.busy && !controller.accountNames.busy) {
-                controller.selectSection(AppSection.home);
-              }
-            },
+            backFenced:
+                widget.onBack == null &&
+                (controller.busy || controller.accountNames.busy),
+            navigationControl: widget.onBack == null
+                ? null
+                : BackChevron(
+                    onPressed: widget.onBack,
+                    identifier: widget.backIdentifier,
+                  ),
+            onBack:
+                widget.onBack ??
+                () {
+                  if (!controller.busy && !controller.accountNames.busy) {
+                    controller.selectSection(AppSection.home);
+                  }
+                },
             content: [
               _ProfileCard(
                 name: profile.name,

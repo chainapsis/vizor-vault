@@ -15,7 +15,6 @@ import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/slide_to_approve.dart';
@@ -28,11 +27,13 @@ class PhraseScreen extends StatefulWidget {
     super.key,
     required this.controller,
     required this.accountName,
+    required this.preparing,
     this.wordClient,
     this.registerWordRetirement,
   });
   final AppController controller;
   final AccountDisplayName accountName;
+  final Widget preparing;
   final WordDisplayClient? wordClient;
   final VoidCallback Function(VoidCallback)? registerWordRetirement;
 
@@ -79,6 +80,7 @@ class _PhraseScreenState extends State<PhraseScreen> {
       WordDisplayRequest.phrase(id),
       cancelNative: cancel,
       isCurrent: () => mounted && isCurrent(),
+      onPublished: () => controller.phraseWordsPublished(id),
     );
     setState(() => _words = words);
     _unregisterWords = widget.registerWordRetirement?.call(words.retire);
@@ -110,6 +112,7 @@ class _PhraseScreenState extends State<PhraseScreen> {
         controller: words,
         vaultLabel: widget.accountName.signingLabel,
         onClose: () => unawaited(words.close()),
+        preparing: widget.preparing,
       );
     }
     final message = controller.phraseMessage;
@@ -181,17 +184,7 @@ class _PhraseScreenState extends State<PhraseScreen> {
     return Semantics(
       identifier: VaultSemanticIds.screenPhrase,
       container: true,
-      child: StepScaffold(
-        title: ScreenCopy.recoveryWords,
-        subtitle: controller.homeConnectionBlocked
-            ? ScreenCopy.connectedToNetwork
-            : null,
-        close: true,
-        closeIdentifier: VaultSemanticIds.phraseClose,
-        onClose: controller.closePhraseView,
-        handlesSystemBack: false,
-        body: const SizedBox.shrink(),
-      ),
+      child: widget.preparing,
     );
   }
 }
