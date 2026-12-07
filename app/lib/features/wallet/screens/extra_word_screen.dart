@@ -220,6 +220,7 @@ class _ExtraWordFormState extends State<_ExtraWordForm> {
         VaultSecretTextField(
           label: 'Extra word',
           identifier: 'vault.extraWord.primary',
+          showKeyboardAccessories: false,
           controller: _first,
           enabled: !_retired,
           focusNode: _firstFocus,
@@ -230,6 +231,7 @@ class _ExtraWordFormState extends State<_ExtraWordForm> {
         VaultSecretTextField(
           label: 'Confirm extra word',
           identifier: 'vault.extraWord.confirmation',
+          showKeyboardAccessories: false,
           controller: _confirmation,
           enabled: !_retired,
           focusNode: _confirmationFocus,

@@ -587,6 +587,13 @@ format guidance without a credential value. Native admission, validation and
 cleanup remain the route owner's responsibility. Recovery input remains native;
 extra-word input reuses the value-excluded field with Unicode/raw-byte bounds.
 
+Extra-word fields set `showKeyboardAccessories: false`. On iOS, attach the
+obscured input client, prepare its public `oneTimeCode` content type, and only
+then show the keyboard; Flutter autofill remains disabled. This suppresses
+the Passwords bar and floating Done control. A late preparation cannot show a
+retired, unfocused or replaced client. The shared default remains `true` for
+app-password entry, preserving its existing keyboard accessories.
+
 On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
 for focused Flutter password or editable text input with a positive keyboard
 inset that has settled at the announced endpoint. Hide the request during show,
