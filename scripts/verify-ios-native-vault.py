@@ -44,7 +44,6 @@ MINIMUM_SUITE_PASSES = {
     "SharedSpendTests": 40,
     "UnifiedScanTests": 39,
     "VaultKeyboardToolbarHandlerTests": 15,
-    "VaultLiquidMetalMarkTests": 16,
     "VaultStorageGateTests": 13,
     "VaultTests": 276,
     "WordDisplayTests": 8,

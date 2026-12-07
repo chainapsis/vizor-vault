@@ -1,6 +1,5 @@
 import XCTest
 import LocalAuthentication
-import MetalKit
 import Security
 import UIKit
 import Vision
