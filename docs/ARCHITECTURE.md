@@ -1,7 +1,8 @@
 # Architecture guidance
 
-Unreleased. Software checks do not establish physical custody, release or
-paired-Vizor acceptance. Working rules are in [AGENTS.md](../AGENTS.md);
+The [current-contract](SECURITY.md#current-contract) and
+[evidence policies](SECURITY.md#threat-model-and-evidence) are owned by Security.
+Working rules are in [AGENTS.md](../AGENTS.md);
 Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 
 ## Responsibility boundaries

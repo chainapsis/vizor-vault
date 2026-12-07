@@ -2,7 +2,11 @@
 
 Android/iOS QR-only signer using Flutter, the shared Rust validator and native Kotlin/Swift custody adapters. The implemented interface displays Vizor Vault. Preparation, measured protection-profile selection, Home/Security/Settings and the ordinary signing route are connected.
 
-Native creation/restoration, backup confirmation, protected phrase viewing, account export, address ownership and one-use signing are connected to the product flow. Flutter exchanges opaque owners, non-secret review models and status; recovery words, credentials and seed material stay native. Runtime protection checks reject software or unknown Android custody and enforce the selected platform profile. A measured candidate does not establish a supported device, real OS authentication or physical acceptance. See [the mobile contract](../docs/G2_MOBILE.md) and [product acceptance](../docs/PRODUCT_ACCEPTANCE.md) for exact software evidence and the remaining platform gates.
+Native creation/restoration, backup confirmation, protected phrase viewing,
+account export, address ownership and one-use signing are connected to the
+product flow. Ownership and platform boundaries are specified in the
+[architecture](../docs/ARCHITECTURE.md); custody and acceptance requirements
+are in the [security contract](../docs/SECURITY.md#threat-model-and-evidence).
 
 The UI follows the root `DESIGN.md` contract and bundles Geist, Geist Mono, Young Serif Medium and Material Symbols Rounded. Font sources and licence texts are in `assets/fonts/licenses/`.
 

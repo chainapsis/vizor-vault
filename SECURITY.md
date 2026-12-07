@@ -7,8 +7,8 @@ through QR codes. Vault never syncs, proves or broadcasts transactions.
 
 ## Supported versions
 
-Vizor Vault has not been released. Security fixes go to the `develop` branch
-only.
+Security fixes go to the `develop` branch only. See the
+[current contract and release status](docs/SECURITY.md#current-contract).
 
 ## Reporting a vulnerability
 

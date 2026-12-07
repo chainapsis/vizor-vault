@@ -1,11 +1,10 @@
 # Offline Signer Security and Operations Baseline
 
-Vizor Vault is unreleased. Software checks do not establish physical-device,
-release, distribution or paired-Vizor acceptance.
+## Current contract
 
-This document is the security contract for the current unreleased format. Do
-not add migration, legacy-state handling, fallback custody or weaker platform
-profiles without evidence that a deployed contract requires them.
+Vizor Vault is unreleased. Implement only the current format; do not add
+migration, legacy-state handling, fallback custody or weaker platform profiles
+without evidence that a deployed contract requires them.
 
 ## Threat model and evidence
 
@@ -864,15 +863,22 @@ synchronously dispatches to the main UI queue. The base log is unavailable
 while a hidden vault is active. No export, transport or diagnostics path is
 allowed. No forensic-erasure claim follows deletion.
 
+### Connection warning
+
+Observed offline risks block new Scan, Connect/account QR, My address,
+address-verification and recovery-phrase entry until the person explicitly chooses **Ignore until
+Vizor Vault locks**. Blocking causes are enabled Wi-Fi, Bluetooth or Location
+Services on Android, and a detected network path or enabled Location Services
+on iOS. Airplane Mode and USB-debugging advice are not Home blocking causes.
+The ignore choice is memory-only and bound to the opened
+wallet presentation epoch; an offline observation, Lock or wallet retirement
+invalidates it. Keep connection status visible on Home and scans after that choice;
+a connection change does not retire an admitted review. It does
+not change native authorization or turn a connection observation into an air-gap
+guarantee. Unknown checks remain incomplete rather than observed unsafe states.
+
 Connection advice checks network path, Airplane Mode, Wi-Fi, Bluetooth,
-Location Services and USB debugging separately. Unknown remains unknown and is
-reported as incomplete. Observed blocking causes prevent new Scan, Connect,
-receive-address and recovery-phrase entry until the user explicitly ignores
-the warning for the opened-vault session. Keep the current status visible on
-Home and scans after that choice; clear the choice on offline observation or
-Lock. Existing native authorization, protected-read and cleanup requirements
-still apply, and a connection change does not retire an admitted review.
-Connection observations and the ignore choice are memory-only. Android
+Location Services and USB debugging separately. Observations are memory-only. Android
 reads settings and Location Services but reports network path unknown because
 release has no network-state permission. iOS uses a foreground `NWPathMonitor`
 without opening a connection and reads Location Services without creating a
