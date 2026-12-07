@@ -54,6 +54,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   final _passwordMark = GlobalKey();
   final _passwordMessage = GlobalKey();
   final _passwordScroll = _CredentialScrollController();
+  final _passwordViewport = GlobalKey();
   GlobalKey? _focusedPasswordField;
   double _lastProgress = 0;
   double _restOffset = 0;
@@ -61,6 +62,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   double _anchorOffset = 0;
   int _scrollDirection = 0;
   bool _revealRequested = true;
+  bool _setupHeadingPinned = true;
   double? _lastViewport;
   double? _lastViewportWidth;
   TextScaler? _lastTextScaler;
@@ -625,7 +627,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return height;
   }
 
-  ({double headingInset, double headingGap, double rulePadding})
+  ({
+    double headingInset,
+    double headingGap,
+    double rulePadding,
+    bool pinHeading,
+  })
   _pairedPasswordSpacing(
     BuildContext context,
     double width,
@@ -634,7 +641,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   ) {
     final headingInset = 16 - 8 * progress;
     if (!frame.combinedPassword) {
-      return (headingInset: headingInset, headingGap: 28, rulePadding: 5);
+      return (
+        headingInset: headingInset,
+        headingGap: 28,
+        rulePadding: 5,
+        pinHeading: frame.isSetup,
+      );
     }
     double textHeight(String text, TextStyle style, double maxWidth) {
       final painter = TextPainter(
@@ -690,7 +702,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     final spare = available - top - required;
     final rulePadding = ((spare - 12) / 6).clamp(1.0, 5.0);
     final gap = (spare - 6 * rulePadding).clamp(12.0, 28.0);
-    return (headingInset: top, headingGap: gap, rulePadding: rulePadding);
+    return (
+      headingInset: top,
+      headingGap: gap,
+      rulePadding: rulePadding,
+      pinHeading: available - top - gap >= fieldHeight + 12,
+    );
   }
 
   Rect? _passwordContentRect(GlobalKey key) {
@@ -753,7 +770,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       // Hardware and floating keyboards have no docked motion. Still reveal
       // the focused group after focus, window or text-scale changes.
       target = current.clamp(target, math.max(target, field.top));
-    } else if (!frame.isSetup) {
+    } else if (!frame.isSetup || !_setupHeadingPinned) {
       final mark = _passwordContentRect(_passwordMark);
       if (mark != null) target = math.max(target, mark.bottom);
       final title = _passwordContentRect(_passwordTitle);
@@ -911,14 +928,20 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                 bounds.maxHeight,
                 progress,
               );
+              // A pinned title must leave room for one complete growing card
+              // plus its bottom clearance. Otherwise scroll the whole heading.
+              _setupHeadingPinned = frame.isSetup && spacing.pinHeading;
               final scroll = CustomScrollView(
+                key: _passwordViewport,
                 controller: _passwordScroll,
                 slivers: [
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(
                         24,
-                        frame.isSetup ? spacing.headingGap : 16,
+                        frame.isSetup
+                            ? (_setupHeadingPinned ? 0 : spacing.headingInset)
+                            : 16,
                         24,
                         16,
                       ),
@@ -930,7 +953,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (!frame.isSetup) ...[
+                              if (!_setupHeadingPinned) ...[
                                 _heading(context, width),
                                 SizedBox(height: spacing.headingGap),
                               ],
@@ -1038,7 +1061,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                   ),
                 ],
               );
-              if (!frame.isSetup) return scroll;
+              if (!_setupHeadingPinned) return scroll;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1051,6 +1074,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                     ),
                     child: _heading(context, width),
                   ),
+                  SizedBox(height: spacing.headingGap),
                   Expanded(child: scroll),
                 ],
               );
