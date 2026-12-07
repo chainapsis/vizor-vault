@@ -1122,8 +1122,6 @@ def run_case(args: argparse.Namespace) -> dict:
         result_bundle = invocation / "result.xcresult"
         command = test_command(effective, args.destination, selector, result_bundle)
         test_log = invocation / "test.log"
-        reset_fixture_installation(
-            simulator, args.resource_manifest, args.resource_owner, invocation)
         verify_resource_manifest_unchanged(args.resource_manifest, resource_sha)
         # Fixed signing selectors use Light; other galleries must explicitly
         # invoke the standalone preflight with their requested appearance.
@@ -1131,6 +1129,10 @@ def run_case(args: argparse.Namespace) -> dict:
             "ios", device=simulator, appearance="light",
             resources=args.resource_manifest, owner=args.resource_owner,
             output=invocation / "capture-preflight", app=built["app"])
+        # Preflight installs the fixture; let XCTest install it afresh rather
+        # than hard-link an update to containermanagerd's retired bundle cache.
+        reset_fixture_installation(
+            simulator, args.resource_manifest, args.resource_owner, invocation)
         started = time.time_ns()
         process = execute(command, timeout=3600, stdout_path=test_log)
         finished = time.time_ns()
