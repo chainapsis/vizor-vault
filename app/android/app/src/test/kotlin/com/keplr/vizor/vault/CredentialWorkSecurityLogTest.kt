@@ -1,0 +1,130 @@
+package com.keplr.vizor.vault
+
+import android.os.Looper
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+/** Real observer and encrypted log, with synthetic native identity/crypto and engine boundaries. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [WorkFlutterActivity::class,
+    WorkFlutterEngine::class, WorkDartExecutor::class, WorkActivity::class, WorkNativeBridge::class])
+class CredentialWorkSecurityLogTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private val driver = CredentialWorkCompletionTest()
+    private lateinit var log: WalletSecurityLog
+    private var previous: WalletSecurityLog? = null
+
+    @Before fun installRealObserver() {
+        WorkNativeBridge.context = 1; WorkNativeBridge.session = 1; WorkNativeBridge.wallet = 11
+        log = WalletSecurityLog(temporary.newFolder().toPath(), { 100L }, { it() }) { _, id, bytes, seal ->
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val key = SecretKeySpec(id + id, "AES")
+            if (seal) {
+                val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+                cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
+                byteArrayOf(1) + nonce + cipher.doFinal(bytes.copyOf(182))
+            } else {
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
+                val plain = cipher.doFinal(bytes.copyOfRange(13, bytes.size))
+                try { plain.copyOf(2 + plain[1].toInt() * 9) } finally { plain.fill(0) }
+            }
+        }
+        previous = ReflectionHelpers.getStaticField(WalletSecurityLog::class.java, "instance")
+        ReflectionHelpers.setStaticField(WalletSecurityLog::class.java, "instance", log)
+        driver.installChannel()
+        assertNotNull("Fixture must have an eligible native base selection", driver.activity.captureSecurityLogTicket())
+    }
+
+    @After fun restoreLog() {
+        ReflectionHelpers.setStaticField(WalletSecurityLog::class.java, "instance", previous)
+        ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(driver.activity, "probeExecutor").shutdown()
+    }
+
+    private fun events(): List<SecurityEventKind> {
+        var events: List<SecurityLogEvent>? = null
+        log.readAsync(ByteArray(16) { 11 }, "0100000000000000") { events = it.getOrThrow() }
+        return checkNotNull(events).map { it.kind }
+    }
+
+    @Test fun directBiometricCompletionWritesExactlyOneSettingsEvent() {
+        driver.start()
+        val result = checkNotNull(WorkActivity.pending)
+        result.success(mapOf("version" to 1, "status" to "configured"))
+        result.success(mapOf("version" to 1, "status" to "configured"))
+        assertEquals(listOf(SecurityEventKind.SETTINGS), events())
+    }
+
+    @Test fun credentialContinuationWritesOnlyAfterItsActualNativeCompletion() {
+        val initial = driver.start()
+        val result = checkNotNull(WorkActivity.pending)
+        val owner = result.admit({ true }, {})
+        var worker: ((Result<ByteArray?>) -> Unit)? = null
+        // Capture the submitted capability from the actual encoded work-channel reply.
+        val replies = mutableListOf<CredentialOperationStep>()
+        owner.credential(CredentialSecurityRequest(result.operation, WalletPasscodePurpose.REAUTHORIZE,
+            WalletCredentialMethod.PIN, { true }, { null }, { _, completed -> worker = completed },
+            { it(Result.success(Unit)) }, completed = { result.success(mapOf("version" to 1, "status" to "configured")) }))
+        assertTrue(events().isEmpty())
+        val token = ((initial.single() as Map<*, *>)["token"] as ByteArray).copyOf()
+        owner.submit(CredentialOperationCommand.Submit(result.operation, token, WalletCredentialMethod.PIN,
+            byteArrayOf(49, 50, 51, 52, 53, 54), null, false), replies::add)
+        checkNotNull(worker)(Result.success(null)); shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("done", replies.single().fields()["next"])
+        assertEquals(listOf(SecurityEventKind.SETTINGS), events())
+    }
+
+    @Test fun cancelledHiddenAndReplacedSelectionsNeverWriteSettingsEvents() {
+        for (change in listOf("cancelled", "hidden", "wallet", "session")) {
+            WorkNativeBridge.context = 1; WorkNativeBridge.session = 1; WorkNativeBridge.wallet = 11
+            driver.start(mapOf("operation" to (when (change) {
+                "cancelled" -> "1"; "hidden" -> "2"; "wallet" -> "3"; else -> "4"
+            }).repeat(64)))
+            when (change) {
+                "hidden" -> WorkNativeBridge.context = 2
+                "wallet" -> WorkNativeBridge.wallet = 12
+                "session" -> WorkNativeBridge.session = 2
+            }
+            checkNotNull(WorkActivity.pending).success(mapOf("version" to 1,
+                "status" to if (change == "cancelled") "cancelled" else "configured"))
+            assertTrue(events().isEmpty())
+        }
+    }
+
+    @Test fun signingAndCredentialChangesRecordTheirRawPurposeAndExactMutationSuccessor() {
+        for (method in listOf("finishSharedSpend", "launchVaultPasscodeChange")) {
+            val observer = AndroidWalletSecurityLogObserver(driver.activity)
+            val registry = CredentialOperationRegistry({ true }, {}, { _, _ -> },
+                { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
+            var calls = 0
+            val reply = object : MethodChannel.Result {
+                override fun success(result: Any?) { calls++ }
+                override fun error(code: String, message: String?, details: Any?) = fail(code)
+                override fun notImplemented() = fail("Expected completion")
+            }
+            val admission = CredentialOperationAdmission("5".repeat(64), registry, reply,
+                observeCompletion = { observer.wrap(MethodCall(method, null), it) })
+            admission.admit({ true }, {})
+            val purpose = if (method == "finishSharedSpend") mapOf("phase" to "response") else {
+                WorkNativeBridge.session = 2
+                mapOf("status" to "changed")
+            }
+            admission.success(purpose); admission.success(purpose)
+            assertEquals(1, calls)
+        }
+        assertEquals(listOf(SecurityEventKind.SETTINGS, SecurityEventKind.SIGNED), events())
+    }
+}
