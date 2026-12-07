@@ -102,13 +102,6 @@ polling or replaying protected actions. Keyless scan cancellation and unused
 consent exit schedule no observation; authentication-only inactivity is not a
 foreground return.
 
-### Recovery-word display boundary
-
-W (24-word display) and Q (backup quiz) use the accepted display-word boundary
-in [Security](SECURITY.md#flutter-recovery-word-display). R (including View
-entered) and E (passphrase/extra word) remain native. Flutter owns presentation
-and reference retirement; native/Rust retains secret authority and cleanup.
-
 ### Backup quiz boundary
 
 Q uses W's accepted display-word/residue exception; R/E remain native.
