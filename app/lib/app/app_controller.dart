@@ -856,7 +856,12 @@ class AppController extends ChangeNotifier {
       return;
     }
     ++_inventoryEpoch;
+    if (_additionRetry != null) {
+      _additionWelcome = false;
+      _additionIntroduction = false;
+    }
     _additionRetry = null;
+    _additionPresentationCovered = false;
     _inventoryFlight = null;
     _pendingInventory = null;
     _inventoryAuthenticationEpoch = null;
@@ -2441,6 +2446,7 @@ class AppController extends ChangeNotifier {
     final intent = ++_additionIntentEpoch;
     final retry = _additionRetry;
     var transferStarted = false;
+    var cleanupAttempted = false;
     _additionTransferInFlight = true;
     _additionPresentationCovered = true;
     _additionCancelRequested = false;
@@ -2496,11 +2502,13 @@ class AppController extends ChangeNotifier {
       return !_additionCancelRequested;
     } catch (_) {
       if (current()) {
+        cleanupAttempted = true;
         await _revokeFailedSetupAddition();
       }
       return false;
     } finally {
       if (retry != null &&
+          !cleanupAttempted &&
           _additionRetry != retry &&
           transferStarted &&
           !_disposed &&

@@ -164,14 +164,42 @@ void main() {
       addTearDown(rig.dispose);
       rig.vault.onBeginAddition = () async =>
           throw const NativeFailure('vault_inactive');
+      final locks = rig.vault.walletLocks;
       final stages = <AppStage>[];
       rig.app.addListener(() => stages.add(rig.app.stage));
       await rig.app.beginRestore();
       expect(rig.vault.walletAdditions, 2);
+      expect(
+        rig.vault.walletLocks,
+        locks + 2,
+        reason: 'Fresh entry locks once, and failed transfer revokes once',
+      );
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.hasViewingContext, false);
       expect(rig.app.hasWalletAdditionRoute, false);
       expect(stages, isNot(contains(AppStage.shell)));
+    },
+  );
+
+  test(
+    'failed transfer cleanup remains fenced after its first refusal',
+    () async {
+      final rig = await cancelledAddition();
+      addTearDown(rig.dispose);
+      var locks = 0;
+      rig.vault.onLock = () async {
+        if (++locks == 2) throw const NativeFailure('vault_storage');
+      };
+      rig.vault.onBeginAddition = () async =>
+          throw const NativeFailure('vault_inactive');
+      await rig.app.beginRestore();
+      expect(locks, 2, reason: 'Do not retry a refused cleanup in finally');
+      expect(rig.app.privacyLockFailure, true);
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.hasViewingContext, false);
+      await rig.app.refreshInventory();
+      expect(locks, 2, reason: 'An observation cannot retry failed cleanup');
+      expect(rig.app.privacyLockFailure, true);
     },
   );
 }

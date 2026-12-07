@@ -26,9 +26,11 @@ Future<void> paint(WidgetTester tester) async {
 
 void main() {
   for (final mode in RecoveryMode.values) {
-    for (final expires in [false, true]) {
+    for (final outcome in ['Prepare', 'capacity expiry', 'transfer expiry']) {
+      final expires = outcome != 'Prepare';
+      final capacityExpires = outcome == 'capacity expiry';
       testWidgets(
-        '$mode retains cleared six-dot PIN until ${expires ? 'expiry' : 'Prepare'}',
+        '$mode retains cleared six-dot PIN until $outcome and adopts only a current Prepare result',
         (tester) async {
           tester.view.physicalSize = const Size(375, 812);
           tester.view.devicePixelRatio = 1;
@@ -119,19 +121,26 @@ void main() {
             retainedPin();
           }
           expect(native.comparisons, 1);
-          capacity.complete(false);
-          for (var frame = 0; frame < 4; frame++) {
-            await paint(tester);
-            retainedPin();
+          if (!capacityExpires) {
+            capacity.complete(false);
+            for (var frame = 0; frame < 4; frame++) {
+              await paint(tester);
+              retainedPin();
+            }
           }
-          expect(rig.vault.walletAdditions, 2);
+          expect(rig.vault.walletAdditions, capacityExpires ? 1 : 2);
           if (expires) {
             await tester.pump(const Duration(seconds: 15));
             await paint(tester);
             expect(credentials.paintsCredential, false);
             expect(rig.app.stage, AppStage.storageBlocked);
+            expect(find.byType(StorageScreen), findsOneWidget);
           }
-          transfer.complete(WalletAdditionResult.locked);
+          if (capacityExpires) {
+            capacity.complete(false);
+          } else {
+            transfer.complete(WalletAdditionResult.locked);
+          }
           await tester.runAsync(() => pending);
           await tester.pumpAndSettle();
           expect(find.byType(HomeContent), findsNothing);
@@ -141,7 +150,8 @@ void main() {
             expires ? AppStage.storageBlocked : AppStage.checklist,
           );
           expect(rig.app.hasWalletAdditionRoute, !expires);
-          expect(rig.vault.walletLocks, expires ? 2 : 1);
+          expect(rig.vault.walletAdditions, capacityExpires ? 1 : 2);
+          expect(rig.vault.walletLocks, expires && !capacityExpires ? 2 : 1);
           if (!expires) {
             expect(
               vaultControl(VaultSemanticIds.setupCheckProtection),
