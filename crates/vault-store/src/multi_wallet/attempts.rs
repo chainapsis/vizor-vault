@@ -98,6 +98,7 @@ pub struct AttemptBudget {
     clock: Clock,
     failures: u32,
     decay_at: u64,
+    last_reset_at: Option<u64>,
     blocked_until: u64,
     revision: u64,
     pending: bool,
@@ -111,6 +112,7 @@ impl AttemptBudget {
             clock,
             failures: 0,
             decay_at: clock.milliseconds,
+            last_reset_at: None,
             blocked_until: clock.milliseconds,
             revision: 0,
             pending: false,
@@ -136,6 +138,9 @@ impl AttemptBudget {
                 .checked_add(remaining)
                 .ok_or(MultiWalletError::Overflow)?;
             self.decay_at = now.milliseconds;
+            if self.last_reset_at.is_some() {
+                self.last_reset_at = Some(now.milliseconds);
+            }
         } else {
             let elapsed = now.milliseconds.saturating_sub(self.decay_at) / FAILURE_DECAY_MS;
             self.failures = self
@@ -252,7 +257,8 @@ impl AttemptBudget {
         Ok(())
     }
 
-    /// Persist again before reporting completion. Success refunds only this reservation, never history.
+    /// Persist before reporting completion. Success refunds this reservation and may
+    /// clear history once per hour across every vault sharing this budget.
     pub fn complete(&mut self, attempt: Attempt, now: Clock) -> Result<(), MultiWalletError> {
         if !self.pending
             || !attempt.claimed
@@ -265,7 +271,7 @@ impl AttemptBudget {
         {
             return Err(MultiWalletError::InvalidAttempt);
         }
-        // No decay while a permit is outstanding, so a successful refund cannot erase another failure.
+        // Refund the current reservation before applying elapsed-time decay.
         if now.boot != self.clock.boot || now.milliseconds < self.clock.milliseconds {
             // A missed reboot or conservative clock discontinuity cannot permanently brick
             // an authenticated store. Restart the remaining wait without granting decay.
@@ -283,7 +289,17 @@ impl AttemptBudget {
             active.store(REVOKED, Ordering::Release);
         }
         self.active = None;
-        self.advance(now)
+        self.advance(now)?;
+        if !attempt.charged
+            && self.failures > 0
+            && self
+                .last_reset_at
+                .is_none_or(|last| now.milliseconds.saturating_sub(last) >= FAILURE_DECAY_MS)
+        {
+            self.failures = 0;
+            self.last_reset_at = Some(now.milliseconds);
+        }
+        Ok(())
     }
 
     /// A separately authenticated counter checkpoint; no passcodes or wallet ids are persisted here.
@@ -302,6 +318,10 @@ impl AttemptBudget {
         plain[60..68].copy_from_slice(&self.blocked_until.to_be_bytes());
         plain[68..76].copy_from_slice(&self.revision.to_be_bytes());
         plain[76] = u8::from(self.pending);
+        if let Some(last) = self.last_reset_at {
+            plain[77] = 1;
+            plain[78..86].copy_from_slice(&last.to_be_bytes());
+        }
         let encrypted = crypt(
             root.key()?,
             &nonce,
@@ -322,7 +342,7 @@ impl AttemptBudget {
     ) -> Result<Self, MultiWalletError> {
         // This policy is reached only after the native caller authenticates the
         // custody document. An unusable auxiliary record has no greater authority
-        // than a deleted record: recover conservatively, never reset occupied wallets.
+        // than a deleted record: never start occupied wallets with a fresh budget.
         root.key()?;
         let Some(bytes) = bytes else {
             return Self::lost_record(root, occupied, now);
@@ -347,6 +367,7 @@ impl AttemptBudget {
     ) -> Result<Self, MultiWalletError> {
         let mut budget = Self::fresh(root.store_id(), now);
         if occupied {
+            budget.last_reset_at = Some(now.milliseconds);
             budget.failures = DELAYS_MS.len() as u32;
             budget.blocked_until = now
                 .milliseconds
@@ -377,7 +398,9 @@ impl AttemptBudget {
         if &plain[..8] != MAGIC
             || plain[8..24] != root.store_id()
             || plain[76] > 1
-            || plain[77..].iter().any(|b| *b != 0)
+            || plain[77] > 1
+            || (plain[77] == 0 && plain[78..86].iter().any(|b| *b != 0))
+            || plain[86..].iter().any(|b| *b != 0)
         {
             return Err(MultiWalletError::InvalidDocument);
         }
@@ -396,12 +419,17 @@ impl AttemptBudget {
             },
             failures: u32::from_be_bytes(plain[48..52].try_into().expect("fixed count range")),
             decay_at: u64_at(52),
+            last_reset_at: (plain[77] == 1).then(|| u64_at(78)),
             blocked_until: u64_at(60),
             revision: u64_at(68),
             pending: false,
             active: None,
         };
-        if budget.decay_at > budget.clock.milliseconds {
+        if budget.decay_at > budget.clock.milliseconds
+            || budget
+                .last_reset_at
+                .is_some_and(|last| last > budget.clock.milliseconds)
+        {
             return Err(MultiWalletError::InvalidDocument);
         }
         // An interrupted reservation remains charged, but cannot be replayed after restart.
@@ -426,6 +454,177 @@ impl Drop for AttemptBudget {
 mod tests {
     use super::*;
     use std::{sync::Barrier, thread};
+
+    fn settle(budget: &mut AttemptBudget, root: &RootRecord, now: Clock, valid: bool) {
+        let reservation = budget.begin(AttemptKind::Unlock, now, root).unwrap();
+        let stored = reservation.checkpoint().to_vec();
+        let mut permit = budget.acknowledge_reserved(reservation, &stored).unwrap();
+        permit.claim(root.store_id(), AttemptKind::Unlock).unwrap();
+        if valid {
+            permit.valid_credential();
+        }
+        permit.finish().unwrap();
+        budget.complete(permit, now).unwrap();
+    }
+
+    fn clock(milliseconds: u64) -> Clock {
+        Clock {
+            boot: [1; 16],
+            milliseconds,
+        }
+    }
+
+    #[test]
+    fn success_clears_history_at_most_once_per_hour_and_empty_history_costs_nothing() {
+        let root = RootRecord::generate().unwrap();
+        let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
+        settle(&mut budget, &root, clock(0), true);
+        for _ in 0..5 {
+            settle(&mut budget, &root, clock(0), false);
+        }
+        settle(&mut budget, &root, clock(0), true);
+        assert_eq!(budget.failures(), 0);
+        for _ in 0..3 {
+            settle(&mut budget, &root, clock(1), false);
+        }
+        settle(&mut budget, &root, clock(FAILURE_DECAY_MS - 1), true);
+        assert_eq!(budget.failures(), 3);
+        settle(&mut budget, &root, clock(FAILURE_DECAY_MS), true);
+        assert_eq!(budget.failures(), 0);
+    }
+
+    #[test]
+    fn reset_at_zero_survives_seal_restore_and_clock_discontinuities_restart_the_hour() {
+        let root = RootRecord::generate().unwrap();
+        let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
+        settle(&mut budget, &root, clock(0), false);
+        settle(&mut budget, &root, clock(0), true);
+        settle(&mut budget, &root, clock(200), false);
+        let checkpoint = budget.seal(&root).unwrap();
+        for now in [
+            clock(200),
+            clock(100),
+            Clock {
+                boot: [2; 16],
+                milliseconds: 100,
+            },
+        ] {
+            let mut restored = AttemptBudget::restore(&root, Some(&checkpoint), true, now).unwrap();
+            settle(&mut restored, &root, now, true);
+            assert_eq!(restored.failures(), 1);
+            let later = Clock {
+                milliseconds: now.milliseconds + FAILURE_DECAY_MS - 1,
+                ..now
+            };
+            settle(&mut restored, &root, later, false);
+            settle(&mut restored, &root, later, true);
+            // Same-boot restore retains the original eligibility, while rollback/reboot rebases it.
+            assert_eq!(restored.failures(), if now == clock(200) { 0 } else { 2 });
+            let eligible = Clock {
+                milliseconds: now.milliseconds + FAILURE_DECAY_MS,
+                ..now
+            };
+            settle(&mut restored, &root, eligible, true);
+            assert_eq!(restored.failures(), 0);
+        }
+    }
+
+    #[test]
+    fn old_zero_tail_checkpoint_keeps_its_budget_and_first_reset_opportunity() {
+        let root = RootRecord::generate().unwrap();
+        let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
+        for _ in 0..5 {
+            settle(&mut budget, &root, clock(0), false);
+        }
+        let checkpoint = budget.seal(&root).unwrap();
+        let nonce = checkpoint[..12].try_into().unwrap();
+        let plain = crypt(
+            root.key().unwrap(),
+            &nonce,
+            b"vault.multi-wallet.attempts.v1",
+            &checkpoint[12..],
+            false,
+        )
+        .unwrap();
+        assert!(plain[77..].iter().all(|byte| *byte == 0));
+        let mut restored =
+            AttemptBudget::restore(&root, Some(&checkpoint), true, clock(0)).unwrap();
+        assert_eq!(restored.failures(), 5);
+        assert_eq!(restored.remaining_delay_ms(), 0);
+        settle(&mut restored, &root, clock(0), true);
+        assert_eq!(restored.failures(), 0);
+    }
+
+    #[test]
+    fn known_credential_between_other_vault_guesses_cannot_remove_the_shared_limit() {
+        let root = RootRecord::generate().unwrap();
+        let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
+        settle(&mut budget, &root, clock(0), false);
+        settle(&mut budget, &root, clock(0), true);
+        for failures in 1..=5 {
+            settle(&mut budget, &root, clock(0), false);
+            settle(&mut budget, &root, clock(0), true);
+            assert_eq!(budget.failures(), failures);
+        }
+        settle(&mut budget, &root, clock(0), false);
+        assert_eq!(budget.failures(), 6);
+        assert!(matches!(
+            budget.begin(AttemptKind::Unlock, clock(0), &root),
+            Err(MultiWalletError::Delayed(60_000))
+        ));
+    }
+
+    #[test]
+    fn missing_occupied_checkpoint_records_a_conservative_reset_cooldown() {
+        let root = RootRecord::generate().unwrap();
+        let budget = AttemptBudget::restore(&root, None, true, clock(0)).unwrap();
+        let checkpoint = budget.seal(&root).unwrap();
+        let nonce = checkpoint[..12].try_into().unwrap();
+        let plain = crypt(
+            root.key().unwrap(),
+            &nonce,
+            b"vault.multi-wallet.attempts.v1",
+            &checkpoint[12..],
+            false,
+        )
+        .unwrap();
+        assert_eq!(plain[77], 1);
+        assert_eq!(budget.remaining_delay_ms(), FAILURE_DECAY_MS);
+    }
+
+    #[test]
+    fn malformed_authenticated_reset_metadata_recovers_conservatively() {
+        let root = RootRecord::generate().unwrap();
+        let budget = AttemptBudget::fresh(root.store_id(), clock(0));
+        let checkpoint = budget.seal(&root).unwrap();
+        let nonce = checkpoint[..12].try_into().unwrap();
+        let plain = crypt(
+            root.key().unwrap(),
+            &nonce,
+            b"vault.multi-wallet.attempts.v1",
+            &checkpoint[12..],
+            false,
+        )
+        .unwrap();
+        for (offset, value) in [(77, 2), (85, 1), (86, 1)] {
+            let mut invalid = Zeroizing::new(plain.to_vec());
+            invalid[offset] = value;
+            let mut sealed = nonce.to_vec();
+            sealed.extend_from_slice(
+                &crypt(
+                    root.key().unwrap(),
+                    &nonce,
+                    b"vault.multi-wallet.attempts.v1",
+                    &invalid,
+                    true,
+                )
+                .unwrap(),
+            );
+            let restored = AttemptBudget::restore(&root, Some(&sealed), true, clock(0)).unwrap();
+            assert_eq!(restored.failures(), DELAYS_MS.len() as u32);
+            assert_eq!(restored.remaining_delay_ms(), FAILURE_DECAY_MS);
+        }
+    }
 
     #[test]
     fn authenticated_but_invalid_counter_fields_recover_conservatively() {
@@ -531,14 +730,19 @@ mod robustness {
         credit: u64,
         clock: Clock,
         pending: bool,
+        reset_wait: Option<u64>,
     }
     impl Model {
         fn advance(&mut self, now: Clock) {
             if now.boot != self.clock.boot || now.milliseconds < self.clock.milliseconds {
                 self.credit = 0;
+                if self.reset_wait.is_some() {
+                    self.reset_wait = Some(FAILURE_DECAY_MS);
+                }
             } else {
                 let elapsed = now.milliseconds - self.clock.milliseconds;
                 self.wait = self.wait.saturating_sub(elapsed);
+                self.reset_wait = self.reset_wait.map(|wait| wait.saturating_sub(elapsed));
                 self.credit += elapsed;
                 self.failures = self
                     .failures
@@ -557,7 +761,7 @@ mod robustness {
         ) {
             let root = RootRecord::generate().unwrap();
             let mut now = Clock { boot: [1;16], milliseconds: 0 };
-            let mut model = Model { failures: 0, wait: 0, credit: 0, clock: now, pending: false };
+            let mut model = Model { failures: 0, wait: 0, credit: 0, clock: now, pending: false, reset_wait: None };
             let mut budget = AttemptBudget::fresh(root.store_id(), now);
             let mut reservation: Option<AttemptReservation> = None;
             let mut permit: Option<Attempt> = None;
@@ -598,6 +802,10 @@ mod robustness {
                         if successful { model.failures -= 1; model.wait = 0; }
                         model.pending = false;
                         model.advance(now);
+                        if successful && model.failures > 0 && model.reset_wait.is_none_or(|wait| wait == 0) {
+                            model.failures = 0;
+                            model.reset_wait = Some(FAILURE_DECAY_MS);
+                        }
                         budget.complete(value, now).unwrap();
                     },
                     3 => {

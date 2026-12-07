@@ -289,8 +289,16 @@ biometric removal, signing, account-QR disclosure and recovery-phrase viewing sh
 one durable attempt budget. Opening or dismissing a prompt costs nothing.
 Native code durably reserves and reads back an attempt before Rust compares a
 submitted credential.
-A valid credential refunds only its reservation. Duplicate probes and
-interrupted reservations stay charged.
+A valid credential refunds its reservation and clears historical failures at
+most once per hour across all vaults. A success with no remaining history does
+not consume this reset opportunity. Within the hour, only the current reservation
+is refunded. Unmatched duplicate probes and interrupted reservations stay charged.
+This policy deliberately lets a holder who knows one vault credential erase
+other vaults' shared failure history once per hour. Compared with refunding only
+the current reservation, this restores an additional allowance of five failed
+submissions without a wait after each reset; it does not limit the holder to one
+additional target guess per hour. The persisted one-hour reset cooldown and the
+unchanged shared delay ladder bound this allowance.
 The direct OS-biometric Settings paths do not submit a vault credential or
 reserve a credential attempt. Their narrowly scoped authorization is specified
 below; it never authorizes signing, account disclosure or phrase access.
@@ -299,9 +307,13 @@ Failures one through five add no wait; the sixth adds 60 seconds, the seventh
 five minutes, the eighth fifteen minutes and every later failure one hour. One
 historical failure decays per elapsed hour. The native clock includes sleep and
 records boot identity. Reboot or same-boot clock regression restarts the
-remaining wait. Persist the advanced checkpoint before showing its countdown.
-Encrypt the 128-byte checkpoint under the root key. A missing or unusable
-checkpoint beside occupied slots starts at maximum delay, never a fresh budget.
+remaining wait and, if a prior reset exists, restarts its one-hour cooldown.
+Persist the advanced checkpoint before showing its countdown. Encrypt the
+128-byte checkpoint under the root key. Its authenticated reserved tail stores
+a reset-present marker and monotonic reset time; an all-zero tail means no prior
+reset and remains readable. A missing or unusable checkpoint beside occupied
+slots starts at maximum delay and a new one-hour reset cooldown, never a fresh
+budget.
 
 Signing, account-QR disclosure and recovery-phrase viewing require a fresh
 credential for the exact selected vault. Signing and account disclosure follow
