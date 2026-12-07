@@ -4219,7 +4219,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "invalid_argument", message: "Network inspection takes no arguments.")); return
       }
       result(networkStateResponse())
-    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     case "networkSwitch":
       guard let args = call.arguments as? [String: Any], args.count == 3,
             args["version"] as? Int == 2, let value = args["target"] as? UInt32,
@@ -4263,7 +4262,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           result(Self.flutterError(code: failure.channelCode, message: "The network could not be changed.", diagnostic: diagnostics.wire))
         }
       }
-    #endif
     case "vaultInspect":
       let diagnostics = IOSPhraseDiagnosticTrace()
       diagnostics.mark("inventory")

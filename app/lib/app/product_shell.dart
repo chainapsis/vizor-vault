@@ -1535,6 +1535,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       firstRun: widget.firstRun,
                       onArrivalComplete: widget.onDismissIntroduction,
                       isHidden: passphrase,
+                      isTestnet: kSignerNetwork == 'testnet',
                       animateEntrance: animateEntrance,
                       scrollStorageKey: scrollKey,
                       name: name,
@@ -1568,6 +1569,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   controller.walletPresentationEpoch,
                 )),
                 isHidden: passphrase,
+                isTestnet: kSignerNetwork == 'testnet',
                 warning: warning,
                 admittedWithRisk: showsWarning && !connectionBlocked,
                 unavailable: controller.homeAccessUnavailable

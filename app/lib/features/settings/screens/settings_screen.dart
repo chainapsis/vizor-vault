@@ -23,6 +23,7 @@ import '../../wallet/screens/account_avatar_picker.dart';
 import '../../../app/app_controller.dart';
 import '../../connectivity/state/connection_state_controller.dart';
 import '../../../core/copy/app_copy.dart';
+import '../../../core/wallet/signer_network_client.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -74,6 +75,7 @@ typedef _ProfileSummary = ({
 class _SettingsScreenState extends State<SettingsScreen> {
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
+  bool _networkSelectionFailed = false;
   ConnectionStateController? get connections =>
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
@@ -230,6 +232,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != controller) {
+      _networkSelectionFailed = false;
       oldWidget.controller.removeListener(_loadUnlockSettingsWhenAvailable);
       _unlockRead = null;
       _unlockSettings = null;
@@ -496,16 +499,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
     unawaited(_push(WalletNamePage(controller: controller)));
   }
 
+  Future<void> _switchNetwork(bool testnet) async {
+    if (!controller.canSwitchNetwork ||
+        testnet == (kSignerNetwork == 'testnet')) {
+      return;
+    }
+    final epoch = controller.walletPresentationEpoch;
+    setState(() => _networkSelectionFailed = false);
+    try {
+      final session = await controller.captureNetworkEdit();
+      if (!mounted || epoch != controller.walletPresentationEpoch) return;
+      await controller.switchNetwork(
+        testnet,
+        session: session,
+        presentationEpoch: epoch,
+      );
+    } catch (_) {
+      if (mounted && epoch == controller.walletPresentationEpoch) {
+        setState(() => _networkSelectionFailed = true);
+      }
+    }
+  }
+
   List<Widget> _experimentalRows(
     ExperimentalSettingController setting, {
     required String title,
+    required IconData icon,
     required String identifier,
     required Color iconColor,
     required String recheckKey,
     required Future<void> Function(bool) onChanged,
   }) => [
     _BoolRow(
-      icon: VaultIcons.experimental,
+      icon: icon,
       title: title,
       identifier: identifier,
       value: setting.enabled,
@@ -820,9 +846,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: 'Experimental',
                 footer: 'For small amounts only.',
                 children: [
+                  _BoolRow(
+                    icon: VaultIcons.experimental,
+                    iconColor: c.warnInk,
+                    title: 'Testnet',
+                    identifier: VaultSemanticIds.settingsTestnet,
+                    value: kSignerNetwork == 'testnet',
+                    available: controller.hasLockedVault,
+                    changing: controller.networkBusy,
+                    detail: controller.hasPassphraseWallet
+                        ? 'Close the hidden vault to change networks. Restarts on Mainnet; locking keeps this choice.'
+                        : 'Restarts on Mainnet; locking keeps this choice.',
+                    onChanged: controller.canSwitchNetwork
+                        ? (on) => unawaited(_switchNetwork(on))
+                        : null,
+                  ),
+                  if (_networkSelectionFailed || controller.networkSwitchFailed)
+                    const _PreferenceNotice(
+                      text: 'The network could not be changed. Try again.',
+                    ),
                   ..._experimentalRows(
                     controller.oneTimeAddressVerification,
                     title: 'One-time address signing',
+                    icon: VaultIcons.oneTimeAddress,
                     identifier:
                         VaultSemanticIds.settingsOneTimeAddressVerification,
                     iconColor: c.warnInk,
@@ -832,6 +878,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ..._experimentalRows(
                     controller.pqTransparentSigning,
                     title: ScreenCopy.pqTransparentSigningSetting,
+                    icon: VaultIcons.shield,
                     identifier: VaultSemanticIds.settingsPqTransparentSigning,
                     iconColor: c.warnInk,
                     recheckKey: 'pq-transparent-signing-recheck',

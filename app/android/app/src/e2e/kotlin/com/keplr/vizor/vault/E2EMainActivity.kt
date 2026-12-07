@@ -708,24 +708,6 @@ class E2EMainActivity : MainActivity() {
         })
     }
 
-    internal override fun handleFixtureChannelCall(
-        call: MethodCall,
-        result: MethodChannel.Result,
-    ): Boolean {
-        if (call.method != "networkSwitch") return false
-        val args = call.arguments as? Map<*, *>
-        val target = (args?.get("target") as? Int)?.let { runCatching { VaultNetwork.fromWire(it) }.getOrNull() }
-        val session = PresentationRequest.session(args, setOf("version", "target", "session"))
-            ?.let(PresentationRequest::sessionBytes)
-        if (target == null || session == null || target == VaultNetwork.selected()) {
-            session?.fill(0)
-            result.error("invalid_argument", "Invalid fixture network.", null)
-        } else {
-            switchNetwork(target, session, result)
-        }
-        return true
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         appFaultScenario
         sourcePartBoundaryScenario

@@ -131,15 +131,16 @@ const _groups = <String, List<(String, String, IconData?)>>{
     ),
   ],
   'Experimental': [
+    ('Testnet', VaultSemanticIds.settingsTestnet, VaultIcons.experimental),
     (
       'One-time address signing',
       VaultSemanticIds.settingsOneTimeAddressVerification,
-      VaultIcons.experimental,
+      VaultIcons.oneTimeAddress,
     ),
     (
       'Quantum-Safe signing',
       VaultSemanticIds.settingsPqTransparentSigning,
-      VaultIcons.experimental,
+      VaultIcons.shield,
     ),
   ],
   'About': [
