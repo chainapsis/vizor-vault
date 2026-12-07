@@ -14,7 +14,7 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | `vault-store` | Custody, storage, native session authority and secret signing; depends on core |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
 | Android / iOS native | Only the six native responsibilities below |
-| JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles and non-secret results |
+| JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles, non-secret results and only the bounded secret exceptions in Security |
 
 ### Native responsibilities
 
@@ -23,7 +23,7 @@ Native production code is limited to these six responsibilities:
 1. **Secret verification and storage.** Accept each submitted credential once,
    bind its operation to a one-use, purpose-bound token, and use Rust for
    verification and storage, attempt limits, key derivation and zeroization.
-   Never return secrets or keys to Dart.
+   Never return keys or secrets outside the bounded Security exceptions to Dart.
 2. **OS-only features.** Camera frames, biometric system prompts,
    Keychain/Keystore and file protection, observed connectivity state, and the
    iOS keyboard checkmark toolbar belong in native code when they require an
@@ -33,9 +33,9 @@ Native production code is limited to these six responsibilities:
    Use one cover for the whole app, not a cover per screen.
 4. **Lifecycle authority.** Observe actual background, device-lock and capture
    state, enforce Auto-lock timing, and revoke tokens when locking.
-5. **Remaining secret-word surfaces until the Phase 2 decision.** Keep native
-   24-word display, quiz, recovery-word entry and extra-word entry until their
-   ownership is decided separately.
+5. **Remaining native secret-word surfaces.** Recovery-word entry, including
+   View entered (R), and extra-word entry (E) remain native. The 24-word display
+   (W) and backup quiz (Q) follow the Flutter display-word exception in Security.
 6. **Minimal glue** required for the five responsibilities above.
 
 Native code must not own screen selection, transitions, copy, layout, error
@@ -101,6 +101,23 @@ Busy/inactive checks wait for owner-settled or lifecycle events, without
 polling or replaying protected actions. Keyless scan cancellation and unused
 consent exit schedule no observation; authentication-only inactivity is not a
 foreground return.
+
+### Recovery-word display boundary
+
+W (24-word display) and Q (backup quiz) use the accepted display-word boundary
+in [Security](SECURITY.md#flutter-recovery-word-display). R (including View
+entered) and E (passphrase/extra word) remain native. Flutter owns presentation
+and reference retirement; native/Rust retains secret authority and cleanup.
+
+### Backup quiz boundary
+
+Q uses W's accepted display-word/residue exception; R/E remain native.
+Native/Rust owns the exact create draft, RNG/exclusions, challenge generation,
+slot verification, three shared mistakes across 24 rounds, completion proof
+and erase. Flutter owns presentation, feedback and reference retirement.
+
+Accessibility, lifecycle protection, residual-memory acceptance and cutover
+requirements follow the same [security exception](SECURITY.md#flutter-recovery-word-display).
 
 ### Operation-scoped credential boundary
 
