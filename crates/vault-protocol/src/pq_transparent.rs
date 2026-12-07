@@ -30,7 +30,7 @@ pub const PQ_SIGNATURE_BYTES: usize = 7_812;
 
 const REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-request/v1";
 
-fn encode_exact(
+pub(crate) fn encode_exact(
     body: impl Fn(&mut Encoder<&mut dyn Write<Error = ()>>) -> Result<(), Error>,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
     let mut counter = CountingWriter::default();
@@ -330,7 +330,7 @@ impl PqTransparentResponse {
     }
 }
 
-fn check_envelope(body: &[u8]) -> Result<(), Error> {
+pub(crate) fn check_envelope(body: &[u8]) -> Result<(), Error> {
     if body.is_empty() || body.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
@@ -377,7 +377,7 @@ pub enum PqTransparentReceiveStatus<T> {
     Complete(T),
 }
 
-/// Reassembles one of the two families. Any error clears the pending session.
+/// Reassembles one post-quantum family. Any error clears the pending session.
 pub struct PqTransparentReassembler<T> {
     inner: BoundedUrReassembler,
     decode: fn(&[u8]) -> Result<T, Error>,
@@ -385,25 +385,36 @@ pub struct PqTransparentReassembler<T> {
 
 impl PqTransparentReassembler<PqTransparentRequest> {
     pub fn requests(lifetime: ReassemblyLifetime) -> Self {
-        Self {
-            inner: BoundedUrReassembler::new(lifetime, STANDARD_UR_ADMISSION)
-                .with_family(UrMessageType::PqRequest),
-            decode: PqTransparentRequest::decode,
-        }
+        Self::new(
+            lifetime,
+            UrMessageType::PqRequest,
+            PqTransparentRequest::decode,
+        )
     }
 }
 
 impl PqTransparentReassembler<PqTransparentResponse> {
     pub fn responses(lifetime: ReassemblyLifetime) -> Self {
-        Self {
-            inner: BoundedUrReassembler::new(lifetime, STANDARD_UR_ADMISSION)
-                .with_family(UrMessageType::PqResponse),
-            decode: PqTransparentResponse::decode,
-        }
+        Self::new(
+            lifetime,
+            UrMessageType::PqResponse,
+            PqTransparentResponse::decode,
+        )
     }
 }
 
 impl<T> PqTransparentReassembler<T> {
+    pub(crate) fn new(
+        lifetime: ReassemblyLifetime,
+        family: UrMessageType,
+        decode: fn(&[u8]) -> Result<T, Error>,
+    ) -> Self {
+        Self {
+            inner: BoundedUrReassembler::new(lifetime, STANDARD_UR_ADMISSION).with_family(family),
+            decode,
+        }
+    }
+
     /// Cancels the pending session and discards all accumulated state.
     pub fn cancel(&mut self) {
         self.inner.reset();
