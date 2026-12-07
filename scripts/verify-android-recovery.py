@@ -27,7 +27,7 @@ def run(command, *, timeout=60, cwd=ROOT):
 
 def source_identity():
     paths = run(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
-                 "app/android", "app/lib", "app/assets", "crates", "fixtures/native-vault",
+                 "app/android", "app/lib", "app/assets", "crates", "third_party", "fixtures/native-vault",
                  "app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
                  "scripts/verify-android-recovery.py", "scripts/build-mobile-native.sh",
                  "scripts/inspect-android-artifact.py", "scripts/decode-qr-raster.swift", "scripts/receive-address-qr.swift"])
