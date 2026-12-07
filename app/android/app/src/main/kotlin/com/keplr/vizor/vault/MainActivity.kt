@@ -2080,8 +2080,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 val call = if (converted) MethodCall(incoming.method, (incoming.arguments as Map<*, *>) - "operation") else incoming
-                val observedResult = securityLogObserver.wrap(call, originalResult)
-                val result = if (converted) CredentialOperationAdmission(operation as String, registry, observedResult,
+                val result = if (converted) CredentialOperationAdmission(operation as String, registry, originalResult,
                     selectionSession = { value ->
                         if (call.method == "vaultInspect" && value?.get("status") == "opened" ||
                             call.method == "launchVaultPasscodeChange" && value?.get("status") == "changed")
@@ -2089,7 +2088,8 @@ open class MainActivity : FlutterActivity() {
                     }, nativeFailure = { code ->
                         if (code in setOf("vault_storage", "vault_custody_missing", "vault_custody_corrupt"))
                             appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
-                    }) else observedResult
+                    }, observeCompletion = { securityLogObserver.wrap(call, it) })
+                    else securityLogObserver.wrap(call, originalResult)
                 AndroidAutoLock.checkBeforeAdmission()
                 if (autoLockSettings.handle(call, result)) return@setMethodCallHandler
                 if (securityLogObserver.handle(call, result)) return@setMethodCallHandler
@@ -2179,7 +2179,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (call.method == "configureVaultBiometrics") {
-                    if (call.arguments != null) {
+                    if (call.arguments != emptyMap<String, Any?>()) {
                         result.error("invalid_argument", "Biometric configuration takes no arguments.", null)
                     } else configureVaultBiometrics(result)
                     return@setMethodCallHandler
