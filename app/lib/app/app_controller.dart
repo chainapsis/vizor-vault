@@ -29,6 +29,7 @@ import '../core/native/native_outcome.dart';
 import '../core/native/native_support_diagnostic.dart';
 import '../features/settings/native/one_time_address_verification_client.dart';
 import '../core/native/privacy_event_client.dart';
+import '../core/native/word_display_contract.dart';
 import '../features/settings/native/qr_auto_close_client.dart';
 import '../features/settings/native/auto_lock_client.dart';
 import '../core/qr/qr_lifetime.dart';
@@ -3131,7 +3132,14 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> launchPhraseView() async {
+  Future<void> launchPhraseView({
+    Future<PhraseOutcome> Function(
+      String,
+      Future<void> Function(),
+      bool Function(),
+    )?
+    viewAuthorized,
+  }) async {
     if (!canViewRecoveryWords ||
         !phraseAcknowledged ||
         stage != AppStage.phraseView) {
@@ -3159,7 +3167,30 @@ class AppController extends ChangeNotifier {
         operation: NativeOperation.phrase,
       );
       read.readReturn = result.protectedReadReturn;
-      result.valueOrThrow;
+      var outcome = result.valueOrThrow;
+      if (outcome == PhraseOutcome.readAuthorized) {
+        if (viewAuthorized == null) {
+          throw const NativeFailure('phrase_unavailable');
+        }
+        if (_disposed ||
+            !_active ||
+            epoch != _phraseEpoch ||
+            !_operationIsCurrent(lease)) {
+          return;
+        }
+        final wordSelection = WalletSelectionController.latest;
+        outcome = await viewAuthorized(
+          id,
+          () => _phrase.cancel(id),
+          () =>
+              WalletSelectionController.latest == wordSelection &&
+              !_disposed &&
+              _active &&
+              epoch == _phraseEpoch &&
+              _operationIsCurrent(lease) &&
+              stage == AppStage.phraseView,
+        );
+      }
       if (_disposed || epoch != _phraseEpoch || !_operationIsCurrent(lease)) {
         return;
       }
@@ -3171,6 +3202,10 @@ class AppController extends ChangeNotifier {
           await _latePrivateFault(read, failure, phrase: true);
         }
         return;
+      }
+      if (failure is WordDisplayTerminationFailure &&
+          failure.cleanupUncertain) {
+        _setupCleanupFault = true;
       }
       if (NativeFailureInfo(failure).deferred) {
         phraseMessage = null;
@@ -3191,7 +3226,9 @@ class AppController extends ChangeNotifier {
         if (_disposed || epoch != _phraseEpoch) return;
         if (uncertain) _setupCleanupFault = true;
       }
-      phraseMessage = _setupCleanupFault
+      phraseMessage = failure.code == 'vault_recovery_screenshot_exposure'
+          ? AppMessage.phraseScreenshotExposure
+          : _setupCleanupFault
           ? AppMessage.custodyCleanupUncertain
           : switch (NativeFailureInfo(failure).kind) {
               // Deliberate native Cancel returns PhraseOutcome.cancelled.

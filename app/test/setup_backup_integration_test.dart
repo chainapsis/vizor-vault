@@ -1,4 +1,8 @@
 import 'support/credential_terminal_fixture.dart';
+import 'support/word_display_actor.dart';
+
+import 'package:vizor_vault/core/native/word_display_contract.dart';
+import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
 
 import 'dart:async';
 
@@ -26,6 +30,10 @@ void main() {
   testWidgets(
     'native public facts enable local actions and saving keeps the same disabled ground',
     (tester) async {
+      TestWidgetsFlutterBinding.ensureInitialized()
+          .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final words = WordDisplayActor();
+      addTearDown(words.dispose);
       final rig = RetirementRig(
         recoveryClient: PlatformRecoveryClient(
           credentialOperations: const TerminalCredentialRunner(),
@@ -74,7 +82,16 @@ void main() {
               revision = 3;
               return packet(phase, revision);
             }
-            if (args['action'] == 'revealWords') return nativeQuiz.future;
+            if (args['action'] == 'revealWords') {
+              phase = 'wordsReady';
+              revision = 4;
+              return packet(phase, revision);
+            }
+            if (args['action'] == 'beginQuiz') {
+              expect(words.delivered!.disposed, isTrue);
+              words.end(WordDisplayEnd.continued);
+              return nativeQuiz.future;
+            }
             expect(args['action'], 'save');
             phase = 'saving';
             revision = 6;
@@ -98,7 +115,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
-          home: ProductShell(controller: rig.app),
+          home: ProductShell(controller: rig.app, wordClient: words),
         ),
       );
       final launched = rig.app.launchRecovery(RecoveryMode.create);
@@ -118,6 +135,14 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.setupBackupRevealWords));
       await tester.pump();
       expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
+      expect(find.byType(WordDisplayScreen), findsOneWidget);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+      await tester.tap(vaultControl('vault.wordDisplay.continue'));
+      await tester.pump();
+      expect(words.delivered!.disposed, isTrue);
       expect(rig.app.nativePresentationCovered, isTrue);
       phase = 'backupConfirmed';
       revision = 5;

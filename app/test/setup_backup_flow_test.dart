@@ -14,6 +14,7 @@ final class BackupClient implements RecoveryClient {
   int generation = 0, cancellations = 0, waits = 0;
   final actions = <SetupBackupAction>[];
   SetupFlowSnapshot? next, cancellation;
+  Object? cancellationFailure;
   Completer<SetupFlowSnapshot> completion = Completer();
   final terminations = <int, Completer<SetupFlowSnapshot>>{};
 
@@ -75,6 +76,7 @@ final class BackupClient implements RecoveryClient {
   @override
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot frame) async {
     cancellations++;
+    if (cancellationFailure case final failure?) throw failure;
     return cancellation ?? receipt(SetupFlowPhase.cancelled, 20);
   }
 
@@ -209,14 +211,20 @@ void main() {
     expect(flow.canEdit, isFalse);
     await flow.continueBackup(SetupBackupAction.save);
     expect(client.actions, isEmpty);
-    client.next = client.receipt(SetupFlowPhase.backupExhausted, 5);
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
     await flow.continueBackup(SetupBackupAction.revealWords);
+    client.next = client.receipt(SetupFlowPhase.backupExhausted, 5);
+    await flow.continueBackup(SetupBackupAction.beginQuiz);
     expect(flow.canActOnBackup, isTrue);
-    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 7);
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 6);
     await flow.continueBackup(SetupBackupAction.showWordsAgain);
+    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 7);
+    await flow.continueBackup(SetupBackupAction.beginQuiz);
     expect(client.actions, [
       SetupBackupAction.revealWords,
+      SetupBackupAction.beginQuiz,
       SetupBackupAction.showWordsAgain,
+      SetupBackupAction.beginQuiz,
     ]);
     await flow.cancel();
     expect(await run, RecoveryOutcome.cancelled);
@@ -233,8 +241,10 @@ void main() {
         await flush();
         client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
         await flow.continueFlow();
-        client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
+        client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
         await flow.continueBackup(SetupBackupAction.revealWords);
+        client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
+        await flow.continueBackup(SetupBackupAction.beginQuiz);
         client.next = client.receipt(SetupFlowPhase.saving, 6);
         await flow.continueBackup(SetupBackupAction.save);
         expect(flow.canGoBack, isFalse);
@@ -280,8 +290,10 @@ void main() {
     await flush();
     client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
     await flow.continueFlow();
-    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
     await flow.continueBackup(SetupBackupAction.revealWords);
+    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
+    await flow.continueBackup(SetupBackupAction.beginQuiz);
     client.next = client.receipt(SetupFlowPhase.saving, 6);
     await flow.continueBackup(SetupBackupAction.save);
     final completed = client.receipt(SetupFlowPhase.completed, 7);
@@ -315,8 +327,10 @@ void main() {
     await flush();
     client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
     await flow.continueFlow();
-    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
     await flow.continueBackup(SetupBackupAction.revealWords);
+    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
+    await flow.continueBackup(SetupBackupAction.beginQuiz);
     client.next = client.receipt(SetupFlowPhase.saving, 6);
     await flow.continueBackup(SetupBackupAction.save);
     client.cancellation = SetupFlowSnapshot(
@@ -396,10 +410,11 @@ void main() {
             'revision': 5,
             'action': action.name,
           });
-          return packet(
-            action == SetupBackupAction.save ? 'saving' : 'backupConfirmed',
-            action == SetupBackupAction.save ? 6 : 7,
-          );
+          return packet(switch (action) {
+            SetupBackupAction.save => 'saving',
+            SetupBackupAction.beginQuiz => 'backupConfirmed',
+            _ => 'wordsReady',
+          }, action == SetupBackupAction.save ? 6 : 7);
         });
         await client.continueBackup(frame, action);
       }

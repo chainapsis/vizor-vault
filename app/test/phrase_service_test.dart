@@ -16,32 +16,34 @@ void main() {
       throwsA(isA<NativeFailure>().having((value) => value.code, 'code', code));
   tearDown(() => mockCredentialMethods(messenger, channel, null));
 
-  test('phrase viewing exchanges only exact id and terminal status', () async {
-    for (final outcome in PhraseOutcome.values) {
-      mockCredentialMethods(messenger, channel, (call) async {
-        if (call.method == 'launchPhraseView') return null;
-        expect(call.method, 'awaitPhraseViewTerminal');
-        expect(call.arguments, {'version': 1, 'id': id});
-        return {'version': 1, 'id': id, 'status': outcome.name};
-      });
-      expect(
+  test(
+    'phrase authentication returns only exact word-free read authorization',
+    () async {
+      for (final outcome in [PhraseOutcome.readAuthorized]) {
+        mockCredentialMethods(messenger, channel, (call) async {
+          expect(call.method, 'launchPhraseView');
+          expect(call.arguments, {'version': 1, 'id': id});
+          return {'version': 1, 'id': id, 'status': outcome.name};
+        });
+        expect(
+          await PlatformPhraseViewClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).launch(id),
+          outcome,
+        );
+      }
+      for (final status in ['closed', 'absent']) {
+        mockCredentialMethods(messenger, channel, (call) async {
+          expect(call.method, 'cancelPhraseView');
+          expect(call.arguments, {'version': 1, 'id': id});
+          return {'version': 1, 'id': id, 'status': status};
+        });
         await PlatformPhraseViewClient(
           credentialOperations: const TerminalCredentialRunner(),
-        ).launch(id),
-        outcome,
-      );
-    }
-    for (final status in ['closed', 'absent']) {
-      mockCredentialMethods(messenger, channel, (call) async {
-        expect(call.method, 'cancelPhraseView');
-        expect(call.arguments, {'version': 1, 'id': id});
-        return {'version': 1, 'id': id, 'status': status};
-      });
-      await PlatformPhraseViewClient(
-        credentialOperations: const TerminalCredentialRunner(),
-      ).cancel(id);
-    }
-  });
+        ).cancel(id);
+      }
+    },
+  );
 
   test(
     'expanded secret-shaped or mismatched replies never become success',

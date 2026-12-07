@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/native/native_client.dart';
 import '../../../core/native/privacy_event_client.dart';
+import '../../../core/native/word_display_contract.dart';
 import '../model/setup_lock_options.dart';
 import '../native/recovery_client.dart';
 
@@ -29,6 +30,8 @@ final class SetupFlowController extends ChangeNotifier {
   bool cleanupUncertain = false;
   SetupCredentialMethod method = SetupCredentialMethod.pin;
   bool useBiometrics = false;
+  bool biometricReminder = false;
+  NativeFailure? _wordFailure;
 
   bool get canContinue => canEdit;
   bool get canEdit =>
@@ -58,6 +61,8 @@ final class SetupFlowController extends ChangeNotifier {
     result.ignore();
     _terminal = terminal;
     _mode = mode;
+    biometricReminder = false;
+    _wordFailure = null;
     _owner = null;
     _publicFrame = null;
     _cancelRequested = false;
@@ -215,7 +220,8 @@ final class SetupFlowController extends ChangeNotifier {
     } catch (_) {
       if (identical(_terminal, terminal) && !terminal!.isCompleted) {
         cleanupUncertain = true;
-        _fail(const NativeFailure('vault_storage'));
+        // Cleanup uncertainty keeps its fence without replacing W's cause.
+        _fail(_wordFailure ?? const NativeFailure('vault_storage'));
       }
     }
   }();
@@ -225,6 +231,9 @@ final class SetupFlowController extends ChangeNotifier {
     final failure = error is NativeFailure
         ? error
         : const NativeFailure('recovery_unavailable');
+    if (error is WordDisplayTerminationFailure && error.cleanupUncertain) {
+      cleanupUncertain = true;
+    }
     _cancelRequested = true;
     _publicFrame = null;
     _nativeCovered = true;
@@ -263,6 +272,7 @@ final class SetupFlowController extends ChangeNotifier {
     if (_mode != RecoveryMode.create &&
         const {
           SetupFlowPhase.backupIntroduction,
+          SetupFlowPhase.wordsReady,
           SetupFlowPhase.backupExhausted,
           SetupFlowPhase.backupConfirmed,
           SetupFlowPhase.saving,
@@ -273,6 +283,20 @@ final class SetupFlowController extends ChangeNotifier {
       return;
     }
     _owner = frame;
+    if (frame.phase == SetupFlowPhase.backupIntroduction) {
+      biometricReminder = frame.biometricNotice == SetupBiometricNotice.later;
+    }
+    final wordFailure = _wordFailure;
+    if (wordFailure != null &&
+        frame.phase.terminal &&
+        frame.phase != SetupFlowPhase.completed &&
+        (frame.phase != SetupFlowPhase.failed ||
+            frame.code == 'vault_storage' ||
+            wordFailure.code == 'vault_recovery_screenshot_exposure')) {
+      if (frame.code == 'vault_storage') cleanupUncertain = true;
+      _fail(wordFailure);
+      return;
+    }
     switch (frame.phase) {
       case SetupFlowPhase.lockChoice:
         _publicFrame = frame;
@@ -281,6 +305,7 @@ final class SetupFlowController extends ChangeNotifier {
         useBiometrics = frame.useBiometrics!;
         _notify();
       case SetupFlowPhase.backupIntroduction:
+      case SetupFlowPhase.wordsReady:
       case SetupFlowPhase.backupExhausted:
       case SetupFlowPhase.backupConfirmed:
       case SetupFlowPhase.saving:
@@ -315,6 +340,43 @@ final class SetupFlowController extends ChangeNotifier {
     if (terminal != null && !terminal.isCompleted) {
       terminal.completeError(failure);
     }
+  }
+
+  bool ownsWordDisplay(SetupFlowSnapshot frame) =>
+      active &&
+      !_terminal!.isCompleted &&
+      _owner?.id == frame.id &&
+      _owner?.generation == frame.generation &&
+      _owner?.revision == frame.revision &&
+      _owner?.phase == SetupFlowPhase.wordsReady;
+
+  Future<void> cancelWordDisplay(SetupFlowSnapshot frame) async {
+    if (ownsWordDisplay(frame)) await cancel();
+  }
+
+  void recordWordDisplayFailure(
+    SetupFlowSnapshot frame,
+    NativeFailure failure,
+  ) {
+    if (!ownsWordDisplay(frame)) return;
+    if (failure.code == 'vault_storage' ||
+        (failure is WordDisplayTerminationFailure &&
+            failure.cleanupUncertain)) {
+      cleanupUncertain = true;
+    }
+    if (_wordFailure == null ||
+        failure.code == 'vault_recovery_screenshot_exposure') {
+      _wordFailure = failure.code == 'phrase_unavailable'
+          ? const NativeFailure('recovery_unavailable')
+          : failure;
+    }
+  }
+
+  Future<void> failWordDisplay(
+    SetupFlowSnapshot frame,
+    NativeFailure failure,
+  ) async {
+    if (ownsWordDisplay(frame)) await _failAfterCleanup(failure);
   }
 
   @override

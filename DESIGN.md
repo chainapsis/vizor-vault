@@ -516,7 +516,7 @@ wallet, flow or native operation identity. The route owns its role registry.
 The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
 520 pt content maximum. The native setup owner remains admitted while this
-public page is visible. Enable Continue after its exact rendered-frame ACK;
+public page is visible. Continue uses its exact native owner/revision;
 conceal the preceding input and semantics before credential entry. On iOS,
 Set Back erases input and returns to the same owner's Flutter Lock;
 Confirm Back returns to Set. Android Set/password Back cancels setup,
@@ -524,9 +524,13 @@ while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
 uses opaque ground, never a captured secret image. Creation's covered-word
 introduction, Check your paper and Backup confirmed use the shared Flutter
 scaffold under the same native owner. Render only fixed decorative placeholders
-before Show words. Individual display words and quiz choices use the bounded
-Flutter exception above; draft authority and completion proof stay native.
-Each public action waits for its exact rendered-frame ACK. Restore keeps its
+before Show words. Authorized W uses the shared Flutter scaffold and a read-only
+dark card with all 24 numbered cells, reflowing from three to one column with
+available width and text scale. Keep word styling and the full warning; expose
+only Word 1–24 semantics and the public accessibility privacy notice. Hide/Back
+and Continue dispose before native cleanup or Q handoff, with no snapshot or
+outgoing reveal. Quiz choices use the same Security exception; draft authority and proof stay
+native. Restore keeps its
 native word-24/checksum/Continue form through its covered-word busy state.
 Match the shared roles, palette, scale and progress. For creation and restore,
 use three segments: **Prepare**, **Lock**, and **Back up**. Inside **Lock**, fill

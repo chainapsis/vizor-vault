@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'credential_operation_contract.dart';
 import 'secret_payload.dart';
+import 'word_display_contract.dart';
 
 abstract interface class CredentialOperationRunner {
   Future<void> revoke(String operation);
@@ -30,7 +31,7 @@ abstract interface class CredentialOperationClient {
 
 /// Sole bounded secret-channel handler. Events never wait for a rendered frame.
 final class PlatformCredentialOperationClient
-    implements CredentialOperationClient {
+    implements CredentialOperationClient, WordDisplayClient {
   PlatformCredentialOperationClient({BinaryMessenger? messenger})
     : _messenger =
           messenger ?? ServicesBinding.instance.defaultBinaryMessenger {
@@ -46,6 +47,9 @@ final class PlatformCredentialOperationClient
   final _covers = StreamController<PrivacyCover>.broadcast(sync: true);
   final _revocations = StreamController<OperationRevoked>.broadcast(sync: true);
   bool _disposed = false;
+  PrivacyCover? _lastWordPrivacy;
+  @override
+  PrivacyCover? get wordPrivacy => _lastWordPrivacy;
   @override
   Stream<PrivacyCover> get privacyCovers => _covers.stream;
   @override
@@ -132,7 +136,48 @@ final class PlatformCredentialOperationClient
 
   Future<Object?> _call(String method, Map<String, Object> fields) =>
       _send(_codec.encodeMethodCall(MethodCall(method, fields)));
-  Future<Object?> _send(ByteData owned) async {
+  Future<Object?> _send(ByteData owned) =>
+      _exchange(owned, _codec.decodeEnvelope);
+
+  @override
+  Future<WordDisplayReply> awaitWordTerminal(WordDisplayRequest request) =>
+      _wordCall(request, terminal: true);
+
+  @override
+  Future<WordDisplayReply> consumeWords(WordDisplayRequest request) =>
+      _wordCall(request, terminal: false);
+
+  Future<WordDisplayReply> _wordCall(
+    WordDisplayRequest request, {
+    required bool terminal,
+  }) {
+    if (!request.valid) {
+      throw const CredentialFailure(CredentialFailureCode.invalidRequest);
+    }
+    // send is invoked synchronously, so a parked terminal reply cannot hold the
+    // next consume/credential send. Native must preserve FIFO admission too.
+    return _exchange(
+      _codec.encodeMethodCall(
+        MethodCall(
+          request.method(terminal ? 'awaitTerminal' : 'consume'),
+          request.fields,
+        ),
+      ),
+      (reply) => WordDisplayReply.parse(
+        _codec.decodeEnvelope(reply),
+        request,
+        terminal: terminal,
+      ),
+      wipeReply: true,
+    );
+  }
+
+  Future<T> _exchange<T>(
+    ByteData owned,
+    T Function(ByteData) decode, {
+    bool wipeReply = false,
+  }) async {
+    ByteData? ownedReply;
     try {
       if (_disposed || owned.lengthInBytes > credentialEnvelopeLimit) {
         throw const CredentialFailure(CredentialFailureCode.transport);
@@ -146,10 +191,24 @@ final class PlatformCredentialOperationClient
           reply.getUint8(0) != 0) {
         throw const CredentialFailure(CredentialFailureCode.transport);
       }
-      return _codec.decodeEnvelope(reply);
+      if (wipeReply) {
+        // Engine replies are borrowed and may be immutable. Only this bounded
+        // copy is ours to wipe; the engine allocation has no erasure guarantee.
+        ownedReply = ByteData.sublistView(
+          Uint8List.fromList(
+            reply.buffer.asUint8List(reply.offsetInBytes, reply.lengthInBytes),
+          ),
+        );
+      }
+      return decode(ownedReply ?? reply);
     } catch (_) {
       throw const CredentialFailure(CredentialFailureCode.transport);
     } finally {
+      if (ownedReply != null) {
+        ownedReply.buffer
+            .asUint8List(ownedReply.offsetInBytes, ownedReply.lengthInBytes)
+            .fillRange(0, ownedReply.lengthInBytes, 0);
+      }
       owned.buffer
           .asUint8List(owned.offsetInBytes, owned.lengthInBytes)
           .fillRange(0, owned.lengthInBytes, 0);
@@ -164,7 +223,13 @@ final class PlatformCredentialOperationClient
         final call = _codec.decodeMethodCall(message);
         if (call.method == 'privacyCover') {
           final cover = PrivacyCover.parse(call.arguments);
-          if (cover != null) _covers.add(cover);
+          if (cover != null) {
+            if (_lastWordPrivacy == null ||
+                cover.supersedes(_lastWordPrivacy!)) {
+              _lastWordPrivacy = cover;
+            }
+            _covers.add(cover);
+          }
         } else if (call.method == 'operationRevoked') {
           final revoked = OperationRevoked.parse(call.arguments);
           if (revoked != null) _revocations.add(revoked);

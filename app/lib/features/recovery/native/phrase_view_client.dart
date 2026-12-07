@@ -7,17 +7,16 @@ import 'package:flutter/services.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_outcome.dart';
 import '../../../core/native/privacy_event_client.dart';
-import '../../../core/native/credential_admission_failure.dart';
 
-enum PhraseOutcome { closed, cancelled }
+enum PhraseOutcome { readAuthorized, closed, cancelled }
 
 abstract interface class PhraseViewClient {
   Future<PhraseOutcome> launch(String id);
   Future<void> cancel(String id);
 }
 
-/// Only a correlation id and terminal status cross this channel. Words and
-/// native custody handles never enter Flutter or the companion protocol.
+/// Only a correlation id and nonsecret authorization cross this purpose API.
+/// Display words use the separate one-shot bounded secret-channel decoder.
 class PlatformPhraseViewClient implements PhraseViewClient {
   PlatformPhraseViewClient({this.credentialOperations});
   final CredentialOperationRunner? credentialOperations;
@@ -42,31 +41,6 @@ class PlatformPhraseViewClient implements PhraseViewClient {
     }
   }
 
-  Future<Map<String, dynamic>?> _awaitTerminal(String id) async {
-    const codec = StandardMethodCodec();
-    final packet = codec.encodeMethodCall(
-      MethodCall('awaitPhraseViewTerminal', _arguments(id)),
-    );
-    try {
-      final reply = await _channel.binaryMessenger.send(_channel.name, packet);
-      if (reply == null ||
-          reply.lengthInBytes < 2 ||
-          reply.lengthInBytes > credentialEnvelopeLimit) {
-        throw const NativeFailure('invalid_phrase_result');
-      }
-      if (reply.getUint8(0) != 0) throw credentialAdmissionFailure(reply);
-      final value = codec.decodeEnvelope(reply);
-      if (value is! Map || value.keys.any((key) => key is! String)) {
-        throw const NativeFailure('invalid_phrase_result');
-      }
-      return Map<String, dynamic>.from(value);
-    } finally {
-      packet.buffer
-          .asUint8List(packet.offsetInBytes, packet.lengthInBytes)
-          .fillRange(0, packet.lengthInBytes, 0);
-    }
-  }
-
   @override
   Future<PhraseOutcome> launch(String id) async {
     String? operation;
@@ -85,15 +59,13 @@ class PlatformPhraseViewClient implements PhraseViewClient {
           receipt.value == null) {
         return PhraseOutcome.cancelled;
       }
-      if (receipt.outcome != CredentialOutcome.completed ||
-          receipt.value != null) {
+      if (receipt.outcome != CredentialOutcome.completed) {
         throw const NativeFailure('invalid_phrase_result');
       }
-      final value = await _awaitTerminal(id);
+      final value = credentialPurposeValue(receipt);
       _validate(value, id);
       return switch (value!['status']) {
-        'closed' => PhraseOutcome.closed,
-        'cancelled' => PhraseOutcome.cancelled,
+        'readAuthorized' => PhraseOutcome.readAuthorized,
         _ => throw const NativeFailure('invalid_phrase_result'),
       };
     } on NativeFailure {
