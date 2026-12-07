@@ -785,7 +785,10 @@ void main() {
             if (scale == 1 && target == 'confirmation') {
               expect(
                 tester.getRect(find.text('Both entries match')).bottom,
-                lessThanOrEqualTo(viewport.bottom - 12),
+                lessThanOrEqualTo(viewport.bottom - 4),
+                reason:
+                    'The rule/footer clearance has a 4pt minimum; other '
+                    'fitting-group tests retain 12pt when room permits.',
               );
             }
             expect(tester.testTextInput.hasAnyClients, isTrue);

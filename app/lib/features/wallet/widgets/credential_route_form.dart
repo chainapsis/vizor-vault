@@ -747,6 +747,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                       (frame.isSetup ? 8 : 0)) *
                   (1 - progress);
     var end = field.bottom;
+    var bottomClearance = 12.0;
     // The keyed message may still be inactive for this layout pass after its
     // blank paired-form feedback is removed. Only measure a mounted message.
     final message =
@@ -760,12 +761,23 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     }
     final rules = _passwordContentRect(_passwordRules);
     if (rules != null) {
+      final primary = frame.combinedPassword
+          ? _passwordContentRect(_primaryField)
+          : null;
+      if (primary != null) {
+        final spare = endpointViewport - (rules.bottom - primary.top);
+        if (spare >= 4) {
+          // Spend empty space above Continue before scrolling either card.
+          // The focused input still has the entire rules block below it.
+          bottomClearance = spare.clamp(4.0, 12.0);
+        }
+      }
       final dockedRulesBottom = rules.bottom;
-      if (dockedRulesBottom - field.top <= endpointViewport - 12) {
+      if (dockedRulesBottom - field.top <= endpointViewport - bottomClearance) {
         end = dockedRulesBottom;
       }
     }
-    var target = math.max(0.0, end - endpointViewport + 12);
+    var target = math.max(0.0, end - endpointViewport + bottomClearance);
     if (progress == 0) {
       // Hardware and floating keyboards have no docked motion. Still reveal
       // the focused group after focus, window or text-scale changes.

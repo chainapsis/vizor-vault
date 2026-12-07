@@ -52,14 +52,15 @@ void main() {
     CredentialFlow flow, {
     Size size = const Size(375, 812),
     double scale = 1,
+    double safeTop = 47,
   }) async {
     debugDefaultTargetPlatformOverride = platform;
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = size
-      ..padding = const FakeViewPadding(top: 47, bottom: 34)
-      ..viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+      ..padding = FakeViewPadding(top: safeTop, bottom: 34)
+      ..viewPadding = FakeViewPadding(top: safeTop, bottom: 34);
     tester.platformDispatcher.textScaleFactorTestValue = scale;
     final actor = CredentialOperationActor();
     actor.onSubmit = (operation, _) async => actor.need(
@@ -108,6 +109,48 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    if (platform == TargetPlatform.iOS) {
+      for (final flow in [
+        CredentialFlow.setupCreate,
+        CredentialFlow.setupRestore,
+        CredentialFlow.change,
+      ]) {
+        testWidgets(
+          'iOS ${flow.name} Passwords accessory keeps both whole cards after confirmation keyboard resize',
+          (tester) async {
+            await mount(tester, platform, flow, safeTop: 50);
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 334);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 334);
+            await _paint(tester);
+            final scroll = Scrollable.of(
+              tester.element(_fields.first),
+              axis: Axis.vertical,
+            );
+            await announceKeyboardFrame(tester, startInset: 334, endInset: 344);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 344);
+            await tester.tap(_fields.last);
+            await _paint(tester);
+            final viewport = tester.getRect(find.byWidget(scroll.widget));
+            final first = tester.getRect(_fields.first);
+            final rules = tester.getRect(find.text(_ruleLabels.last));
+            expect(
+              first.top,
+              greaterThanOrEqualTo(viewport.top),
+              reason:
+                  'Both cards and all rules fit after reducing the empty footer gap: $first / $viewport / $rules',
+            );
+            expect(first.height, 76);
+            expect(tester.getSize(_fields.last).height, 76);
+            expect(rules.bottom, lessThanOrEqualTo(viewport.bottom - 4));
+            expect(
+              tester.getRect(_fields.last).bottom,
+              lessThanOrEqualTo(viewport.bottom - 12),
+            );
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
     for (final flow in [
       CredentialFlow.setupCreate,
       CredentialFlow.setupRestore,
