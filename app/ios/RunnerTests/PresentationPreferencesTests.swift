@@ -240,6 +240,314 @@ final class PresentationPreferencesTests: XCTestCase {
   }
 }
 
+private final class AutoLockHarness {
+  var clock: TimeInterval = 100
+  var protectedData = true
+  var locks = 0
+  var retirements = 0
+  var callbacks: [() -> Void] = []
+  lazy var owner = IOSAutoLockController(now: { [unowned self] in clock },
+    protectedDataAvailable: { [unowned self] in protectedData },
+    schedule: { [unowned self] _, callback in callbacks.append(callback); return {} },
+    requestLock: { [unowned self] in locks += 1 })
+  @discardableResult func background(_ seconds: Int) -> Bool {
+    owner.didEnterBackground(delaySeconds: seconds) { self.retirements += 1 }
+  }
+}
+
+final class AutoLockTests: XCTestCase {
+  func testCapturedPoliciesBoundaryAndDuplicateCallbacks() {
+    for delay in [0, 30, 60] {
+      let h = AutoLockHarness()
+      XCTAssertTrue(h.background(delay))
+      XCTAssertFalse(h.background(60))
+      XCTAssertEqual(h.retirements, 1)
+      if delay > 0 {
+        h.clock = 100 + Double(delay) - 0.001
+        h.callbacks.last?()
+        XCTAssertEqual(h.locks, 0)
+        h.clock = 100 + Double(delay)
+        XCTAssertFalse(h.owner.admitsProtectedWork())
+      }
+      XCTAssertEqual(h.locks, 1)
+      XCTAssertTrue(h.owner.requiresCover)
+      h.callbacks.forEach { $0() }
+      XCTAssertEqual(h.locks, 1)
+      h.owner.didLock()
+      h.owner.didBecomeActive()
+      XCTAssertTrue(h.owner.admitsProtectedWork())
+    }
+  }
+
+  func testQuickReturnCancelsOnlyDeadlineAndKeepsInputRetired() {
+    let h = AutoLockHarness()
+    h.background(30)
+    let stale = h.callbacks[0]
+    h.clock = 129.999
+    h.owner.didBecomeActive()
+    XCTAssertTrue(h.owner.admitsProtectedWork())
+    XCTAssertEqual(h.retirements, 1)
+    h.clock = 1_000
+    stale()
+    XCTAssertEqual(h.locks, 0)
+  }
+
+  func testSleepJumpOnResumeFencesRealLifecycleAdmissionUntilDrain() throws {
+    let h = AutoLockHarness()
+    let gate = IOSLifecycleGate(admission: { h.owner.admitsProtectedWork() })
+    gate.didBecomeActive()
+    let old = try XCTUnwrap(gate.ticketIfActive())
+    gate.didBecomeInactive()
+    h.background(60)
+    h.clock = 10_000
+    h.owner.didBecomeActive()
+    gate.didBecomeActive()
+    XCTAssertNil(gate.ticketIfActive())
+    XCTAssertTrue(gate.foregroundActive, "Public cleanup keeps OS truth while protected work is fenced")
+    XCTAssertFalse(gate.isCurrent(old))
+    XCTAssertEqual(h.locks, 1)
+    h.owner.didLock()
+    XCTAssertNotNil(gate.ticketIfActive())
+    XCTAssertFalse(gate.isCurrent(old))
+  }
+
+  func testTemporaryInactiveDoesNotStartGrace() throws {
+    let h = AutoLockHarness()
+    let gate = IOSLifecycleGate(admission: { h.owner.admitsProtectedWork() })
+    gate.didBecomeActive()
+    let old = try XCTUnwrap(gate.ticketIfActive())
+    gate.didBecomeInactive()
+    h.clock += 3_600
+    h.owner.didBecomeActive()
+    gate.didBecomeActive()
+    XCTAssertNotNil(gate.ticketIfActive())
+    XCTAssertFalse(gate.isCurrent(old))
+    XCTAssertEqual(h.locks, 0)
+    XCTAssertTrue(h.callbacks.isEmpty)
+  }
+
+  func testDeviceLockOverridesGraceAndCannotReleaseAdmissionBeforeDrain() {
+    let h = AutoLockHarness()
+    h.background(60)
+    h.clock += 1
+    h.protectedData = false
+    XCTAssertFalse(h.owner.admitsProtectedWork())
+    XCTAssertEqual(h.locks, 1)
+    h.owner.lockImmediately()
+    XCTAssertEqual(h.locks, 1)
+    h.protectedData = true
+    h.owner.didBecomeActive()
+    XCTAssertFalse(h.owner.admitsProtectedWork())
+    h.owner.didLock()
+    XCTAssertTrue(h.owner.admitsProtectedWork())
+  }
+
+  func testProtectedDataRemainsClosedAfterLockCompletesUntilAvailable() {
+    let h = AutoLockHarness()
+    h.owner.lockImmediately()
+    h.protectedData = false
+    h.owner.didLock()
+    XCTAssertFalse(h.owner.admitsProtectedWork())
+    XCTAssertTrue(h.owner.requiresCover)
+    XCTAssertEqual(h.locks, 1)
+    h.protectedData = true
+    XCTAssertTrue(h.owner.admitsProtectedWork())
+    h.owner.lockImmediately()
+    XCTAssertEqual(h.locks, 2)
+  }
+
+  func testStaleTimerCannotLockReplacementForegroundOrBackgroundEpoch() {
+    let h = AutoLockHarness()
+    h.background(30)
+    let old = h.callbacks[0]
+    h.clock = 110; h.owner.didBecomeActive()
+    h.clock = 120; h.background(60)
+    h.clock = 130; old()
+    XCTAssertEqual(h.locks, 0)
+    h.clock = 180; h.callbacks.last?()
+    XCTAssertEqual(h.locks, 1)
+  }
+
+  func testImmediateLockInvalidatesGraceAndCorruptClockFailsClosed() {
+    let h = AutoLockHarness()
+    h.background(60)
+    let old = h.callbacks[0]
+    h.owner.lockImmediately()
+    h.clock = 1_000; old()
+    XCTAssertEqual(h.locks, 1)
+    XCTAssertTrue(h.owner.requiresCover)
+    let invalid = AutoLockHarness()
+    invalid.clock = .nan
+    invalid.background(30)
+    XCTAssertEqual(invalid.locks, 1)
+    XCTAssertTrue(invalid.callbacks.isEmpty)
+  }
+
+  func testFreshProcessDoesNotRestoreAnyDeadlineOrUnlockedSession() {
+    let old = AutoLockHarness()
+    old.background(30)
+    let fresh = AutoLockHarness()
+    fresh.clock = 1_000
+    fresh.owner.didBecomeActive()
+    XCTAssertEqual(fresh.locks, 0)
+    XCTAssertTrue(fresh.callbacks.isEmpty)
+    // This owner never contains a selected session; Rust still starts locked.
+  }
+
+  func testStoreDefaultsAndExactPolicyReadbackWithoutBackups() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    XCTAssertEqual(try store.readAutoLockDelay(), 30)
+    for value in [0, 30, 60] {
+      try store.writeAutoLockDelay(value)
+      XCTAssertEqual(try IOSVaultPresentationStore(directory: path).readAutoLockDelay(), value)
+    }
+    XCTAssertTrue(try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    let file = path.appendingPathComponent("auto-lock.v1")
+    XCTAssertTrue(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    XCTAssertThrowsError(try store.writeAutoLockDelay(45))
+    XCTAssertEqual(try store.readAutoLockDelay(), 60)
+    for bad in [Data(), Data([1]), Data([2, 30]), Data([1, 45]), Data([1, 30, 0])] {
+      try bad.write(to: file)
+      XCTAssertThrowsError(try store.readAutoLockDelay())
+    }
+  }
+
+  func testStoreRejectsSymlinkAndUnavailableDirectory() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    try store.writeAutoLockDelay(30)
+    let file = path.appendingPathComponent("auto-lock.v1")
+    try FileManager.default.moveItem(at: file, to: path.appendingPathComponent("target"))
+    try FileManager.default.createSymbolicLink(atPath: file.path, withDestinationPath: path.appendingPathComponent("target").path)
+    XCTAssertThrowsError(try store.readAutoLockDelay())
+    let invalid = IOSVaultPresentationStore(directory: file)
+    XCTAssertThrowsError(try invalid.readAutoLockDelay())
+    XCTAssertThrowsError(try invalid.writeAutoLockDelay(60))
+  }
+
+  func testStrictSchemaRejectsBooleanFloatExtraAndUnsupportedValues() {
+    let codec = FlutterStandardMessageCodec.sharedInstance()
+    func parsed(_ arguments: [String: Any]) -> Int? {
+      IOSPresentationRequest.autoLockSet(codec.decode(codec.encode(arguments)))
+    }
+    for value in [0, 30, 60] { XCTAssertEqual(parsed(["version": 1, "delaySeconds": value]), value) }
+    for value: Any in [true, false, 0.0, 30.0, 60.0, -1, 1, 31, 120, "30", NSNull()] {
+      XCTAssertNil(parsed(["version": 1, "delaySeconds": value]))
+    }
+    XCTAssertNil(parsed(["version": true, "delaySeconds": 30]))
+    XCTAssertNil(parsed(["version": 1.0, "delaySeconds": 30]))
+    XCTAssertNil(parsed(["version": 1, "delaySeconds": 30, "extra": 0]))
+    XCTAssertNil(parsed(["version": 1]))
+  }
+
+  func testNativeChannelPersistsReadbackAndRejectsExpandedPackets() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    try onMain {
+      let admission = IOSRustAdmission()
+      let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
+        testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
+      let bridge = NativeBridge(testVault: vault, admission: admission)
+      bridge.testAutoLockStore = IOSVaultPresentationStore(directory: path)
+      bridge.testProtectedDataAvailable = { true }
+      bridge.testMultiWalletBackgroundLock = {}
+      let messenger = PresentationPreferencesTestMessenger()
+      bridge.configure(messenger: messenger, presenter: { nil })
+      bridge.didBecomeActive()
+      let codec = FlutterStandardMethodCodec.sharedInstance()
+      func call(_ method: String, _ arguments: [String: Any]) throws -> Any? {
+        codec.decodeEnvelope(try XCTUnwrap(messenger.call(method, arguments: arguments)))
+      }
+      let initial = try XCTUnwrap(try call("autoLockRead", ["version": 1]) as? [String: Any])
+      XCTAssertEqual(Set(initial.keys), ["version", "delaySeconds"])
+      XCTAssertEqual(initial["delaySeconds"] as? Int, 30)
+      for value in [0, 30, 60] {
+        let result = try XCTUnwrap(try call("autoLockSet", ["version": 1, "delaySeconds": value]) as? [String: Any])
+        XCTAssertEqual(Set(result.keys), ["version", "delaySeconds"])
+        XCTAssertEqual(result["delaySeconds"] as? Int, value)
+        XCTAssertEqual(try bridge.testAutoLockStore?.readAutoLockDelay(), value)
+      }
+      for arguments: [String: Any] in [
+        ["version": 1, "delaySeconds": true], ["version": 1, "delaySeconds": 30.0],
+        ["version": 1, "delaySeconds": 30, "extra": 0], ["version": 1, "delaySeconds": 45],
+      ] {
+        XCTAssertEqual((try call("autoLockSet", arguments) as? FlutterError)?.code, "invalid_argument")
+      }
+      XCTAssertEqual((try call("autoLockRead", ["version": 1, "extra": 0]) as? FlutterError)?.code, "invalid_argument")
+      XCTAssertEqual(try bridge.testAutoLockStore?.readAutoLockDelay(), 60)
+      try Data([1, 45]).write(to: path.appendingPathComponent("auto-lock.v1"))
+      XCTAssertEqual((try call("autoLockRead", ["version": 1]) as? FlutterError)?.code, "auto_lock_unavailable")
+      XCTAssertTrue(bridge.requiresPrivacyCover, "Read failure fences admission before replying")
+    }
+  }
+
+  func testNativeChannelWriteFailureEnforcesImmediateLock() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data([1]).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try onMain {
+      let admission = IOSRustAdmission()
+      let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
+        testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
+      let bridge = NativeBridge(testVault: vault, admission: admission)
+      bridge.testAutoLockStore = IOSVaultPresentationStore(directory: file)
+      bridge.testProtectedDataAvailable = { true }
+      bridge.testMultiWalletBackgroundLock = {}
+      let messenger = PresentationPreferencesTestMessenger()
+      bridge.configure(messenger: messenger, presenter: { nil })
+      bridge.didBecomeActive()
+      let bytes = try XCTUnwrap(messenger.call("autoLockSet", arguments: ["version": 1, "delaySeconds": 60]))
+      let error = FlutterStandardMethodCodec.sharedInstance().decodeEnvelope(bytes) as? FlutterError
+      XCTAssertEqual(error?.code, "auto_lock_unavailable")
+      XCTAssertTrue(bridge.requiresPrivacyCover)
+    }
+  }
+
+  func testNativeBackgroundRetiresCredentialWorkDuringGraceWithoutSelectionLock() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    let cancelled = expectation(description: "Unfinished credential operation retired immediately")
+    let selectionLock = expectation(description: "Grace must retain selected session")
+    selectionLock.isInverted = true
+    let admission = IOSRustAdmission()
+    let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
+      testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
+    let bridge = NativeBridge(testVault: vault, admission: admission)
+    try onMain {
+      let store = IOSVaultPresentationStore(directory: path)
+      try store.writeAutoLockDelay(30)
+      bridge.testAutoLockStore = store
+      bridge.testProtectedDataAvailable = { true }
+      bridge.testAllScenesBackground = { true }
+      bridge.testMultiWalletBackgroundLock = { selectionLock.fulfill() }
+      let flow = IOSWalletPasscodeChangeFlow(worker: DispatchQueue(label: "auto-lock-test"),
+        presenter: { _ in },
+        oldAttempt: { _, _, _ in XCTFail("Background cannot verify a credential"); throw IOSVaultFailure.storage },
+        newAttempt: { _, _, _ in XCTFail("Background cannot commit a credential"); throw IOSVaultFailure.storage },
+        release: { _ in })
+      flow.start { result in
+        if case .failure(.cancelled) = result { cancelled.fulfill() }
+        else { XCTFail("Expected exact credential cancellation") }
+      }
+      bridge.testInstallWalletPasscodeChange(flow, requestId: "public-auto-lock-test")
+      bridge.didBecomeActive()
+      bridge.didEnterBackground()
+      bridge.didEnterBackground()
+    }
+    wait(for: [cancelled], timeout: 2)
+    wait(for: [selectionLock], timeout: 0.05)
+    onMain { bridge.didBecomeActive() }
+  }
+
+  private func onMain<T>(_ body: () throws -> T) rethrows -> T {
+    if Thread.isMainThread { return try body() }
+    return try DispatchQueue.main.sync(execute: body)
+  }
+}
+
 private final class FakeEffects: IOSQrPresentationEffects {
   struct Snapshot {}
   var begins = 0, ends = 0

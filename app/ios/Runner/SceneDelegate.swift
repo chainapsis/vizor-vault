@@ -40,7 +40,7 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func sceneDidEnterBackground(_ scene: UIScene) {
     installPrivacyCover()
-    nativeBridge.resetSensitiveState()
+    nativeBridge.didEnterBackground()
     super.sceneDidEnterBackground(scene)
   }
 

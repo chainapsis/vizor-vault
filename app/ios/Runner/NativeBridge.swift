@@ -103,6 +103,15 @@ final class IOSLifecycleGate {
   private let lock = NSLock()
   private var isActive = false
   private var generation: UInt64 = 0
+  private let admission: () -> Bool
+
+  init(admission: @escaping () -> Bool = { true }) { self.admission = admission }
+
+  /// OS foreground truth for public cleanup/guidance, never protected admission.
+  var foregroundActive: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return isActive
+  }
 
   func didBecomeActive() {
     lock.lock()
@@ -119,12 +128,14 @@ final class IOSLifecycleGate {
   }
 
   func ticketIfActive() -> Ticket? {
+    guard admission() else { return nil }
     lock.lock()
     defer { lock.unlock() }
     return isActive ? Ticket(generation: generation) : nil
   }
 
   func isCurrent(_ ticket: Ticket) -> Bool {
+    guard admission() else { return false }
     lock.lock()
     defer { lock.unlock() }
     return isActive && ticket.generation == generation
@@ -332,7 +343,25 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   private let rustQueue = DispatchQueue(label: "com.keplr.vizor.vault.native-rust")
-  private let lifecycleGate = IOSLifecycleGate()
+  private lazy var lifecycleGate = IOSLifecycleGate(admission: { [weak self] in
+    self?.autoLock.admitsProtectedWork() == true
+  })
+  private var protectedDataObserver: NSObjectProtocol?
+  private lazy var autoLock = IOSAutoLockController(
+    protectedDataAvailable: { [weak self] in self?.protectedDataAvailable == true },
+    requestLock: { [weak self] in
+      let lock: () -> Void = { [weak self] in
+        self?.installCredentialCover()
+        self?.lockMultiWalletAfterBackground()
+      }
+      if Thread.isMainThread { lock() } else { DispatchQueue.main.async(execute: lock) }
+    })
+  private var protectedDataAvailable: Bool {
+    #if DEBUG
+    if let testProtectedDataAvailable { return testProtectedDataAvailable() }
+    #endif
+    return UIApplication.shared.isProtectedDataAvailable
+  }
   private let cameraAdmissions = IOSCameraAdmissionRegistry()
   private let captureCleanupRegistry = IOSCaptureCleanupRegistry()
   private let rustAdmission: IOSRustAdmission
@@ -723,7 +752,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { credentialPrompt != nil || credentialPresentations?.hasPresentation == true || entryWaitingPresentation != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
-    credentialPrompt?.requiresCover == true || credentialPresentations?.requiresCover == true || credentialPublicSurface?.requiresCover == true ||
+    !protectedDataAvailable || (autoLock.requiresCover && !lockGuidanceRendered) ||
+      credentialPrompt?.requiresCover == true || credentialPresentations?.requiresCover == true || credentialPublicSurface?.requiresCover == true ||
       multiWalletCleanupFault || (multiWalletBackgroundLockPending && !lockGuidanceRendered) ||
       (multiWalletRetirementRenderEpoch != nil && !lockGuidanceRendered) ||
       biometricSettings?.requiresPrivacyCover == true ||
@@ -828,6 +858,21 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     rustAdmission = admission
     vault = IOSVaultCoordinator(admission: admission)
     multiWallet = IOSMultiWalletStore()
+    installAutoLockProtection()
+  }
+
+  deinit {
+    if let protectedDataObserver { NotificationCenter.default.removeObserver(protectedDataObserver) }
+  }
+
+  private func installAutoLockProtection() {
+    _ = autoLock; _ = lifecycleGate
+    protectedDataObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+      object: nil, queue: .main) { [weak self] _ in
+        self?.installCredentialCover()
+        self?.autoLock.lockImmediately()
+      }
   }
 
   #if DEBUG
@@ -958,6 +1003,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testAfterWalletAdditionTransfer: (() -> Void)?
   var testMultiWalletBackgroundLockDeadline: (() -> TimeInterval)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
+  var testProtectedDataAvailable: (() -> Bool)?
+  var testAllScenesBackground: (() -> Bool)?
+  var testAutoLockStore: IOSVaultPresentationStore?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
@@ -982,6 +1030,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testGenericResult = testGenericResult
     self.testGenericReset = testGenericReset
     self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
+    installAutoLockProtection()
   }
   #endif
 
@@ -1793,10 +1842,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     multiWalletBackgroundLockPending = true
     publishMultiWalletRetirement("walletSelectionRetired")
+    retireWalletCredentialWork()
+    startMultiWalletBackgroundLockAttemptIfIdle()
+  }
+
+  private func retireWalletCredentialWork() {
     walletAttempt?.cancel()
     walletPasscodeChange?.cancel()
     biometricSettings?.revoke()
-    startMultiWalletBackgroundLockAttemptIfIdle()
   }
 
   private func lockVaultWallet(result: @escaping FlutterResult) {
@@ -1895,6 +1948,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               self.credentialPublicSurface?.retireUnderOpaqueSuccessor(ticket)
             }
             self.multiWalletBackgroundLockPending = false
+            self.autoLock.didLock()
             self.multiWalletBackgroundLockFailed = false
             let resume = self.multiWalletForegroundResumePending &&
               self.lifecycleGate.ticketIfActive() != nil
@@ -1919,7 +1973,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             // Keep only the selection-admission fence. Foreground activation
             // retries the exact command-6 drain; no custody file write occurred.
             let retry = retryableDrain && self.multiWalletForegroundResumePending &&
-              self.lifecycleGate.ticketIfActive() != nil
+              self.lifecycleGate.foregroundActive
             #if DEBUG
             self.testMultiWalletBackgroundLockDidFinish?()
             #endif
@@ -1961,7 +2015,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func publishWalletLockGuidanceIfNeeded() {
     guard walletLockFailureRequiresGuidance, lockGuidanceTicket == nil,
           credentialPresentations?.hasPresentation != true,
-          lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
+          lifecycleGate.foregroundActive, accountDisplayIsSafe,
           let publicSurface = credentialPublicSurface,
           let presenter = recoveryPresentationSource(),
           presenter.presentedViewController == nil,
@@ -2439,7 +2493,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     credentialPublicSurface = IOSCredentialPublicSurface(
       safe: { [weak self] in
         guard let self else { return false }
-        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+        return self.lifecycleGate.foregroundActive && self.accountDisplayIsSafe
       }, cover: { [weak self] in self?.installCredentialCover() },
       changed: { [weak self] in self?.notifyPrivacyCoverMayBeRemovedIfSafe() },
       fault: { [weak self] in self?.credentialPresentationFailed() },
@@ -2487,7 +2541,48 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     connectionPath.rebind(active: lifecycleGate.ticketIfActive() != nil)
   }
 
+  private func readAutoLockDelay() throws -> Int {
+    #if DEBUG
+    if let testAutoLockStore { return try testAutoLockStore.readAutoLockDelay() }
+    #endif
+    return try presentationStore.readAutoLockDelay()
+  }
+
+  private func writeAutoLockDelay(_ seconds: Int) throws {
+    #if DEBUG
+    if let testAutoLockStore { try testAutoLockStore.writeAutoLockDelay(seconds); return }
+    #endif
+    try presentationStore.writeAutoLockDelay(seconds)
+  }
+
+  func didEnterBackground() {
+    precondition(Thread.isMainThread)
+    let allScenesBackground: Bool
+    #if DEBUG
+    if let testAllScenesBackground { allScenesBackground = testAllScenesBackground() }
+    else { allScenesBackground = Self.allScenesBackground }
+    #else
+    allScenesBackground = Self.allScenesBackground
+    #endif
+    guard allScenesBackground else { return }
+    // Failure is strict immediate lock, never a silently restored grace default.
+    let delay = Result { try readAutoLockDelay() }
+    autoLock.didEnterBackground(delaySeconds: (try? delay.get()) ?? 0) { self.retireSensitiveState() }
+    if case .failure = delay { autoLock.lockImmediately() }
+  }
+
+  private static var allScenesBackground: Bool {
+    let scenes = UIApplication.shared.connectedScenes
+    return !scenes.contains { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive } &&
+      (!scenes.isEmpty || UIApplication.shared.applicationState == .background)
+  }
+
   func resetSensitiveState() {
+    retireSensitiveState()
+    autoLock.lockImmediately()
+  }
+
+  private func retireSensitiveState() {
     installCredentialCover()
     credentialBackgroundEpoch &+= 1
     retireEntryWaitingUnderPrivacyCover()
@@ -2500,6 +2595,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     backgroundRetiredCredentialPrompt = credentialPrompt
     credentialPresentations?.revoke(.cancelled, reason: "background")
     revokeQrKeepAwake()
+    retireWalletCredentialWork()
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
     qrPreferenceEpoch &+= 1
@@ -2531,7 +2627,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
     vault.didEnterBackground(allowIdleReset: !externalOwner)
-    lockMultiWalletAfterBackground()
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     let recordSigningRoundBackgroundDrain = {
       var passphraseContext = vault_passphrase_context_status()
@@ -2595,9 +2690,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func didBecomeActive() {
+    autoLock.didBecomeActive()
     connectionPath.didBecomeActive()
     lifecycleGate.didBecomeActive()
-    guard !multiWalletBackgroundLockPending else {
+    guard !multiWalletBackgroundLockPending, !autoLock.requiresCover else {
       multiWalletForegroundResumePending = true
       startMultiWalletBackgroundLockAttemptIfIdle()
       return
@@ -2725,6 +2821,21 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func handle(_ call: FlutterMethodCall, result originalResult: @escaping FlutterResult) {
     let result = securityLogObserver.wrap(call, original: originalResult)
     if securityLogObserver.handle(call, result: result) { return }
+
+    if call.method == "autoLockRead" || call.method == "autoLockSet" {
+      let requested = call.method == "autoLockSet" ? IOSPresentationRequest.autoLockSet(call.arguments) : nil
+      guard call.method == "autoLockRead" ? IOSPresentationRequest.read(call.arguments) : requested != nil else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid auto-lock request.")); return
+      }
+      do {
+        if let requested { try writeAutoLockDelay(requested) }
+        result(["version": 1, "delaySeconds": try readAutoLockDelay()])
+      } catch {
+        autoLock.lockImmediately()
+        result(Self.flutterError(code: "auto_lock_unavailable", message: "Auto-lock setting is unavailable."))
+      }
+      return
+    }
 
     if call.method == "attachPublicPresentationClient" {
       guard credentialPublicSurface?.attach(call.arguments) == true else {

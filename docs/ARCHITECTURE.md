@@ -418,3 +418,31 @@ Limits and camera/display contracts are in [QR transport](QR_TRANSPORT.md#bounds
 Custody, privacy, offline-device and distribution requirements are in the
 [security baseline](SECURITY.md). Synthetic fixture/proof success does not prove
 physical QR exchange, actual OS protection, paired-app acceptance or safe funds.
+
+## Auto-lock lifecycle
+
+The iOS process owner captures the app-wide native preference at actual process
+background: 0, 30 (fresh-install default) or 60 seconds. It uses the existing
+sleep-inclusive monotonic clock and rechecks expiry on foreground return and
+native protected admission, including queued worker currentness. Duplicate
+Scene/AppDelegate callbacks share one background epoch. Temporary inactivity
+does not start a grace period. A stale timer cannot lock a newer epoch.
+
+The global cover and private-input/operation retirement remain immediate during
+grace, including closure of the hidden passphrase context. Only the selected
+vault session may survive. Expiry, protected-data unavailability and preference
+failure fence admission before invoking the existing native selection lock and
+worker drain. Public cleanup/guidance uses OS foreground truth independently
+of protected admission, so a lock fence cannot hold its own cleanup hostage.
+Device unlock alone grants no vault access. No deadline or unlocked state is
+persisted; actual device-lock notification/quick-return behavior needs physical
+verification under the [security contract](SECURITY.md).
+
+The shared native channel accepts `autoLockRead` with exactly `{version:1}` and
+`autoLockSet` with exactly `{version:1,delaySeconds:0|30|60}`. A successful reply
+is exactly `{version:1,delaySeconds:0|30|60}` after native persistence/readback.
+Booleans, floats, extra keys and unsupported values return `invalid_argument`.
+Unreadable/corrupt preferences or failed writes force immediate lock and return
+`auto_lock_unavailable`; Dart must not substitute a grace default. The nonsecret
+preference uses the existing protected, backup-excluded app directory. A new
+setting applies to the next background epoch, never extends an existing one.
