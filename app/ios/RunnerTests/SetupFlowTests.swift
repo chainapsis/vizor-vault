@@ -169,16 +169,21 @@ final class SetupFlowTests: XCTestCase {
     flow.deliveredWords(.init(id: id, generation: 1, revision: 3))
     XCTAssertThrowsError(try flow.proceed(request(revision: 4, action: "beginQuiz")) { _ in XCTFail() })
     flow.deliveredWords(initialWords)
+    try flow.awaitTermination(request("awaitSetupTermination")) { _ in }
+    try flow.beginQuizScope(initialWords)
+    flow.continuedWords(initialWords)
     try flow.proceed(request(revision: 4, action: "beginQuiz")) { replies.append($0) }
     XCTAssertFalse(flow.matchesWords(initialWords))
-    flow.presentBackup(.backupExhausted)
+    try flow.publishQuiz(.exhausted)
     XCTAssertEqual(flow.revision, 6)
     XCTAssertThrowsError(try flow.proceed(request(revision: 6, action: "revealWords")) { _ in XCTFail() })
     try flow.proceed(request(revision: 6, action: "showWordsAgain")) { replies.append($0) }
     XCTAssertEqual(flow.revision, 7)
-    flow.deliveredWords(.init(id: id, generation: 1, revision: 7))
+    let retryWords = IOSWordDisplayRequest(id: id, generation: 1, revision: 7)
+    flow.deliveredWords(retryWords)
+    try flow.beginQuizScope(retryWords); flow.continuedWords(retryWords)
     try flow.proceed(request(revision: 7, action: "beginQuiz")) { replies.append($0) }
-    flow.presentBackup(.backupConfirmed)
+    try flow.publishQuiz(.confirmed)
     XCTAssertEqual(flow.revision, 9)
     try flow.proceed(request(revision: 9, action: "save")) { replies.append($0) }
     XCTAssertEqual(actions, [.revealWords, .beginQuiz, .showWordsAgain, .beginQuiz, .save])
@@ -189,27 +194,93 @@ final class SetupFlowTests: XCTestCase {
     XCTAssertEqual(replies.last?["phase"] as? String, "saving")
   }
 
-  private func acceptedSave(cancel: @escaping () -> Void = {}) throws -> IOSSetupFlowOwner {
+  private func acceptedSave(cancel: @escaping () -> Void = {}, terminal: @escaping IOSSetupFlowOwner.Reply = { _ in }) throws -> IOSSetupFlowOwner {
     let flow = owner(cancel: cancel)
     try flow.proceed(request()) { _ in }
     flow.presentBackup(.backupIntroduction)
     try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
-    flow.deliveredWords(.init(id: id, generation: 1, revision: 4))
+    let words = IOSWordDisplayRequest(id: id, generation: 1, revision: 4)
+    flow.deliveredWords(words)
+    try flow.awaitTermination(request("awaitSetupTermination"), reply: terminal)
+    try flow.beginQuizScope(words); flow.continuedWords(words)
     try flow.proceed(request(revision: 4, action: "beginQuiz")) { _ in }
-    flow.presentBackup(.backupConfirmed)
+    try flow.publishQuiz(.confirmed)
     try flow.proceed(request(revision: 6, action: "save")) { _ in }
     flow.acceptCreateSave()
     return flow
   }
 
+  func testQuizHandoffRequiresObservedSettledWordsAndAnswersPublishOnlyThroughAdvance() throws {
+    let flow = owner()
+    try flow.proceed(request()) { _ in }
+    flow.presentBackup(.backupIntroduction)
+    try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
+    let words = IOSWordDisplayRequest(id: id, generation: 1, revision: 4)
+    flow.deliveredWords(words)
+    XCTAssertThrowsError(try flow.beginQuizScope(words), "Parent termination must already be observed")
+    try flow.awaitTermination(request("awaitSetupTermination")) { _ in }
+    try flow.beginQuizScope(words)
+    defer { flow.finishQuizCleanup(confirmed: true) }
+    XCTAssertThrowsError(try flow.proceed(request(revision: 4, action: "beginQuiz")) { _ in })
+    flow.continuedWords(words)
+    try flow.proceed(request(revision: 4, action: "beginQuiz")) { _ in }
+    try flow.publishQuiz(.ready(round: 1, triesLeft: 3))
+    let revision = flow.revision
+    let read = IOSWordDisplayRequest(id: id, generation: 1, revision: revision, round: 1)
+    XCTAssertTrue(flow.matchesQuiz(read))
+    XCTAssertFalse(flow.matchesQuiz(.init(id: id, generation: 1, revision: revision - 1, round: 1)))
+    XCTAssertThrowsError(try flow.publishQuiz(.ready(round: 2, triesLeft: 3), advancing: true))
+    try flow.reserveQuizAnswer(read)
+    XCTAssertThrowsError(try flow.reserveQuizAnswer(read))
+    XCTAssertEqual(flow.revision, revision)
+    XCTAssertEqual(flow.snapshot["round"] as? Int, 1)
+    XCTAssertEqual(Set(flow.snapshot.keys), ["version", "id", "generation", "revision", "phase", "round", "triesLeft"])
+    XCTAssertThrowsError(try flow.proceed(request(revision: revision, action: "save")) { _ in })
+    try flow.publishQuiz(.ready(round: 1, triesLeft: 2), advancing: true)
+    XCTAssertEqual(flow.revision, revision + 1)
+    XCTAssertEqual(flow.snapshot["triesLeft"] as? Int, 2)
+    XCTAssertFalse(flow.matchesQuiz(read))
+    XCTAssertTrue(flow.quizScopeActive, "Feedback/retry must retain the same parent scope")
+    let retry = IOSWordDisplayRequest(id: id, generation: 1, revision: flow.revision, round: 1)
+    try flow.reserveQuizAnswer(retry)
+    try flow.publishQuiz(.exhausted, advancing: true)
+    XCTAssertEqual(flow.snapshot["phase"] as? String, "backupExhausted")
+    XCTAssertFalse(flow.quizScopeActive)
+  }
+
+  func testQuizTerminalKeepsSpecificCauseAndActualUncertainCleanupBeforeParentReply() throws {
+    for (failure, cause, code) in [(IOSVaultFailure.screenCaptureActive, "capture", "vault_screen_capture_active"),
+                                  (.recoveryScreenshotExposure, "exposure", "vault_recovery_screenshot_exposure"),
+                                  (.inactive, "interrupted", "vault_recovery_interrupted"),
+                                  (.expired, "expired", "vault_expired"), (.unavailable, "unavailable", "vault_unavailable")] {
+      let flow = owner()
+      try flow.proceed(request()) { _ in }
+      flow.presentBackup(.backupIntroduction)
+      try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
+      let words = IOSWordDisplayRequest(id: id, generation: 1, revision: 4)
+      flow.deliveredWords(words)
+      var receipt: [String: Any]?
+      try flow.awaitTermination(request("awaitSetupTermination")) { receipt = $0 }
+      try flow.beginQuizScope(words)
+      flow.interrupt(failure)
+      XCTAssertNil(receipt, "The parent cannot publish before actual native drain")
+      XCTAssertTrue(flow.quizScopeActive)
+      flow.finishQuizCleanup(confirmed: false)
+      flow.settle(.failure(.storage))
+      XCTAssertEqual(receipt?["quizEnd"] as? String, cause)
+      XCTAssertEqual(receipt?["cleanup"] as? String, "uncertain")
+      XCTAssertEqual(receipt?["code"] as? String, code)
+      XCTAssertFalse(flow.quizScopeActive)
+    }
+  }
+
   func testAcceptedSaveCompletionAndCancellationWaitForActualNativeSettlement() throws {
     var cancels = 0, terminal: [[String: Any]] = [], saving: [[String: Any]] = [], cancelled: [[String: Any]] = []
-    let flow = try acceptedSave(cancel: { cancels += 1 })
+    let flow = try acceptedSave(cancel: { cancels += 1 }, terminal: { terminal.append($0) })
     flow.presentBackup(.saving)
     XCTAssertThrowsError(try flow.awaitCompletion(request("awaitSetupCompletion", revision: 6)) { _ in XCTFail() })
     try flow.awaitCompletion(request("awaitSetupCompletion", revision: 7)) { saving.append($0) }
     XCTAssertThrowsError(try flow.awaitCompletion(request("awaitSetupCompletion", revision: 7)) { _ in XCTFail() })
-    try flow.awaitTermination(request("awaitSetupTermination")) { terminal.append($0) }
     flow.cancel { cancelled.append($0) }; flow.cancel { cancelled.append($0) }
     XCTAssertEqual(cancels, 1)
     XCTAssertTrue(terminal.isEmpty); XCTAssertTrue(saving.isEmpty); XCTAssertTrue(cancelled.isEmpty)

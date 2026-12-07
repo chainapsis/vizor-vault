@@ -406,7 +406,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private lazy var privacyCover = IOSAppPrivacyCover(
     safe: { [weak self] in
       guard let self, let window = self.privacyWindow else { return false }
-      return self.wordDisplayBorrow?.isOpen != true && !self.wordDisplayCleanupFault &&
+      return self.wordDisplayBorrow?.isOpen != true && self.setupFlow?.quizScopeActive != true && !self.wordDisplayCleanupFault &&
         self.lifecycleGate.foregroundActive && self.protectedDataAvailable &&
         self.accountDisplayIsSafe && self.recoveryPresentationSource()?.viewIfLoaded?.window === window
     }, state: { [weak self] in self?.appPrivacyState ?? .unavailable },
@@ -451,6 +451,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var phraseAuthorizationReady: (() -> Void)?
   private var wordDisplayBorrow: IOSWordDisplayBorrow?
   private var wordDisplayEngine: ObjectIdentifier?
+  private var quizAdvancePending = false
+  private var quizCleanupResult: Bool?
+  private var quizReadCleanup: ((Bool) -> Void)?
   private var completedPhraseParents: [String] = []
   private let passphraseAdmission = IOSRecoveryAdmission()
   private var passphrasePresenter: IOSPassphraseViewController?
@@ -893,9 +896,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       forName: IOSScanPreviewHost.privacyCoverInstalled, object: nil, queue: .main) { [weak self] note in
         guard let self, let window = note.object as? UIWindow,
               self.recoveryPresentationSource()?.viewIfLoaded?.window === window,
-              let borrow = self.wordDisplayBorrow, borrow.isOpen, !borrow.closing else { return }
+              self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizScopeActive == true else { return }
         self.privacyCover.observeInstalledCover()
-        borrow.end(self.wordCoverReason ?? "interrupted")
+        self.interruptWordDisplay(self.wordCoverReason ?? "interrupted")
       }
     protectedDataObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
@@ -1334,6 +1337,19 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               return
             }
             guard !owner.isTerminal else { return }
+            if owner.quizScopeActive {
+              if case .failure(let failure) = outcome { owner.noteQuizFailure(failure) }
+              let confirmed: Bool
+              if case .failure(.storage) = outcome { confirmed = false } else { confirmed = true }
+              self?.quizCleanupResult = confirmed
+              if self?.wordDisplayBorrow?.request.id == owner.id { self?.wordDisplayBorrow?.end("interrupted") }
+              let cleanup = self?.quizReadCleanup; self?.quizReadCleanup = nil
+              cleanup?(confirmed)
+              owner.finishQuizCleanup(confirmed: confirmed)
+              if !confirmed { self?.wordDisplayCleanupFault = true }
+              self?.quizCleanupResult = nil
+              self?.privacyCover.observeOperationSettlement()
+            }
             if case .success = outcome { self?.securityLogObserver.recordCompletedSetup(mode: mode) }
             owner.settle(outcome)
           }) else {
@@ -1387,12 +1403,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               throw IOSVaultFailure.inactive
             }
             try controller.continuePublicBackup(action)
-            if action == .beginQuiz { presenter.present(controller, animated: false) }
+            if action == .beginQuiz { try self.setupFlow?.publishQuiz(controller.quizState()) }
           },
           cancel: { controller.close() })
         accepted = owner
         controller.configurePublicBackup(from: presenter,
           accepted: { [weak owner] in owner?.acceptCreateSave() },
+          quizExposed: { [weak self, weak owner] in owner?.quizScopeActive == true && self?.privacyCover.requiresCover == false },
           transition: { [weak self, weak owner, weak presenter, weak window, weak scene] phase, later in
             guard let self, let owner else { return }
             guard let presenter, let window, let scene, self.setupFlow === owner, root.isCurrent,
@@ -2237,10 +2254,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             self.bindPrivacyWindow()
             self.privacyCover.attach()
           }
+        } else if method == "wordDisplay.setup.advance" || method == "quizDisplay.setup.choose" {
+          self.handleSetupDisplay(method, fields: fields, packet: packet, reply: reply)
         } else if method.hasPrefix("wordDisplay.") {
           self.handleWordDisplay(method, fields: fields, packet: packet, reply: reply)
         } else if method == "privacyReady" {
-          if self.wordDisplayBorrow?.isOpen == true { reply(["version": 1, "status": "unsafe"]) }
+          if self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizScopeActive == true { reply(["version": 1, "status": "unsafe"]) }
           else {
             let value = self.privacyCover.ready(fields: fields, packet: packet)
             reply(value)
@@ -2252,6 +2271,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           self.credentialOperations.handle(method, fields: fields, packet: packet, reply: reply)
         }
       }, didDetach: { [weak self] in
+        self?.interruptWordDisplay("interrupted")
         self?.privacyCover.detach()
         self?.credentialOperations.revoke(reason: "detached")
       })
@@ -2299,12 +2319,135 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// the borrow early. The cover-install callback performs the actual retirement.
   func wordDisplayWillCover(reason: String) { wordCoverReason = reason }
   func wordDisplayDidCover() { wordCoverReason = nil }
-  var hasDeliveredWordDisplay: Bool { wordDisplayBorrow?.delivered == true && wordDisplayBorrow?.isOpen == true }
+  var hasDeliveredWordDisplay: Bool {
+    (setupFlow?.quizScopeActive == true && !privacyCover.requiresCover) ||
+      (wordDisplayBorrow?.delivered == true && wordDisplayBorrow?.isOpen == true)
+  }
+
+  private static func wordDisplayFailure(_ reason: String) -> IOSVaultFailure {
+    switch reason {
+    case "exposure": .recoveryScreenshotExposure
+    case "capture": .screenCaptureActive
+    case "expired": .expired
+    case "cancelled": .cancelled
+    default: .recoveryInterrupted
+    }
+  }
+  private func interruptWordDisplay(_ reason: String) {
+    if setupFlow?.quizScopeActive == true { setupFlow?.interrupt(Self.wordDisplayFailure(reason)) }
+    wordDisplayBorrow?.end(reason)
+  }
+
+  private func handleSetupDisplay(_ method: String, fields: [String: IOSCredentialWirePacket.Value],
+                                  packet: IOSCredentialWirePacket, reply: @escaping (Any?) -> Void) {
+    let absent = IOSWordDisplayRequest(id: String(repeating: "0", count: 64), generation: nil, revision: nil)
+    guard let request = IOSWordDisplayRequest.parseSetupDisplay(method, fields: fields, packet: packet) else {
+      let keys: Set<String> = method == "quizDisplay.setup.choose"
+        ? ["version", "id", "generation", "revision", "round", "slot"]
+        : ["version", "id", "generation", "revision", "round"]
+      let identity = IOSWordDisplayRequest.parseSetupDisplay(method,
+        fields: fields.filter { keys.contains($0.key) }, packet: packet)
+      reply((identity ?? absent).failed("invalidRequest")); return
+    }
+    guard let flow = setupFlow, flow.id == request.id, flow.generation == request.generation else {
+      reply(request.failed("staleRead")); return
+    }
+    guard (flow.isQuizReady && request.round != nil) || (flow.matchesWords(request) && request.round == nil),
+          method != "quizDisplay.setup.choose" || request.round != nil else {
+      reply(request.failed(flow.isQuizReady == (request.round != nil) ? "staleRead" : "invalidRequest")); return
+    }
+    guard !quizAdvancePending else { reply(request.failed("busy")); return }
+    if method == "quizDisplay.setup.choose" {
+      guard case .integer(let slot)? = fields["slot"], (1...5).contains(slot) else {
+        reply(request.failed("invalidRequest")); return
+      }
+      guard flow.matchesQuiz(request), !flow.quizReadAnswered,
+            let borrow = wordDisplayBorrow, borrow.request == request, borrow.delivered,
+            borrow.isOpen, !borrow.closing,
+            credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == wordDisplayEngine else {
+        reply(request.failed("staleRead")); return
+      }
+      if let failure = borrow.currentFailure() {
+        reply(request.failed(IOSWordDisplayBorrow.code(failure))); interruptWordDisplay(IOSWordDisplayBorrow.reason(failure)); return
+      }
+      do {
+        try flow.reserveQuizAnswer(request)
+        guard let controller = recoveryPresenter else { throw IOSVaultFailure.cancelled }
+        let answer = try controller.chooseQuiz(slot: Int(slot))
+        var value = request.fields; value["status"] = "answered"
+        value["feedback"] = answer.correct ? "correct" : "wrong"; value["triesLeft"] = answer.triesLeft
+        reply(value)
+      } catch {
+        let failure = (error as? IOSVaultFailure) ?? .native
+        reply(request.failed(IOSWordDisplayBorrow.code(failure))); flow.interrupt(failure)
+      }
+      return
+    }
+    if request.round == nil {
+      guard let borrow = wordDisplayBorrow, borrow.request == request, borrow.delivered,
+            borrow.isOpen, !borrow.closing,
+            credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == wordDisplayEngine else {
+        reply(request.failed("staleRead")); return
+      }
+      if let failure = borrow.currentFailure() {
+        reply(request.failed(IOSWordDisplayBorrow.code(failure))); interruptWordDisplay(IOSWordDisplayBorrow.reason(failure)); return
+      }
+      do { try flow.beginQuizScope(request) }
+      catch { reply(request.failed("staleRead")); return }
+      quizAdvancePending = true
+      borrow.end("continued") { [weak self] confirmed in
+        self?.quizAdvancePending = false
+        if confirmed { flow.continuedWords(request) }
+        var value = request.fields; value["status"] = "retired"; value["cleanup"] = confirmed ? "settled" : "uncertain"
+        reply(value)
+      }
+      return
+    }
+    guard flow.matchesQuiz(request) else { reply(request.failed("staleRead")); return }
+    guard let borrow = wordDisplayBorrow, borrow.request == request else {
+      guard !flow.quizReadAnswered else { reply(request.failed("staleRead")); return }
+      handleWordDisplay(method, fields: fields, packet: packet, request: request, reply: reply)
+      return
+    }
+    guard borrow.isOpen, !borrow.closing, borrow.delivered, flow.quizReadAnswered else {
+      reply(request.failed("staleRead")); return
+    }
+    if let failure = borrow.currentFailure() {
+      reply(request.failed(IOSWordDisplayBorrow.code(failure))); interruptWordDisplay(IOSWordDisplayBorrow.reason(failure)); return
+    }
+    quizAdvancePending = true
+    borrow.end("continued") { [weak self] confirmed in
+      guard let self else { reply(request.failed("unavailable")); return }
+      self.quizAdvancePending = false
+      guard confirmed else { reply(request.failed("cleanupUncertain")); flow.interrupt(.storage); return }
+      do {
+        guard let controller = self.recoveryPresenter else { throw IOSVaultFailure.cancelled }
+        try flow.publishQuiz(controller.quizState(), advancing: true)
+        if flow.isQuizReady {
+          var next = IOSWordDisplayRequest(id: flow.id, generation: flow.generation, revision: flow.revision)
+          next.round = Int64((flow.snapshot["round"] as? Int) ?? 0)
+          self.handleWordDisplay(method, fields: fields, packet: packet, request: next) { value in
+            if let failure = value as? [String: Any], failure["status"] as? String == "failed",
+               let code = failure["code"] as? String { reply(request.failed(code)) }
+            else { reply(value) }
+          }
+        } else {
+          var value = flow.snapshot; value["status"] = "advanced"; value["cleanup"] = "settled"
+          self.privacyCover.observeOperationSettlement()
+          reply(value)
+        }
+      } catch {
+        let failure = (error as? IOSVaultFailure) ?? .native
+        reply(request.failed(IOSWordDisplayBorrow.code(failure))); flow.interrupt(failure)
+      }
+    }
+  }
 
   private func handleWordDisplay(_ method: String, fields: [String: IOSCredentialWirePacket.Value],
-                                 packet: IOSCredentialWirePacket, reply: @escaping (Any?) -> Void) {
+                                 packet: IOSCredentialWirePacket, request supplied: IOSWordDisplayRequest? = nil,
+                                 reply: @escaping (Any?) -> Void) {
     let absent = IOSWordDisplayRequest(id: String(repeating: "0", count: 64), generation: nil, revision: nil)
-    guard let request = IOSWordDisplayRequest.parse(method, fields: fields, packet: packet) else {
+    guard let request = supplied ?? IOSWordDisplayRequest.parse(method, fields: fields, packet: packet) else {
       reply(absent.failed("invalidRequest")); return
     }
     if wordDisplayBorrow?.request == request,
@@ -2332,7 +2475,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         // not open W there and make that same Ready permanently unsafe.
         guard !self.privacyCover.requiresCover else { return .inactive }
         if request.setup {
-          guard self.setupFlow?.matchesWords(request) == true else { return .cancelled }
+          guard request.round == nil ? self.setupFlow?.matchesWords(request) == true && self.setupFlow?.quizScopeActive != true :
+            self.setupFlow?.matchesQuiz(request) == true else { return .cancelled }
         } else {
           guard self.phrasePresenter?.id == request.id, self.phrasePresenter?.readAuthorized == true,
                 self.vault.phrasePresentationIsCurrent(id: request.id) else { return .cancelled }
@@ -2347,10 +2491,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           if request.setup {
             do {
               guard let controller = self.recoveryPresenter else { throw IOSVaultFailure.cancelled }
-              let packet = try controller.wordDisplayPacket(request)
-              self.setupFlow?.deliveredWords(request)
+              let packet = try request.round == nil ? controller.wordDisplayPacket(request) : controller.quizDisplayPacket(request)
+              if request.round == nil { self.setupFlow?.deliveredWords(request) }
               completion(.success(packet))
-            } catch { completion(.failure((error as? IOSVaultFailure) ?? .native)) }
+            } catch {
+              let failure = (error as? IOSVaultFailure) ?? .native
+              if request.round != nil { self.setupFlow?.noteQuizFailure(failure) }
+              completion(.failure(failure))
+            }
           } else if let owner = self.phrasePresenter, owner.id == request.id { owner.consume(completion) }
           else { completion(.failure(.cancelled)) }
         }, cleanup: { [weak self] reason, complete in
@@ -2361,9 +2509,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             }
             self.recoveryPresenter?.retireWordDisplay()
             if reason == "continued" { complete(true); return }
-            let failure: IOSVaultFailure = reason == "exposure" ? .recoveryScreenshotExposure :
-              reason == "capture" ? .screenCaptureActive : reason == "expired" ? .expired :
-              reason == "cancelled" ? .cancelled : .recoveryInterrupted
+            let failure = Self.wordDisplayFailure(reason)
+            if flow.quizScopeActive {
+              flow.noteQuizFailure(failure)
+              if let confirmed = self.quizCleanupResult { complete(confirmed) }
+              else { self.quizReadCleanup = complete; flow.interrupt(failure) }
+              return
+            }
             flow.interrupt(failure)
             flow.cancel { value in complete(value["code"] as? String != "vault_storage") }
           } else if let owner = self.phrasePresenter, owner.id == request.id {
@@ -2375,6 +2527,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           self.privacyCover.observeOperationSettlement()
         })
       guard wordDisplayBorrow != nil else { reply(request.failed("busy")); return }
+      if request.round != nil { wordDisplayBorrow?.observe { _ in } }
     }
     guard let borrow = wordDisplayBorrow else { reply(request.failed("staleRead")); return }
     if method.hasSuffix(".awaitTerminal") { borrow.observe(reply) }
@@ -3797,7 +3950,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         return
       }
       switch call.method {
-      case "readSetupFlow": result(flow.snapshot)
+      case "readSetupFlow":
+        if flow.quizScopeActive, wordDisplayBorrow?.isOpen == true {
+          result(Self.flutterError(code: "vault_busy", message: "Backup read is pending."))
+        } else { result(flow.snapshot) }
       case "cancelSetupFlow":
         if wordDisplayBorrow?.request.id == flow.id { wordDisplayBorrow?.end("cancelled") }
         flow.cancel { result($0) }
@@ -3810,6 +3966,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .native).channelCode,
           message: "Setup completion wait was not admitted.")) }
       default:
+        if (request.action == .save || request.action == .showWordsAgain),
+           flow.quizScopeActive || wordDisplayBorrow?.isOpen == true {
+          result(Self.flutterError(code: "vault_busy", message: "Backup cleanup is pending.")); return
+        }
         guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe else {
           flow.interrupt(.inactive)
           result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
@@ -3819,13 +3979,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           result(Self.flutterError(code: "vault_inactive", message: "Setup is awaiting its safe public frame.")); return
         }
         if request.action == .beginQuiz {
-          let words = IOSWordDisplayRequest(id: request.id, generation: request.generation, revision: request.revision)
-          guard let borrow = wordDisplayBorrow, borrow.request == words, borrow.delivered,
-                !borrow.closing, flow.matchesWords(words) else {
-            result(Self.flutterError(code: "invalid_argument", message: "Backup read does not match.")); return
-          }
-          borrow.end("continued")
-          guard !borrow.isOpen else {
+          guard flow.quizScopeActive, wordDisplayBorrow?.isOpen != true,
+                credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == wordDisplayEngine else {
             result(Self.flutterError(code: "vault_busy", message: "Backup cleanup is pending.")); return
           }
         }

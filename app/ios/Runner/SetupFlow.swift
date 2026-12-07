@@ -8,6 +8,10 @@ enum IOSSetupBackupAction: String {
   case revealWords, showWordsAgain, beginQuiz, save
 }
 
+enum IOSSetupQuizState {
+  case ready(round: Int, triesLeft: Int), confirmed, exhausted
+}
+
 /// Public UI correlation only. Custody tokens, credentials and word data are
 /// owned by the native recovery presentation and never enter these maps.
 struct IOSSetupFlowRequest {
@@ -89,7 +93,7 @@ final class IOSSetupFlowOwner {
   typealias Reply = (Snapshot) -> Void
   typealias Start = (IOSWalletCredentialMethod, Bool, @escaping () -> Void) throws -> Void
   private enum Phase: String {
-    case lockChoice, nativeFlow, backupIntroduction, wordsReady, backupExhausted, backupConfirmed, saving
+    case lockChoice, nativeFlow, backupIntroduction, wordsReady, quizReady, backupExhausted, backupConfirmed, saving
     case completed, cancelled, cancelledAfterBackupExhaustion, failed
   }
   private enum NativeReturn { case credentials, words }
@@ -101,6 +105,7 @@ final class IOSSetupFlowOwner {
   private var method: IOSWalletCredentialMethod = .pin
   private var useBiometrics = false
   private let capability: IOSVaultBiometrics.SetupCapability
+  private let idle: IOSIdlePreferenceController
   private let start: Start
   private let resumeCredential: Start
   private var credentialSetCheckpoint = false
@@ -115,6 +120,14 @@ final class IOSSetupFlowOwner {
   private var nativeReturn: NativeReturn?
   private var biometricNoticeLater = false
   private var deliveredWordsRevision: Int64?
+  private var continuedWordsRevision: Int64?
+  private(set) var quizScopeActive = false
+  private(set) var quizReadAnswered = false
+  private var quizRound = 0
+  private var quizTriesLeft = 3
+  private var quizEnd: String?
+  private var quizCleanup = "settled"
+  private var quizWakeOwner: String { "setupQuiz:\(id):\(generation)" }
   private var cancellationWaiters: [Reply] = []
   private var cancelling = false
   private var failure: IOSVaultFailure?
@@ -122,11 +135,13 @@ final class IOSSetupFlowOwner {
 
   init(id: String, generation: Int64, mode: IOSRecoverySession.Mode,
        capability: IOSVaultBiometrics.SetupCapability,
+       idle: IOSIdlePreferenceController = .shared,
        start: @escaping Start, resumeCredential: @escaping Start = { _, _, _ in throw IOSVaultFailure.invalidInput },
        continueBackup: @escaping (IOSSetupBackupAction) throws -> Void,
        cancel: @escaping () -> Void) {
     precondition(generation > 0)
     self.id = id; self.generation = generation; self.mode = mode; self.capability = capability
+    self.idle = idle
     self.start = start; cancelPresentation = cancel
     self.resumeCredential = resumeCredential
     self.continueBackup = continueBackup
@@ -146,6 +161,70 @@ final class IOSSetupFlowOwner {
   }
   func deliveredWords(_ request: IOSWordDisplayRequest) {
     if matchesWords(request) { deliveredWordsRevision = revision }
+  }
+
+  func beginQuizScope(_ request: IOSWordDisplayRequest) throws {
+    guard matchesWords(request), deliveredWordsRevision == revision,
+          !quizScopeActive, terminationWaiter != nil else { throw IOSVaultFailure.invalidInput }
+    quizScopeActive = true
+    idle.beginSecret(owner: quizWakeOwner)
+  }
+  func continuedWords(_ request: IOSWordDisplayRequest) {
+    if matchesWords(request), quizScopeActive { continuedWordsRevision = revision }
+  }
+  func matchesQuiz(_ request: IOSWordDisplayRequest) -> Bool {
+    quizScopeActive && !cancelling && phase == .quizReady &&
+      request.id == id && request.generation == generation && request.revision == revision &&
+      request.round == Int64(quizRound)
+  }
+  var isQuizReady: Bool { phase == .quizReady }
+  func reserveQuizAnswer(_ request: IOSWordDisplayRequest) throws {
+    guard matchesQuiz(request), !quizReadAnswered else { throw IOSVaultFailure.cancelled }
+    quizReadAnswered = true
+  }
+  /// Called only after the prior borrow's actual cleanup; choose never publishes it.
+  func publishQuiz(_ state: IOSSetupQuizState, advancing: Bool = false) throws {
+    guard quizScopeActive, !cancelling, revision < Int64.max,
+          advancing ? (phase == .quizReady && quizReadAnswered) :
+            (phase == .nativeFlow && pendingContinue != nil && nativeReturn == .words) else {
+      throw IOSVaultFailure.cancelled
+    }
+    switch state {
+    case .ready(let round, let tries):
+      guard (1...24).contains(round), (1...3).contains(tries) else { throw IOSVaultFailure.native }
+      phase = .quizReady; quizRound = round; quizTriesLeft = tries
+    case .confirmed: phase = .backupConfirmed
+    case .exhausted: phase = .backupExhausted
+    }
+    revision += 1; quizReadAnswered = false; nativeReturn = nil; backupActionInFlight = false
+    if phase != .quizReady { finishQuizCleanup(confirmed: true) }
+    let reply = pendingContinue; pendingContinue = nil; reply?(snapshot)
+  }
+  func noteQuizFailure(_ value: IOSVaultFailure) {
+    guard quizScopeActive else { return }
+    let reason: String = switch value {
+    case .cancelled: "cancelled"
+    case .screenCaptureActive: "capture"
+    case .recoveryScreenshotExposure: "exposure"
+    case .expired: "expired"
+    case .inactive, .recoveryInterrupted: "interrupted"
+    default: "unavailable"
+    }
+    let rank = { (reason: String) in ["exposure": 3, "capture": 2, "expired": 1][reason] ?? 0 }
+    if quizEnd == nil || rank(reason) > rank(quizEnd!) {
+      quizEnd = reason
+      interruptedFailure = switch reason {
+      case "interrupted": .recoveryInterrupted
+      case "unavailable": .unavailable
+      default: value
+      }
+    }
+  }
+  func finishQuizCleanup(confirmed: Bool) {
+    guard quizScopeActive else { return }
+    quizCleanup = confirmed ? "settled" : "uncertain"
+    quizScopeActive = false
+    idle.endSecret(owner: quizWakeOwner)
   }
 
   func matches(_ request: IOSSetupFlowRequest) -> Bool {
@@ -170,7 +249,12 @@ final class IOSSetupFlowOwner {
       }
     } else if phase == .backupIntroduction {
       value["biometricNotice"] = biometricNoticeLater ? "later" : "none"
+    } else if phase == .quizReady {
+      value["round"] = quizRound; value["triesLeft"] = quizTriesLeft
     } else if phase == .failed { value["code"] = Self.failureCode(failure ?? .native) }
+    if isTerminal, let quizEnd, phase == .failed || phase == .cancelled {
+      value["quizEnd"] = quizEnd; value["cleanup"] = quizCleanup
+    }
     return value
   }
 
@@ -194,12 +278,13 @@ final class IOSSetupFlowOwner {
             !cancelling, !backupActionInFlight, pendingContinue == nil,
             (phase == .backupIntroduction && action == .revealWords)
               || (phase == .backupExhausted && action == .showWordsAgain)
-              || (phase == .wordsReady && action == .beginQuiz && deliveredWordsRevision == revision)
+              || (phase == .wordsReady && action == .beginQuiz && continuedWordsRevision == revision && quizScopeActive)
               || (phase == .backupConfirmed && action == .save) else { throw IOSVaultFailure.invalidInput }
       admitted()
       pendingContinue = reply
       backupActionInFlight = true
       if action == .beginQuiz {
+        continuedWordsRevision = nil
         phase = .nativeFlow; revision += 1
         nativeReturn = .words
       }
@@ -321,6 +406,7 @@ final class IOSSetupFlowOwner {
   func cancel(reply: @escaping Reply) {
     precondition(Thread.isMainThread)
     guard !isTerminal else { reply(snapshot); return }
+    noteQuizFailure(.cancelled)
     cancellationWaiters.append(reply)
     guard !cancelling else { return }
     cancelling = true
@@ -330,6 +416,7 @@ final class IOSSetupFlowOwner {
   func interrupt(_ failure: IOSVaultFailure) {
     precondition(Thread.isMainThread)
     guard !isTerminal else { return }
+    noteQuizFailure(failure)
     if interruptedFailure == nil { interruptedFailure = failure }
     cancel { _ in }
   }
@@ -342,7 +429,7 @@ final class IOSSetupFlowOwner {
     revision += 1
     switch result {
     case .success: phase = .completed
-    case .failure(.storage): phase = .failed; failure = .storage
+    case .failure(.storage) where quizEnd == nil: phase = .failed; failure = .storage
     case .failure(let value):
       let value = interruptedFailure ?? value
       switch value {

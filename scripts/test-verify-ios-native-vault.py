@@ -187,7 +187,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_every_required_selector_exists_in_the_current_test_sources(self):
         aliases = {"ScanPreviewPresentationTests": "UnifiedScanTests", "QrCameraTeardownTests": "VaultTests",
-                   "WordDisplayTests": "CredentialChannelTests"}
+                   "WordDisplayTests": "CredentialChannelTests", "QuizDisplayTests": "CredentialChannelTests"}
         for identifier in MODULE.REQUIRED_TESTS:
             suite, selector = identifier.removesuffix("()").split("/", 1)
             path = MODULE.ROOT / "app/ios/RunnerTests" / (aliases.get(suite, suite) + ".swift")

@@ -90,7 +90,7 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
   private var publicSetupTransition: ((IOSSetupBackupPhase, Bool) -> Void)?
   private var publicSaveAccepted: (() -> Void)?
   private var publicBackupSuspended = false
-  private var publicBackupResume: IOSSetupBackupAction?
+  private var publicQuizExposed: () -> Bool = { false }
   private var setupChoiceSuspended = false
   private var setupChoiceHandoff = false
   private var finishResult: Result<Void, IOSVaultFailure>?
@@ -116,9 +116,6 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
   private var enteredPanelHeight: NSLayoutConstraint?
   private var enteredDragHeight: CGFloat = 0
   private var presentationGeneration = 0
-  private var quizFeedback: DispatchWorkItem?
-  private var quizBusy = false
-  private var quizSwap: UIViewPropertyAnimator?
   private var prefixInput: UITextField?
   private var inputError: IOSRecoveryInputErrorView?
   private var updatingPrefixInput = false
@@ -290,12 +287,7 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
       return
     }
     if publicBackupSuspended {
-      guard attachedWindow === view.window, attachedScene === view.window?.windowScene,
-            captureState() == .safe, foregroundIsActive,
-            publicBackupResume != nil else { finish(.failure(.inactive)); return }
-      publicBackupSuspended = false; publicBackupResume = nil
-      disappearanceStarted = false; disappeared = false
-      revealRecoveryContent(continuingPublicBackup: true)
+      finish(.failure(.inactive))
       return
     }
     if setupChoiceSuspended {
@@ -522,10 +514,12 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
 
   func configurePublicBackup(from presenter: UIViewController,
                              accepted: @escaping () -> Void,
+                             quizExposed: @escaping () -> Bool = { false },
                              transition: @escaping (IOSSetupBackupPhase, Bool) -> Void) {
     precondition(Thread.isMainThread && !started)
     publicSetupPresenter = presenter
     publicSaveAccepted = accepted
+    publicQuizExposed = quizExposed
     publicSetupTransition = transition
   }
 
@@ -546,7 +540,6 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
       guard session.phase == .revealing, setupWordsRevealed else { throw IOSVaultFailure.invalidInput }
       try session.beginQuiz()
       setupWordsRevealed = false
-      publicBackupResume = action
     case .save:
       guard session.phase == .backupConfirmed else { throw IOSVaultFailure.invalidInput }
       try submitRecovery()
@@ -562,6 +555,41 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
       index: { try session.wordIndex(at: $0) })
   }
   func retireWordDisplay() { session?.discardDisplayWords() }
+
+  func quizState() throws -> IOSSetupQuizState {
+    guard mode == .create, !closed, publicBackupSuspended, let session,
+          publicSetupPresenter?.viewIfLoaded?.window === attachedWindow,
+          attachedWindow?.windowScene === attachedScene,
+          presentingViewController == nil, viewIfLoaded?.window == nil else { throw IOSVaultFailure.cancelled }
+    switch session.phase {
+    case .confirming:
+      guard let index = session.quizIndex else { throw IOSVaultFailure.native }
+      return .ready(round: index + 1, triesLeft: session.quizTriesLeft)
+    case .backupConfirmed: return .confirmed
+    case .confirmationExhausted: return .exhausted
+    default: throw IOSVaultFailure.cancelled
+    }
+  }
+  #if DEBUG
+  var testQuizDisplayFailure: IOSVaultFailure?
+  #endif
+  func quizDisplayPacket(_ request: IOSWordDisplayRequest) throws -> IOSWordDisplayPacket {
+    guard case .ready(let round, let tries) = try quizState(), request.round == Int64(round),
+          let session else { throw IOSVaultFailure.cancelled }
+    #if DEBUG
+    if let testQuizDisplayFailure { throw testQuizDisplayFailure }
+    #endif
+    return try IOSWordDisplayPacket(request: request, dictionary: session.dictionary, triesLeft: tries,
+      index: { session.quizOptionIndex($0) })
+  }
+  func chooseQuiz(slot: Int) throws -> (correct: Bool, triesLeft: Int) {
+    guard case .ready = try quizState(), (1...5).contains(slot), let session else {
+      throw IOSVaultFailure.cancelled
+    }
+    let previous = session.quizTriesLeft
+    try session.chooseQuiz(generation: session.quizGeneration, position: slot - 1)
+    return (session.quizTriesLeft == previous, session.quizTriesLeft)
+  }
 
   /// Retain the draft/proof/root while removing only the exact secret child.
   /// No word-bearing retry or restore form is eligible for this public handoff.
@@ -645,11 +673,12 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
   }
   private func screenshotTaken() {
     guard let session, !closed else { return }
+    if publicQuizExposed() { finish(.failure(.recoveryScreenshotExposure)); return }
     let visibleWords: Bool
     switch session.phase {
     case .revealing: visibleWords = setupWordsRevealed
     case .entering: visibleWords = session.selectedCount > 0 || session.prefixLength > 0
-    case .confirming: visibleWords = session.quizIndex != nil
+    case .confirming: visibleWords = false
     case .committing: visibleWords = false
     default: visibleWords = false
     }
@@ -684,8 +713,8 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
       focusTarget = try renderInput(session)
       if let notice = committer.setupBiometricNotice { addText(notice) }
     case .confirming:
-      guard let index = session.quizIndex else { throw IOSVaultFailure.native }
-      focusTarget = try renderQuiz(session, index: index)
+      focusTarget = nil
+      finish(.failure(.native))
     case .backupConfirmed, .confirmationExhausted:
       // These phases are presented publicly only after exact secret detachment.
       focusTarget = nil
@@ -707,55 +736,6 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     let resting = max(16 - view.safeAreaInsets.bottom, 0)
     let keyboard = keyboardTopInView.map { max(0, view.safeAreaLayoutGuide.layoutFrame.maxY - $0) + 16 }
     primaryBottom?.constant = -(keyboard ?? resting)
-  }
-
-  private func showQuizFeedback(position: Int, sourceGeneration: UInt64) {
-    guard let session, !closed else { return }
-    quizBusy = true
-    let correct = !session.quizWrong && session.phase != .confirmationExhausted
-    let choices = column.arrangedSubviews.compactMap { $0 as? IOSRecoveryButton }
-    choices.forEach { $0.isUserInteractionEnabled = false }
-    if choices.indices.contains(position) {
-      let selected = choices[position]
-      selected.showQuizResult(correct)
-      if correct { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-      else {
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
-        if !UIAccessibility.isReduceMotionEnabled {
-          let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
-          shake.values = (0...60).map { step -> CGFloat in
-            let t = Double(step) / 60
-            return CGFloat(sin(t * .pi * 6) * 10 * (1 - t))
-          }
-          shake.duration = 0.420; shake.calculationMode = .linear
-          for row in choices { row.layer.add(shake, forKey: "quiz-error") }
-        }
-      }
-    }
-    if let tries = column.arrangedSubviews.first(where: { $0.accessibilityIdentifier == "vault.native.recovery.quiz_tries" }) as? UILabel {
-      tries.text = IOSNativeCopy.backupQuizTries(session.quizTriesLeft)
-      if !correct { tries.textColor = IOSRecoveryStyle.recoveryDanger }
-    }
-    let fence = presentationGeneration, nextGeneration = session.quizGeneration, nextPhase = session.phase
-    let work = DispatchWorkItem { [weak self, weak session] in
-      guard let self, let session, !self.closed, self.presentationGeneration == fence,
-            session.quizGeneration == nextGeneration, session.phase == nextPhase,
-            nextGeneration > sourceGeneration else { return }
-      self.quizFeedback = nil
-      self.mutate {
-        try self.render(); self.scroll.setContentOffset(.zero, animated: false)
-        guard !self.setupChoiceHandoff, !self.publicBackupSuspended, !self.closed else { return }
-        self.column.alpha = 0
-        self.column.transform = UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(translationX: 0, y: 8)
-        self.quizSwap = UIViewPropertyAnimator(duration: 0.280,
-          controlPoint1: CGPoint(x: 0.23, y: 1), controlPoint2: CGPoint(x: 0.32, y: 1)) {
-            self.column.alpha = 1; self.column.transform = .identity
-          }
-        self.quizSwap?.startAnimation()
-      }
-    }
-    quizFeedback = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + (correct ? 0.260 : 0.520), execute: work)
   }
 
   private func addRestoreNavigation() {
@@ -1200,47 +1180,6 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     }
   }
 
-  private func renderQuiz(_ session: IOSRecoverySession, index: Int) throws -> UILabel {
-    _ = addBackupProgressBar(fraction: IOSNativeSetupProgress.backupFraction(index))
-    let title = IOSNativeTitleLabel(role: IOSVaultFoundation.title)
-    title.text = IOSNativeCopy.backupQuizSelectWord(index + 1)
-    title.textAlignment = .center
-    title.accessibilityTraits.insert(.header)
-    column.addArrangedSubview(title)
-    let instructions = IOSNativeTextLabel(role: IOSVaultFoundation.body)
-    instructions.text = IOSNativeCopy.backupQuizInstructions
-    instructions.textAlignment = .center
-    instructions.textColor = IOSRecoveryStyle.body
-    column.addArrangedSubview(instructions)
-    column.setCustomSpacing(44, after: instructions)
-
-    let generation = session.quizGeneration
-    for position in 0..<5 {
-      guard let word = session.quizOption(position) else { throw IOSVaultFailure.native }
-      let choice = button(word, filled: false, minimumHeight: 58, quizChoice: true) {
-        self.mutate {
-          guard !self.quizBusy else { return }
-          // Verification and attempt accounting precede presentation feedback.
-          try session.chooseQuiz(generation: generation, position: position)
-          self.showQuizFeedback(position: position, sourceGeneration: generation)
-        }
-      }
-      choice.accessibilityIdentifier = "vault.native.recovery.quiz_option_\(position + 1)"
-      column.addArrangedSubview(choice)
-      column.setCustomSpacing(position == 4 ? 20 : 8, after: choice)
-    }
-    let tries = IOSNativeTextLabel(role: IOSVaultFoundation.headline)
-    tries.accessibilityIdentifier = "vault.native.recovery.quiz_tries"
-    tries.text = IOSNativeCopy.backupQuizTries(session.quizTriesLeft)
-    tries.textAlignment = .center
-    tries.textColor = IOSRecoveryStyle.secondary
-    column.addArrangedSubview(tries)
-    if session.quizWrong {
-      UIAccessibility.post(notification: .announcement, argument: tries.text)
-    }
-    return title
-  }
-
   private func submitRecovery() throws {
     guard !commitBusy else { return }
     showCommitBusy()
@@ -1445,8 +1384,6 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     let enteredAccessibilityToRestore = enteredAccessibility
     enteredAccessibility.removeAll()
     presentationGeneration += 1
-    quizFeedback?.cancel(); quizFeedback = nil; quizBusy = false
-    quizSwap?.stopAnimation(true); quizSwap = nil
     enteredWords?.accessibilityElementsHidden = true
     enteredWords?.removeFromSuperview(); enteredWords = nil
     enteredPanelHeight = nil
@@ -1625,12 +1562,11 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     }
     return value
   }
-  private func button(_ title: String, filled: Bool, outlined: Bool = false, minimumHeight: CGFloat? = nil, quizChoice: Bool = false,
+  private func button(_ title: String, filled: Bool, outlined: Bool = false, minimumHeight: CGFloat? = nil,
                       action: @escaping () -> Void) -> UIButton {
-    let button = IOSRecoveryButton(title: title, filled: filled, outlined: outlined, quizChoice: quizChoice)
+    let button = IOSRecoveryButton(title: title, filled: filled, outlined: outlined)
     if !usesNativeResultLayout {
-      button.useTypography(quizChoice ? IOSVaultFoundation.TypeRole(size: 19, lineHeight: 24, weight: .semibold, tracking: -0.2, tabular: false)
-        : filled ? IOSVaultFoundation.headline : IOSVaultFoundation.word)
+      button.useTypography(filled ? IOSVaultFoundation.headline : IOSVaultFoundation.word)
     }
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight ?? (filled ? (usesNativeResultLayout ? 56 : 54) : outlined ? 50 : 48)).isActive = true
     button.addAction(UIAction { [weak self, weak button] _ in
@@ -2686,36 +2622,22 @@ final class IOSRecoverySuggestionButton: UIButton {
 final class IOSRecoveryButton: UIButton {
   private let filled: Bool
   private let outlined: Bool
-  private let quizChoice: Bool
-  private var quizResult: Bool?
   private var presentationRole: IOSVaultFoundation.TypeRole?
 
-  init(title: String, filled: Bool, outlined: Bool = false, quizChoice: Bool = false) {
+  init(title: String, filled: Bool, outlined: Bool = false) {
     self.filled = filled
     self.outlined = outlined
-    self.quizChoice = quizChoice
     super.init(frame: .zero)
     var configuration = UIButton.Configuration.plain()
     configuration.title = title
-    configuration.cornerStyle = quizChoice ? .fixed : .capsule
+    configuration.cornerStyle = .capsule
     configuration.contentInsets = NSDirectionalEdgeInsets(
-      top: 12, leading: quizChoice ? 18 : 0, bottom: 12, trailing: quizChoice ? 18 : 0)
-    if quizChoice {
-      configuration.background.cornerRadius = 18
-      configuration.titleAlignment = .leading
-      configuration.imagePlacement = .trailing
-      configuration.image = IOSVaultIcon.chevronRight.image.withTintColor(IOSRecoveryStyle.secondary, renderingMode: .alwaysOriginal)
-      contentHorizontalAlignment = .fill
-    }
+      top: 12, leading: 0, bottom: 12, trailing: 0)
     self.configuration = configuration
     titleLabel?.adjustsFontForContentSizeCategory = true
     titleLabel?.numberOfLines = 0
-    titleLabel?.textAlignment = quizChoice ? .natural : .center
+    titleLabel?.textAlignment = .center
     configurationUpdateHandler = { [weak self] _ in self?.refreshConfiguration() }
-    if quizChoice {
-      layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0 : 0.08
-      layer.shadowRadius = 3; layer.shadowOffset = CGSize(width: 0, height: 2)
-    }
     refreshConfiguration()
   }
 
@@ -2729,10 +2651,6 @@ final class IOSRecoveryButton: UIButton {
     self.configuration = configuration
     isEnabled = false
     accessibilityLabel = IOSNativeCopy.protectingVault
-  }
-
-  func showQuizResult(_ correct: Bool) {
-    quizResult = correct; refreshConfiguration()
   }
 
   required init?(coder: NSCoder) { nil }
@@ -2758,32 +2676,25 @@ final class IOSRecoveryButton: UIButton {
   private func refreshConfiguration(compatibleWith traits: UITraitCollection? = nil) {
     guard var configuration else { return }
     let environment = traits ?? traitCollection
-    if quizChoice { layer.shadowOpacity = environment.userInterfaceStyle == .dark ? 0 : 0.08 }
     let isPressedPrimary = filled && isEnabled && isHighlighted
-    let ink = quizResult.map { $0 ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.ok, dark: IOSVaultFoundation.Dark.ok) : IOSVaultFoundation.color(light: IOSVaultFoundation.Light.danger, dark: IOSVaultFoundation.Dark.danger) } ?? (isPressedPrimary ? UIColor.white : isEnabled
+    let ink = isPressedPrimary ? UIColor.white : isEnabled
       ? (filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading)
-      : IOSRecoveryStyle.secondary)
+      : IOSRecoveryStyle.secondary
     configuration.baseForegroundColor = ink
     configuration.background.backgroundColor = filled
       ? (isEnabled
           ? (isPressedPrimary ? IOSRecoveryStyle.primaryPressedFill : IOSRecoveryStyle.buttonFill)
           : IOSRecoveryStyle.disabledFill)
-      : (quizChoice && isHighlighted ? IOSRecoveryStyle.disabledFill : outlined || quizChoice ? IOSRecoveryStyle.base : .clear)
-    if let quizResult {
-      configuration.background.backgroundColor = quizResult
-        ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.okSoft, dark: IOSVaultFoundation.Dark.okSoft)
-        : IOSVaultFoundation.color(light: IOSVaultFoundation.Light.dangerSoft, dark: IOSVaultFoundation.Dark.dangerSoft)
-      configuration.image = (quizResult ? IOSVaultIcon.check : .close).image.withTintColor(ink, renderingMode: .alwaysOriginal)
-    }
+      : (outlined ? IOSRecoveryStyle.base : .clear)
     if outlined {
       configuration.background.strokeWidth = 1.5
       configuration.background.strokeColor = IOSRecoveryStyle.controlOutline
     }
-    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [quizChoice, presentationRole] attributes in
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [presentationRole] attributes in
       var result = attributes
-      result.font = presentationRole?.font(compatibleWith: environment) ?? (quizChoice ? IOSVaultFoundation.TypeRole(size: 19, lineHeight: 24, weight: .semibold, tracking: -0.2, tabular: false).font(compatibleWith: environment) : IOSRecoveryStyle.font(16, "Medium", compatibleWith: environment))
+      result.font = presentationRole?.font(compatibleWith: environment) ?? IOSRecoveryStyle.font(16, "Medium", compatibleWith: environment)
       result.foregroundColor = ink
-      result.kern = presentationRole?.tracking ?? (quizChoice ? -0.2 : 0)
+      result.kern = presentationRole?.tracking ?? 0
       return result
     }
     self.configuration = configuration

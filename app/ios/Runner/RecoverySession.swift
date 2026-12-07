@@ -274,8 +274,11 @@ final class IOSRecoverySession {
   }
 
   func quizOption(_ position: Int) -> String? {
+    quizOptionIndex(position).map { dictionary[$0] }
+  }
+  func quizOptionIndex(_ position: Int) -> Int? {
     guard phase == .confirming, quizIndex != nil, (0..<5).contains(position) else { return nil }
-    return dictionary[quizOptions.index(at: position)]
+    return quizOptions.index(at: position)
   }
 
   func chooseQuiz(generation: UInt64, position: Int) throws {
