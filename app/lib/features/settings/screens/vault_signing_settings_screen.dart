@@ -14,6 +14,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/native/native_client.dart';
 import '../../wallet/native/vault_client.dart';
+import '../../wallet/screens/wallet_entry_public_screen.dart';
 
 class VaultSigningSettingsScreen extends StatefulWidget {
   const VaultSigningSettingsScreen({
@@ -48,6 +49,7 @@ class _VaultSigningSettingsScreenState
   bool _saveBecameInactive = false;
   bool _readBecameInactive = false;
   bool _refreshAfterResume = false;
+  Completer<void>? _savePresentation;
   int _readGeneration = 0;
 
   bool get _current =>
@@ -116,6 +118,15 @@ class _VaultSigningSettingsScreenState
       _failed = settings == null;
     });
     widget.onChanged(settings);
+    _finishPresentation();
+  }
+
+  void _finishPresentation() {
+    final presentation = _savePresentation;
+    _savePresentation = null;
+    if (presentation != null && !presentation.isCompleted) {
+      presentation.complete();
+    }
   }
 
   Future<void> _save() async {
@@ -135,8 +146,12 @@ class _VaultSigningSettingsScreenState
       _reading = false;
     });
     VaultSigningSettings? settings;
+    final presentation = _savePresentation = Completer<void>();
     try {
-      settings = await widget.controller.configureVaultSigningSettings(policy);
+      settings = await widget.controller.configureVaultSigningSettings(
+        policy,
+        resultPresentation: presentation.future,
+      );
     } on NativeFailure {
       if (_current) {
         settings = await widget.controller.readVaultSigningSettings();
@@ -150,6 +165,8 @@ class _VaultSigningSettingsScreenState
         } else {
           _accept(settings);
         }
+      } else {
+        _finishPresentation();
       }
     }
   }
@@ -181,6 +198,7 @@ class _VaultSigningSettingsScreenState
 
   @override
   void dispose() {
+    _finishPresentation();
     widget.controller.removeListener(_controllerChanged);
     super.dispose();
   }
@@ -189,6 +207,11 @@ class _VaultSigningSettingsScreenState
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
+      if (_saveBecameInactive && (_saving || _refreshAfterResume)) {
+        return const WalletEntryPublicScreen(
+          state: WalletEntryPublicState.waiting,
+        );
+      }
       final settings =
           _epoch == widget.controller.walletPresentationEpoch &&
               widget.controller.hasLockedVault

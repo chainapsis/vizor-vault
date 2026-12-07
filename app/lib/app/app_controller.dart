@@ -132,6 +132,20 @@ class _PrivateRead {
   int? cleanupRoute;
 }
 
+/// Public result readiness is independent of native operation settlement.
+final class _OperationPresentation {
+  _OperationPresentation(Future<void>? destination) {
+    ready = destination == null
+        ? settled.future
+        : Future.wait<void>([settled.future, destination]).then((_) {});
+  }
+  final settled = Completer<void>();
+  late final Future<void> ready;
+  void complete() {
+    if (!settled.isCompleted) settled.complete();
+  }
+}
+
 final class _EntryInspectionFailure {
   const _EntryInspectionFailure(
     this.supportCode,
@@ -778,6 +792,10 @@ class AppController extends ChangeNotifier {
         CredentialFlow.account => _accountRead?.presentation.future,
         CredentialFlow.phrase => _phraseRead?.presentation.future,
         CredentialFlow.signing => requests.resultPresentation,
+        CredentialFlow.change ||
+        CredentialFlow.biometricRemoval ||
+        CredentialFlow.signingPolicy ||
+        CredentialFlow.removal => _operationPresentations[lease]?.ready,
         _ => null,
       },
       accept: (result) {
@@ -940,11 +958,28 @@ class AppController extends ChangeNotifier {
   bool _dispatch(AppEvent event, {AppRouteStamp? from}) =>
       _state.dispatch(event, from: from ?? _state.stamp);
   final _privateOwner = PrivateOperationOwner();
+  final _operationPresentations =
+      <PrivateOperationLease, _OperationPresentation>{};
   AppRouteStamp? _scanExitPresentationRoute;
 
-  PrivateOperationLease? _beginOperation(PrivateOperationKind kind) {
+  PrivateOperationLease? _beginOperation(
+    PrivateOperationKind kind, {
+    Future<void>? resultPresentation,
+  }) {
     final lease = _privateOwner.open(kind);
-    if (lease != null) _privateOwner.enterNative(lease);
+    if (lease != null) {
+      _privateOwner.enterNative(lease);
+      if (const {
+        PrivateOperationKind.passcodeChange,
+        PrivateOperationKind.vaultBiometrics,
+        PrivateOperationKind.vaultSigningSettings,
+        PrivateOperationKind.retirement,
+      }.contains(kind)) {
+        _operationPresentations[lease] = _OperationPresentation(
+          resultPresentation,
+        );
+      }
+    }
     return lease;
   }
 
@@ -955,6 +990,7 @@ class AppController extends ChangeNotifier {
     if (lease != null) {
       _backgroundRetiredOwners.remove(lease);
       _privateOwner.settle(lease, outcome);
+      _operationPresentations.remove(lease)?.complete();
       if (_active && stage == AppStage.loading && _pendingInventory != null) {
         scheduleMicrotask(() => unawaited(_drainInventory()));
       }
@@ -1999,10 +2035,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<VaultSigningSettings?> configureVaultSigningSettings(
-    VaultSigningPolicy policy,
-  ) async {
+    VaultSigningPolicy policy, {
+    Future<void>? resultPresentation,
+  }) async {
     if (!canManageWalletSecurity) return null;
-    final lease = _beginOperation(PrivateOperationKind.vaultSigningSettings);
+    final lease = _beginOperation(
+      PrivateOperationKind.vaultSigningSettings,
+      resultPresentation: resultPresentation,
+    );
     if (lease == null) return null;
     final epoch = walletPresentationEpoch;
     final route = _state.stamp;
@@ -2052,20 +2092,29 @@ class AppController extends ChangeNotifier {
         : null;
   }
 
-  Future<void> changeVaultCredential() => _configureWalletSecurity();
+  Future<void> changeVaultCredential({Future<void>? resultPresentation}) =>
+      _configureWalletSecurity(resultPresentation: resultPresentation);
 
-  Future<void> configureVaultBiometrics({String? biometricName}) =>
-      _configureWalletSecurity(biometrics: true, biometricName: biometricName);
+  Future<void> configureVaultBiometrics({
+    String? biometricName,
+    Future<void>? resultPresentation,
+  }) => _configureWalletSecurity(
+    biometrics: true,
+    biometricName: biometricName,
+    resultPresentation: resultPresentation,
+  );
 
   Future<void> _configureWalletSecurity({
     bool biometrics = false,
     String? biometricName,
+    Future<void>? resultPresentation,
   }) async {
     if (!canManageWalletSecurity) return;
     final lease = _beginOperation(
       biometrics
           ? PrivateOperationKind.vaultBiometrics
           : PrivateOperationKind.passcodeChange,
+      resultPresentation: resultPresentation,
     );
     if (lease == null) return;
     final operationId = biometrics ? null : newPrivateOperationId();
@@ -5093,6 +5142,10 @@ class AppController extends ChangeNotifier {
     _inventoryFlight?.presented();
     _phraseRead?.presented();
     _accountRead?.presented();
+    for (final presentation in _operationPresentations.values) {
+      presentation.complete();
+    }
+    _operationPresentations.clear();
     _walletLockObservation?.settle(false);
     _settingsPresentation = null;
     _settingsNavigation = null;

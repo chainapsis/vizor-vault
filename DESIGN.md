@@ -414,6 +414,13 @@ bounded word payload, then releases authorization at valid word-owner adoption,
 not at the end of viewing. Settings keeps its Back control available to cancel
 that pending read. Neither path adds a native acknowledgment or read grant.
 
+Credential and biometric changes retain their cleared authorization through
+the existing Settings readback. If that mutation crossed inactivity, keep the
+centered public cover through readback, including a direct OS biometric prompt
+without a credential form. Removal releases only after its exact receipt or
+existing failure/cleanup state is adopted. Public readiness never keeps a
+native operation or input capability alive.
+
 Retain a setup public stage with its controls disabled while its existing
 continuation returns. Before the first word payload is adopted, keep the
 preceding backup introduction or exhausted-backup page. Retire word ownership

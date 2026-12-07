@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -13,6 +14,7 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
 
 Future<Uint8List> _pixels(WidgetTester tester, GlobalKey boundary) async =>
@@ -33,8 +35,9 @@ SemanticsProperties _properties(WidgetTester tester, Finder finder) =>
 Future<GlobalKey> _mount(
   WidgetTester tester,
   RetirementRig rig,
-  TargetPlatform platform,
-) async {
+  TargetPlatform platform, {
+  Brightness brightness = Brightness.light,
+}) async {
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   tester.view.physicalSize = const Size(400, 1000);
   tester.view.devicePixelRatio = 1;
@@ -46,7 +49,7 @@ Future<GlobalKey> _mount(
     RepaintBoundary(
       key: boundary,
       child: MaterialApp(
-        theme: buildAppTheme(Brightness.light, platform: platform),
+        theme: buildAppTheme(brightness, platform: platform),
         home: ProductShell(controller: rig.app),
       ),
     ),
@@ -63,8 +66,92 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = binding.defaultBinaryMessenger;
   const native = MethodChannel('com.keplr.vizor.vault/native');
+  setUpAll(loadCaptureFonts);
+
+  void checkingCover(WidgetTester tester) {
+    final cover = find.byType(WalletEntryPublicScreen);
+    expect(cover, findsOneWidget);
+    final mark = find.descendant(of: cover, matching: find.byType(Image));
+    expect(tester.getSize(mark), const Size(88, 88));
+    expect(tester.getRect(mark).center, tester.getRect(cover).center);
+    expect(
+      find.descendant(of: cover, matching: find.byType(Text)),
+      findsNothing,
+    );
+    expect(vaultControl(VaultSemanticIds.settingsBiometrics), findsNothing);
+    expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
+  }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        '${platform.name} unlock settings keeps centered cover through readback ${brightness.name}',
+        (tester) async {
+          final rig = RetirementRig();
+          final osReply = Completer<void>();
+          final readback = Completer<VaultUnlockSettings>();
+          var hold = false;
+          rig.vault.onConfigureBiometrics = () => osReply.future;
+          rig.vault.onReadUnlockSettings = () =>
+              hold ? readback.future : Future.value(rig.vault.unlockSettings);
+          final boundary = await _mount(
+            tester,
+            rig,
+            platform,
+            brightness: brightness,
+          );
+          final row = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+          await tester.ensureVisible(row);
+          await tester.tap(row);
+          await tester.pumpAndSettle();
+          final view = (
+            name: '${platform.name}-400-${brightness.name}',
+            size: const Size(400, 1000),
+            textScale: 1.0,
+            brightness: brightness,
+          );
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'unlock-settings-origin',
+            viewport: view,
+            primaryControls: const [],
+            evidence: const {
+              'scope': 'Public fixture only; no OS biometric prompt evidence',
+            },
+          );
+          hold = true;
+          await tester.tap(vaultControl(VaultSemanticIds.settingsBiometrics));
+          await tester.pump();
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          await tester.pump();
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          osReply.complete();
+          await tester.pumpAndSettle();
+          checkingCover(tester);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'unlock-settings-readback-cover',
+            viewport: view,
+            primaryControls: const [],
+            evidence: const {
+              'scope': 'Public fixture held readback after synthetic inactivity; no OS prompt evidence',
+            },
+          );
+          readback.complete(rig.vault.unlockSettings);
+          await tester.pumpAndSettle();
+          expect(find.byType(WalletEntryPublicScreen), findsNothing);
+          expect(
+            _properties(
+              tester,
+              vaultControl(VaultSemanticIds.settingsBiometrics),
+            ).enabled,
+            isTrue,
+          );
+        },
+      );
+    }
     for (final resumeBeforeResult in [false, true]) {
       for (final readFails in [false, true]) {
         testWidgets(
@@ -100,16 +187,12 @@ void main() {
             if (!resumeBeforeResult) {
               expect(rig.vault.unlockSettingsReads, readsBefore);
               expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
-              expect(_properties(tester, toggle).toggled, isFalse);
-              expect(_properties(tester, toggle).enabled, isFalse);
-              expect(_properties(tester, back).enabled, isFalse);
+              checkingCover(tester);
               rig.app.onLifecycle(AppLifecycleState.resumed);
               await tester.pump(const Duration(milliseconds: 16));
             }
             expect(rig.vault.unlockSettingsReads, greaterThan(readsBefore));
-            expect(_properties(tester, toggle).toggled, isFalse);
-            expect(_properties(tester, toggle).enabled, isFalse);
-            expect(_properties(tester, back).enabled, isFalse);
+            checkingCover(tester);
             if (readFails) {
               readback.completeError(const NativeFailure('vault_unavailable'));
             } else {
@@ -167,12 +250,12 @@ void main() {
         firstRead.complete(rig.vault.unlockSettings);
         await tester.pump(const Duration(milliseconds: 16));
         expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
-        expect(_properties(tester, toggle).enabled, isFalse);
+        checkingCover(tester);
         afterResume = true;
         rig.app.onLifecycle(AppLifecycleState.resumed);
         await tester.pump(const Duration(milliseconds: 16));
         expect(rig.vault.unlockSettingsReads, greaterThan(firstReads));
-        expect(_properties(tester, toggle).enabled, isFalse);
+        checkingCover(tester);
         resumedRead.complete(rig.vault.unlockSettings);
         await tester.pumpAndSettle();
         expect(_properties(tester, toggle).enabled, isTrue);
