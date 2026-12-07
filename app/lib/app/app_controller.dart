@@ -742,8 +742,21 @@ class AppController extends ChangeNotifier {
 
   int _privacySelectionEpoch = 0;
   bool _privacyLockPending = false;
+  bool _privacyUnavailable = false;
+  bool get privacyLockFailure => _walletLockFailed;
+
+  void _failPrivacyLock() {
+    _privacyLockPending = false;
+    _walletLockFailed = true;
+    _walletLockPending = true;
+    _pendingInventory = null;
+    _dispatch(AppEvent.storageFault);
+    recoveryMessage = AppMessage.custodyCleanupUncertain;
+  }
+
   void onNativePrivacyCover(PrivacyCover cover) {
     if (_disposed || cover.selectionEpoch < _privacySelectionEpoch) return;
+    _privacyUnavailable = cover.state == PrivacyState.unavailable;
     if (cover.selectionEpoch > _privacySelectionEpoch) {
       final replace =
           _privacySelectionEpoch != 0 ||
@@ -752,9 +765,10 @@ class AppController extends ChangeNotifier {
       if (replace && !hasWalletAdditionRoute && !setupFlow.active) {
         _retirePrivateContextForBackground();
         final lockPublication =
-            (cover.state == PrivacyState.lockUnconfirmed ||
-                cover.state == PrivacyState.locked) &&
-            (_walletLockInFlight || _walletLockFailed);
+            _walletLockFailed ||
+            ((cover.state == PrivacyState.lockUnconfirmed ||
+                    cover.state == PrivacyState.locked) &&
+                _walletLockInFlight);
         if (!lockPublication) {
           _retireWalletPresentation();
           _walletLockPending = false;
@@ -775,10 +789,18 @@ class AppController extends ChangeNotifier {
         if (!_walletLockInFlight) _dispatch(AppEvent.walletEntryClosed);
       }
     } else if (cover.state == PrivacyState.unavailable) {
-      _privacyLockPending = false;
-      _walletLockPending = true;
-      _dispatch(AppEvent.storageFault);
-      recoveryMessage = AppMessage.custodyCleanupUncertain;
+      if (_completedInventorySerial == 0 &&
+          stage == AppStage.loading &&
+          _walletEntryState != WalletEntryState.opened &&
+          !_walletLockInFlight &&
+          !_walletLockFailed) {
+        // Android publishes an unknown initial tuple before its first read.
+        // Keep protection without diagnosing a cleanup failure from a default.
+        _privacyLockPending = true;
+        _walletLockPending = true;
+      } else {
+        _failPrivacyLock();
+      }
     } else if (cover.state == PrivacyState.locked && _privacyLockPending) {
       _privacyLockPending = false;
       // An explicit caller still owns its ACK. A later privacy observation
@@ -2070,6 +2092,9 @@ class AppController extends ChangeNotifier {
       }
       locked = true;
       if (_disposed || epoch != _walletEntryEpoch) return;
+      // This exact ACK confirms cleanup even if its privacy publication is
+      // delivered later on the separate event channel.
+      _privacyUnavailable = false;
       _walletLockPending = false;
       _emptyEntryInspectionEpoch = epoch;
       if (!_active) return;
@@ -2396,6 +2421,17 @@ class AppController extends ChangeNotifier {
     if (route != _state.stamp) {
       notifyListeners();
       return _InventoryReadOutcome.stale;
+    }
+    if (_privacyUnavailable) {
+      // A completed read cannot publish Welcome/Home while native still
+      // reports unavailable. The initial unknown has now become a real fault.
+      if (settledFailure case final CustodyFault fault) {
+        _ownCustodyFault ??= fault;
+      }
+      _failPrivacyLock();
+      ++_completedInventorySerial;
+      notifyListeners();
+      return _InventoryReadOutcome.completed;
     }
     if (entryRequested && settledFailure == null) {
       _emptyEntryInspectionEpoch = null;
@@ -3365,6 +3401,7 @@ class AppController extends ChangeNotifier {
     final removedTerminal = stage == AppStage.walletRemoved;
     if (!selectionRetired &&
         _walletEntryState == WalletEntryState.opened &&
+        !_walletLockFailed &&
         !removedTerminal) {
       // Retire private work immediately. Only native decides whether the
       // already-open selected session survives its background deadline.
@@ -3382,10 +3419,17 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final privacyLockPending = _privacyLockPending;
+    final lockFailed = _walletLockFailed;
     _retireWalletPresentation();
+    // Native retirement invalidates presentation, not the pending Lock's
+    // completion. Its current locked publication still settles that fence.
+    _privacyLockPending = privacyLockPending;
+    _walletLockFailed = lockFailed;
+    if (lockFailed) recoveryMessage = AppMessage.custodyCleanupUncertain;
     _walletLockPending = !removedTerminal;
     _restartAfterBackground = true;
-    if (!removedTerminal) _dispatch(AppEvent.walletEntryClosed);
+    if (!removedTerminal && !lockFailed) _dispatch(AppEvent.walletEntryClosed);
     notifyListeners();
   }
 
@@ -3436,7 +3480,7 @@ class AppController extends ChangeNotifier {
       }
     }
     if (state == AppLifecycleState.resumed && _restartAfterBackground) {
-      _dispatch(AppEvent.walletEntryClosed);
+      if (!_walletLockFailed) _dispatch(AppEvent.walletEntryClosed);
       _coldEntryAttempted = false;
       _restartAfterBackground = false;
     }

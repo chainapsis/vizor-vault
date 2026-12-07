@@ -1,13 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/native/credential_operation_contract.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import 'privacy_cover_controller.dart';
 
 /// A single matching opaque app frame can acknowledge OS privacy protection.
 class AppPrivacyHost extends StatefulWidget {
-  const AppPrivacyHost({super.key, required this.privacy, required this.child});
+  const AppPrivacyHost({
+    super.key,
+    required this.privacy,
+    required this.lockFailure,
+    required this.child,
+  });
   final PrivacyCoverController privacy;
+  final bool lockFailure;
   final Widget child;
   @override
   State<AppPrivacyHost> createState() => _AppPrivacyHostState();
@@ -52,7 +57,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
           ),
           if (privacy.covered)
             WalletEntryPublicScreen(
-              state: tuple?.state == PrivacyState.unavailable
+              state: widget.lockFailure
                   ? WalletEntryPublicState.lockFailure
                   : WalletEntryPublicState.waiting,
             ),

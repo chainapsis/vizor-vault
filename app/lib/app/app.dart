@@ -243,12 +243,16 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       darkTheme: buildAppTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       scrollBehavior: const VaultScrollBehavior(),
-      builder: (context, child) => AppPrivacyHost(
-        privacy: _privacy,
-        child: VaultKeyboardToolbar(
-          child: CredentialRoutePresenter(
-            credentials: _credentials,
-            child: child!,
+      builder: (context, child) => ListenableBuilder(
+        listenable: _appController,
+        builder: (context, _) => AppPrivacyHost(
+          privacy: _privacy,
+          lockFailure: _appController.privacyLockFailure,
+          child: VaultKeyboardToolbar(
+            child: CredentialRoutePresenter(
+              credentials: _credentials,
+              child: child!,
+            ),
           ),
         ),
       ),
