@@ -191,7 +191,7 @@ void main() {
     );
 
     test(
-      'closing phrase consent returns to $origin without native work',
+      'closing before phrase presentation returns to $origin without native work',
       () async {
         await enterOrigin(origin);
         rig.app.openPhraseView();

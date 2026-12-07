@@ -68,12 +68,14 @@ class PaymentCollectionReview extends StatelessWidget {
     required this.kind,
     required this.openPage,
     required this.openDetails,
+    this.connectionWarning,
   });
 
   final NativeSigningRoundReview round;
   final CollectionReviewKind kind;
   final void Function(Widget Function(VoidCallback)) openPage;
   final VoidCallback openDetails;
+  final Widget? connectionWarning;
 
   @override
   Widget build(BuildContext context) {
@@ -155,7 +157,8 @@ class PaymentCollectionReview extends StatelessWidget {
             textAlign: TextAlign.center,
             style: context.type.footnote,
           ),
-        const SizedBox(height: 24),
+        ?connectionWarning,
+        if (connectionWarning == null) const SizedBox(height: 24),
         if (recipientPrivacyCaution != null || publicInputs || crossPool) ...[
           VaultCautionCard(
             text:

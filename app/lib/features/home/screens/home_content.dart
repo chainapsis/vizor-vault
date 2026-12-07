@@ -9,6 +9,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import '../../../core/design/haptics.dart';
 import '../../../core/copy/shell_copy.dart';
+import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
@@ -1207,6 +1208,23 @@ class _HomeContentState extends State<HomeContent>
     final t = context.type;
     final blocked = widget.warning != null && !widget.admittedWithRisk;
     final passphrase = widget.isHidden || widget.passphraseClose != null;
+    final ignoredStatusHeight =
+        widget.warning != null && widget.admittedWithRisk
+        ? 12 +
+              _NetworkStrip.heightFor(
+                context,
+                maxWidth:
+                    MediaQuery.sizeOf(context).width -
+                    MediaQuery.paddingOf(context).horizontal -
+                    48,
+              )
+        : 0.0;
+    // Keep the actionable content in view by giving the persistent status
+    // space from the decorative lock, rather than adding Home scroll.
+    final lockSlotHeight = (_lockSlotHeight - ignoredStatusHeight).clamp(
+      160.0,
+      _lockSlotHeight,
+    );
 
     Widget enter(int index, Widget child, {double leaveDy = 0}) => _LeaveWith(
       animation: _present,
@@ -1276,7 +1294,7 @@ class _HomeContentState extends State<HomeContent>
                           child: SizedBox(
                             key: _lockSlot,
                             width: 186,
-                            height: _lockSlotHeight,
+                            height: lockSlotHeight,
                             child: _loadError != null
                                 ? Center(
                                     child: Text(
@@ -1479,7 +1497,8 @@ class _HomeContentState extends State<HomeContent>
   static const double _avatarSize = 40;
   static const double _nameGap = 12;
 
-  /// The warning occupies Scan's slot only until it is explicitly ignored.
+  /// The current state replaces Scan while blocked and remains below it after
+  /// the warning is explicitly ignored.
   Widget _scanOrOnline({required bool blocked}) {
     void openGate() => widget.warning?.call();
     return Column(
@@ -1511,7 +1530,7 @@ class _HomeContentState extends State<HomeContent>
                     key: const ValueKey('online'),
                     child: widget.firstRun && !_arrivalFinished
                         ? const SizedBox.shrink()
-                        : _NetworkStrip(onPressed: openGate),
+                        : _NetworkStrip(held: true, onPressed: openGate),
                   )
                 : SizedBox(
                     key: const ValueKey('scan'),
@@ -1524,6 +1543,13 @@ class _HomeContentState extends State<HomeContent>
                   ),
           ),
         ),
+        if (widget.warning != null &&
+            widget.admittedWithRisk &&
+            (!widget.firstRun || _arrivalFinished))
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _NetworkStrip(held: false, onPressed: openGate),
+          ),
       ],
     );
   }
@@ -1647,51 +1673,48 @@ class _ActionCard extends StatelessWidget {
     )..layout(maxWidth: math.max(1, width - 32));
     final height = math.max(134.0, 14 + 24 + 12 + text.height + 17);
     text.dispose();
-    return Pressable(
-      identifier: identifier,
-      semanticLabel: label,
-      onPressed: onPressed,
-      builder: (context, pressed) => AnimatedContainer(
-        duration: VaultMotion.press,
-        curve: VaultMotion.easeOut,
-        height: height,
-        decoration: ShapeDecoration(
-          color: onPressed == null
-              ? c.surfaceSunken
-              : c.isDark
-              ? (pressed ? c.surfacePressed : c.surface)
-              : (pressed ? c.canvas : c.surface),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          shadows: c.isDark ? null : _surfaceShadow,
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              top: 14,
-              right: 14,
-              child: Icon(
-                icon,
-                size: 24,
-                color: onPressed == null ? c.inkSecondary : c.ink,
-              ),
+    return Opacity(
+      opacity: onPressed == null ? .4 : 1,
+      child: Pressable(
+        identifier: identifier,
+        semanticLabel: label,
+        onPressed: onPressed,
+        builder: (context, pressed) => AnimatedContainer(
+          duration: VaultMotion.press,
+          curve: VaultMotion.easeOut,
+          height: height,
+          decoration: ShapeDecoration(
+            color: c.isDark
+                ? (pressed ? c.surfacePressed : c.surface)
+                : (pressed ? c.canvas : c.surface),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(24),
             ),
-            Positioned(
-              left: 16,
-              // Held inside the card, so a longer label wraps to a second
-              // line and never runs off its edge.
-              right: 16,
-              bottom: 17,
-              child: BalancedText(
-                label,
-                style: t.body.copyWith(
-                  color: onPressed == null ? c.inkSecondary : c.ink,
-                  fontWeight: FontWeight.w500,
+            shadows: c.isDark ? null : _surfaceShadow,
+          ),
+          child: Stack(
+            children: [
+              Positioned(
+                top: 14,
+                right: 14,
+                child: Icon(icon, size: 24, color: c.ink),
+              ),
+              Positioned(
+                left: 16,
+                // Held inside the card, so a longer label wraps to a second
+                // line and never runs off its edge.
+                right: 16,
+                bottom: 17,
+                child: BalancedText(
+                  label,
+                  style: t.body.copyWith(
+                    color: c.ink,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1758,18 +1781,47 @@ class _WarnDot extends StatelessWidget {
   }
 }
 
-/// The unacknowledged online warning. Opens the network sheet.
+/// Current connection state. Opens the existing network sheet.
 class _NetworkStrip extends StatelessWidget {
-  const _NetworkStrip({required this.onPressed});
+  const _NetworkStrip({required this.held, required this.onPressed});
+  final bool held;
   final VoidCallback onPressed;
+
+  static TextSpan _copy(BuildContext context, {required bool held}) => TextSpan(
+    style: context.type.callout.copyWith(color: context.colors.inkSecondary),
+    children: [
+      TextSpan(
+        text: ScreenCopy.connectedToNetwork,
+        style: TextStyle(
+          color: context.colors.ink,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      if (!held) const TextSpan(text: ' · Until Vizor Vault locks'),
+    ],
+  );
+
+  static double heightFor(BuildContext context, {required double maxWidth}) {
+    final painter = TextPainter(
+      text: _copy(context, held: false),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: math.max(1, maxWidth - 28 - 16));
+    final height = math.max(8.0, painter.height) + 12;
+    painter.dispose();
+    return height;
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Pressable(
-      identifier: VaultSemanticIds.homeConnectionWarning,
-      semanticLabel:
-          'This phone is online. Turn on Airplane mode before you sign.',
+      identifier: held
+          ? VaultSemanticIds.homeConnectionWarning
+          : VaultSemanticIds.homeConnectionNotice,
+      semanticLabel: held
+          ? ScreenCopy.connectedToNetwork
+          : ScreenCopy.connectedUntilVaultLocks,
       scale: 0.97,
       onPressed: onPressed,
       child: Container(
@@ -1787,22 +1839,8 @@ class _NetworkStrip extends StatelessWidget {
             const SizedBox(width: 8),
             Flexible(
               child: Text.rich(
-                TextSpan(
-                  children: [
-                    // Short, so the strip stays one line: the sheet it
-                    // opens says the rest.
-                    TextSpan(
-                      text: 'Online',
-                      style: TextStyle(
-                        color: c.ink,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    TextSpan(text: '\u00A0· Turn on Airplane mode'),
-                  ],
-                ),
+                _copy(context, held: held),
                 textAlign: TextAlign.center,
-                style: context.type.callout.copyWith(color: c.inkSecondary),
               ),
             ),
           ],

@@ -17,6 +17,7 @@ import '../features/wallet/state/account_avatar_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
 import '../features/scanning/native/camera_permission_client.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
+import '../features/connectivity/native/connection_state_client.dart';
 import '../features/connectivity/presentation/device_check_projection.dart';
 import '../core/native/native_client.dart';
 import '../core/native/app_version_client.dart';
@@ -422,7 +423,7 @@ class AppController extends ChangeNotifier {
     )..addListener(_forwardAccountNameChange);
     setupFlow.addListener(_forwardSetupFlowChange);
     addListener(_recordHomeConnectionEvents);
-    connections?.addListener(_recordHomeConnectionEvents);
+    connections?.addListener(_connectionObservationChanged);
     signer.addListener(_forwardSignerChange);
     qrAutoClose.addListener(_forwardQrPreferenceChange);
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
@@ -515,6 +516,22 @@ class AppController extends ChangeNotifier {
           !hasPassphraseWallet
       ? WalletSelectionController.latest
       : null;
+
+  void _connectionObservationChanged() {
+    if (_disposed) return;
+    final observation = connections?.observation;
+    final observedOffline =
+        observation != null &&
+        observation.homeBlockingCauses.isEmpty &&
+        (observation.networkStatus == NetworkConnectionStatus.notDetected ||
+            (observation.wifi == ConnectionSetting.off &&
+                observation.bluetooth == ConnectionSetting.off &&
+                observation.locationServices == ConnectionSetting.off));
+    if (_offlineWarningOverrideEpoch != null && observedOffline) {
+      _offlineWarningOverrideEpoch = null;
+    }
+    notifyListeners();
+  }
 
   void _recordHomeConnectionEvents() {
     final observation = connections?.observation;
@@ -1859,6 +1876,7 @@ class AppController extends ChangeNotifier {
       (_establishedProfile == null ||
           inventory?.profile == _establishedProfile);
   bool get canViewRecoveryWords =>
+      !homeConnectionBlocked &&
       _walletEntryState == WalletEntryState.opened &&
       _networkVerified &&
       !busy &&
@@ -5188,7 +5206,7 @@ class AppController extends ChangeNotifier {
     _resume?.complete();
     _resume = null;
     removeListener(_recordHomeConnectionEvents);
-    connections?.removeListener(_recordHomeConnectionEvents);
+    connections?.removeListener(_connectionObservationChanged);
     signer.removeListener(_forwardSignerChange);
     qrAutoClose.removeListener(_forwardQrPreferenceChange);
     qrAutoClose.dispose();

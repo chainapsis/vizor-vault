@@ -11,6 +11,7 @@ import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/copy/screen_copy.dart';
 
 /// The current Home surface while a Vault-only status or notice is shown.
 /// Native admission, privacy and closing remain owned by the caller.
@@ -29,7 +30,6 @@ class HomeStatusContent extends StatelessWidget {
     this.passphraseClose,
     this.warning,
     this.admittedWithRisk = false,
-    this.hasNetworkPath = false,
     this.unavailable,
   });
 
@@ -44,7 +44,6 @@ class HomeStatusContent extends StatelessWidget {
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
   final bool admittedWithRisk;
-  final bool hasNetworkPath;
   final Widget? unavailable;
 
   @override
@@ -54,7 +53,7 @@ class HomeStatusContent extends StatelessWidget {
     final availableHeight =
         MediaQuery.sizeOf(context).height -
         MediaQuery.paddingOf(context).vertical;
-    final showsWarning = warning != null && !admittedWithRisk;
+    final showsWarning = warning != null;
     final compactNotices = availableHeight <= 812 && showsWarning;
     return ColoredBox(
       color: colors.canvas,
@@ -207,7 +206,7 @@ class HomeStatusContent extends StatelessWidget {
                                     const SizedBox(height: 16),
                                     _NetworkNotice(
                                       onPressed: warning!,
-                                      hasNetworkPath: hasNetworkPath,
+                                      held: !admittedWithRisk,
                                     ),
                                   ],
                                 ],
@@ -332,48 +331,47 @@ class _ActionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final enabled = onPressed != null;
-    final foreground = enabled ? c.ink : c.inkSecondary;
-    return Pressable(
-      identifier: identifier,
-      semanticLabel: label,
-      onPressed: onPressed,
-      builder: (context, pressed) => AnimatedContainer(
-        duration: VaultMotion.press,
-        curve: VaultMotion.easeOut,
-        constraints: const BoxConstraints(minHeight: 134),
-        decoration: ShapeDecoration(
-          color: !enabled
-              ? c.surfaceSunken
-              : pressed
-              ? c.surfacePressed
-              : c.surface,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(24),
+    final foreground = c.ink;
+    return Opacity(
+      opacity: enabled ? 1 : .4,
+      child: Pressable(
+        identifier: identifier,
+        semanticLabel: label,
+        onPressed: onPressed,
+        builder: (context, pressed) => AnimatedContainer(
+          duration: VaultMotion.press,
+          curve: VaultMotion.easeOut,
+          constraints: const BoxConstraints(minHeight: 134),
+          decoration: ShapeDecoration(
+            color: pressed ? c.surfacePressed : c.surface,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
+            shadows: VaultShadows.raised(c),
           ),
-          shadows: enabled ? VaultShadows.raised(c) : null,
-        ),
-        child: Stack(
-          children: [
-            Align(
-              heightFactor: 1,
-              alignment: AlignmentDirectional.bottomStart,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 58, 16, 17),
-                child: Text(
-                  label,
-                  style: context.type.body.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w500,
+          child: Stack(
+            children: [
+              Align(
+                heightFactor: 1,
+                alignment: AlignmentDirectional.bottomStart,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 58, 16, 17),
+                  child: Text(
+                    label,
+                    style: context.type.body.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
-            ),
-            PositionedDirectional(
-              top: 14,
-              end: 14,
-              child: Icon(icon, size: 24, color: foreground),
-            ),
-          ],
+              PositionedDirectional(
+                top: 14,
+                end: 14,
+                child: Icon(icon, size: 24, color: foreground),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -381,20 +379,20 @@ class _ActionCard extends StatelessWidget {
 }
 
 class _NetworkNotice extends StatelessWidget {
-  const _NetworkNotice({required this.onPressed, required this.hasNetworkPath});
+  const _NetworkNotice({required this.onPressed, required this.held});
   final VoidCallback onPressed;
-  final bool hasNetworkPath;
+  final bool held;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final title = hasNetworkPath
-        ? 'This phone is connected to a network'
-        : 'Turn off active connections first';
-    const subtitle = 'Turn on Airplane mode before you sign.';
+    const title = ScreenCopy.connectedToNetwork;
+    final text = held ? title : ScreenCopy.connectedUntilVaultLocks;
     return Pressable(
-      identifier: VaultSemanticIds.homeConnectionWarning,
-      semanticLabel: '$title. $subtitle',
+      identifier: held
+          ? VaultSemanticIds.homeConnectionWarning
+          : VaultSemanticIds.homeConnectionNotice,
+      semanticLabel: text,
       scale: .98,
       onPressed: onPressed,
       child: Container(
@@ -428,7 +426,7 @@ class _NetworkNotice extends StatelessWidget {
                 text: title,
                 style: TextStyle(color: c.ink, fontWeight: FontWeight.w600),
               ),
-              const TextSpan(text: '\n$subtitle'),
+              if (!held) const TextSpan(text: ' · Until Vizor Vault locks'),
             ],
             style: context.type.callout.copyWith(color: c.inkSecondary),
           ),

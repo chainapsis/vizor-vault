@@ -43,6 +43,8 @@ class ResultScaffold extends StatelessWidget {
     this.assurance,
     this.progress,
     this.showBack = false,
+    this.close = false,
+    this.closeIdentifier = VaultSemanticIds.actionClose,
     this.onClose,
     this.onBack,
     this.handlesSystemBack = true,
@@ -68,8 +70,10 @@ class ResultScaffold extends StatelessWidget {
 
   final StepPosition? progress;
   final bool showBack;
+  final bool close;
+  final String closeIdentifier;
 
-  /// The existing terminal exit, also used for system Back without a top X.
+  /// The existing terminal exit, also used by system Back and an optional X.
   final VoidCallback? onClose;
   final VoidCallback? onBack;
   final bool handlesSystemBack;
@@ -157,6 +161,9 @@ class ResultScaffold extends StatelessWidget {
       progress: progress,
       navigationTitle: navigationTitle,
       showBack: showBack,
+      close: close,
+      closeIdentifier: closeIdentifier,
+      onClose: onClose,
       onBack: onClose ?? onBack,
       handlesSystemBack: handlesSystemBack,
       actions: actions,

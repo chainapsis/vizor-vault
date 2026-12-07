@@ -47,10 +47,7 @@ Widget _host(RetirementRig rig, _Timing timing) => MaterialApp(
         child: VaultToastPresenter(
           controller: app,
           child: app.stage == AppStage.phraseView
-              ? PhraseScreen(
-                  controller: app,
-                  accountName: app.accountDisplayName,
-                )
+              ? PhraseScreen(controller: app)
               : const Scaffold(
                   body: Column(
                     children: [

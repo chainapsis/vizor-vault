@@ -153,6 +153,7 @@ void main() {
             detail: 'Update before trying again.',
             action: RefusalAction.update,
             showSupport: false,
+            homeActions: true,
           ),
           detail: 'Update before trying again.',
           close: () => closes++,

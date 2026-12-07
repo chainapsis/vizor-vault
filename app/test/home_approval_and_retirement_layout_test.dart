@@ -183,12 +183,6 @@ void main() {
 
     for (final (scene, fullLabel, compactLabel, cancelLabel) in const [
       ('account-consent', 'Show account QR', null, 'Back'),
-      (
-        'phrase-consent',
-        'Slide to view secret passphrase',
-        'View secret passphrase',
-        'Close secret passphrase viewing',
-      ),
       ('removal-consent', 'Slide to remove', 'Remove vault', 'Keep vault'),
     ]) {
       testWidgets('$scene approval ${viewport.name}', (tester) async {
@@ -212,9 +206,6 @@ void main() {
         switch (scene) {
           case 'account-consent':
             rig.app.openAccountReveal();
-            break;
-          case 'phrase-consent':
-            rig.app.openPhraseView();
             break;
           case 'removal-consent':
             rig.app.openRetirement();

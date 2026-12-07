@@ -165,7 +165,11 @@ void main() {
         await _mount(tester, inline ? VaultInlineDetails(child: page) : page);
         await _revealControl(
           tester,
-          find.text(inline ? ScreenCopy.backToHome : ScreenCopy.close),
+          find.text(
+            inline || presentation.homeActions
+                ? ScreenCopy.backToHome
+                : ScreenCopy.close,
+          ),
         );
         await expectIndependentControls(
           tester,

@@ -13,12 +13,9 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/features/recovery/screens/phrase_screen.dart';
-import 'package:vizor_vault/core/design/widgets/reveal_consent.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 
 import 'account_service_test.dart' show fixture;
@@ -52,7 +49,6 @@ void main() {
       'account-consent',
       'account-preparing',
       'account-display',
-      'phrase-consent',
     ]) {
       testWidgets('reveal $scene ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
@@ -80,14 +76,10 @@ void main() {
           accountService: account,
         );
         await app.refreshInventory();
-        if (scene == 'phrase-consent') {
-          app.openPhraseView();
-        } else {
-          app.openAccountReveal();
-          if (scene != 'account-consent') {
-            app.acknowledgeAccount(true);
-            await app.revealAccount();
-          }
+        app.openAccountReveal();
+        if (scene != 'account-consent') {
+          app.acknowledgeAccount(true);
+          await app.revealAccount();
         }
         final boundary = GlobalKey();
         await tester.pumpWidget(
@@ -98,15 +90,10 @@ void main() {
               theme: buildAppTheme(viewport.brightness),
               home: ListenableBuilder(
                 listenable: app,
-                builder: (_, _) => scene == 'phrase-consent'
-                    ? PhraseScreen(
-                        controller: app,
-                        accountName: app.accountDisplayName,
-                      )
-                    : AccountScreen(
-                        controller: app,
-                        presentationService: presentation,
-                      ),
+                builder: (_, _) => AccountScreen(
+                  controller: app,
+                  presentationService: presentation,
+                ),
               ),
             ),
           ),
@@ -130,39 +117,6 @@ void main() {
             reason: 'Viewing data is not requested before acknowledgement',
           );
         }
-        if (scene == 'phrase-consent') {
-          final consent = tester.widget<RevealConsent>(
-            find.byType(RevealConsent),
-          );
-          final warning = find.text(consent.warning);
-          expect(warning, findsOneWidget);
-          final heading = find.text(ScreenCopy.recoveryWords);
-          expect(heading, findsOneWidget);
-          expect(
-            tester.getRect(heading).bottom,
-            lessThan(tester.getRect(warning).top),
-          );
-          expect(
-            tester.getRect(warning).bottom,
-            lessThan(tester.getRect(find.text(ScreenCopy.details)).top),
-          );
-          final usable = tester.getRect(find.byType(VaultShortStatusLayout));
-          final content = tester.getRect(
-            find.byKey(const ValueKey('reveal-consent-content')),
-          );
-          if (viewport.textScale == 1) {
-            expect(content.center.dy, closeTo(usable.center.dy, .1));
-          } else {
-            expect(
-              tester
-                  .state<ScrollableState>(find.byType(Scrollable))
-                  .position
-                  .maxScrollExtent,
-              greaterThan(0),
-            );
-          }
-          expect(find.byType(ReviewApprovalDock).hitTestable(), findsOneWidget);
-        }
         if (scene == 'account-display' || scene == 'account-preparing') {
           expect(
             vaultControl(VaultSemanticIds.accountExportHide).hitTestable(),
@@ -176,16 +130,6 @@ void main() {
           final scroll = tester.getRect(find.byType(Scrollable).first);
           expect(plate.top, greaterThanOrEqualTo(scroll.top));
           expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
-        }
-        if (viewport.textScale == 1 && scene == 'phrase-consent') {
-          for (final element in find.byType(Scrollable).evaluate()) {
-            final state = (element as StatefulElement).state as ScrollableState;
-            expect(
-              state.position.maxScrollExtent,
-              lessThanOrEqualTo(1),
-              reason: '$scene fits without scrolling',
-            );
-          }
         }
         if (scene == 'account-preparing') {
           expect(find.text('Preparing QR…'), findsOneWidget);
@@ -203,9 +147,7 @@ void main() {
           scenario: 'reveal-$scene',
           viewport: viewport,
           primaryControls: [
-            if (scene == 'phrase-consent')
-              'Slide to view secret passphrase'
-            else if (scene == 'account-consent')
+            if (scene == 'account-consent')
               'Show account QR'
             else
               ScreenCopy.done,
@@ -217,13 +159,12 @@ void main() {
           },
         );
         if (viewport.textScale == 2 && scene.endsWith('consent')) {
-          final dockFinder = scene == 'phrase-consent'
-              ? find.byType(ReviewApprovalDock)
-              : vaultControl(VaultSemanticIds.accountExportApprove);
+          final dockFinder = vaultControl(
+            VaultSemanticIds.accountExportApprove,
+          );
           final dock = tester.getRect(dockFinder);
-          final warning = scene == 'phrase-consent'
-              ? tester.widget<RevealConsent>(find.byType(RevealConsent)).warning
-              : "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.";
+          const warning =
+              "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.";
           await tester.ensureVisible(find.text(warning));
           await tester.pumpAndSettle();
           expect(find.text(warning).hitTestable(), findsOneWidget);
@@ -233,19 +174,11 @@ void main() {
             boundaryKey: boundary,
             scenario: 'reveal-$scene-guidance',
             viewport: viewport,
-            primaryControls: [
-              scene == 'phrase-consent'
-                  ? 'Slide to view secret passphrase'
-                  : ScreenCopy.readyShowMyQr,
-            ],
+            primaryControls: [ScreenCopy.readyShowMyQr],
           );
         }
         if (presentation.pending case final pending?) pending.complete();
-        if (scene == 'phrase-consent') {
-          await app.closePhraseView();
-        } else {
-          await app.closeAccountReveal();
-        }
+        await app.closeAccountReveal();
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
         app.dispose();
