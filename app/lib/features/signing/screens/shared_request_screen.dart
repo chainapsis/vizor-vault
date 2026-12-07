@@ -430,6 +430,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (pending) {
       return _ReviewPhaseSemantics(
         phase: completing ? RequestPhase.verifying : controller.phase,
+        sharesKeys: controller.sharesPublicKeys,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
           connectionOnline: widget.connectionOnline,
@@ -919,6 +920,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   absorbing: controller.presentationPending,
                   child: _ReviewPhaseSemantics(
                     phase: controller.phase,
+                    sharesKeys: pqKeys != null,
                     child: SafeArea(
                       child: LayoutBuilder(
                         builder: (context, bounds) {
@@ -1026,8 +1028,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               playbackLayoutCount: response
                                                   .coarserFrameCounts
                                                   .lastOrNull,
-                                              label:
-                                                  ScreenCopy.signedResponseQr,
+                                              label: pqKeys != null
+                                                  ? ScreenCopy.responseQr
+                                                  : ScreenCopy.signedResponseQr,
                                               maximumFrameCount:
                                                   response.isSigningRound
                                                   ? 128
@@ -1062,8 +1065,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   .lastOrNull,
                                               maxSide: responseMaxSide,
                                               platePadding: 20,
-                                              label:
-                                                  ScreenCopy.signedResponseQr,
+                                              label: pqKeys != null
+                                                  ? ScreenCopy.responseQr
+                                                  : ScreenCopy.signedResponseQr,
                                               maximumFrameCount:
                                                   response.isSigningRound
                                                   ? 128
@@ -1570,7 +1574,11 @@ Widget? _supportDetails(SharedRequestController controller) {
         Text(ScreenCopy.responseBoundary(boundary.supportLabel)),
       if (code != null) Text(ScreenCopy.failureCode(code)),
       if (diagnostic != null) ...[
-        Text(ScreenCopy.signingPhase(diagnostic.phase)),
+        Text(
+          controller.sharesPublicKeys
+              ? ScreenCopy.sharingPhase(diagnostic.phase)
+              : ScreenCopy.signingPhase(diagnostic.phase),
+        ),
         Text(ScreenCopy.failureReason(diagnostic.reason)),
         if (diagnostic.osStatus case final status?)
           Text(ScreenCopy.keychainStatus(status)),
@@ -1590,6 +1598,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.wrongNetworkMessage,
       SharedRequestController.bindingMismatchMessage,
       SharedRequestController.signingFailedMessage,
+      SharedRequestController.publicKeysNotSharedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
@@ -1616,10 +1625,20 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     return (icon: VaultGlyph.qrScan, title: ScreenCopy.scanARequest);
   }
   if (controller.signedResponseExpired) {
-    return (icon: VaultGlyph.timerOff, title: ScreenCopy.signedResponseExpired);
+    return (
+      icon: VaultGlyph.timerOff,
+      title: controller.sharesPublicKeys
+          ? ScreenCopy.responseUnavailable
+          : ScreenCopy.signedResponseExpired,
+    );
   }
   if (controller.hasUnconfirmedResponse) {
-    return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
+    return (
+      icon: VaultGlyph.qr,
+      title: controller.sharesPublicKeys
+          ? ScreenCopy.responseUnavailable
+          : ScreenCopy.signedResponseUnavailable,
+    );
   }
   if (message == SharedRequestController.expiredMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.reviewExpired);
@@ -1706,6 +1725,7 @@ ResultTone _requestStatusTone(SharedRequestController controller) {
     ControllerMessageCode.requestMalformed ||
     ControllerMessageCode.requestAccountMismatch ||
     ControllerMessageCode.requestSigningFailed ||
+    ControllerMessageCode.publicKeysNotShared ||
     ControllerMessageCode.requestResourceLimit ||
     ControllerMessageCode.sharedCleanupUnconfirmed ||
     ControllerMessageCode.requestCleanupUnconfirmed ||
@@ -1724,6 +1744,7 @@ bool _requestStatusShowsSupport(SharedRequestController controller) {
   if (controller.hasUnconfirmedResponse) return true;
   return {
     ControllerMessageCode.requestSigningFailed,
+    ControllerMessageCode.publicKeysNotShared,
     ControllerMessageCode.sharedCleanupUnconfirmed,
     ControllerMessageCode.requestCleanupUnconfirmed,
     ControllerMessageCode.walletAccessFailed,
@@ -1733,6 +1754,7 @@ bool _requestStatusShowsSupport(SharedRequestController controller) {
     ControllerMessageCode.signedResponseUnavailable,
     ControllerMessageCode.unconfirmedSigningResponse,
     ControllerMessageCode.unconfirmedVotingSignature,
+    ControllerMessageCode.unconfirmedPublicKeys,
   }.contains(controller.message?.code);
 }
 
@@ -1752,9 +1774,11 @@ class _ReviewPhaseSemantics extends StatelessWidget {
   const _ReviewPhaseSemantics({
     required this.phase,
     required this.child,
+    this.sharesKeys = false,
     this.ownsScreenIdentifier = true,
   });
   final RequestPhase phase;
+  final bool sharesKeys;
   final Widget child;
   final bool ownsScreenIdentifier;
 
@@ -1762,6 +1786,10 @@ class _ReviewPhaseSemantics extends StatelessWidget {
   Widget build(BuildContext context) {
     final announcement = switch (phase) {
       RequestPhase.verifying => ScreenCopy.verifyingRequestAnnouncement,
+      RequestPhase.reviewing when sharesKeys =>
+        ScreenCopy.keysReviewReadyAnnouncement,
+      RequestPhase.authorizing when sharesKeys => ScreenCopy.sharingPublicKeys,
+      RequestPhase.responded when sharesKeys => ScreenCopy.responseAnnouncement,
       RequestPhase.reviewing => ScreenCopy.reviewReadyAnnouncement,
       RequestPhase.authorizing => ScreenCopy.signingRequest,
       RequestPhase.responded => ScreenCopy.signedResponseAnnouncement,

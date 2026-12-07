@@ -592,6 +592,7 @@ abstract final class ScreenCopy {
   static const reviewOneTimePayment = 'Review one-time payment';
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
+  static const responseQr = 'Response QR';
   static String closesIn(int minutes, int seconds) =>
       'Closes in $minutes:${seconds.toString().padLeft(2, '0')}';
   static const signingRequest = 'Signing request';
@@ -627,6 +628,8 @@ abstract final class ScreenCopy {
       'Response boundary: $boundary';
   static String failureCode(String code) => supportCode(code);
   static String signingPhase(String phase) => 'Signing phase: $phase';
+  static String sharingPhase(String phase) =>
+      'Sharing phase: ${phase.replaceFirst('signing-', '')}';
   static String failureReason(String reason) => 'Failure reason: $reason';
   static String keychainStatus(int status) => 'Keychain OSStatus: $status';
   static String nativeStatus(int status) => 'Native status: $status';
@@ -637,6 +640,7 @@ abstract final class ScreenCopy {
   static const signedResponseExpiredBody =
       'This response is no longer available on this phone. Start a new request in your wallet app.';
   static const signedResponseUnavailable = 'Signed response unavailable';
+  static const responseUnavailable = 'Response unavailable';
   static const reviewExpired = 'Review expired';
   static const wrongNetwork = 'Wrong network';
   static const cameraAccessNeeded = 'Camera access needed';
@@ -716,6 +720,10 @@ abstract final class ScreenCopy {
       'Verifying the request before review.';
   static const reviewReadyAnnouncement =
       'Request ready for review. Check the request details before signing.';
+  static const keysReviewReadyAnnouncement =
+      'Request ready for review. Check the request details.';
+  static const responseAnnouncement =
+      'Response ready. Scan it with your wallet app.';
   static const signedResponseAnnouncement =
       'Signed response ready. Scan it with your wallet app.';
 
