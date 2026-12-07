@@ -39,6 +39,12 @@ a crafted signing request or by getting around Vault's own authentication.
 - Disclosure of the recovery phrase, seed or a spending key outside Vault's
   native custody code, for example to the Flutter layer, logs, storage, an
   export or a QR code.
+  Individual words displayed only within the conditions of the
+  [display-word exception](docs/SECURITY.md#flutter-recovery-word-display)
+  for recovery-word display and backup quiz are exempt from this item.
+  This exemption covers no whole-phrase string, seed, spending key,
+  dictionary index, passphrase/extra word, recovery-word input, or disclosure
+  outside those display conditions, including logs, storage, export or QR.
 - A signature over a transaction other than the one the user reviewed and
   approved, including a different recipient, amount, fee, network or account.
 
