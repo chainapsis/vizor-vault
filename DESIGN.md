@@ -385,12 +385,17 @@ empty plate over stationary Home.
 
 ### Native secret screens
 
-Keep PINs, passwords, all 24 words and extra words in the native views.
+PIN and app-password entry may render in Flutter only under the
+[credential-entry security contract](docs/SECURITY.md#flutter-credential-entry),
+including its own numeric keypad, obscured password fields and input disposal.
+Keep all 24 words, backup quiz, recovery-word entry and extra-word screens native
+pending that contract's second-phase decision. Privacy cover/capture handling,
+the camera viewport and OS biometric prompts remain native.
 The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
 520 pt content maximum. The native setup owner remains admitted while this
 public page is visible. Enable Continue after its exact rendered-frame ACK;
-conceal Flutter input and semantics before native credential entry. On iOS,
+for native credential entry, conceal Flutter input and semantics first. On iOS,
 Set Back erases native fields and returns to the same owner's Flutter Lock;
 Confirm Back returns to native Set. Android Set/password Back cancels setup,
 while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
