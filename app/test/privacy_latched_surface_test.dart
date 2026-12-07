@@ -56,10 +56,7 @@ void main() {
           await tester.pump();
         }
         expect(rig.app.privacyLockFailure, isTrue);
-        expect(
-          find.text(ScreenCopy.reopenBeforeProtectedAction),
-          findsOneWidget,
-        );
+        expect(find.text(ScreenCopy.retryCloseCheck), findsOneWidget);
         native.covers.add(PrivacyCover(7, 3, lateState));
         for (var i = 0; i < 6; i++) {
           await tester.pump();
@@ -75,10 +72,7 @@ void main() {
             )
             .state;
         expect(painted, WalletEntryPublicState.lockFailure);
-        expect(
-          find.text(ScreenCopy.reopenBeforeProtectedAction),
-          findsOneWidget,
-        );
+        expect(find.text(ScreenCopy.retryCloseCheck), findsOneWidget);
       } finally {
         semantics.dispose();
       }

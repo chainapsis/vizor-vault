@@ -1699,6 +1699,46 @@ class AppController extends ChangeNotifier {
       ? _lockAndEnterWallet()
       : _requestInventory(_InventoryReason.manualRetry, authenticate: true);
 
+  bool _failureRetryInFlight = false;
+  bool _failureRetryFailed = false;
+  bool get failureRetryFailed => _failureRetryFailed;
+  // After confirmed Lock, the existing native-admitted fresh entry owns input.
+  // Keep the public checking frame until that entry starts, never over it.
+  bool get failureRetryChecking =>
+      _failureRetryInFlight && !_inventoryAuthenticating;
+  bool get canRetryFailure =>
+      !_disposed &&
+      _active &&
+      _walletLockFailed &&
+      !_failureRetryInFlight &&
+      !_failureRetryFailed &&
+      !walletEntryBusy &&
+      !inventoryBusy &&
+      _privateOwner.isIdle;
+
+  Future<void> retryFailure() async {
+    if (!canRetryFailure) return;
+    final previousEntryFailure = _entryInspectionFailure;
+    _failureRetryInFlight = true;
+    notifyListeners();
+    try {
+      await inspectStorage();
+    } finally {
+      if (!_disposed) {
+        _failureRetryInFlight = false;
+        final entryCancelledThisAttempt =
+            !identical(_entryInspectionFailure, previousEntryFailure) &&
+            _entryInspectionFailure?.classificationCode ==
+                VaultInspectionCode.inspectionCancelled;
+        _failureRetryFailed =
+            _walletLockFailed ||
+            _privacyUnavailable ||
+            (stage == AppStage.storageBlocked && !entryCancelledThisAttempt);
+        notifyListeners();
+      }
+    }
+  }
+
   bool get canManageWallet =>
       !_disposed &&
       _active &&

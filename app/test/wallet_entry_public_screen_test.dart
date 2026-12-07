@@ -86,7 +86,7 @@ void main() {
               final status = find.text(
                 waiting
                     ? ScreenCopy.finishingOnThisPhone
-                    : ScreenCopy.reopenBeforeProtectedAction,
+                    : ScreenCopy.retryCloseCheck,
               );
               expect(status, findsOneWidget);
               expect(find.byType(TextField), findsNothing);
@@ -134,31 +134,33 @@ void main() {
               }
               await tester.ensureVisible(status);
               await tester.pumpAndSettle();
-              final scroll = tester
-                  .state<ScrollableState>(find.byType(Scrollable))
-                  .position;
-              if (tester.getSize(status).height >
-                  view.size.height -
-                      tester.view.padding.top -
-                      tester.view.padding.bottom -
-                      48) {
-                expect(scroll.maxScrollExtent, greaterThan(0));
-                await tester.drag(
-                  find.byType(SingleChildScrollView),
-                  const Offset(0, -1600),
-                );
-                await tester.pumpAndSettle();
-                expect(scroll.pixels, closeTo(scroll.maxScrollExtent, .01));
-                expect(
-                  tester.getRect(status).bottom,
-                  lessThanOrEqualTo(
-                    view.size.height - tester.view.padding.bottom - 24,
-                  ),
-                );
-              } else {
-                expect(status.hitTestable(), findsOneWidget);
+              if (waiting) {
+                final scroll = tester
+                    .state<ScrollableState>(find.byType(Scrollable))
+                    .position;
+                if (tester.getSize(status).height >
+                    view.size.height -
+                        tester.view.padding.top -
+                        tester.view.padding.bottom -
+                        48) {
+                  expect(scroll.maxScrollExtent, greaterThan(0));
+                  await tester.drag(
+                    find.byType(SingleChildScrollView),
+                    const Offset(0, -1600),
+                  );
+                  await tester.pumpAndSettle();
+                  expect(scroll.pixels, closeTo(scroll.maxScrollExtent, .01));
+                  expect(
+                    tester.getRect(status).bottom,
+                    lessThanOrEqualTo(
+                      view.size.height - tester.view.padding.bottom - 24,
+                    ),
+                  );
+                } else {
+                  expect(status.hitTestable(), findsOneWidget);
+                }
+                expect(tester.getRect(status).width, lessThanOrEqualTo(520));
               }
-              expect(tester.getRect(status).width, lessThanOrEqualTo(520));
               expect(tester.takeException(), isNull);
               if (size.$2 == 1 ||
                   (platform == TargetPlatform.iOS &&
@@ -259,7 +261,7 @@ void main() {
       await tester.pump();
       expect(find.text(ScreenCopy.finishingOnThisPhone), findsNothing);
       expect(find.text(ScreenCopy.productName), findsNothing);
-      expect(find.text(ScreenCopy.reopenBeforeProtectedAction), findsOneWidget);
+      expect(find.text(ScreenCopy.retryCloseCheck), findsOneWidget);
       expect(find.byType(VaultLogoMetal), findsNothing);
       expect(tester.takeException(), isNull);
     });

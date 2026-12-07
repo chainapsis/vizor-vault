@@ -10,9 +10,15 @@ class AppPrivacyHost extends StatefulWidget {
     required this.privacy,
     required this.lockFailure,
     required this.child,
+    this.retrying = false,
+    this.retryFailed = false,
+    this.onRetry,
   });
   final PrivacyCoverController privacy;
   final bool lockFailure;
+  final bool retrying;
+  final bool retryFailed;
+  final VoidCallback? onRetry;
   final Widget child;
   @override
   State<AppPrivacyHost> createState() => _AppPrivacyHostState();
@@ -26,6 +32,9 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
     builder: (context, _) {
       final privacy = widget.privacy;
       final tuple = privacy.current;
+      final failure =
+          widget.lockFailure || widget.retrying || widget.retryFailed;
+      final covered = privacy.covered || failure;
       if (privacy.covered &&
           tuple != null &&
           _queuedGeneration != privacy.frameGeneration) {
@@ -46,20 +55,20 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
         fit: StackFit.expand,
         children: [
           ExcludeSemantics(
-            excluding: privacy.covered,
+            excluding: covered,
             child: IgnorePointer(
-              ignoring: privacy.covered,
-              child: ExcludeFocus(
-                excluding: privacy.covered,
-                child: widget.child,
-              ),
+              ignoring: covered,
+              child: ExcludeFocus(excluding: covered, child: widget.child),
             ),
           ),
-          if (privacy.covered)
+          if (covered)
             WalletEntryPublicScreen(
-              state: widget.lockFailure
+              state: failure
                   ? WalletEntryPublicState.lockFailure
                   : WalletEntryPublicState.waiting,
+              retrying: widget.retrying,
+              retryFailed: widget.retryFailed,
+              onRetry: widget.onRetry,
             ),
         ],
       );
