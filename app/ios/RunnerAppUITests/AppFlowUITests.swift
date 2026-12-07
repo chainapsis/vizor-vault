@@ -4892,9 +4892,9 @@ final class AppFlowUITests: XCTestCase {
     let input = element(identifier: "vault.recovery.input.word")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-    input.tap(); input.typeText("aban")
+    input.tap(); app.typeText("aban")
     XCTAssertFalse((input.value as? String)?.contains("aban") == true)
-    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
     for position in 1...24 {
       wait("Word \(position) of 24")
       enterRecoveryWord(position == 24 ? "art" : "abandon")
@@ -4922,10 +4922,10 @@ final class AppFlowUITests: XCTestCase {
     let input = element(identifier: "vault.recovery.input.word")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
-    input.typeText("aban")
+    app.typeText("aban")
     let prefixIsPlain = (input.value as? String)?.contains("aban") == true
     XCTAssertFalse(prefixIsPlain, "Secure recovery input must not publish its typed prefix as its value")
-    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
     for position in 0..<24 { enterRecoveryWord(position == 23 ? "art" : "abandon") }
     wait("All 24 words entered.")
     let exposed = (1...24).filter {
