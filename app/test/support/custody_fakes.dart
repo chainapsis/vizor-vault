@@ -94,7 +94,7 @@ class MemoryVaultService implements VaultClient {
 
   int walletLocks = 0;
   @override
-  Future<void> lockWallet() async {
+  Future<void> lockWallet({bool publicFramePainted = false}) async {
     walletLocks++;
     await onLock?.call();
   }

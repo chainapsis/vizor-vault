@@ -1732,7 +1732,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     biometricSettings?.revoke()
   }
 
-  private func lockVaultWallet(result: @escaping FlutterResult) {
+  private func lockVaultWallet(publicFramePainted: Bool = false, result: @escaping FlutterResult) {
     guard let foreground = lifecycleGate.ticketIfActive() else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
@@ -1757,11 +1757,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         finish(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
       }
       revokeQrKeepAwake()
+      let skipPlate = publicFramePainted && self.lifecycleGate.foregroundActive && !self.privacyCover.requiresCover
       self.multiWalletBackgroundLockPending = true
       self.multiWalletBackgroundLockAttemptInFlight = true
       // The explicit caller already owns this transition. A background
       // retirement event here would retire its in-flight Lock again.
-      self.privacyCover.require()
+      if !skipPlate { self.privacyCover.require() }
       func lockAfterDrain() {
         self.rustQueue.async {
           do {
@@ -1771,7 +1772,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               self.multiWalletBackgroundLockPending = false
               self.multiWalletBackgroundLockFailed = false
               self.autoLock.didLock()
-              self.privacyCover.require(republish: true)
+              if skipPlate && self.lifecycleGate.foregroundActive && !self.privacyCover.requiresCover {
+                self.privacyCover.observeOperationSettlement()
+              } else { self.privacyCover.require(republish: true) }
               let resume = self.multiWalletForegroundResumePending &&
                 self.lifecycleGate.ticketIfActive() != nil
               self.multiWalletForegroundResumePending = false
@@ -3507,10 +3510,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         }
       }
     case "lockVaultWallet":
-      guard IOSPresentationRequest.read(call.arguments) else {
+      guard let painted = IOSPresentationRequest.lockWallet(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
       }
-      lockVaultWallet(result: result)
+      lockVaultWallet(publicFramePainted: painted, result: result)
     case "startVaultAddressScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address scan.")); return

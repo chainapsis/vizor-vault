@@ -411,6 +411,11 @@ An explicit Lock retires wallet data immediately and paints the empty PIN
 layout while cleanup and entry admission finish. This public preparation owns
 no editor, focus, credential buffer or input capability; only the admitted
 challenge enables the keypad. It shares keypad geometry with the live form.
+For explicit foreground Lock only, allow at most 100ms for two Flutter frame
+boundaries before the native command. Reporting that opaque PIN frame on the
+Lock call can avoid installing a transient native logo plate. Timeout, lifecycle,
+capture and failure retain the immediate global plate; its appearance and
+removal motion are unchanged.
 Failure guidance and the app-wide protection handshake keep their precedence.
 Closing a hidden vault retains its confirmed public identity with actions
 disabled until the base context and presentation have been checked. Bound

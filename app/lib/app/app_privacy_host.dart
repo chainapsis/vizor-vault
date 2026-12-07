@@ -29,6 +29,8 @@ class AppPrivacyHost extends StatefulWidget {
     this.retrying = false,
     this.retryFailed = false,
     this.preparingExplicitLock = false,
+    this.explicitLockFrameKey,
+    this.onExplicitLockPresented,
     this.onRetry,
   });
   final PrivacyCoverController privacy;
@@ -36,6 +38,8 @@ class AppPrivacyHost extends StatefulWidget {
   final bool retrying;
   final bool retryFailed;
   final bool preparingExplicitLock;
+  final Key? explicitLockFrameKey;
+  final VoidCallback? onExplicitLockPresented;
   final VoidCallback? onRetry;
   final Widget child;
   @override
@@ -52,7 +56,8 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
       final tuple = privacy.current;
       final failure =
           widget.lockFailure || widget.retrying || widget.retryFailed;
-      final covered = privacy.covered || failure;
+      final covered =
+          privacy.covered || failure || widget.preparingExplicitLock;
       if (privacy.covered &&
           tuple != null &&
           _queuedGeneration != privacy.frameGeneration) {
@@ -82,8 +87,11 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
               ),
             ),
           ),
-          if (covered && !failure && widget.preparingExplicitLock)
-            const PendingUnlockScreen()
+          if (!failure && widget.preparingExplicitLock)
+            PendingUnlockScreen(
+              key: widget.explicitLockFrameKey,
+              onPresented: widget.onExplicitLockPresented,
+            )
           else if (covered)
             WalletEntryPublicScreen(
               state: failure

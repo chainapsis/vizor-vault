@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
@@ -178,6 +179,39 @@ void main() {
     );
     expect(dial.top, greaterThanOrEqualTo(badge.bottom + 12));
   });
+
+  for (final code in ['vault_expired', 'vault_cancelled', 'vault_denied']) {
+    testWidgets('failed close $code cannot retain hidden paint indefinitely', (
+      tester,
+    ) async {
+      await tester.runAsync(app.openPassphraseWallet);
+      await host(tester);
+      final status = Completer<WalletContextKind>();
+      passphrase.onClose = () async {
+        throw NativeFailure(code);
+      };
+      passphrase.onContext = () => status.future;
+      final closing = app.closePassphraseWallet();
+      try {
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 15));
+        expect(app.closingPassphrasePresentation, isFalse);
+        expect(app.stage, AppStage.storageBlocked);
+        expect(app.hasViewingContext, isFalse);
+        expect(app.canManageWallet, isFalse);
+      } finally {
+        status.complete(WalletContextKind.passphrase);
+        for (var i = 0; i < 8; i++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+        }
+        await closing;
+      }
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.hasViewingContext, isFalse);
+      expect(app.homeShowsPassphraseBadge, isFalse);
+    });
+  }
 
   testWidgets('late base status cannot replace expired close presentation', (
     tester,

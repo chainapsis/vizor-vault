@@ -195,6 +195,14 @@ Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
 cover in place before the first Flutter frame. The one global privacy tuple,
 matching opaque app frame and native recheck control that cover. Ordinary
 unlock and same-vault credential changes add no new rendered-frame dependency.
+An explicit foreground Lock retires wallet presentation immediately and may
+wait at most 100ms for a value-free, disabled opaque PIN frame. The existing
+Lock call may then carry `publicFramePainted: true`. Native omits only that
+Lock's transient logo plate while active and already uncovered; an existing
+required plate is never released by this flag. Lock executes in either case.
+OS background/capture protection, Auto-lock and failures remain immediate and
+independent, including after Lock begins. The flag grants no input capability,
+selection or custody authority and introduces no new privacy handshake.
 Native lifecycle and
 capture handlers cover and revoke first, independently of Dart callbacks;
 background or capture never restores an old input or authorization on resume.

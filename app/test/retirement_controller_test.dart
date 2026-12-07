@@ -80,7 +80,14 @@ class RetirementRig {
     RecoveryClient? recoveryClient,
     ConnectionStateController? connections,
     Future<void> Function()? waitForHiddenFrame,
-  }) {
+    Future<bool> Function()? prepareExplicitLock,
+    MemoryVaultService? vaultService,
+  }) : vault =
+           vaultService ??
+           MemoryVaultService(
+             state: VaultState.locked,
+             profile: 'android-strongbox',
+           ) {
     signer = VaultController(native ?? CustodyObservationNative());
     request.installChannel();
     app = AppController(
@@ -92,6 +99,7 @@ class RetirementRig {
       vaultService: vault,
       qrAutoCloseService: qrAutoCloseService,
       waitForHiddenFrame: waitForHiddenFrame,
+      prepareExplicitLock: prepareExplicitLock,
       recoveryService: recoveryClient ?? recovery,
       phraseService: phrase,
       accountService: account,
@@ -105,10 +113,7 @@ class RetirementRig {
     );
   }
   late final VaultController signer;
-  final vault = MemoryVaultService(
-    state: VaultState.locked,
-    profile: 'android-strongbox',
-  );
+  final MemoryVaultService vault;
   final retirement = RecordingRetirementService();
   final walletSelections = RecordingWalletSelectionEvents();
   final passphrase = PassphraseFake();

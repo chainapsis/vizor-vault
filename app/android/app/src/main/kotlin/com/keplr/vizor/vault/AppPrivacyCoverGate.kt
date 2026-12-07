@@ -40,6 +40,12 @@ internal class AppPrivacyCoverGate(
         } else transition(state, selectionRetired)
     }
 
+    /** Explicit Lock already has opaque public Flutter paint; OS plates stay authoritative. */
+    fun observeLockSettlement() {
+        if (!held && !exhausted) current = current.copy(state = AppPrivacyState.LOCKED)
+        else nativeState(AppPrivacyState.LOCKED)
+    }
+
     private fun transition(state: AppPrivacyState, selectionRetired: Boolean) {
         held = true
         try {
