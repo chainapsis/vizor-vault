@@ -3189,6 +3189,14 @@ class AppController extends ChangeNotifier {
           _blockAfterCleanup();
           if (stage == AppStage.shell &&
               (readReturn.requiresObservation || close)) {
+            // Known terminal close failures still reconcile the selected
+            // context. Bound that public paint too, without timing native close.
+            if (close) {
+              presentationDeadline ??= Timer(
+                const Duration(seconds: 15),
+                () => _expirePassphrasePresentation(epoch, lease),
+              );
+            }
             await _requestInventory(_InventoryReason.protectedReadReturn);
           }
           _closingPassphrasePresentation = false;
