@@ -777,6 +777,7 @@ class AppController extends ChangeNotifier {
         CredentialFlow.unlock => entry?.presentation.future,
         CredentialFlow.account => _accountRead?.presentation.future,
         CredentialFlow.phrase => _phraseRead?.presentation.future,
+        CredentialFlow.signing => requests.resultPresentation,
         _ => null,
       },
       accept: (result) {
