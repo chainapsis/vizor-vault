@@ -24,6 +24,8 @@ final class WordDisplayController extends ChangeNotifier
   final void Function(NativeFailure)? beforeFailureCleanup;
   OwnedWordDisplay? _words;
   OwnedWordDisplay? get words => _words;
+  bool _hasPublished = false;
+  bool get hasPublished => _hasPublished;
   Future<WordDisplayReply>? _terminalExchange;
   final _terminal = Completer<WordDisplayTerminal>();
   StreamSubscription<PrivacyCover>? _privacy;
@@ -82,6 +84,7 @@ final class WordDisplayController extends ChangeNotifier
           await close();
         } else {
           _words = reply;
+          _hasPublished = true;
           _notify();
         }
       } else {

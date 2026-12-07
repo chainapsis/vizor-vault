@@ -110,7 +110,7 @@ void main() {
       await _paint(tester);
       expect(find.byType(CredentialRouteForm), findsNothing);
       expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
-      expect(tester.getSize(find.byType(Image)), const Size(56, 56));
+      expect(tester.getSize(find.byType(Image)), const Size(88, 88));
       if (outcome == 'failure') {
         biometric.complete(
           CredentialFailed(operation, CredentialFailureCode.unavailable),
@@ -164,7 +164,15 @@ void main() {
     });
   }
   for (final method in CredentialMethod.values) {
-    for (final outcome in ['ready', 'failure', 'expired', 'contextExpired']) {
+    for (final outcome in [
+      'ready',
+      'failure',
+      'expired',
+      'contextExpired',
+      'afterPromptReady',
+      'afterPromptCancel',
+      'afterPromptDoneInactive',
+    ]) {
       testWidgets('${method.name} retains cleared paint until $outcome', (
         tester,
       ) async {
@@ -182,6 +190,9 @@ void main() {
             false,
             null,
           );
+        final prompt = Completer<CredentialStep>();
+        final afterPrompt = outcome.startsWith('afterPrompt');
+        if (afterPrompt) native.onSubmit = (_, _) => prompt.future;
         late AppController app;
         final credentials = CredentialRouteController(
           native,
@@ -247,18 +258,55 @@ void main() {
           await tester.pump(const Duration(minutes: 3));
           expect(credentials.inputEnabled, isTrue);
         }
-        await credentials.submit(payload);
+        final submitting = credentials.submit(payload);
+        if (afterPrompt) {
+          await _paint(tester);
+          credentials.setForeground(false);
+          app.onLifecycle(AppLifecycleState.inactive);
+          await _paint(tester);
+          expect(find.byType(CredentialRouteForm), findsNothing);
+          final reply = outcome == 'afterPromptCancel'
+              ? native.need(
+                  '1'.padLeft(64, '0'),
+                  method: method,
+                  feedback: CredentialFeedback.biometricCancelled,
+                )
+              : CredentialDone('1'.padLeft(64, '0'), native.terminal);
+          if (outcome == 'afterPromptDoneInactive') {
+            prompt.complete(reply);
+            await submitting;
+            await _paint(tester);
+            expect(find.byType(CredentialRouteForm), findsNothing);
+          }
+          app.onLifecycle(AppLifecycleState.resumed);
+          credentials.setForeground(true);
+          if (!prompt.isCompleted) prompt.complete(reply);
+        }
+        await submitting;
+        if (outcome == 'afterPromptCancel') {
+          await _paint(tester);
+          expect(find.byType(CredentialRouteForm), findsOneWidget);
+          expect(credentials.inputEnabled, isTrue);
+          expect(payload.isDisposed, isTrue);
+          expect(native.comparisons, 1);
+          expect(native.issued, 2);
+          return;
+        }
         for (var frame = 0; frame < 4; frame++) {
           await _paint(tester);
           expect(
             find.byType(CredentialRouteForm),
-            findsOneWidget,
+            afterPrompt ? findsNothing : findsOneWidget,
             reason: 'native terminal must not uncover loading frame $frame',
           );
-          expect(
-            tester.element(find.byType(CredentialRouteForm)),
-            same(original),
-          );
+          if (afterPrompt) {
+            expect(find.byType(WalletEntryPublicScreen), findsWidgets);
+          } else {
+            expect(
+              tester.element(find.byType(CredentialRouteForm)),
+              same(original),
+            );
+          }
           expect(credentials.inputEnabled, isFalse);
           expect(payload.isDisposed, isTrue);
           expect(native.comparisons, 1);
@@ -276,7 +324,10 @@ void main() {
         }
         if (outcome == 'expired') {
           await tester.pump(const Duration(seconds: 14));
-          expect(find.byType(CredentialRouteForm), findsOneWidget);
+          expect(
+            find.byType(CredentialRouteForm),
+            afterPrompt ? findsNothing : findsOneWidget,
+          );
           await tester.pump(const Duration(seconds: 1));
           await _paint(tester);
           expect(find.byType(CredentialRouteForm), findsNothing);
@@ -298,7 +349,10 @@ void main() {
         adoption.complete(VaultEntryOpened(await vault.inventory()));
         for (var frame = 0; frame < 4; frame++) {
           await _paint(tester);
-          expect(find.byType(CredentialRouteForm), findsOneWidget);
+          expect(
+            find.byType(CredentialRouteForm),
+            afterPrompt ? findsNothing : findsOneWidget,
+          );
           expect(credentials.inputEnabled, isFalse);
         }
         if (outcome == 'contextExpired') {
