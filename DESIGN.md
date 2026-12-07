@@ -274,11 +274,14 @@ radius and a 3-point stroke.
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
 - **Hidden vault identity.** Home and Settings retain the confirmed base vault
   name and picture as display-only identity while the hidden context is open.
-  Use the non-interactive Hidden vault badge with the open-box glyph; Home
-  reserves its existing 44-point notice row. Settings alone closes the hidden
-  vault. Its row uses the closed/open box pair and the existing Swap motion.
-  The pair shares one box body, uses a 1.8-point stroke at 24 points and scales
-  to the badge's 13-point mark. Both inherit the current theme's ink.
+  Use the non-interactive Hidden vault badge with the solid keyhole-safe glyph;
+  Home reserves its existing 44-point notice row. Settings alone closes the
+  hidden vault. Its Open row uses the symmetric dashed keyhole safe; Close and
+  the badge use its solid form with a transparent keyhole cut-out. Use the
+  existing Swap motion. Both share a 19-point optical box on the 24-point grid,
+  with a 2-point dashed outline that centers one dash on every rounded corner.
+  Scale to the badge's 13-point mark and inherit the current theme's ink.
+  Give the Settings badge 6 points below the name (8 when stacked).
 - **Glyphs.** Use filled Material Symbols Rounded for matched shared glyphs.
   Use approved vectors for the brand and unmatched glyphs, including the
   scan flashlight. Store the vectors in `design/icons/` and declare their
