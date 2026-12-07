@@ -13,20 +13,20 @@ void main() {
   test(
     'show, hide and reversal follow current OS inset without another clock',
     () {
-      final show = KeyboardInsetMotion.retarget(startInset: 0, endInset: 340);
+      final show = KeyboardInsetMotion.retarget(currentInset: 0, endInset: 340);
       expect(show.shownInset, 340);
       for (final t in [0.0, .1, .25, .5, .75, 1.0]) {
         expect(show.progressAt(340 * t), closeTo(t, 1e-12));
       }
       final hide = KeyboardInsetMotion.retarget(
-        startInset: 340,
+        currentInset: 340,
         endInset: 0,
         previous: show,
       );
       expect(hide.progressAt(170), .5);
       expect(hide.shownInset, 340);
       final reversed = KeyboardInsetMotion.retarget(
-        startInset: 170,
+        currentInset: 170,
         endInset: 340,
         previous: hide,
       );
@@ -34,19 +34,22 @@ void main() {
       expect(reversed.progressAt(255), .75);
       expect(reversed.progressAt(340), 1);
       final resized = KeyboardInsetMotion.retarget(
-        startInset: 340,
+        currentInset: 340,
         endInset: 380,
         previous: show,
       );
       expect(resized.progressAt(360), 1);
       expect(resized.shownInset, 380);
       expect(
-        KeyboardInsetMotion.retarget(startInset: 0, endInset: 0).progressAt(0),
+        KeyboardInsetMotion.retarget(
+          currentInset: 0,
+          endInset: 0,
+        ).progressAt(0),
         0,
       );
       expect(
         KeyboardInsetMotion.retarget(
-          startInset: 340,
+          currentInset: 340,
           endInset: 340,
         ).progressAt(340),
         1,

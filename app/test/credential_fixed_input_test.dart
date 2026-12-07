@@ -190,7 +190,8 @@ void main() {
                   matching: find.byType(VaultLogoMetal),
                 ),
               );
-              expect(mark.bottom, lessThanOrEqualTo(viewport.top));
+              expect(mark.top, greaterThanOrEqualTo(viewport.top));
+              expect(mark.height, closeTo(36, .01));
               expect(title.top, greaterThanOrEqualTo(viewport.top));
             } else {
               expect(
@@ -252,9 +253,11 @@ void main() {
       }
     }
     testWidgets(
-      '${platform.name} fixed input scroll follows keyboard progress and reverses before paint',
+      '${platform.name} constrained input scroll follows keyboard progress and reverses before paint',
       (tester) async {
         await mount(tester, platform, failed: true);
+        tester.view.physicalSize = const Size(375, 620);
+        await _paint(tester);
         final scroll = Scrollable.of(
           tester.element(_fields.first),
           axis: Axis.vertical,

@@ -507,7 +507,7 @@ void main() {
                       ),
                     )
                     .size,
-                closeTo(56, .01),
+                closeTo(56 - 20 * t, .01),
               );
             } else {
               expect(
@@ -667,7 +667,7 @@ void main() {
                   matching: find.byType(VaultLogoMetal),
                 ),
               );
-              expect(logo.bottom, lessThanOrEqualTo(viewport.top));
+              expect(logo.top, greaterThanOrEqualTo(viewport.top));
               expect(logo.bottom, lessThan(field.top));
             }
             if (scenario == 'confirmation at 200%') {
@@ -801,7 +801,7 @@ void main() {
     }
 
     testWidgets(
-      '${platform.name} current password scrolls its full-size mark above the body while IME is visible',
+      '${platform.name} current password keeps its compact mark visible while IME is visible',
       (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         tester.view
@@ -834,8 +834,8 @@ void main() {
         await tester.pumpAndSettle();
         final logo = tester.getRect(mark);
         final title = tester.getRect(find.text('Enter your current password'));
-        expect(logo.height, 56);
-        expect(title.top - logo.bottom, closeTo(28, .01));
+        expect(logo.height, 36);
+        expect(title.top - logo.bottom, closeTo(12, .01));
         expect(actions, isEmpty);
         expect(submissions, isEmpty);
         tester.view.viewInsets = const FakeViewPadding();

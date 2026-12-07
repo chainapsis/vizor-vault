@@ -13,20 +13,26 @@ final class KeyboardInsetMotion {
   final double shownInset;
 
   factory KeyboardInsetMotion.retarget({
-    required double startInset,
+    required double currentInset,
     required double endInset,
     KeyboardInsetMotion? previous,
   }) {
+    // A second notification (including start == end) can announce the final
+    // guide frame while the engine is still animating toward it. Continue
+    // from the inset already published to the current widget tree.
+    final current = currentInset;
     final target = endInset > 0 ? 1.0 : 0.0;
-    final from = startInset == endInset
-        ? target
-        : previous?.progressAt(startInset) ?? (startInset > 0 ? 1.0 : 0.0);
+    final from =
+        previous?.progressAt(current) ??
+        (current > 0
+            ? (endInset > 0 ? (current / endInset).clamp(0.0, 1.0) : 1.0)
+            : 0.0);
     return KeyboardInsetMotion._(
-      startInset,
+      current,
       endInset,
       from,
       target,
-      endInset > 0 ? endInset : previous?.shownInset ?? startInset,
+      endInset > 0 ? endInset : previous?.shownInset ?? current,
     );
   }
 

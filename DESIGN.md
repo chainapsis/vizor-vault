@@ -466,14 +466,21 @@ on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
 body scrolling, spacing and dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
-Keep the password card and prompt mark at their resting size; scroll the hero
-above the clipped body when space is needed. Reserve full feedback space in
+Keep the password card at its 76-point ordinary minimum. With that same keyboard
+progress, compact the prompt mark from 56 to 36 points and its following gap
+from 28 to 12 points. Keep the mark, title, description, full card, feedback and
+actions visible on an ordinary 375×812 unlock screen including the Passwords row.
+Scroll only the remaining overflow on smaller windows or enlarged text; fade
+the mark before it reaches the viewport clip. Reserve full feedback space in
 both normal and failed single-field states. Paired password-setting forms omit
 empty feedback; a failure retains the full guidance and scrolls as needed.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
 has zero docked inset; Android receives geometry without an iOS check control.
+Retarget from the inset already published to the current widget tree, including
+stationary frame notifications and a second keyboard endpoint announced during
+motion. A future guide endpoint must not jump progress ahead of the engine.
 Ordinary focus loss retains the chosen reveal state; submission, route exit,
 input retirement, lock and lifecycle interruption still clear and hide it.
 PIN feedback never fills an empty dot: retry dots reflect only newly entered
@@ -485,6 +492,16 @@ presentation feedback never changes the native attempt budget or delay gate.
 Switching the unlock method clears input-error presentation across subsequent
 switches and resume; a fresh native rejection supplies new feedback. A native
 delay still blocks entry and method switching until its original wait expires.
+Keep the public mark and title elements alive across a method switch so their
+animation does not restart. Retire and replace the input form at its existing
+input identity; never retain the outgoing input for a crossfade. Only incoming
+input and method copy fade in over 140ms ease-out; Reduce Motion replaces them
+immediately. During a closing IME the PIN heading follows the same progress,
+while its keypad keeps the full resting viewport geometry.
+During submission, keep the filled PIN-dot shape and disabled keypad geometry.
+Password submission keeps an obscured mask of the submitted length, including
+after Show, and shows the existing Unlock loader. This is value-free paint after
+input retirement, under the [credential-entry contract](docs/SECURITY.md#flutter-credential-entry).
 Keep the method-switch action centered with symmetric clearance for the iOS
 keyboard-dismiss control, and keep the unlock button centered at full dock width.
 The PIN delete control has no raised circle. On iOS, use the exported default-
@@ -517,7 +534,8 @@ remain native.
 
 On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
 for focused Flutter password or editable text input with a positive keyboard
-inset. The native control also requires a docked keyboard guide in the active
+inset that has settled at the announced endpoint. Hide the request during show,
+hide, reversal or a new endpoint change. The native control also requires a docked keyboard guide in the active
 Flutter host, below its window privacy cover and outside native modal screens.
 Use the Vizor Wallet control: a 48-point glass capsule, 19-point semibold blue
 checkmark (`#0088FF`), 11 points from the trailing safe edge and 16 points above

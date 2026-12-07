@@ -10,6 +10,8 @@ import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 
+import 'support/keyboard_geometry_fixture.dart';
+
 const _channel = MethodChannel('com.keplr.vizor.vault/keyboard_toolbar');
 const _fixture = 'PublicFixture1!';
 
@@ -57,6 +59,8 @@ Future<void> _mount(
       home: Scaffold(body: SingleChildScrollView(child: child)),
     ),
   );
+  await announceKeyboardFrame(tester, startInset: 0, endInset: 300);
+  await tester.pump();
 }
 
 void main() {
@@ -72,6 +76,34 @@ void main() {
       return null;
     });
   });
+
+  testWidgets(
+    'dismiss stays hidden until the announced keyboard endpoint settles',
+    (tester) async {
+      final input = TextEditingController();
+      addTearDown(input.dispose);
+      await _mount(tester, TextField(controller: input));
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      for (final inset in [75.0, 150.0, 225.0, 299.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pump();
+        expect(calls.last.arguments['visible'], false);
+      }
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(calls.last.arguments['visible'], true);
+      await announceKeyboardFrame(tester, startInset: 300, endInset: 344);
+      await tester.pump();
+      expect(calls.last.arguments['visible'], false);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 344);
+      await tester.pumpAndSettle();
+      expect(calls.last.arguments['visible'], true);
+      await announceKeyboardFrame(tester, startInset: 344, endInset: 0);
+      await tester.pump();
+      expect(calls.last.arguments['visible'], false);
+    },
+  );
 
   testWidgets('dismiss preserves editable draft and does not submit', (
     tester,

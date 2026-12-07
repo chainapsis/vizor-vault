@@ -31,7 +31,7 @@ void main() {
                 theme: buildAppTheme(Brightness.light, platform: platform),
                 builder: (context, child) => KeyboardInsetScope(
                   progress: KeyboardInsetMotion.retarget(
-                    startInset: 0,
+                    currentInset: 0,
                     endInset: 340,
                   ).progressAt(MediaQuery.viewInsetsOf(context).bottom),
                   child: child!,

@@ -51,6 +51,10 @@ final class CredentialRouteController extends ChangeNotifier
   Duration _challengedAt = Duration.zero;
   CredentialRoutePhase _phase = CredentialRoutePhase.absent;
   int _presentationGeneration = 0;
+  int _concealmentGeneration = 0;
+
+  /// Invalidates value-free submitted-count paint; it grants no input authority.
+  int get concealmentGeneration => _concealmentGeneration;
   CredentialRoutePhase get phase => _phase;
   CredentialFormState? get frame => _frame;
   bool get paintsCredential => _frame != null;
@@ -392,6 +396,7 @@ final class CredentialRouteController extends ChangeNotifier
     if (_disposed) return;
     _foreground = active;
     if (!active) {
+      ++_concealmentGeneration;
       _clearInput();
       if (_phase != CredentialRoutePhase.checking) _frame = null;
     } else if (_current case final run?
@@ -415,6 +420,7 @@ final class CredentialRouteController extends ChangeNotifier
   }
 
   void clearForPrivacy() {
+    ++_concealmentGeneration;
     if (!_clearInput()) {
       throw const CredentialFailure(CredentialFailureCode.cleanupUncertain);
     }

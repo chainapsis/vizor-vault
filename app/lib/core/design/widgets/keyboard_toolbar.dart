@@ -68,9 +68,9 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         }
         setState(
           () => _motion = KeyboardInsetMotion.retarget(
-            startInset: start,
             endInset: end,
             previous: _motion,
+            currentInset: MediaQuery.viewInsetsOf(context).bottom,
           ),
         );
       } else if (_usesNative && call.method == 'dismiss') {
@@ -174,8 +174,13 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     );
     if (!_usesNative) return body;
     _focusChanged();
-    final visible =
-        _active && _inputFocused && MediaQuery.viewInsetsOf(context).bottom > 0;
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final settled =
+        _motion != null &&
+        _motion!.endInset > 0 &&
+        (inset - _motion!.endInset).abs() < .5 &&
+        _motion!.progressAt(inset) >= .999;
+    final visible = _active && _inputFocused && settled;
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (_nativeVisible != visible || _nativeDark != dark) {
       _nativeVisible = visible;

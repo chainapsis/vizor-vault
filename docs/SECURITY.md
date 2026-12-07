@@ -168,6 +168,12 @@ input presentation and a bounded submission, not Dart authorization or custody.
   selection, composition and history references, remove the input widgets and
   dispose their controllers; a retry creates empty input. Isolate/process death
   does not prove that Dart cleanup ran.
+  While a submission is checking, its already-retired form may keep only the
+  bounded entry counts (PIN 0–6, each password 0–64) to paint filled PIN dots or
+  an always-obscured password mask. Counts are not credential values, validation
+  state or authority, and add no semantics value or announcement. Concealment,
+  inactivity and route disposal discard those counts; fresh retry input starts
+  empty. No outgoing input widget/controller survives for an animation.
 - Submit the complete credential once per admitted action through a dedicated,
   bounded MethodChannel credential API with typed byte arrays. Keep the existing
   six-ASCII-digit and 8–64-byte password bounds, including separate bounds for
