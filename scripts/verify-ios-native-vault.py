@@ -42,7 +42,7 @@ MINIMUM_SUITE_PASSES = {
     "SecurityLogTests": 11,
     "SelectedScanStateTests": 15,
     "SetupFlowTests": 13,
-    "SharedSpendTests": 40,
+    "SharedSpendTests": 41,
     "UnifiedScanTests": 39,
     "VaultKeyboardToolbarHandlerTests": 15,
     "VaultStorageGateTests": 13,
@@ -109,6 +109,7 @@ SELECTED_PIN_TESTS = [
 
 SIGNING_TESTS = [
     "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
+    "SharedSpendTests/testPaymentRoundAcceptsAPostQuantumMemberWithoutReadingItsOutputs()",
     "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
     "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",
