@@ -249,6 +249,11 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         builder: (context, _) => AppPrivacyHost(
           privacy: _privacy,
           lockFailure: _appController.privacyLockFailure,
+          retrying: _appController.failureRetryChecking,
+          retryFailed: _appController.failureRetryFailed,
+          onRetry: _appController.canRetryFailure
+              ? _appController.retryFailure
+              : null,
           child: VaultKeyboardToolbar(
             child: CredentialRoutePresenter(
               credentials: _credentials,

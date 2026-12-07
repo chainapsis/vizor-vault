@@ -292,6 +292,15 @@ abstract final class ScreenCopy {
   static const reopenBeforeProtectedAction =
       'Close and reopen this app before another protected action.';
   static const finishingOnThisPhone = 'Finishing on this phone…';
+  static const closeCheckFailed = 'This step could not be closed safely';
+  static const retryCloseCheck =
+      'Try the check again.\nIf it still fails, close and reopen the app.';
+  static const checkingAgain = 'Checking again';
+  static const waitBeforeContinuing = 'Please wait before continuing.';
+  static const checkingAgainAction = 'Checking…';
+  static const reopenApp = 'Close and reopen the app';
+  static const closeCheckStillFailed =
+      'The check still couldn’t finish safely.\nReopen Vizor Vault before continuing.';
   static const restoredWordsRemainExposed =
       'Restoring the same secret passphrase does not make it secret again.';
   static const keepUntilRestoredVerified =

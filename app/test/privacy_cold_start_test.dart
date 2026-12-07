@@ -80,7 +80,7 @@ void main() {
             .state,
         WalletEntryPublicState.lockFailure,
       );
-      expect(find.text(ScreenCopy.reopenBeforeProtectedAction), findsOneWidget);
+      expect(find.text(ScreenCopy.retryCloseCheck), findsOneWidget);
       expect(find.bySemanticsLabel('Private route'), findsNothing);
       expect(privacy.covered, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
