@@ -2715,8 +2715,17 @@ final class VaultTests: XCTestCase {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "exposureFeedback")
   }
 
+  func testQuizReadUnavailablePreservesParentCauseThroughNativeDrain() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, quizReadFailure: .unavailable)
+  }
+
+  func testQuizReadNativeFailurePreservesParentCauseThroughNativeDrain() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, quizReadFailure: .native)
+  }
+
   private func checkSetupCreatePublicIntroduction(interruptBackup: Bool, captureWords: Bool = false,
-                                                quizInterruption: String? = nil) throws {
+                                                quizInterruption: String? = nil,
+                                                quizReadFailure: IOSVaultFailure? = nil) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
@@ -2915,6 +2924,19 @@ final class VaultTests: XCTestCase {
       onMain { messenger.wordCall(name, arguments: fields) { response = $0 as? [String: Any]; done.fulfill() } }
       wait(for: [done], timeout: 8)
       return response
+    }
+    if let quizReadFailure {
+      onMain { recovery.testQuizDisplayFailure = quizReadFailure }
+      let failed = try XCTUnwrap(quizCall("wordDisplay.setup.advance", readFields))
+      XCTAssertEqual(failed["status"] as? String, "failed")
+      XCTAssertEqual(failed["code"] as? String, "unavailable")
+      wait(for: [parentEnded], timeout: 8)
+      XCTAssertEqual(parentResult?["quizEnd"] as? String, "unavailable")
+      XCTAssertEqual(parentResult?["code"] as? String, "vault_unavailable")
+      XCTAssertEqual(parentResult?["cleanup"] as? String, "settled")
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+      return
     }
     var choices = try XCTUnwrap(quizCall("wordDisplay.setup.advance", readFields))
     XCTAssertEqual(choices["status"] as? String, "choices")

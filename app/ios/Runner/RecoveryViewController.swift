@@ -570,9 +570,15 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     default: throw IOSVaultFailure.cancelled
     }
   }
+  #if DEBUG
+  var testQuizDisplayFailure: IOSVaultFailure?
+  #endif
   func quizDisplayPacket(_ request: IOSWordDisplayRequest) throws -> IOSWordDisplayPacket {
     guard case .ready(let round, let tries) = try quizState(), request.round == Int64(round),
           let session else { throw IOSVaultFailure.cancelled }
+    #if DEBUG
+    if let testQuizDisplayFailure { throw testQuizDisplayFailure }
+    #endif
     return try IOSWordDisplayPacket(request: request, dictionary: session.dictionary, triesLeft: tries,
       index: { session.quizOptionIndex($0) })
   }

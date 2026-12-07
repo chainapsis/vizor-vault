@@ -2488,7 +2488,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               let packet = try request.round == nil ? controller.wordDisplayPacket(request) : controller.quizDisplayPacket(request)
               if request.round == nil { self.setupFlow?.deliveredWords(request) }
               completion(.success(packet))
-            } catch { completion(.failure((error as? IOSVaultFailure) ?? .native)) }
+            } catch {
+              let failure = (error as? IOSVaultFailure) ?? .native
+              if request.round != nil { self.setupFlow?.noteQuizFailure(failure) }
+              completion(.failure(failure))
+            }
           } else if let owner = self.phrasePresenter, owner.id == request.id { owner.consume(completion) }
           else { completion(.failure(.cancelled)) }
         }, cleanup: { [weak self] reason, complete in

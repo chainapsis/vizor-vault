@@ -46,7 +46,7 @@ MINIMUM_SUITE_PASSES = {
     "VaultKeyboardToolbarHandlerTests": 15,
     "VaultLiquidMetalMarkTests": 16,
     "VaultStorageGateTests": 13,
-    "VaultTests": 274,
+    "VaultTests": 276,
     "WordDisplayTests": 8,
 }
 
@@ -59,6 +59,8 @@ SELECTED_PIN_TESTS = [
     "VaultTests/testQuizCoverInWordsReleaseGapCancelsExactParentWithoutNativeMount()",
     "VaultTests/testQuizTransientInactiveCoverCancelsOpenReadWithFlutterStalled()",
     "VaultTests/testQuizScreenshotExposureDuringFeedbackPreservesCauseThroughNativeDrain()",
+    "VaultTests/testQuizReadUnavailablePreservesParentCauseThroughNativeDrain()",
+    "VaultTests/testQuizReadNativeFailurePreservesParentCauseThroughNativeDrain()",
     "VaultTests/testCaptureRetiresPasscodeParentAfterConfirmBackBeforeItCanResume()",
     "VaultTests/testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations()",
     "WordDisplayTests/testExactPurposeSchemaRejectsExtraFieldsWrongTypesAndOversizeBeforeDecode()",
