@@ -442,7 +442,10 @@ button. Use row-radius geometry, the footnote label and body input roles, and a
 48-point reveal target with a 22-point glyph. At ordinary text scale the card
 keeps its 76-point minimum while the keyboard moves; outer padding remains
 16/10/8/7 and input vertical padding remains 4. Enlarged text can grow beyond
-that minimum. Only focus
+that minimum. Masked iOS input uses SF bullets sized to the native secure-entry
+dot (approximately 7-point diameter and 10-point advance), inside the same
+24-point input line. Revealed input and Android retain the body role. Measure
+the displayed style for caret placement and horizontal scrolling. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
@@ -452,7 +455,9 @@ body scrolling, spacing and dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
 Keep the password card and prompt mark at their resting size; scroll the hero
 above the clipped body when space is needed. Reserve full feedback space in
-both normal and failed states. Retarget interruption/reversal from current
+both normal and failed single-field states. Paired password-setting forms omit
+empty feedback; a failure retains the full guidance and scrolls as needed.
+Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
 has zero docked inset; Android receives geometry without an iOS check control.
