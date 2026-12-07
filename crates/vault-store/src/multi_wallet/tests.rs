@@ -851,11 +851,12 @@ fn public_metadata_attempt<T>(
 
 #[test]
 fn password_credentials_are_exact_domain_separated_and_preserved_by_change() {
+    for valid in [b"abcdefgh".as_slice(), b"12345678", &[b'!'; 64]] {
+        assert!(Passcode::from_password(valid).is_ok());
+    }
     for invalid in [
         b"Short1!".as_slice(),
-        b"allletters!",
-        b"12345678!",
-        b"NoSymbol123",
+        &[b'a'; 65],
         b"Has space1!",
         "Password1!é".as_bytes(),
     ] {

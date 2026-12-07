@@ -49,12 +49,11 @@ fn add(
 }
 
 #[test]
-fn a_correct_wallet_never_resets_other_failed_guesses() {
+fn a_correct_wallet_resets_shared_failures_only_once_per_hour() {
     let root = RootRecord::generate().unwrap();
     let mut doc = VaultDocument::empty(&root).unwrap();
     let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
     add(&mut doc, &mut budget, &root, b"123456", 0);
-    let before = budget.failures();
     let mut attempt = reserve(&mut budget, &root, AttemptKind::Unlock, 1);
     assert!(matches!(
         doc.unlock(&pin(b"654321"), &mut attempt),
@@ -64,7 +63,29 @@ fn a_correct_wallet_never_resets_other_failed_guesses() {
     let mut attempt = reserve(&mut budget, &root, AttemptKind::Unlock, 2);
     drop(doc.unlock(&pin(b"123456"), &mut attempt).unwrap());
     budget.complete(attempt, clock(2)).unwrap();
-    assert_eq!(budget.failures(), before + 1);
+    assert_eq!(budget.failures(), 0);
+    for ms in 3..=7 {
+        let mut attempt = reserve(&mut budget, &root, AttemptKind::Unlock, ms);
+        assert!(matches!(
+            doc.unlock(&pin(b"654321"), &mut attempt),
+            Err(MultiWalletError::PasscodeMismatch)
+        ));
+        budget.complete(attempt, clock(ms)).unwrap();
+        let mut attempt = reserve(&mut budget, &root, AttemptKind::Unlock, ms);
+        drop(doc.unlock(&pin(b"123456"), &mut attempt).unwrap());
+        budget.complete(attempt, clock(ms)).unwrap();
+        assert_eq!(budget.failures(), (ms - 2) as u32);
+    }
+    let mut attempt = reserve(&mut budget, &root, AttemptKind::Unlock, 8);
+    assert!(matches!(
+        doc.unlock(&pin(b"654321"), &mut attempt),
+        Err(MultiWalletError::PasscodeMismatch)
+    ));
+    budget.complete(attempt, clock(8)).unwrap();
+    assert!(matches!(
+        budget.begin(AttemptKind::Unlock, clock(8), &root),
+        Err(MultiWalletError::Delayed(60_000))
+    ));
 }
 
 #[test]
@@ -232,7 +253,7 @@ fn duplicate_passcode_is_rejected_and_reservation_cannot_be_reused() {
     ));
     budget.complete(attempt, clock(1)).unwrap();
     assert_eq!(doc.occupied(), 1);
-    assert_eq!(budget.failures(), 1);
+    assert_eq!(budget.failures(), 0);
 }
 
 #[test]

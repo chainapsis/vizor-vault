@@ -62,8 +62,28 @@ final class CredentialChannelTests: XCTestCase {
     for bytes in [Data([0, 1, 2, 3, 4, 5]), Data(repeating: 0x30, count: 5)] {
       XCTAssertNil(bytes.withUnsafeBytes { IOSWalletPIN.adoptingASCII($0.bindMemory(to: UInt8.self), method: .pin) })
     }
-    for bytes in [Data(repeating: 0x41, count: 8), Data(repeating: 0x31, count: 65)] {
+    for bytes in [Data(repeating: 0x41, count: 7), Data(repeating: 0x31, count: 65),
+                  Data("has space".utf8), Data("nonasciié".utf8), Data(repeating: 0x7f, count: 8)] {
       XCTAssertNil(bytes.withUnsafeBytes { IOSWalletPIN.adoptingASCII($0.bindMemory(to: UInt8.self), method: .password) })
+    }
+  }
+
+  func testPasswordLengthAndVisibleASCIIAreTheOnlyFormatRequirements() {
+    for text in ["abcdefgh", "12345678", String(repeating: "!", count: 64)] {
+      let bytes = Data(text.utf8)
+      let adopted = bytes.withUnsafeBytes {
+        IOSWalletPIN.adoptingASCII($0.bindMemory(to: UInt8.self), method: .password)
+      }
+      XCTAssertNotNil(adopted)
+      adopted?.erase()
+      let legacyInput = IOSWalletPIN(method: .password)
+      XCTAssertTrue(legacyInput.setPassword(text))
+      legacyInput.erase()
+    }
+    for text in ["abcdefg", String(repeating: "a", count: 65), "has space", "nonasciié"] {
+      let input = IOSWalletPIN(method: .password)
+      XCTAssertFalse(input.setPassword(text))
+      input.erase()
     }
   }
 

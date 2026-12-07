@@ -21,11 +21,7 @@ import 'support/keyboard_geometry_fixture.dart';
 
 const _operation =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-const _ruleLabels = [
-  '8–64 characters',
-  'English letters, numbers and symbols',
-  'Both entries match',
-];
+const _ruleLabels = ['At least 8 characters', 'Both entries match'];
 
 Future<void> _paint(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
@@ -329,8 +325,8 @@ void main() {
         tester.view.viewInsets = const FakeViewPadding(bottom: 300);
         await _paint(tester);
         final glyphs = find.byType(StatusGlyph);
-        expect(glyphs, findsNWidgets(3));
-        for (var i = 1; i < 3; i++) {
+        expect(glyphs, findsNWidgets(2));
+        for (var i = 1; i < 2; i++) {
           expect(
             tester.getTopLeft(glyphs.at(i)).dy -
                 tester.getBottomLeft(glyphs.at(i - 1)).dy,

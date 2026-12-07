@@ -27,26 +27,7 @@ class VaultPasswordController extends ChangeNotifier {
       _value.text == other._value.text;
 
   /// Live format guidance only; native code validates admitted credentials.
-  ({bool length, bool letter, bool digit, bool symbol}) get rules {
-    var letter = false;
-    var digit = false;
-    var symbol = false;
-    for (var i = 0; i < length; i++) {
-      final unit = _value.text.codeUnitAt(i);
-      final isLetter =
-          (unit >= 0x41 && unit <= 0x5a) || (unit >= 0x61 && unit <= 0x7a);
-      final isDigit = unit >= 0x30 && unit <= 0x39;
-      letter |= isLetter;
-      digit |= isDigit;
-      symbol |= unit >= 0x21 && unit <= 0x7e && !isLetter && !isDigit;
-    }
-    return (
-      length: length >= 8 && length <= 64,
-      letter: letter,
-      digit: digit,
-      symbol: symbol,
-    );
-  }
+  ({bool length}) get rules => (length: length >= 8 && length <= 64);
 
   /// Transfers one bounded submission. The receiver must wipe the byte buffer.
   Uint8List takeBytes() {
@@ -262,7 +243,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void updateEditingValue(TextEditingValue value) {
     if (!_enabled || !(_connection?.attached ?? false)) return;
     // Bound entry before retaining it. Native validates the complete credential,
-    // including minimum length and character classes, without normalization.
+    // including minimum length, without normalization.
     if (value.text.length > 64 ||
         value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
       _connection?.setEditingState(widget.controller._value);

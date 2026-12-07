@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WalletCredentialEntryTest {
+    @Test fun passwordLengthAndVisibleAsciiAreTheOnlyFormatRequirements() {
+        for (text in listOf("abcdefgh", "12345678", "!".repeat(64))) {
+            val bytes = text.encodeToByteArray()
+            assertEquals(WalletCredentialMethod.PASSWORD, walletCredentialMethod(bytes))
+            val entry = WalletCredentialEntry(WalletPasscodePurpose.SET, WalletCredentialMethod.PASSWORD)
+            val result = entry.consume(bytes, text.encodeToByteArray()) as WalletCredentialEntry.Input.Submit
+            result.credential.fill(0)
+            entry.close()
+        }
+        for (text in listOf("abcdefg", "a".repeat(65), "has space", "nonasciié", "\u007f".repeat(8))) {
+            val bytes = text.encodeToByteArray()
+            assertNull(walletCredentialMethod(bytes))
+            bytes.fill(0)
+        }
+    }
+
     private fun pin() = byteArrayOf(49, 50, 51, 52, 53, 54)
     private fun password() = "Public-fixture1!".encodeToByteArray()
     private fun firstBuffer(entry: WalletCredentialEntry): ByteArray =
