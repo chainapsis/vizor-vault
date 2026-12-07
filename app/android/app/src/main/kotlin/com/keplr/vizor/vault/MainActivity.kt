@@ -10,7 +10,6 @@ import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -143,10 +142,6 @@ internal class WalletRetirementCoverGate {
     fun isPending(): Boolean = epoch > 0 && !(locked && rendered)
 }
 
-internal fun shouldLockWalletForLifecycle(
-    cameraPermissionTransition: Boolean,
-): Boolean = !cameraPermissionTransition
-
 internal fun dispatchWalletSystemBack(
     unlockVisible: Boolean,
     background: () -> Unit,
@@ -277,6 +272,7 @@ open class MainActivity : FlutterActivity() {
     }
     @Volatile private var nativeScope: NativeScope? = null
     private fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope {
+        AndroidWalletLockAdmission.process.requireAdmission()
         if (nativeScope != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (!preserveSetupInterruption) pendingSetupInterruption = null
         val generation = ScanCaptureRootGeneration.next()
@@ -335,6 +331,15 @@ open class MainActivity : FlutterActivity() {
     internal var lifecycleWalletLockPause: (Long) -> Unit = Thread::sleep
     private val presentationStore get() = AndroidVaultPresentationStore(VaultNamespace.directory(
         applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1"))
+    private var autoLockOwner: AndroidAutoLockOwner? = null
+    private val autoLockSettings by lazy {
+        AndroidAutoLockSettings({ AndroidAutoLock.read(presentationStore) },
+            { AndroidAutoLock.write(presentationStore, it) }, { isForeground },
+            { cancelCredentialForScreenOff(leavingForeground = false) })
+    }
+    private fun requestAutoLockImmediately() {
+        autoLockOwner?.lockImmediately() ?: lockWalletForLifecycle()
+    }
     private val oneTimeVerification by lazy {
         OneTimeAddressVerificationSettings(
             object : OneTimeAddressVerificationPreferenceStore {
@@ -536,15 +541,18 @@ open class MainActivity : FlutterActivity() {
         }
     }
     private fun screenIsInteractive(): Boolean =
-        (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
-    private fun cancelCredentialForScreenOff() {
+        AndroidAutoLock.deviceSafe(this)
+    private fun cancelCredentialForScreenOff(leavingForeground: Boolean = true) {
+        requestAutoLockImmediately()
         flutterCredentialHost?.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
-        isForeground = false
+        if (leavingForeground || !screenIsInteractive()) isForeground = false
         cameraPermission.background()
         vaultInspectEpoch += 1
         frozenPreview.clearAll()
+        qrPresentation.revokeAll()
+        interruptScanOwners()
         nativeVault.retireForInactivity()
-        lockWalletForLifecycle();walletFlow?.close()
+        walletFlow?.close()
         interruptSetupFlow()
         recoveryOverlay?.interrupt()
         phraseOverlay?.interrupt()
@@ -1936,6 +1944,14 @@ open class MainActivity : FlutterActivity() {
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
+        autoLockOwner = AndroidAutoLock.process(this).also { owner ->
+            owner.attach(this) {
+                // A resume may already have drained this request synchronously.
+                if (AndroidWalletLockAdmission.process.isDraining()) lockWalletForLifecycle()
+                walletFlow?.close()
+            }
+            runCatching { AndroidAutoLock.read(presentationStore) }.onFailure { owner.lockImmediately() }
+        }
         // The root journal is reconciled only after a fresh authenticated root read.
         // Never inspect or adopt the former single-seed namespace.
     }
@@ -2054,6 +2070,8 @@ open class MainActivity : FlutterActivity() {
             }
             .setMethodCallHandler { call, originalResult ->
                 val result = securityLogObserver.wrap(call, originalResult)
+                AndroidAutoLock.checkBeforeAdmission()
+                if (autoLockSettings.handle(call, result)) return@setMethodCallHandler
                 if (call.method == "attachPublicPresentationClient") {
                     walletPublicPresentationHost?.attach(call.arguments, result)
                         ?: result.error("vault_unavailable", "Public presentation is unavailable.", null)
@@ -2746,10 +2764,16 @@ open class MainActivity : FlutterActivity() {
         accountHandler.postDelayed(expiry, (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
     }
 
+    override fun onStart() {
+        super.onStart()
+        autoLockOwner?.start(this)
+    }
+
     override fun onResume() {
         super.onResume()
         homePresentationEffects?.resume()
-        if (!screenIsInteractive()) cancelCredentialForScreenOff()
+        AndroidAutoLock.checkBeforeAdmission()
+        if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
         isForeground = true
         retryWalletLockOnForeground()
         nativeVault.resume()
@@ -2769,17 +2793,28 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
-        flutterCredentialHost?.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
         homePresentationEffects?.pause()
+        val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
+        if (!cameraPermissionTransition) cameraPermission.background()
+        retirePrivateForInactivity(cameraPermissionTransition, stopped = false)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        retirePrivateForInactivity(preserveNativeVault = false, stopped = true)
+        cameraPermission.background()
+        autoLockOwner?.stop(this)
+        super.onStop()
+    }
+
+    private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
+        flutterCredentialHost?.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
         frozenPreview.clearAll()
         isForeground = false
         cancelBiometricConfigurationForLifecycle()
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
-        val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
-        if (!cameraPermissionTransition) cameraPermission.background()
-        if (shouldLockWalletForLifecycle(cameraPermissionTransition)) {
+        if (!preserveNativeVault) {
             vaultInspectEpoch += 1
-            lockWalletForLifecycle()
             walletFlow?.close()
         }
         qrPresentation.revokeAll()
@@ -2787,42 +2822,17 @@ open class MainActivity : FlutterActivity() {
         interruptScanOwners()
         accountDisplayId?.let { id ->
             coverAccountDisplay()
-            accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
+            if (!stopped) accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
         }
         interruptSetupFlow()
         recoveryOverlay?.interrupt()
         phraseOverlay?.interrupt()
         passphraseOverlay?.close()
-        val preserveNativeVault = cameraPermissionTransition
-        if (!preserveNativeVault) nativeVault.pause()
+        if (!preserveNativeVault) {
+            if (stopped) nativeVault.stop() else nativeVault.pause()
+        }
         cameraAdmissions.invalidate()?.invoke()
         if (!ownedReview && !preserveNativeVault) resetNativeSession()
-        super.onPause()
-    }
-
-    override fun onStop() {
-        flutterCredentialHost?.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
-        frozenPreview.clearAll()
-        isForeground = false
-        cancelBiometricConfigurationForLifecycle()
-        if (!screenIsInteractive()) cancelCredentialForScreenOff()
-        if (shouldLockWalletForLifecycle(cameraPermissionTransition = false)) {
-            lockWalletForLifecycle()
-            walletFlow?.close()
-        }
-        qrPresentation.revokeAll()
-        val ownedReview = sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
-        interruptScanOwners()
-        if (accountDisplayId != null) coverAccountDisplay()
-        interruptSetupFlow()
-        recoveryOverlay?.interrupt()
-        phraseOverlay?.interrupt()
-        passphraseOverlay?.close()
-        nativeVault.stop()
-        cameraPermission.background()
-        cameraAdmissions.invalidate()?.invoke()
-        if (!ownedReview) resetNativeSession()
-        super.onStop()
     }
 
     override fun onUserLeaveHint() {
@@ -2839,7 +2849,7 @@ open class MainActivity : FlutterActivity() {
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
         nativeVault.retireForInactivity()
-        lockWalletForLifecycle();walletFlow?.close()
+        walletFlow?.close()
         super.onUserLeaveHint()
     }
 
@@ -2860,7 +2870,9 @@ open class MainActivity : FlutterActivity() {
         }
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
-        lockWalletForLifecycle();walletFlow?.close()
+        if (autoLockOwner?.detach(this) != false) lockWalletForLifecycle()
+        autoLockOwner = null
+        walletFlow?.close()
         qrPresentation.revokeAll()
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null

@@ -855,6 +855,18 @@ class MainActivitySecretLockTest {
         assertFalse(f.coordinator.hasCleanupFault)
     }
 
+    @Test @Config(sdk = [30, 35]) fun interactiveButDeviceLockedCannotAdmitPrivateUse() {
+        val f = Fixture()
+        val power = org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java))
+        val keyguard = org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java))
+        power.setIsInteractive(true); keyguard.setIsDeviceLocked(false)
+        assertTrue(AndroidAutoLock.deviceSafe(f.activity))
+        keyguard.setIsDeviceLocked(true)
+        assertFalse(AndroidAutoLock.deviceSafe(f.activity))
+        keyguard.setIsDeviceLocked(false); power.setIsInteractive(false)
+        assertFalse(AndroidAutoLock.deviceSafe(f.activity))
+    }
+
     @Test fun screenOffRevokesCredentialThenClearsRecoveryWithoutActivityPause() {
         val f = Fixture()
         val native = SyntheticRecoveryNative()
@@ -896,6 +908,82 @@ class MainActivitySecretLockTest {
         assertNull(overlay.parent)
         f.lock()
         assertEquals(1, completions)
+    }
+
+    @Test fun inactiveRetirementErasesPrivateInputWithoutLockingTheSelectedWalletDuringGrace() {
+        val f = Fixture()
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        var locks = 0
+        f.activity.lifecycleWalletLock = { locks++; true }
+        val overlay = AndroidPassphraseOverlay(f.activity, "public-grace-test", f.coordinator, { true }) {}
+        f.parent.addView(overlay)
+        set(f.activity, "passphraseOverlay", overlay)
+        val fields = descendants(overlay).filterIsInstance<EditText>()
+        fields.forEach { it.setText("public synthetic input") }
+        MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(f.activity, false, false)
+        assertTrue(fields.all { it.text.isEmpty() })
+        f.scheduler.drain()
+        assertNull(overlay.parent)
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertEquals(0, locks)
+    }
+
+    @Test fun inactiveRetirementRevokesPinAndPasswordSubmissionBeforeSelectionLock() {
+        for (method in listOf(WalletCredentialMethod.PIN, WalletCredentialMethod.PASSWORD)) {
+            val f = Fixture()
+            org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+            org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+            var locks = 0; var cancellations = 0
+            f.activity.lifecycleWalletLock = { locks++; true }
+            set(f.activity, "phraseStarting", true)
+            val renderer = CredentialTestRenderer.forActivity(f.activity)
+            renderer.present(FlutterCredentialRequest(CredentialFlow.PHRASE, WalletPasscodePurpose.REAUTHORIZE,
+                method, setOf(CredentialAction.BACK), deadline = { null }, current = { true },
+                attempt = { _, _ -> error("Retired input must not authenticate") },
+                cancel = { done -> cancellations++; done(Result.success(Unit)) }, completed = {}))
+            renderer.idle()
+            assertTrue(renderer.inputActive)
+            MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(f.activity, false, false)
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, renderer.submit())
+            renderer.idle(); f.scheduler.drain()
+            assertFalse(renderer.inputActive)
+            assertEquals(1, cancellations); assertEquals(0, locks)
+        }
+    }
+
+    @Test fun settingIoFailureRevokesActiveInputWithoutWaitingForActivityPause() {
+        for (method in listOf(WalletCredentialMethod.PIN, WalletCredentialMethod.PASSWORD)) {
+            val f = Fixture()
+            org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+            org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+            var locks = 0; var cancellations = 0
+            f.activity.lifecycleWalletLock = { locks++; true }
+            val renderer = CredentialTestRenderer.forActivity(f.activity)
+            renderer.present(FlutterCredentialRequest(CredentialFlow.PHRASE, WalletPasscodePurpose.REAUTHORIZE,
+                method, setOf(CredentialAction.BACK), deadline = { null }, current = { true },
+                attempt = { _, _ -> error("A setting failure cannot authenticate") },
+                cancel = { done -> cancellations++; done(Result.success(Unit)) }, completed = {}))
+            renderer.idle(); assertTrue(renderer.inputActive)
+            val failure = MainActivity::class.java.getDeclaredMethod("cancelCredentialForScreenOff", Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+            val settings = AndroidAutoLockSettings({ throw VaultPresentationStorageException() }, { it }, { true },
+                { failure.invoke(f.activity, false) })
+            val reply = object : io.flutter.plugin.common.MethodChannel.Result {
+                override fun success(result: Any?) = fail("A failed read must not return a default")
+                override fun error(code: String, message: String?, details: Any?) { assertEquals("auto_lock_unavailable", code) }
+                override fun notImplemented() = fail("Expected native setting handling")
+            }
+            settings.handle(io.flutter.plugin.common.MethodCall("autoLockRead", mapOf("version" to 1)), reply)
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, renderer.submit())
+            renderer.idle(); f.scheduler.drain()
+            assertFalse(renderer.inputActive)
+            assertEquals(1, cancellations); assertEquals(1, locks)
+            assertEquals(true, org.robolectric.util.ReflectionHelpers.getField<Boolean>(f.activity, "isForeground"))
+        }
     }
 
     @Test @Config(sdk = [30, 35]) fun screenOffConcealsAndErasesDisplayedWordsWithoutActivityPause() {

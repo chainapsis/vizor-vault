@@ -151,9 +151,40 @@ internal class AndroidVaultPresentationStore(
     private val deleteIfExists: (Path) -> Boolean = Files::deleteIfExists,
 ) : QrAutoClosePreferenceStore {
     private val qrAutoClosePath = directory.resolve("qr-auto-close.v1")
+    private val autoLockPath = directory.resolve("auto-lock.v1")
     private val oneTimeAddressVerificationPath = directory.resolve("one-time-address-verification")
     private val oneTimeAddressVerificationPendingPath =
         directory.resolve("one-time-address-verification.pending")
+
+    @Synchronized fun readAutoLockDelay(): Int {
+        try {
+            val parent = try {
+                Files.readAttributes(directory, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) { return AutoLockDelay.DEFAULT }
+            if (!parent.isDirectory || Files.isSymbolicLink(directory)) throw VaultPresentationStorageException()
+            val attributes = try {
+                Files.readAttributes(autoLockPath, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) { return AutoLockDelay.DEFAULT }
+            if (!attributes.isRegularFile || attributes.size() != 8L || Files.isSymbolicLink(autoLockPath)) throw VaultPresentationStorageException()
+            val bytes = Files.newByteChannel(autoLockPath, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)).use { channel ->
+                val buffer = ByteBuffer.allocate(9)
+                while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
+                buffer.flip()
+                ByteArray(buffer.remaining()).also(buffer::get)
+            }
+            return try {
+                if (bytes.size != 8 || !bytes.copyOfRange(0, 7).contentEquals("VZAUTO1".toByteArray(StandardCharsets.US_ASCII))) throw VaultPresentationStorageException()
+                bytes.last().toInt().also { if (!AutoLockDelay.valid(it)) throw VaultPresentationStorageException() }
+            } finally { bytes.fill(0) }
+        } catch (failure: VaultPresentationStorageException) { throw failure }
+        catch (_: Exception) { throw VaultPresentationStorageException() }
+    }
+
+    @Synchronized fun writeAutoLockDelay(delay: Int): Int {
+        check(AutoLockDelay.valid(delay))
+        writeAtomically(autoLockPath, "VZAUTO1".toByteArray(StandardCharsets.US_ASCII) + delay.toByte())
+        return readAutoLockDelay().also { if (it != delay) throw VaultPresentationStorageException() }
+    }
 
     @Synchronized
     fun readOneTimeAddressVerification(): Boolean {

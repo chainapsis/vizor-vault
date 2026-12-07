@@ -141,6 +141,11 @@ internal class WalletLockAdmission {
     private var draining: Ticket? = null
     private var inFlight = false
 
+    /** Deadline expiry closes admission before its UI-thread lock/drain can execute. */
+    fun fence() = synchronized(lock) {
+        if (draining == null) draining = Ticket(++generation)
+    }
+
     fun begin(): Ticket? = synchronized(lock) {
         val current = draining
         if (current != null && inFlight) {
@@ -187,15 +192,20 @@ internal class WalletLockAdmission {
         true
     }
 
-    fun requireAdmission() = synchronized(lock) {
+    private fun requireDrainClear() {
         if (draining != null) {
             throw VaultFailure(VaultFailureCode.BUSY)
         }
     }
 
-    fun <T> admit(body: () -> T): T = synchronized(lock) {
-        requireAdmission()
-        body()
+    fun requireAdmission() {
+        if (!AndroidAutoLock.checkBeforeAdmission()) throw VaultFailure(VaultFailureCode.INACTIVE)
+        synchronized(lock) { requireDrainClear() }
+    }
+
+    fun <T> admit(body: () -> T): T {
+        if (!AndroidAutoLock.checkBeforeAdmission()) throw VaultFailure(VaultFailureCode.INACTIVE)
+        return synchronized(lock) { requireDrainClear(); body() }
     }
 
     fun isDraining(): Boolean = synchronized(lock) { draining != null }
