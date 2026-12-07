@@ -5,6 +5,7 @@ import org.junit.Test
 import java.nio.ByteBuffer
 
 internal class RoundScheduler : VaultScheduler {
+    private val mainThread = Thread.currentThread()
     class Timer(val due: Long, val body: () -> Unit) : AutoCloseable {
         var closed = false
         override fun close() { closed = true }
@@ -14,7 +15,7 @@ internal class RoundScheduler : VaultScheduler {
     val mains = ArrayDeque<() -> Unit>()
     val timers = mutableListOf<Timer>()
     override fun now() = clock
-    override fun requireMain() = Unit
+    override fun requireMain() { check(Thread.currentThread() === mainThread) }
     override fun worker(body: () -> Unit) { workers.addLast(body) }
     override fun main(body: () -> Unit) { mains.addLast(body) }
     override fun timeout(milliseconds: Long, body: () -> Unit) = Timer(clock + milliseconds, body).also(timers::add)
@@ -44,6 +45,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var nativeId = "11".repeat(32)
     var roundIndex = 0
     var cancellations = 0
+    var cancellationCheck: () -> Unit = {}
     var cancellationStatus = 0
     var conceals = 0
     var terminals = 0
@@ -111,7 +113,7 @@ internal class RoundNativeFake : SigningRoundNative {
             number(lifetimeKind), number(remaining), ByteArray(responseSide * responseSide) { if (it == 0) 0x31 else 0x30 })
             .also { lastPacket = it }
     }
-    override fun cancel(scan: ByteArray): Int { cancellations++; return cancellationStatus }
+    override fun cancel(scan: ByteArray): Int { cancellationCheck(); cancellations++; return cancellationStatus }
     override fun conceal(request: ByteArray): Int { conceals++; return 0 }
     override fun terminate(terminal: ByteArray): Int { terminals++; return terminalStatus }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
@@ -154,6 +156,78 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
 class SigningRoundAdapterTest {
+    @Test fun workerCancellationReleasesWakeOnMainBeforeCleanupAndPreservesSameIdReplacement() {
+        for (terminal in listOf(false, true)) {
+            val f = Fixture()
+            val alias = f.coordinator.start(f.id).getOrThrow().handle
+            f.native.cancellationCheck = { f.scheduler.requireMain(); assertFalse(f.awake) }
+            var completed = false
+            val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+            Thread {
+                try {
+                    if (terminal) f.coordinator.terminate(f.id) { completed = true }
+                    else f.coordinator.cancelScan(f.id, alias) { completed = true }
+                } catch (error: Throwable) { failure.set(error) }
+            }.also { it.start(); it.join() }
+            assertNull(failure.get())
+            assertFalse(f.coordinator.allowsCamera(alias))
+            assertTrue(f.awake)
+            assertFalse(completed)
+            assertEquals(0, f.native.cancellations)
+            f.scheduler.drain()
+            assertTrue(completed)
+            assertFalse(f.awake)
+            assertFalse(f.coordinator.hasOwner)
+            val replacement = f.coordinator.start(f.id).getOrThrow().handle
+            f.coordinator.cancelScan(f.id, alias) {}
+            f.scheduler.drain()
+            assertTrue(f.awake)
+            assertTrue(f.coordinator.allowsCamera(replacement))
+        }
+    }
+
+    @Test fun workerScanFailurePublishesTerminalMailboxWithoutThrowingOrFaultingCleanup() {
+        val f = Fixture()
+        f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG; f.native.remaining = 0
+        val physical = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
+        val record = ScanCaptureRecord(ScanCaptureSource(1, f.id, physical.handle, 1, physical), object : ScanCaptureResources {
+            override fun stop(record: ScanCaptureRecord) {}
+            override fun releasePresentation(record: ScanCaptureRecord) {}
+        }).also { it.fence {} }
+        val packet = ByteBuffer.allocate(56).putInt(4).put(f.native.scan).putInt(1).putInt(2)
+            .putInt(2).putInt(0).putInt(1).array()
+        val alias = UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, f.scheduler.now()).use {
+            f.coordinator.adoptInitial(f.id, it, record, true).getOrThrow().handle
+        }
+        assertTrue(record.acknowledgeSelection(record.source, alias))
+        f.native.frameStatusOverride = 26
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        Thread {
+            try { assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).isFailure) }
+            catch (error: Throwable) { failure.set(error) }
+        }.also { it.start(); it.join() }
+        assertNull(failure.get())
+        val snapshot = record.selectedMailbox!!.read(record.selectedBinding!!, f.scheduler.now())
+        assertEquals("error", snapshot["phase"])
+        assertEquals("round_continuation_unavailable", snapshot["code"])
+        f.scheduler.drain()
+        assertFalse(f.awake)
+        assertEquals(1, f.native.cancellations)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun queuedStageCancellationCannotReleaseReplacementFromTerminalCallback() {
+        val f = Fixture()
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
+        Thread { f.coordinator.cancelScan(f.id, alias) {} }.also { it.start(); it.join() }
+        var replacement: String? = null
+        f.coordinator.terminate(f.id) { replacement = f.coordinator.start(f.id).getOrThrow().handle }
+        f.scheduler.drain()
+        assertTrue(f.awake)
+        assertTrue(f.coordinator.allowsCamera(checkNotNull(replacement)))
+        assertEquals(1, f.native.cancellations)
+    }
+
     @Test fun removingCredentialTitleProjectionPreservesNativeNetworkAndMoneyBounds() {
         val native = RoundNativeFake().apply { memberCount = 2 }
         fun valid() = validSigningRoundReview(native.decode(byteArrayOf(1)), native.binding.hex())
@@ -533,6 +607,8 @@ class SigningRoundAdapterTest {
         f.coordinator.scanFrame(stale, byteArrayOf(1)).getOrThrow()
         f.coordinator.terminate(f.id) {}
         val replacementId = "cd".repeat(32)
+        assertTrue(f.coordinator.start(replacementId).isFailure)
+        f.scheduler.drain()
         f.coordinator.start(replacementId).getOrThrow()
         f.scheduler.drain()
         assertTrue(f.events.none { it["phase"] in setOf("scanProgress", "scanReady") })
@@ -821,6 +897,8 @@ class SigningRoundAdapterTest {
         assertNull(frame)
         assertEquals(0, f.native.terminals)
         f.scheduler.mains.removeFirst()()
+        assertNull(frame)
+        f.scheduler.mains.removeFirst()()
         assertEquals(VaultFailureCode.CANCELLED, (frame!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(closed!!.getOrThrow())
         assertFalse(f.coordinator.hasOwner)
@@ -875,6 +953,8 @@ class SigningRoundAdapterTest {
             f.scheduler.workers.removeFirst()()
             assertEquals(0, errors)
             assertTrue(f.gate.hasForeignOwner(null))
+            f.scheduler.mains.removeFirst()()
+            assertEquals(0, errors)
             f.scheduler.mains.removeFirst()()
             assertEquals(1, errors)
             assertTrue(f.gate.hasForeignOwner(null))
@@ -996,6 +1076,7 @@ class SigningRoundAdapterTest {
             f.scheduler.advance(121_000); assertTrue(f.awake)
             if (background) { f.foreground = false; f.coordinator.interrupt() }
             else f.coordinator.cancelScan(f.id, alias) {}
+            f.scheduler.mains.removeFirst()()
             assertFalse(f.awake)
             f.scheduler.drain()
         }

@@ -6,12 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 private class UnifiedScheduler : VaultScheduler {
+    private val mainThread = Thread.currentThread()
+    private val mains = ArrayDeque<() -> Unit>()
     var clock = 10L
     private val timers = mutableListOf<Triple<Long, BooleanArray, () -> Unit>>()
     override fun now() = clock
-    override fun requireMain() = Unit
+    override fun requireMain() { check(Thread.currentThread() === mainThread) }
     override fun worker(body: () -> Unit) = body()
-    override fun main(body: () -> Unit) = body()
+    override fun main(body: () -> Unit) { if (Thread.currentThread() === mainThread) body() else mains.addLast(body) }
+    fun drain() { requireMain(); while (mains.isNotEmpty()) mains.removeFirst()() }
     override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable {
         val closed = booleanArrayOf(false)
         timers += Triple(clock + milliseconds, closed, body)
@@ -24,6 +27,50 @@ private class UnifiedScheduler : VaultScheduler {
 }
 
 class UnifiedScanCoordinatorTest {
+    @Test fun workerCameraFailureReleasesWakeBeforeDrainWithoutLatchingStorageFault() {
+        val f = Fixture(); f.start()
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        Thread {
+            try { f.coordinator.cameraFailure(f.alias, VaultFailureCode.UNAVAILABLE) }
+            catch (error: Throwable) { failure.set(error) }
+        }.also { it.start(); it.join() }
+        assertNull(failure.get())
+        assertFalse(f.coordinator.allowsCamera(f.alias))
+        assertTrue(f.awake)
+        assertEquals(0, f.stops)
+        f.cancel {}
+        assertEquals(0, f.stops)
+        assertEquals(0, f.nativeCancelled)
+        f.scheduler.drain()
+        assertFalse(f.awake)
+        assertEquals(1, f.stops)
+        f.stopped(); f.hidden {}
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertEquals(1, f.rootReleases)
+        assertFalse(f.coordinator.hasOwner)
+    }
+
+    @Test fun workerHiddenCompletionAndItsDuplicatePreserveSameIdReplacementWakeGrant() {
+        val f = Fixture(); f.start(); f.frame(); f.adoptNow()
+        f.deferTargetHidden = true
+        f.cancel {}; f.stopped()
+        var replacement = false
+        f.hidden { outcome ->
+            outcome.getOrThrow()
+            f.root = f.gate.reserveOwner()
+            f.start(); replacement = true
+        }
+        val callback = checkNotNull(f.pendingTargetHidden)
+        Thread { repeat(2) { callback(Result.success(Unit)) } }.also { it.start(); it.join() }
+        assertFalse(replacement)
+        f.scheduler.drain()
+        assertTrue(replacement)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertTrue(f.awake)
+        assertTrue(f.coordinator.allowsCamera("4".repeat(64)))
+        assertEquals(1, f.rootReleases)
+    }
+
     private class Fixture(val timed: Boolean = false, var ready: Boolean = false, val withCapture: Boolean = true,
         val registrationElapsed: Long = 0) {
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
@@ -47,6 +94,8 @@ class UnifiedScanCoordinatorTest {
         var observedInput: ByteArray? = null
         var deferTargetCancel = false
         var pendingTargetCancel: ((Result<Unit>) -> Unit)? = null
+        var deferTargetHidden = false
+        var pendingTargetHidden: ((Result<Unit>) -> Unit)? = null
         val classifications = mutableListOf<ByteArray>()
         private var initialUnique = 1; private var initialExpected = 3
         private var selectedLifetime: AndroidQrLifetime = AndroidQrLifetime.Untimed
@@ -107,7 +156,8 @@ class UnifiedScanCoordinatorTest {
                 if (deferTargetCancel) pendingTargetCancel = completion else completion(Result.success(Unit))
             }
             override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
-                targetHidden++; completion(Result.success(Unit))
+                targetHidden++
+                if (deferTargetHidden) pendingTargetHidden = completion else completion(Result.success(Unit))
             }
         }
         val coordinator = AndroidUnifiedScanCoordinator(scheduler, native, target, { foreground }, {

@@ -65,6 +65,7 @@ internal class AndroidUnifiedScanCoordinator(
         var selectedRequestReady = false
         var selectedHandle: String? = null
         var cleanupRunning = false
+        var wakeReleased = false
         var cleanup: Result<Unit>? = null
         var hidden = false
         var unpublished = false
@@ -340,22 +341,24 @@ internal class AndroidUnifiedScanCoordinator(
     private fun retire(current: Operation, reason: VaultFailureCode, terminalCode: String? = null) {
         if (operation !== current) return
         if (reason == VaultFailureCode.STORAGE) fault = true
-        if (current.phase != Phase.CLOSING) {
-            current.phase = Phase.CLOSING; current.timer?.close()
-            runCatching { endKeepAwake(current.key.id) }.onFailure { fault = true }
+        if (current.phase == Phase.CLOSING) return
+        current.phase = Phase.CLOSING; current.timer?.close()
+        scheduler.main {
+            if (operation !== current) return@main
+            endKeepAwake(current.key.id); current.wakeReleased = true
             if (!current.transferRunning) { current.frame?.fill(0); current.frame = null }
             runCatching { revoke(current.key.id) }.onFailure { fault = true }
             if (reason != VaultFailureCode.CANCELLED) runCatching { emit(current, "error", mapOf("code" to (terminalCode ?: reason.name.lowercase(Locale.ROOT)))) }
+            current.capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
+            current.capture?.let { capture ->
+                capture.noteFailure(reason)
+                capture.cancelSource(capture.source) {}
+            }
+            stop(current); drain(current)
         }
-        current.capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
-        current.capture?.let { capture ->
-            capture.noteFailure(reason)
-            capture.cancelSource(capture.source) {}
-        }
-        stop(current); drain(current)
     }
     private fun drain(current: Operation) {
-        if (operation !== current || current.phase != Phase.CLOSING || current.transferRunning || current.stopped == null || current.cleanupRunning || current.cleanup != null) return
+        if (operation !== current || current.phase != Phase.CLOSING || !current.wakeReleased || current.transferRunning || current.stopped == null || current.cleanupRunning || current.cleanup != null) return
         current.cleanupRunning = true
         fun done(result: Result<Unit>) {
             if (operation !== current || current.cleanup != null) return
@@ -385,17 +388,17 @@ internal class AndroidUnifiedScanCoordinator(
             ?: completeRootClosure(current, cleanup) }
         catch (_: Exception) { completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
     }
-    private fun completeRootClosure(current: Operation, result: Result<Unit>) {
-        if (operation !== current) return
+    private fun completeRootClosure(current: Operation, result: Result<Unit>) = scheduler.main {
+        if (operation !== current) return@main
         if (result.isFailure || current.capture?.presentationReleased == false) fault = true
         if (fault) {
             current.hiddenWaiters.toList().also { current.hiddenWaiters.clear() }.forEach { it(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
             releaseRoot(current.key.id, false)
-            return
+            return@main
         }
         current.frame?.fill(0); current.token.fill(0); current.timer?.close()
+        endKeepAwake(current.key.id)
         lastClosed = current.key; operation = null
-        runCatching { endKeepAwake(current.key.id) }.onFailure { fault = true }
         releaseRoot(current.key.id, !fault)
         val reply = if (fault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(current.key.base() + mapOf("status" to "closed"))
         current.hiddenWaiters.toList().also { current.hiddenWaiters.clear() }.forEach { it(reply) }

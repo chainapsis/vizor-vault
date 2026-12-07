@@ -623,7 +623,7 @@ internal class AndroidSigningRoundAdapter(
                     current.review?.erase(); current.review = null
                     current.lease?.fill(0); current.lease = null
                     if (!current.prior) {
-                        erase(current); operation = null; endKeepAwake(current.id)
+                        erase(current); operation = null
                     }
                     else current.phase = Phase.IDLE
                     completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(operation === current))
@@ -654,16 +654,18 @@ internal class AndroidSigningRoundAdapter(
     }
 
     private fun terminateCurrent(current: Operation) {
-        val id = current.id
-        endKeepAwake(id)
         current.phase = Phase.CLOSING
         current.terminating = true
         current.timer?.close()
-        current.stage?.let { clearCamera(it.alias) }
-        afterFrame(current) { closeNativeOperation(current, id) }
+        scheduler.main { synchronized(this) {
+            if (operation !== current) return@synchronized
+            endKeepAwake(current.id)
+            current.stage?.let { clearCamera(it.alias) }
+            afterFrame(current) { closeNativeOperation(current) }
+        } }
     }
 
-    private fun closeNativeOperation(current: Operation, id: String) {
+    private fun closeNativeOperation(current: Operation) {
         val terminal = current.terminal
         val scan = current.stage?.scan
         drain({ when { terminal != null -> native.terminate(terminal); scan != null -> native.cancel(scan); else -> 0 } }) { nativeClosed ->
@@ -674,11 +676,11 @@ internal class AndroidSigningRoundAdapter(
                     val callbacks = current.cleanup.toList()
                     val stageCallbacks = current.stage?.cancelWaiters?.toList().orEmpty()
                     val terminalCallbacks = current.stage?.terminalWaiters?.toList().orEmpty()
-                    erase(current); operation = null; endKeepAwake(current.id)
+                    erase(current); operation = null
                     stageCallbacks.forEach { it() }
                     terminalCallbacks.forEach { it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true)) }
                     callbacks.forEach { it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true)) }
-                    scheduler.main { event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to id,
+                    scheduler.main { event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id,
                         "phase" to if (fault) "error" else "revoked",
                         "result" to if (fault) mapOf("code" to "storage") else emptyMap<String, Any?>())) }
                 }
@@ -726,8 +728,9 @@ internal class AndroidSigningRoundAdapter(
         stage.cancelWaiters.add(completion)
         if (stage.phase == Phase.CLOSING) return
         stage.phase = Phase.CLOSING
-        endKeepAwake(current.id)
-        scheduler.main {
+        scheduler.main { synchronized(this) {
+            if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING) return@synchronized
+            endKeepAwake(current.id)
             clearCamera(stage.alias)
             drain({ native.cancel(stage.scan) }) { closed ->
                 synchronized(this) {
@@ -737,7 +740,7 @@ internal class AndroidSigningRoundAdapter(
                     finishStageCancellation(current, stage)
                 }
             }
-        }
+        } }
     }
 
     private fun finishStageCancellation(current: Operation, stage: Stage) {
@@ -750,7 +753,7 @@ internal class AndroidSigningRoundAdapter(
         }
         stage.erase(); current.stage = null; current.phase = Phase.IDLE
         if (current.response == null && !current.prior) {
-            erase(current); operation = null; endKeepAwake(current.id)
+            erase(current); operation = null
         }
         else arm(current)
         stage.cancelWaiters.toList().forEach { it() }
