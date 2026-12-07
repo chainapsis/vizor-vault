@@ -1,7 +1,112 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/animation.dart';
 import 'package:vizor_vault/features/home/motion/unlock_motion.dart';
 
 void main() {
+  testWidgets('relocking closes the shackle before withdrawing the key', (
+    tester,
+  ) async {
+    final unlock = AnimationController(vsync: tester, value: 1);
+    final insert = AnimationController.unbounded(vsync: tester, value: 1);
+    final present = AnimationController(vsync: tester, value: 1);
+    addTearDown(() {
+      unlock.dispose();
+      insert.dispose();
+      present.dispose();
+    });
+    final done = UnlockMotion.relock(
+      unlock: unlock,
+      insert: insert,
+      present: present,
+      duration: const Duration(milliseconds: 320),
+      isCurrent: () => true,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(unlock.value, inExclusiveRange(0, 1));
+    expect(insert.value, 1);
+    expect(present.value, 1);
+    await tester.pump(const Duration(milliseconds: 161));
+    await tester.pump();
+    expect(unlock.value, 0);
+    await tester.runAsync(() => Future<void>.value());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(insert.value, inExclusiveRange(0, 1));
+    expect(present.value, inExclusiveRange(0, 1));
+    await tester.pump(const Duration(milliseconds: 161));
+    await done;
+    expect(insert.value, 0);
+    expect(present.value, 0);
+  });
+  testWidgets(
+    'a new unlock reverses the current pose without a stale withdrawal',
+    (tester) async {
+      final unlock = AnimationController(
+        vsync: tester,
+        value: 1,
+        duration: const Duration(milliseconds: 320),
+      );
+      final insert = AnimationController.unbounded(vsync: tester, value: 1);
+      final present = AnimationController(vsync: tester, value: 1);
+      var current = true;
+      final old = UnlockMotion.relock(
+        unlock: unlock,
+        insert: insert,
+        present: present,
+        duration: const Duration(milliseconds: 320),
+        isCurrent: () => current,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final interrupted = unlock.value;
+      current = false;
+      final forward = unlock.forward();
+      expect(unlock.value, interrupted);
+      await tester.pumpAndSettle();
+      await forward;
+      await old;
+      expect(unlock.value, 1);
+      expect(insert.value, 1);
+      expect(present.value, 1);
+      unlock.dispose();
+      insert.dispose();
+      present.dispose();
+    },
+  );
+  testWidgets(
+    'visibility retirement stops relocking and settles the pose immediately',
+    (tester) async {
+      final unlock = AnimationController(vsync: tester, value: 1);
+      final insert = AnimationController.unbounded(vsync: tester, value: 1);
+      final present = AnimationController(vsync: tester, value: 1);
+      var current = true;
+      final old = UnlockMotion.relock(
+        unlock: unlock,
+        insert: insert,
+        present: present,
+        duration: const Duration(milliseconds: 320),
+        isCurrent: () => current,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      current = false;
+      unlock.stop();
+      insert.stop();
+      present.stop();
+      unlock.value = 0;
+      insert.value = 0;
+      present.value = 0;
+      await old;
+      await tester.pump(const Duration(seconds: 1));
+      expect(unlock.value, 0);
+      expect(insert.value, 0);
+      expect(present.value, 0);
+      unlock.dispose();
+      insert.dispose();
+      present.dispose();
+    },
+  );
   group('UnlockMotion.pose', () {
     test('rest pose moves nothing', () {
       final pose = UnlockMotion.pose(insert: 0, unlock: 0);

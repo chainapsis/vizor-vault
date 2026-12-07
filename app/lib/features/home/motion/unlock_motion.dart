@@ -129,6 +129,31 @@ abstract final class UnlockMotion {
     );
   }
 
+  /// Close the shackle/turn first, then withdraw and hide the key. A new
+  /// interaction can retarget any controller without a stale withdrawal.
+  static Future<void> relock({
+    required AnimationController unlock,
+    required AnimationController insert,
+    required AnimationController present,
+    required Duration duration,
+    required bool Function() isCurrent,
+  }) async {
+    try {
+      await unlock.animateBack(0, duration: duration).orCancel;
+      if (!isCurrent()) return;
+      await Future.wait([
+        insert
+            .animateTo(0, duration: duration, curve: VaultMotion.easeOut)
+            .orCancel,
+        present
+            .animateBack(0, duration: duration, curve: VaultMotion.easeOut)
+            .orCancel,
+      ]);
+    } on TickerCanceled {
+      // Visibility retirement and a new gesture own the replacement pose.
+    }
+  }
+
   /// Whether letting go should seat the key (true) or drop it back (false).
   /// [upwardVelocity] is in logical px/s, positive when moving up the screen.
   static bool shouldCompleteInsertion({
