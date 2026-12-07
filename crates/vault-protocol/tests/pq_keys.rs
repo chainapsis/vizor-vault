@@ -147,6 +147,17 @@ fn a_response_holds_exactly_the_requested_keys() {
 }
 
 #[test]
+fn the_largest_response_has_the_documented_size() {
+    let request = request_of(PQ_KEY_INDEX_END - 10, 10).unwrap();
+    let response = response_to(&request, &[[5; 40]; 10]).unwrap();
+    assert_eq!(response.encode().unwrap().len(), 575);
+    for (size, frames) in [(400, 2), (200, 3), (100, 6)] {
+        let encoder = UrFragmentEncoder::for_pq_keys_response(&response, size).unwrap();
+        assert_eq!(encoder.fragment_count(), frames);
+    }
+}
+
+#[test]
 fn a_response_binds_to_every_field_of_its_request() {
     let build = PqKeysRequest::new;
     let testnet = NetworkId::Testnet;
