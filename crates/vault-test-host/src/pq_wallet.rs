@@ -84,6 +84,8 @@ impl From<Origin> for KeyOrigin {
 pub struct Input {
     /// The key the coin is really paid to.
     pub key_index: u32,
+    /// That key as the signer exported it, instead of as this wallet derives it.
+    pub exported_key: Option<[u8; 40]>,
     pub origin: Option<Origin>,
     /// Claims this value instead of the funded one.
     pub claimed_value: Option<u64>,
@@ -171,19 +173,29 @@ impl PqWallet {
             .public_key)
     }
 
-    /// What a Testnet output to this wallet's key commits to.
-    pub fn commitment(&self, key_index: u32) -> Result<[u8; 32]> {
-        self.commitment_on(NetworkType::Test, key_index)
+    /// What upstream's own signer derives for a range of Testnet keys.
+    pub fn public_keys(&self, start: u32, count: u32) -> Result<Vec<[u8; 40]>> {
+        (start..start + count)
+            .map(|index| self.public_key(NetworkType::Test, index))
+            .collect()
     }
 
-    fn commitment_on(&self, network: NetworkType, key_index: u32) -> Result<[u8; 32]> {
-        let key = self.public_key(network, key_index)?;
-        single_key::commitment(ParameterSet::Bonsai, &key).map_err(|e| anyhow!("{e}"))
+    fn input_key(&self, network: NetworkType, input: &Input) -> Result<[u8; 40]> {
+        match input.exported_key {
+            Some(key) => Ok(key),
+            None => self.public_key(network, input.key_index),
+        }
+    }
+
+    /// What a Testnet output to this wallet's key commits to.
+    pub fn commitment(&self, key_index: u32) -> Result<[u8; 32]> {
+        key_commitment(&self.public_key(NetworkType::Test, key_index)?)
     }
 
     pub fn input(&self, key_index: u32) -> Result<Input> {
         Ok(Input {
             key_index,
+            exported_key: None,
             origin: Some(self.origin(key_index)?),
             claimed_value: None,
             claimed_outpoint: None,
@@ -243,7 +255,7 @@ impl PqWallet {
                 let coin = PqTxOut::new(
                     zatoshis(input.claimed_value.unwrap_or(COIN_VALUE))?,
                     ParameterSet::Bonsai,
-                    self.commitment_on(network, input.key_index)?,
+                    key_commitment(&self.input_key(network, input)?)?,
                 );
                 let outpoint = match input.claimed_outpoint {
                     Some((txid, index)) => OutPoint::new(txid, index),
@@ -253,7 +265,7 @@ impl PqWallet {
                 };
                 builder
                     .add_transparent_pq_input_external::<Infallible>(
-                        &self.public_key(network, input.key_index)?,
+                        &self.input_key(network, input)?,
                         outpoint,
                         coin,
                     )
@@ -323,7 +335,7 @@ impl PqWallet {
                 )
                 .map_err(|e| anyhow!("{e}"))?;
             for input in &payment.inputs {
-                let to = Receiver::PqTransparent(self.commitment_on(network, input.key_index)?);
+                let to = Receiver::PqTransparent(key_commitment(&self.input_key(network, input)?)?);
                 add_output(&mut builder, to, zatoshis(COIN_VALUE)?)?;
             }
             add_output(&mut builder, Receiver::P2pkh, zatoshis(remainder)?)?;
@@ -413,6 +425,10 @@ impl Unsigned {
             .map_err(|e| anyhow!("{e:?}"))?;
         transaction_bytes(&transaction)
     }
+}
+
+fn key_commitment(key: &[u8; 40]) -> Result<[u8; 32]> {
+    single_key::commitment(ParameterSet::Bonsai, key).map_err(|e| anyhow!("{e}"))
 }
 
 fn zatoshis(value: u64) -> Result<Zatoshis> {
