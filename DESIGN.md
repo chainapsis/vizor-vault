@@ -486,8 +486,8 @@ Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
 
 Show **Your secret passphrase** with the words covered until **Show words**.
 Show all 24 numbered words in one scrolling grid, in row order.
-The covered public preview mirrors the native grid using constant masks; reveal
-keeps its card geometry while the words remain entirely native. In Settings,
+The covered public preview uses constant masks; reveal keeps its card geometry
+under the recovery-word display security exception above. In Settings,
 place **Your Secret Passphrase** in the navigation bar using headline 17/22
 semibold, with the selected vault name as a centered 16/21 semibold body eyebrow.
 Show no additional paper instruction. Keep the shield note **Anyone who sees
@@ -915,9 +915,10 @@ uses top-aligned source hero/title spacing of 24 pt, subtitle gap of 10 pt,
 card gap of 28 pt, a raised 24 pt selected-vault card and full 24 pt page sides.
 Its existing exact selected-PIN and attempt-bound slider remain unchanged.
 
-Native phrase and hidden-vault headers have 10 pt sides, 48 pt control slots
-and a growing system headline title. Phrase keeps all 24 words in one native
-grid; the complete range and count stack before either label fragments. Hidden
+Phrase and hidden-vault headers have 10 pt sides, 48 pt control slots
+and a growing system headline title. Phrase keeps all 24 words in one grid
+under the recovery-word display security exception above; the complete range
+and count stack before either label fragments. Hidden
 entry groups each native masked field in a raised 16 pt card, with a footnote
 label, body input and 3 pt focus border. Animate only its public border color
 over 180 ms with the shared ease-out; Reduce Motion applies it immediately.
