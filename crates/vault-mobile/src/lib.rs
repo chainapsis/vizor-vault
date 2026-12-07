@@ -8,6 +8,7 @@ mod export_api;
 mod native_api;
 mod one_time_policy;
 mod phrase_api;
+pub mod pq_transparent_api;
 mod pq_transparent_policy;
 mod qr_lifetime;
 mod round_abi;
