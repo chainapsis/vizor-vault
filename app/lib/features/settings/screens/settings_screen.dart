@@ -432,7 +432,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         VaultPageTransition(identity: screen.runtimeType, child: screen),
   );
 
-
   Future<void> _showConnectionWarning() async {
     if (!mounted ||
         controller.busy ||
