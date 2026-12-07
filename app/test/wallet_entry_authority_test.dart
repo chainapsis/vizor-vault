@@ -221,6 +221,9 @@ void main() {
       SecretPayload.pin(Uint8List.fromList(List.filled(6, 49))),
     );
     await changing;
+    // The public result settles before the presentation continuation retires
+    // its cleared credential frame; no native display ACK is involved.
+    await settle();
     expect(credentials.frame, isNull);
     expect(r.app.busy, isFalse);
     expect(r.app.stage, AppStage.shell);

@@ -683,6 +683,47 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
+  Widget _phraseGround() {
+    if (!controller.phraseFromStorage &&
+        controller.section == AppSection.settings) {
+      return SettingsScreen(
+        controller: controller,
+        connectionState: widget.connectionState,
+        onBack: () => unawaited(controller.closePhraseView()),
+        backIdentifier: VaultSemanticIds.phraseClose,
+      );
+    }
+    // Keep the originating public pixels, with only the read's cancellation
+    // action available until its first authorized word payload is adopted.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ExcludeSemantics(
+          child: ExcludeFocus(
+            child: IgnorePointer(
+              child: controller.phraseFromStorage
+                  ? StorageScreen(controller: controller)
+                  : _mainShell(),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: SafeArea(
+            bottom: false,
+            minimum: const EdgeInsets.only(top: 2),
+            child: VaultCloseButton(
+              onPressed: () => unawaited(controller.closePhraseView()),
+              label: ScreenCopy.close,
+              identifier: VaultSemanticIds.phraseClose,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _welcome({bool inert = false}) => ScanPresentationCommit(
     binding: controller.setupInterruptionReceipt,
     onRendered: controller.acknowledgeSetupInterruption,
@@ -803,16 +844,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.phraseView => PhraseScreen(
               controller: controller,
               accountName: controller.accountDisplayName,
-              preparing: controller.phraseFromStorage
-                  ? StorageScreen(controller: controller)
-                  : controller.section == AppSection.settings
-                  ? SettingsScreen(
-                      controller: controller,
-                      connectionState: widget.connectionState,
-                      onBack: () => unawaited(controller.closePhraseView()),
-                      backIdentifier: VaultSemanticIds.phraseClose,
-                    )
-                  : _mainShell(),
+              preparing: _phraseGround(),
               wordClient: widget.wordClient,
               registerWordRetirement: _registerWordRetirement,
             ),

@@ -136,12 +136,23 @@ void main() {
       );
       await tester.tap(vaultControl(VaultSemanticIds.setupBackupRevealWords));
       await tester.pump();
-      expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
+      // The first payload has not arrived in this frame: retain the public
+      // introduction with its action disabled, then adopt the word surface.
+      expect(find.byType(SetupBackupIntroductionScreen), findsOneWidget);
+      expect(
+        tester
+            .widget<SetupBackupIntroductionScreen>(
+              find.byType(SetupBackupIntroductionScreen),
+            )
+            .onShowWords,
+        isNull,
+      );
       expect(find.byType(WordDisplayScreen), findsOneWidget);
       for (var i = 0; i < 4; i++) {
         await tester.pump();
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       }
+      expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
       await tester.tap(vaultControl('vault.wordDisplay.continue'));
       await tester.pump();
       expect(words.delivered!.disposed, isTrue);
