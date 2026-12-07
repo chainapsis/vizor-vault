@@ -23,6 +23,15 @@ abstract final class ScreenCopy {
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const pqTransparentSigningSetting = 'Quantum-Safe signing';
+  static const sharePublicKeys = 'Share public keys';
+  static const sharePublicKeysVerb = 'share public keys';
+  static const slideToShare = 'Slide to share';
+  static const sharingPublicKeys = 'Sharing public keys';
+  static const sharingLabel = 'Sharing';
+  static String publicKeyCount(int count) =>
+      count == 1 ? '1 public key' : '$count public keys';
+  static const publicKeysAccess =
+      'Vizor Wallet can make receiving addresses with these keys and see payments to them.';
   static const settingOff = 'Off';
   static const checkThisPhone = 'Check this phone';
   static const setPhoneOffline = 'Set this phone offline';

@@ -676,6 +676,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
       final pqTransparent = roundReview?.pqTransparent;
+      final pqKeys = roundReview?.pqKeys;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
@@ -717,7 +718,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final addedReviewDesign =
           !showingResponse &&
           specialReview == null &&
-          (pqTransparent != null || roundReview?.isPayment == true);
+          (pqTransparent != null ||
+              pqKeys != null ||
+              roundReview?.isPayment == true);
       final familyReview = fidelityReview || addedReviewDesign;
       final currentPresentation =
           !showingResponse && !(designedReview || addedReviewDesign);
@@ -762,7 +765,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               : null) ??
           0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
-      final approvalAction = votingRound != null
+      final approvalAction = pqKeys != null
+          ? ScreenCopy.sharePublicKeysVerb
+          : votingRound != null
           ? ScreenCopy.delegateAmountVerb(approvalAmount)
           : shielding
           ? ScreenCopy.protectAmountVerb(approvalAmount)
@@ -777,7 +782,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     presentationReview.paymentDestinations.isEmpty)
           ? ScreenCopy.moveAmountVerb(approvalAmount)
           : ScreenCopy.sendAmountVerb(approvalAmount);
-      final pendingDescription = votingRound != null
+      final pendingDescription = pqKeys != null
+          ? null
+          : votingRound != null
           ? ScreenCopy.approvingAmount(
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
@@ -832,6 +839,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final pageTitle = showingReview
           ? specialReview != null
                 ? specialReview.title
+                : pqKeys != null
+                ? ScreenCopy.sharePublicKeys
                 : collection != null
                 ? collection.title(roundReview!)
                 : votingRound != null
@@ -1231,6 +1240,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               connectionWarning:
                                                   widget.connectionWarning,
                                             )
+                                          else if (pqKeys != null)
+                                            PqKeysReview(
+                                              review: pqKeys,
+                                              walletName: _reviewWalletName,
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
+                                              connectionWarning:
+                                                  widget.connectionWarning,
+                                            )
                                           else if (collection != null)
                                             PaymentCollectionReview(
                                               connectionWarning:
@@ -1447,14 +1465,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       binding:
                           '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                       enabled: presentationReady && controller.canApprove,
-                      progressLabel: authorizing
-                          ? ScreenCopy.signingRequest
-                          : null,
+                      progressLabel: !authorizing
+                          ? null
+                          : pqKeys != null
+                          ? ScreenCopy.sharingPublicKeys
+                          : ScreenCopy.signingRequest,
                       progressDescription: authorizing
                           ? pendingDescription
                           : null,
                       label: ScreenCopy.slideTo(approvalAction),
-                      presentationLabel: familyReview
+                      presentationLabel: pqKeys != null
+                          ? ScreenCopy.slideToShare
+                          : familyReview
                           ? ScreenCopy.slideToSign
                           : null,
                       foundationAppearance: familyReview,

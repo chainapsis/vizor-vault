@@ -23,6 +23,9 @@ final class CredentialSigningHeader {
   const CredentialSigningHeader.vote()
     : kind = CredentialSigningKind.vote,
       display = null;
+  const CredentialSigningHeader.publicKeys()
+    : kind = CredentialSigningKind.publicKeys,
+      display = null;
   CredentialSigningHeader.amount(String value)
     : kind = CredentialSigningKind.amount,
       display = value {
