@@ -51,11 +51,6 @@ Every PR that changes native code must report iOS and Android production-code
 additions, deletions and net change in its description, excluding tests. Each
 stage must actually reduce native production LOC from its preceding stage.
 
-The existing Flutter credential presentation protocol conflicts with this
-policy and will be replaced in the forthcoming credential simplification PR.
-Existing presentation-lease descriptions below record the current implementation;
-they do not authorize adding native responsibilities outside this policy.
-
 Both platforms use Flutter; Android and iOS/iPadOS remain product targets.
 Keep host proving/network dependencies out of mobile builds and verify their
 feature graphs independently. Pinned versions live in manifests and Cargo.lock.
