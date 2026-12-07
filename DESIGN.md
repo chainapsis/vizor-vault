@@ -390,8 +390,9 @@ PIN and app-password entry may render in Flutter only under the
 including its own numeric keypad, obscured password fields and input disposal.
 The 24-word display may render in Flutter only under the
 [recovery-word display contract](docs/SECURITY.md#flutter-recovery-word-display),
-with position-only semantics. Keep the backup quiz, recovery-word entry and
-extra-word screens native. Privacy cover/capture handling,
+with position-only semantics. The backup quiz uses the same display-word
+exception and its platform-specific accessibility rules. Keep recovery-word
+entry and extra-word screens native. Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
@@ -404,7 +405,8 @@ while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
 uses opaque ground, never a captured secret image. Creation's covered-word
 introduction, Check your paper and Backup confirmed use the shared Flutter
 scaffold under the same native owner. Render only fixed decorative placeholders
-before Show words; all actual words, quiz choices, draft and proof stay native.
+before Show words. Individual display words and quiz choices use the bounded
+Flutter exception above; draft authority and completion proof stay native.
 Each public action waits for its exact rendered-frame ACK. Restore keeps its
 native word-24/checksum/Continue form through its covered-word busy state.
 Match the shared roles, palette, scale and progress. For creation and restore,

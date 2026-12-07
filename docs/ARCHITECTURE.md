@@ -13,8 +13,8 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
 | `vault-store` | Custody, storage, native session authority and secret signing; depends on core |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
-| Android / iOS native | Custody, credential/biometric and recovery-word UI, camera, QR publication and lifecycle cleanup |
-| JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles and non-secret results |
+| Android / iOS native | Custody, authorization, biometric and recovery-word entry/extra-word UI, camera, QR publication and lifecycle cleanup |
+| JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles, non-secret results and only the bounded secret exceptions in Security |
 
 Both platforms use Flutter; Android and iOS/iPadOS remain product targets.
 Keep host proving/network dependencies out of mobile builds and verify their
@@ -64,6 +64,23 @@ Busy/inactive checks wait for owner-settled or lifecycle events, without
 polling or replaying protected actions. Keyless scan cancellation and unused
 consent exit schedule no observation; authentication-only inactivity is not a
 foreground return.
+
+### Recovery-word display boundary
+
+W (24-word display) and Q (backup quiz) use the accepted display-word boundary
+in [Security](SECURITY.md#flutter-recovery-word-display). R (including View
+entered) and E (passphrase/extra word) remain native. Flutter owns presentation
+and reference retirement; native/Rust retains secret authority and cleanup.
+
+### Backup quiz boundary
+
+Q uses W's accepted display-word/residue exception; R/E remain native.
+Native/Rust owns the exact create draft, RNG/exclusions, challenge generation,
+slot verification, three shared mistakes across 24 rounds, completion proof
+and erase. Flutter owns presentation, feedback and reference retirement.
+
+Accessibility, lifecycle protection, residual-memory acceptance and cutover
+requirements follow the same [security exception](SECURITY.md#flutter-recovery-word-display).
 
 ## Validation and signing
 
