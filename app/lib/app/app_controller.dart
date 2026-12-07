@@ -2200,6 +2200,18 @@ class AppController extends ChangeNotifier {
     await inspectStorage();
   }
 
+  void _backFromOpenAdditionWelcome() {
+    if (_additionIntroduction) {
+      _additionIntroduction = false;
+      _additionWelcome = false;
+      section = AppSection.settings;
+      _dispatch(AppEvent.walletSetupReturned);
+    } else {
+      _additionIntroduction = true;
+    }
+    notifyListeners();
+  }
+
   Future<void> closeWalletFull() async {
     if (_disposed ||
         !_active ||
@@ -2213,15 +2225,7 @@ class AppController extends ChangeNotifier {
     if (stage == AppStage.welcome &&
         _additionWelcome &&
         _walletEntryState == WalletEntryState.opened) {
-      if (_additionIntroduction) {
-        _additionIntroduction = false;
-        _additionWelcome = false;
-        section = AppSection.settings;
-        _dispatch(AppEvent.walletSetupReturned);
-      } else {
-        _additionIntroduction = true;
-      }
-      notifyListeners();
+      _backFromOpenAdditionWelcome();
       return;
     }
     if (_additionWelcome && _walletEntryState == WalletEntryState.opened) {
@@ -5038,8 +5042,7 @@ class AppController extends ChangeNotifier {
         _capacityBusy &&
         _walletEntryState == WalletEntryState.opened) {
       ++_capacityEpoch;
-      _additionIntroduction = true;
-      notifyListeners();
+      _backFromOpenAdditionWelcome();
       return;
     }
     if (_additionTransferInFlight) {

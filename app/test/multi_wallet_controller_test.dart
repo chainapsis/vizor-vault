@@ -409,9 +409,10 @@ void main() {
     },
   );
 
-  test('Back while capacity is pending returns to explanation and rejects late full', () async {
+  test('Back while capacity is pending returns through explanation to Settings and rejects late full', () async {
     await rig.app.refreshInventory();
     await rig.app.addWallet();
+    rig.app.continueAdditionIntroduction();
     final capacity = Completer<bool>();
     rig.vault.onCapacityReached = () => capacity.future;
     final starting = rig.app.begin();
@@ -420,9 +421,13 @@ void main() {
     expect(rig.app.stage, AppStage.welcome);
     expect(rig.app.showingAdditionIntroduction, isTrue);
     expect(rig.app.section, AppSection.home);
+    await rig.app.goBack();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.section, AppSection.settings);
     capacity.complete(true);
     await starting;
-    expect(rig.app.stage, AppStage.welcome);
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.section, AppSection.settings);
     expect(rig.vault.walletAdditions, 0);
     expect(rig.vault.walletLocks, 0);
   });

@@ -189,6 +189,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Rect? _responseExitPlateBounds;
   bool _closingResponse = false;
   bool _backRunning = false;
+  bool _settingsHasEntered = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
@@ -218,6 +219,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       oldWidget.controller.removeListener(_observeSetup);
       _seenSetupSerial = controller.setupCompletionSerial;
       _entrySerial = 0;
+      _settingsHasEntered = false;
       _showHomeIntroduction = controller.homeIntroductionPending;
       controller.addListener(_observeSetup);
     }
@@ -664,6 +666,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       homeKey: _homeKey,
       controller: controller,
       connectionState: widget.connectionState,
+      revealSettings: !_settingsHasEntered,
+      onSettingsEntered: () => _settingsHasEntered = true,
       firstRun: _showHomeIntroduction,
       onDismissIntroduction: () {
         controller.acknowledgeHomeIntroduction();
@@ -1064,10 +1068,14 @@ class MainShell extends StatelessWidget {
     this.firstRun = false,
     this.onDismissIntroduction,
     this.homeKey,
+    this.revealSettings = true,
+    this.onSettingsEntered,
   });
   final Key? homeKey;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
+  final bool revealSettings;
+  final VoidCallback? onSettingsEntered;
 
   final AppController controller;
   final ConnectionStateController? connectionState;
@@ -1092,6 +1100,8 @@ class MainShell extends StatelessWidget {
           SettingsScreen(
             controller: controller,
             connectionState: connectionState,
+            revealFirstEntry: revealSettings,
+            onFirstEntry: onSettingsEntered,
           ),
         ],
       ),

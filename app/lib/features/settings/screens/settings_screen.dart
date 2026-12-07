@@ -52,12 +52,16 @@ class SettingsScreen extends StatefulWidget {
     this.connectionState,
     this.onBack,
     this.backIdentifier = VaultSemanticIds.actionBack,
+    this.revealFirstEntry = true,
+    this.onFirstEntry,
   });
 
   final AppController controller;
   final ConnectionStateController? connectionState;
   final VoidCallback? onBack;
   final String backIdentifier;
+  final bool revealFirstEntry;
+  final VoidCallback? onFirstEntry;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -233,7 +237,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didChangeDependencies();
     final onStage = TickerMode.valuesOf(context).enabled;
     if (onStage && !_onStage) {
-      _revealFirstEntry = !_hasEntered;
+      _revealFirstEntry = widget.revealFirstEntry && !_hasEntered;
+      if (!_hasEntered) widget.onFirstEntry?.call();
       _hasEntered = true;
     } else if (!onStage) {
       _revealFirstEntry = false;

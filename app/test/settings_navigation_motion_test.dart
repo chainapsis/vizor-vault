@@ -71,11 +71,24 @@ void main() {
               }
               return true;
             });
+            double? contentOpacity;
+            if (phase == 'return') {
+              contentOpacity = 1;
+              tester
+                  .element(vaultControl(VaultSemanticIds.settingsName))
+                  .visitAncestorElements((element) {
+                    if (element.widget case Opacity(opacity: final value)) {
+                      contentOpacity = contentOpacity! * value;
+                    }
+                    return true;
+                  });
+            }
             observations.add({
               'phase': phase,
               'milliseconds': milliseconds,
               'backOpacity': opacity,
               'backRect': tester.getRect(back).toString(),
+              'contentOpacity': contentOpacity,
             });
             if (_captureDirectory.isNotEmpty) {
               await tester.runAsync(() async {
@@ -115,6 +128,13 @@ void main() {
           observations.every((frame) => frame['backOpacity'] == 1.0),
           isTrue,
           reason: 'The navigation control must remain painted while page content enters.',
+        );
+        expect(
+          observations
+              .where((frame) => frame['phase'] == 'return')
+              .every((frame) => frame['contentOpacity'] == 1.0),
+          isTrue,
+          reason: 'Returning to Settings must not replay the initial content Reveal.',
         );
       },
     );
