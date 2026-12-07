@@ -22,3 +22,10 @@ opt-level = 2
 
 [profile.release]
 overflow-checks = true
+
+# Published crates.io sources plus third_party/patches, which add NU8 (0x42e13092).
+# Check them with scripts/check-third-party-patches.py.
+[patch.crates-io]
+zakura-protocol = { path = "third_party/zakura-protocol-5.4.0" }
+zakura-primitives = { path = "third_party/zakura-primitives-5.4.0" }
+zakura-pczt = { path = "third_party/zakura-pczt-0.1.0-rc9.1" }
