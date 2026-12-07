@@ -67,6 +67,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   cargo test --locked -p vault-mobile
   cargo test --locked -p vault-core
   cargo test --locked -p vault-store --features test-authorization
+  cargo test --locked -p vault-pq
   cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   cargo build --locked -p vault-mobile --target-dir "$task_root/target"
   mkdir -p "$task_root/artifacts"
