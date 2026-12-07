@@ -3388,6 +3388,22 @@ final class VaultTests: XCTestCase {
     firstBytes.close(); confirmationBytes.close()
   }
 
+  private func submitFlutterExtraWord(
+    _ owner: IOSExtraWordInputOwner, id: String, token: [UInt8],
+    primary: String = " public café ", confirmation: String = " public café ",
+    reply: @escaping ([String: Any]) -> Void
+  ) throws {
+    let fields: [String: Any] = ["version": 1, "id": id,
+      "token": FlutterStandardTypedData(bytes: Data(token)),
+      "primary": FlutterStandardTypedData(bytes: Data(primary.utf8)),
+      "confirmation": FlutterStandardTypedData(bytes: Data(confirmation.utf8))]
+    let packet = try XCTUnwrap(IOSCredentialWirePacket(FlutterStandardMethodCodec.sharedInstance()
+      .encode(FlutterMethodCall(methodName: "extraWord.submit", arguments: fields))))
+    defer { packet.finish() }
+    let (_, decoded) = try XCTUnwrap(packet.methodCall())
+    owner.submit(fields: decoded, packet: packet, reply: reply)
+  }
+
   func testFlutterExtraWordRetriesUseFreshCapabilityAndRejectReplayBeforeRust() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
@@ -3397,54 +3413,124 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     let done = expectation(description: "extra word owner drained")
+    let retried = expectation(description: "mismatched Rust attempt retired")
     let id = String(repeating: "ab", count: 32)
     var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
     var token: [UInt8] = [], retryToken: [UInt8] = []
-    var feedback: String?, replayStatus: String?
     sessions.passphraseSubmitOverride = { 16 }
     try onMain {
       root = try coordinator.storageGate.reserveOwner()
-      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator) { _ in root.close(); done.fulfill() }
-      coordinator.withStorageOwner(root) {
-        owner.begin { fields in
-          token = Array((fields["token"] as! FlutterStandardTypedData).data)
-        }
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { _ in
+        root.close(); done.fulfill()
       }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
       XCTAssertEqual(token.count, 32)
-      func submit(_ capability: [UInt8], _ received: @escaping ([String: Any]) -> Void) throws {
-        let fields: [String: Any] = ["version": 1, "id": id,
-          "token": FlutterStandardTypedData(bytes: Data(capability)),
-          "primary": FlutterStandardTypedData(bytes: Data(" public café ".utf8)),
-          "confirmation": FlutterStandardTypedData(bytes: Data("public".utf8))]
-        let packet = try XCTUnwrap(IOSCredentialWirePacket(FlutterStandardMethodCodec.sharedInstance()
-          .encode(FlutterMethodCall(methodName: "extraWord.submit", arguments: fields))))
-        defer { packet.finish() }
-        let (_, decoded) = try XCTUnwrap(packet.methodCall())
-        owner.submit(fields: decoded, packet: packet, reply: received)
-      }
-      try submit(token) { fields in
-        feedback = fields["feedback"] as? String
+      XCTAssertEqual(sessions.passphraseBegins, 0)
+      try submitFlutterExtraWord(owner, id: id, token: token, confirmation: "public") { fields in
+        XCTAssertEqual(fields["feedback"] as? String, "mismatch")
         retryToken = Array((fields["token"] as! FlutterStandardTypedData).data)
+        retried.fulfill()
       }
-      XCTAssertEqual(feedback, "mismatch")
+    }
+    wait(for: [retried], timeout: 8)
+    try onMain {
       XCTAssertEqual(sessions.passphraseSubmits, 1)
+      XCTAssertEqual(sessions.passphraseCancels, 1)
       XCTAssertTrue(!token.elementsEqual(retryToken))
-      try submit(token) { replayStatus = $0["status"] as? String }
-      XCTAssertEqual(replayStatus, "failed")
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        XCTAssertEqual($0["status"] as? String, "failed")
+      }
       XCTAssertEqual(sessions.passphraseSubmits, 1)
       owner.close()
     }
     wait(for: [done], timeout: 8)
     onMain {
-      var status: String?
-      owner.awaitOpened { status = $0["status"] as? String }
-      XCTAssertEqual(status, "cancelled")
+      owner.awaitOpened { XCTAssertEqual($0["status"] as? String, "cancelled") }
       XCTAssertFalse(owner.hasWork)
       XCTAssertFalse(coordinator.hasCleanupFault)
     }
     _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
     _ = retryToken.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
     XCTAssertEqual(sessions.passphraseCancels, 1)
+  }
+
+  func testFlutterExtraWordLongInputStartsRustOnlyOnSubmit() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let done = expectation(description: "long input opens")
+    let id = String(repeating: "ca", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0
+    let reads = keychain.readPolicies.count
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        XCTAssertNil(result.failure); root.close(); done.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      clock.set(1000)
+      XCTAssertEqual(sessions.passphraseBegins, 0)
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+      XCTAssertEqual(replies, 1)
+    }
+    wait(for: [done], timeout: 8)
+    onMain {
+      XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
+      XCTAssertEqual(sessions.passphraseBegins, 1)
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(keychain.readPolicies.count - reads, 1)
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+  }
+
+  func testFlutterExtraWordSubmittedWorkStillExpiresAndDrains() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let reading = expectation(description: "submitted protected read")
+    let done = expectation(description: "submitted action expires")
+    let resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    let id = String(repeating: "da", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        XCTAssertEqual(result.failure, .expired); root.close(); done.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+    }
+    wait(for: [reading], timeout: 8)
+    clock.set(1000); resume.signal()
+    wait(for: [done], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(sessions.passphraseCancels, 1)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
   }
 
   func testPassphraseOpenUsesOneFreshReadAndGlobalCloseRestoresBase() throws {

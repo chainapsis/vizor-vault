@@ -14,6 +14,8 @@ internal class ExtraWordInputOwner(
     private var terminal: Map<String, Any?>? = null
     private var waiter: ((Map<String, Any?>) -> Unit)? = null
     private var cancelling = false
+    private var started = false
+    private var retrying = false
     private var cleanup: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
     val hasWork get() = terminal == null
@@ -37,10 +39,7 @@ internal class ExtraWordInputOwner(
     }
 
     fun begin(reply: (Map<String, Any?>) -> Unit) {
-        coordinator.beginPassphrase(id) { outcome ->
-            complete(outcome.map { bytes -> bytes?.fill(0); Unit })
-        }
-        terminal?.let(reply) ?: input("none", reply)
+        input("none", reply)
     }
 
     private fun input(feedback: String, reply: (Map<String, Any?>) -> Unit) {
@@ -78,6 +77,17 @@ internal class ExtraWordInputOwner(
         if (!foreground()) {
             close { reply(failure(id, VaultFailure(VaultFailureCode.INACTIVE))) }; return
         }
+        // Typing owns only a platform capability. Start Rust's bounded action
+        // when the person submits, never while an input form is idle.
+        started = true
+        coordinator.beginPassphrase(id) { outcome ->
+            outcome.getOrNull()?.fill(0)
+            if (!(retrying && failureCode(outcome.exceptionOrNull()
+                    ?: VaultFailure(VaultFailureCode.NATIVE)) == VaultFailureCode.CANCELLED)) {
+                complete(outcome.map { Unit })
+            }
+        }
+        terminal?.let { reply(it); return }
         var first: ByteBuffer? = null
         var second: ByteBuffer? = null
         try {
@@ -92,7 +102,7 @@ internal class ExtraWordInputOwner(
                 } else if (accepted == AndroidPassphraseSubmitResult.ACCEPTED) {
                     reply(mapOf("version" to 1, "id" to id, "status" to "accepted"))
                 } else if (terminal == null && !cancelling) {
-                    input(when (accepted) {
+                    retryInput(when (accepted) {
                         AndroidPassphraseSubmitResult.MISMATCH -> "mismatch"
                         AndroidPassphraseSubmitResult.RESOURCE_LIMIT -> "limit"
                         else -> "invalid"
@@ -104,6 +114,24 @@ internal class ExtraWordInputOwner(
         } finally {
             for (buffer in listOfNotNull(first, second)) {
                 buffer.clear(); repeat(buffer.capacity()) { buffer.put(0) }; buffer.clear()
+            }
+        }
+    }
+
+    private fun retryInput(feedback: String, reply: (Map<String, Any?>) -> Unit) {
+        retrying = true
+        coordinator.cancelPassphrase(id) { outcome ->
+            retrying = false; started = false
+            when {
+                outcome.isFailure -> {
+                    complete(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+                    reply(failure(id, VaultFailure(VaultFailureCode.STORAGE)))
+                }
+                cancelling || terminal != null -> {
+                    complete(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                    reply(failure(id, VaultFailure(VaultFailureCode.CANCELLED)))
+                }
+                else -> input(feedback, reply)
             }
         }
     }
@@ -121,6 +149,13 @@ internal class ExtraWordInputOwner(
         closeWaiters.add(afterCleanup)
         if (cancelling) return
         cancelling = true
+        if (!started) {
+            cleanup = Result.success(Unit)
+            complete(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+            val waiters = closeWaiters.toList(); closeWaiters.clear()
+            waiters.forEach { it(Result.success(Unit)) }
+            return
+        }
         coordinator.cancelPassphrase(id) { outcome ->
             cleanup = outcome
             if (outcome.isFailure) complete(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))

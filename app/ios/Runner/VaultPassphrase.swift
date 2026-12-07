@@ -171,18 +171,22 @@ final class IOSExtraWordInputOwner {
   typealias Reply = ([String: Any]) -> Void
   let id: String
   private let coordinator: IOSVaultCoordinator
+  private let storageOwner: IOSVaultStorageGate.Owner
   private let finished: (Result<Void, IOSVaultFailure>) -> Void
   private var capability: IOSWalletBytes?
   private var terminal: [String: Any]?
   private var waiter: Reply?
+  private var submissionReply: Reply?
   private var cancelling = false
+  private var started = false
+  private var retrying = false
   private var cancelWaiters: [Reply] = []
   private var cleanup: Result<Bool, IOSVaultFailure>?
   var hasWork: Bool { terminal == nil }
 
-  init(id: String, coordinator: IOSVaultCoordinator,
+  init(id: String, coordinator: IOSVaultCoordinator, storageOwner: IOSVaultStorageGate.Owner,
        finished: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    self.id = id; self.coordinator = coordinator; self.finished = finished
+    self.id = id; self.coordinator = coordinator; self.storageOwner = storageOwner; self.finished = finished
   }
 
   static func failure(_ id: String, _ failure: IOSVaultFailure) -> [String: Any] {
@@ -195,11 +199,7 @@ final class IOSExtraWordInputOwner {
 
   func begin(_ reply: @escaping Reply) {
     precondition(Thread.isMainThread)
-    if let failure = coordinator.beginPassphrase(id: id, completion: { [weak self] in self?.complete($0) }) {
-      complete(.failure(failure))
-    }
-    if let terminal { reply(terminal) }
-    else { input("none", reply) }
+    input("none", reply)
   }
 
   private func input(_ feedback: String, _ reply: @escaping Reply) {
@@ -245,22 +245,57 @@ final class IOSExtraWordInputOwner {
       return
     }
     defer { first.close(); confirmation.close() }
-    coordinator.submitPassphrase(id: id, first: first, confirmation: confirmation) { [weak self] result in
+    submissionReply = reply
+    // The input capability is untimed. Rust's bounded context starts only
+    // when an admitted submission begins its protected work.
+    started = true
+    let failure = coordinator.withStorageOwner(storageOwner) {
+      coordinator.beginPassphrase(id: id) { [weak self] result in
+        guard let self else { return }
+        if self.retrying, case .failure(.cancelled) = result { return }
+        self.complete(result)
+      }
+    }
+    if let failure { complete(.failure(failure)) }
+    if terminal != nil { return }
+    coordinator.submitPassphrase(id: id, first: first, confirmation: confirmation,
+      submitted: { [weak self] in
+        guard let self else { return }
+        self.replyToSubmission(["version": 1, "id": self.id, "status": "accepted"])
+      }) { [weak self] result in
       guard let self else { return }
       switch result {
       case .success:
-        reply(["version": 1, "id": self.id, "status": "accepted"])
+        self.replyToSubmission(["version": 1, "id": self.id, "status": "accepted"])
       case .failure(let failure):
         if self.terminal == nil && !self.cancelling {
           switch failure {
-          case .passphraseMismatch: self.input("mismatch", reply); return
-          case .invalidInput: self.input("invalid", reply); return
-          case .resourceLimit: self.input("limit", reply); return
+          case .passphraseMismatch: self.retryInput("mismatch"); return
+          case .invalidInput: self.retryInput("invalid"); return
+          case .resourceLimit: self.retryInput("limit"); return
           default: break
           }
         }
-        reply(Self.failure(self.id, failure))
+        self.replyToSubmission(Self.failure(self.id, failure))
       }
+    }
+  }
+
+  private func replyToSubmission(_ fields: [String: Any]) {
+    let reply = submissionReply; submissionReply = nil
+    reply?(fields)
+  }
+
+  private func retryInput(_ feedback: String) {
+    retrying = true
+    coordinator.cancelPassphrase(id: id) { [weak self] result in
+      guard let self else { return }
+      self.retrying = false; self.started = false
+      if case .failure = result {
+        self.complete(.failure(.storage))
+      } else if self.cancelling || self.terminal != nil {
+        self.complete(.failure(.cancelled))
+      } else { self.input(feedback) { self.replyToSubmission($0) } }
     }
   }
 
@@ -280,6 +315,13 @@ final class IOSExtraWordInputOwner {
     cancelWaiters.append(reply)
     guard !cancelling else { return }
     cancelling = true
+    if !started {
+      cleanup = .success(false)
+      complete(.failure(.cancelled))
+      let waiters = cancelWaiters; cancelWaiters.removeAll()
+      waiters.forEach { $0(cleanupReply(.success(false))) }
+      return
+    }
     coordinator.cancelPassphrase(id: id) { [weak self] result in
       guard let self else { return }
       self.cleanup = result
@@ -300,10 +342,13 @@ final class IOSExtraWordInputOwner {
     guard terminal == nil else { return }
     capability?.erase(); capability = nil
     switch result {
-    case .success: terminal = ["version": 1, "id": id, "status": "opened"]
+    case .success:
+      terminal = ["version": 1, "id": id, "status": "opened"]
+      replyToSubmission(["version": 1, "id": id, "status": "accepted"])
     case .failure(.cancelled): terminal = ["version": 1, "id": id, "status": "cancelled"]
     case .failure(let failure): terminal = Self.failure(id, failure)
     }
+    if case .failure(let failure) = result { replyToSubmission(Self.failure(id, failure)) }
     finished(result)
     let callback = waiter; waiter = nil
     if let terminal { callback?(terminal) }

@@ -339,6 +339,7 @@ class VaultCoordinatorTest {
         val confirmation = "public".encodeToByteArray()
         val fields = mapOf("token" to firstToken, "primary" to primary, "confirmation" to confirmation)
         owner.submit(fields) { retry = it }
+        f.scheduler.drain()
         assertEquals("mismatch", retry!!["feedback"])
         assertTrue(f.sessions.passphraseBorrows.all { it.isZeroedDirectBuffer() })
         assertArrayEquals(primary, f.sessions.passphraseInputs.single().first)
@@ -368,11 +369,51 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertEquals("failed", rejected!!["status"])
         assertTrue(f.sessions.passphraseInputs.isEmpty())
-        assertEquals(1, f.sessions.passphraseCancels)
+        assertEquals(0, f.sessions.passphraseBegins)
+        assertEquals(0, f.sessions.passphraseCancels)
         var terminal: Map<String, Any?>? = null
         owner.awaitOpened { terminal = it }
         assertEquals("cancelled", terminal!!["status"])
         capability.fill(0)
+    }
+
+    @Test fun extraWordFlutterOwnerStartsRustOnlyAfterLongInputAndKeepsFiniteAction() {
+        val f = fixture(); f.existingVault()
+        val owner = ExtraWordInputOwner("ca".repeat(32), f.coordinator, { true }) {}
+        var input: Map<String, Any?>? = null
+        owner.begin { input = it }
+        f.scheduler.clock += 901_000
+        assertEquals(0, f.sessions.passphraseBegins)
+        assertTrue(f.scheduler.timers.isEmpty())
+        var submitted: Map<String, Any?>? = null
+        owner.submit(mapOf("token" to input!!["token"], "primary" to byteArrayOf(97),
+            "confirmation" to byteArrayOf(97))) { submitted = it }
+        assertEquals("accepted", submitted!!["status"])
+        assertEquals(1, f.sessions.passphraseBegins)
+        assertEquals(120_000, f.scheduler.timers.single().milliseconds)
+        f.scheduler.drain()
+        var terminal: Map<String, Any?>? = null
+        owner.awaitOpened { terminal = it }
+        assertEquals("opened", terminal!!["status"])
+        (input!!["token"] as ByteArray).fill(0)
+    }
+
+    @Test fun extraWordFlutterOwnerStillExpiresSubmittedWorkAndDrainsRust() {
+        val f = fixture(); f.existingVault()
+        val owner = ExtraWordInputOwner("da".repeat(32), f.coordinator, { true }) {}
+        var input: Map<String, Any?>? = null
+        owner.begin { input = it }
+        owner.submit(mapOf("token" to input!!["token"], "primary" to byteArrayOf(97),
+            "confirmation" to byteArrayOf(97))) {}
+        f.scheduler.clock += 120_001
+        f.scheduler.timers.single().fire()
+        f.scheduler.drain()
+        var terminal: Map<String, Any?>? = null
+        owner.awaitOpened { terminal = it }
+        assertEquals("vault_expired", terminal!!["code"])
+        assertEquals(1, f.sessions.passphraseCancels)
+        assertFalse(f.coordinator.isBusy)
+        (input!!["token"] as ByteArray).fill(0)
     }
 
     @Test fun typedLocalRefusalsRetainTheirCauseAcrossNativePackets() {

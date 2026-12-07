@@ -315,9 +315,9 @@ fresh editors and a fresh capability. Privacy interruption, cancellation, Lock
 and disposal retire the editors/capability and request existing verified native
 cleanup. Ambiguous cleanup blocks further input and wallet actions.
 
-Dart strings, engine/IME copies and codec internals cannot be reliably erased.
-This migration accepts that additional transient exposure; zeroization claims
-apply only to explicitly owned mutable buffers. Accessibility value exclusion,
+Typed text can remain in Dart memory until reused and cannot be reliably wiped.
+Engine/IME copies and codec internals cannot be reliably erased either.
+Zeroization claims apply only to explicitly owned mutable buffers. Accessibility value exclusion,
 keyboard configuration and global capture protection require actual platform
 verification. Host widget tests alone do not establish OS/IME/service behavior,
 screen-reader usability or physical-device custody acceptance. Public-fixture
@@ -731,6 +731,10 @@ Protected reads, authentication and signing keep a 120-second action cap.
 Recovery/passphrase input, authentication-retry-ready state and successful
 phrase display have no app timer, but their protected actions and cleanup
 budgets remain finite. Follow [QR presentation lifetime](QR_TRANSPORT.md#qr-presentation-lifetime).
+Extra-word input reserves only its platform capability and scope; start the
+Rust passphrase context on submission. Retire an unsuccessful input attempt
+before admitting a fresh capability, so correction time does not consume the
+120-second protected-action budget.
 
 ### Experimental one-time address verification
 

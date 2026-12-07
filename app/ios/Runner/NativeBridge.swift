@@ -490,7 +490,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       if let failure = passphraseAdmission.reserve() {
         root.close(); reply(IOSExtraWordInputOwner.failure(id, failure)); return
       }
-      let owner = IOSExtraWordInputOwner(id: id, coordinator: vault) { [weak self] outcome in
+      let owner = IOSExtraWordInputOwner(id: id, coordinator: vault, storageOwner: root) { [weak self] outcome in
         guard let self else { root.abandon(); return }
         if case .failure(.storage) = outcome { root.block() }
         self.passphraseAdmission.finish(outcome)
@@ -500,7 +500,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         }
       }
       rustAdmission.transition { extraWordInput = owner }
-      vault.withStorageOwner(root) { owner.begin { reply($0) } }
+      owner.begin { reply($0) }
       return
     }
     guard let owner = extraWordInput, owner.id == id else {

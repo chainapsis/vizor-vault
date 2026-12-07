@@ -2905,6 +2905,7 @@ final class IOSVaultCoordinator {
 
   func submitPassphrase(
     id: String, first: IOSPassphraseUTF8, confirmation: IOSPassphraseUTF8,
+    submitted: (() -> Void)? = nil,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -2927,7 +2928,9 @@ final class IOSVaultCoordinator {
       }
     }
     switch status {
-    case 0?: startPassphraseAuthentication(operation, attempt: attempt)
+    case 0?:
+      submitted?()
+      startPassphraseAuthentication(operation, attempt: attempt)
     case 5?: retire(operation, failure: .expired)
     case 13?: finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.resourceLimit))
     case 16?: finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.passphraseMismatch))
