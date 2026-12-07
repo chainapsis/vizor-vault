@@ -194,10 +194,7 @@ void main() {
         await gesture.up();
         await tester.pumpAndSettle();
         expect(phrase.launches, hasLength(1));
-        expect(
-          AppCopy.optional(app.phraseMessage),
-          'Secret passphrase hidden.',
-        );
+        expect(app.phraseMessage, isNull);
         expect(app.phraseAcknowledged, isFalse);
         await tester.pumpWidget(const SizedBox());
         app.dispose();

@@ -2276,7 +2276,9 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(flutterNode("Café") == null && flutterNode("Cafe\u0301") == null)
         click(activity, R.id.vault_native_passphrase_open)
-        awaitFlutter("Hidden vault opened.")
+        awaitFlutter("Close hidden vault")
+        awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
+        check(flutterNode("Hidden vault opened.") == null)
         mainNow {
             check(descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay })
             check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
@@ -6125,7 +6127,9 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(flutterNode(publicPassphrase) == null)
         click(activity, R.id.vault_native_passphrase_open)
-        awaitFlutter("Hidden vault opened.")
+        awaitFlutter("Close hidden vault")
+        awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
+        check(flutterNode("Hidden vault opened.") == null)
         mainNow {
             check(descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay })
             check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
@@ -7548,8 +7552,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
 
         click(activity, R.id.vault_native_phrase_done)
-        awaitFlutter("Secret passphrase hidden.")
         awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        awaitFlutterActions(FlutterControlId.PHRASE_ENTRY)
+        check(flutterNode("Secret passphrase hidden.") == null)
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
 
         stage = "Flutter native phrase back cancellation"
@@ -7862,7 +7867,7 @@ class RecoveryInstrumentation : Instrumentation() {
             "Review payment", "Review transactions", "Review shielding", "Review migration", "Review internal move",
             "Review transfer", "Show response",
             "Delegate voting power", "Continue voting delegation", "Show to your wallet app",
-            "View in private", "View secret passphrase", "Secret passphrase hidden.",
+            "View in private", "View secret passphrase",
             "Secret passphrase viewing cancelled.", "Secret passphrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your secret passphrase and inspect this device before retrying.",
             "The account could not be revealed. Try again while this app is active.",

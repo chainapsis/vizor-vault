@@ -144,7 +144,7 @@ void main() {
     () async {
       await app.refreshInventory();
       await app.openPassphraseWallet();
-      expect(AppCopy.optional(app.passphraseMessage), 'Hidden vault opened.');
+      expect(app.passphraseMessage, isNull);
       app.setActive(false);
       // The platform owns actual lifecycle close/drain. This fake supplies its
       // terminal native selection; Dart never derives or retains a viewing key.
@@ -153,10 +153,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await app.refreshInventory();
       expect(app.hasPassphraseWallet, isFalse);
-      expect(
-        AppCopy.optional(app.passphraseMessage),
-        isNot('Hidden vault opened.'),
-      );
+      expect(app.passphraseMessage, isNull);
       expect(vault.authenticatedInspections, 1);
     },
   );

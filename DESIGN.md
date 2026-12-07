@@ -209,8 +209,9 @@ radius and a 3-point stroke.
   changes, unexpected interruptions and actionable failures. A deliberate
   cancellation with no result returns quietly after its existing native cleanup
   and context checks; do not replace the removed toast with an inline warning.
-  Explicit hidden-vault close is also quiet. A new notice replaces the current
-  one;
+  Hidden-vault opening/closing and deliberate recovery-word hiding are also
+  quiet. Keep the vault unlock credential-change completion notice.
+  A new notice replaces the current one;
   there is no queue, action or Close button. Tapping the notice dismisses it.
   Keep safety, exposure, uncertain cleanup and retry guidance on their page.
   The content-sized solid capsule is at most viewport minus 32 points or

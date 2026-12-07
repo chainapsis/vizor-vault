@@ -191,23 +191,18 @@ void main() {
     await tapHiddenVault(tester);
     expect(rig.passphrase.launches, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isTrue);
-    await expectVisibleNotice(tester, AppMessage.passphraseOpened);
+    expect(rig.app.passphraseMessage, isNull);
+    expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     await rig.app.refreshInventory();
     await tester.pumpAndSettle();
-    expect(
-      find.text(AppCopy.message(AppMessage.passphraseOpened)),
-      findsNothing,
-    );
+    expect(find.text('Hidden vault opened.'), findsNothing);
 
     await tapHiddenVault(tester);
     expect(rig.passphrase.closures, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isFalse);
-    expect(
-      find.text(AppCopy.message(AppMessage.passphraseOpened)),
-      findsNothing,
-    );
+    expect(find.text('Hidden vault opened.'), findsNothing);
     expect(rig.app.passphraseMessage, isNull);
     expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
     expect(find.text('Close now'), findsNothing);
@@ -220,12 +215,13 @@ void main() {
     expect(rig.app.passphraseMessage, isNull);
   });
 
-  testWidgets('Settings retires opening success after native context changes', (
+  testWidgets('Settings stays quiet after opening and native context changes', (
     tester,
   ) async {
     final rig = await mountSettings(tester);
     await tapHiddenVault(tester);
-    await expectVisibleNotice(tester, AppMessage.passphraseOpened);
+    expect(rig.app.passphraseMessage, isNull);
+    expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
     rig.app.setActive(false);
     rig.passphrase.selected = WalletContextKind.base;
     rig.app.setActive(true);
@@ -233,10 +229,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(rig.app.hasPassphraseWallet, isFalse);
     expect(rig.app.passphraseMessage, isNull);
-    expect(
-      find.text(AppCopy.message(AppMessage.passphraseOpened)),
-      findsNothing,
-    );
+    expect(find.text('Hidden vault opened.'), findsNothing);
   });
 
   testWidgets(
