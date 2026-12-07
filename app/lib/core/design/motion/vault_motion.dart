@@ -259,9 +259,13 @@ class VaultSectionStack extends StatefulWidget {
     super.key,
     required this.index,
     required this.children,
+    this.fadePage = true,
   });
   final int index;
   final List<Widget> children;
+
+  /// Pages with persistent navigation chrome reveal their own content.
+  final bool fadePage;
 
   @override
   State<VaultSectionStack> createState() => _VaultSectionStackState();
@@ -291,7 +295,8 @@ class _VaultSectionStackState extends State<VaultSectionStack> {
               // A scanner return remounts the shell over the already visible
               // Home. Only an actual section switch needs an entrance fade.
               child: Reveal(
-                enabled: _changedSection && i == widget.index,
+                enabled:
+                    widget.fadePage && _changedSection && i == widget.index,
                 offset: 0,
                 child: child,
               ),

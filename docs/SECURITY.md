@@ -430,15 +430,22 @@ It never gates setup, Home, review or signing.
 
 An occupied store exposes only PIN/password entry under the native
 authorization owner. Addition starts from an opened vault's Settings action,
-which opens Welcome without retiring the selection; Back from Welcome locks
-the selection and returns to fresh
-credential entry. A full precheck can still return to the opened source's
-Settings without entering setup. Welcome reads public capacity,
+which opens the public addition explanation and Welcome without retiring the
+selection. Back returns through the explanation to Settings before native
+transfer, without authentication. A full precheck can likewise return to the
+opened source's Settings without entering setup. Welcome reads public capacity,
 then native atomically transfers the exact selected-vault action into a keyless,
 post-lock, one-use setup ticket and locks the selection.
 Both native recovery paths and Rust kind-6 reservation consume it. Locked
 inventory alone grants no setup authority. Empty storage retains ordinary
 Create/Restore. No setup token crosses Dart.
+
+Before recovery claims that ticket, Back from preparation returns to Welcome
+within the same locked addition session. After a claimed recovery is explicitly
+cancelled and exact cleanup succeeds, show a public Welcome while the source
+vault stays locked. This page retains no native claim or retry authority; Back,
+Create or Import requires ordinary fresh credential entry. Failed or uncertain
+cleanup cannot publish this page and remains blocked.
 
 Setup confirms and checks the new credential before word display or optional
 biometric enrollment. The method-page biometric switch is the explicit

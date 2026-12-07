@@ -42,6 +42,7 @@ import '../../../core/design/widgets/settings_toggle.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
 import '../../../core/design/motion/vault_motion.dart';
+import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -76,6 +77,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
   bool _pushing = false;
+  bool _hasEntered = false;
+  bool _onStage = false;
+  bool _revealFirstEntry = false;
   HomeConnectionWarningPresentation? _connectionWarning;
   ({int epoch, int revision, Object token})? _unlockRead;
   ({int epoch, int revision, VaultUnlockSettings? value, bool failed})?
@@ -223,6 +227,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
     controller.addListener(_loadUnlockSettingsWhenAvailable);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final onStage = TickerMode.valuesOf(context).enabled;
+    if (onStage && !_onStage) {
+      _revealFirstEntry = !_hasEntered;
+      _hasEntered = true;
+    } else if (!onStage) {
+      _revealFirstEntry = false;
+    }
+    _onStage = onStage;
+  }
+
+  List<Widget> _entryContent(List<Widget> children) => [
+    Reveal(
+      enabled: _revealFirstEntry,
+      offset: 0,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    ),
+  ];
 
   @override
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
@@ -549,7 +577,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     controller.selectSection(AppSection.home);
                   }
                 },
-            content: [
+            content: _entryContent([
               _ProfileCard(
                 name: profile.name,
                 detail: profile.detail,
@@ -857,7 +885,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
-            ],
+            ]),
           ),
         ),
       );

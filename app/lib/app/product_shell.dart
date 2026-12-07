@@ -497,6 +497,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return ('setup-flow', frame);
     }
     return switch (controller.stage) {
+      AppStage.welcome => (
+        AppStage.welcome,
+        controller.showingAdditionIntroduction,
+      ),
       AppStage.checklist => (
         AppStage.checklist,
         controller.setupIntroductionPending,
@@ -793,7 +797,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           identity: _pageIdentity,
           fadePage:
               controller.stage != AppStage.checklist &&
-              controller.stage != AppStage.protection,
+              controller.stage != AppStage.protection &&
+              !controller.showingAdditionIntroduction &&
+              !(controller.section == AppSection.settings &&
+                  (controller.stage == AppStage.shell ||
+                      controller.stage == AppStage.offlineUpdate)),
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
@@ -822,6 +830,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               ),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),
+            AppStage.welcome when controller.showingAdditionIntroduction =>
+              HowItWorksScreen(
+                another: true,
+                onBack: () => unawaited(_goBack()),
+                onContinue: controller.busy
+                    ? null
+                    : controller.continueAdditionIntroduction,
+              ),
             AppStage.welcome => _welcome(),
             AppStage.checklist when controller.setupIntroductionPending =>
               HowItWorksScreen(
@@ -1062,6 +1078,7 @@ class MainShell extends StatelessWidget {
       color: Theme.of(context).scaffoldBackgroundColor,
       child: VaultSectionStack(
         index: controller.section.index,
+        fadePage: controller.section != AppSection.settings,
         children: [
           Scaffold(
             body: HomeScreen(

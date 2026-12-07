@@ -1,0 +1,122 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+
+import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
+
+const _captureDirectory = String.fromEnvironment(
+  'VAULT_SETTINGS_MOTION_CAPTURE',
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    await loadCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
+  });
+
+  for (final page in [
+    ('about', VaultSemanticIds.settingsOfflineUpdate),
+    ('unlock', VaultSemanticIds.settingsUnlockMethod),
+  ]) {
+    testWidgets(
+      'Settings ${page.$1} keeps navigation paint through entry and return',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 812);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.iOS,
+            ),
+            home: RepaintBoundary(
+              key: boundary,
+              child: ProductShell(controller: rig.app),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        rig.app.selectSection(AppSection.settings);
+        await tester.pumpAndSettle();
+        final entry = vaultControl(page.$2);
+        await Scrollable.ensureVisible(tester.element(entry), alignment: .5);
+        await tester.pumpAndSettle();
+        final observations = <Map<String, Object?>>[];
+        Future<void> record(String phase) async {
+          var elapsed = 0;
+          for (final milliseconds in [0, 16, 32, 64, 96, 160, 240, 360]) {
+            await tester.pump(Duration(milliseconds: milliseconds - elapsed));
+            elapsed = milliseconds;
+            final back = vaultControl(VaultSemanticIds.actionBack).last;
+            var opacity = 1.0;
+            tester.element(back).visitAncestorElements((element) {
+              if (element.widget case Opacity(opacity: final value)) {
+                opacity *= value;
+              }
+              return true;
+            });
+            observations.add({
+              'phase': phase,
+              'milliseconds': milliseconds,
+              'backOpacity': opacity,
+              'backRect': tester.getRect(back).toString(),
+            });
+            if (_captureDirectory.isNotEmpty) {
+              await tester.runAsync(() async {
+                final render =
+                    boundary.currentContext!.findRenderObject()!
+                        as RenderRepaintBoundary;
+                final image = await render.toImage(pixelRatio: 1);
+                final bytes = await image.toByteData(
+                  format: ui.ImageByteFormat.png,
+                );
+                image.dispose();
+                final file = File(
+                  '$_captureDirectory/${page.$1}-$phase-$milliseconds.png',
+                );
+                await file.parent.create(recursive: true);
+                await file.writeAsBytes(bytes!.buffer.asUint8List());
+              });
+            }
+          }
+        }
+
+        await tester.tap(entry);
+        await record('entry');
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack).last);
+        await record('return');
+        if (_captureDirectory.isNotEmpty) {
+          await tester.runAsync(
+            () async => File('$_captureDirectory/${page.$1}.json')
+                .writeAsString(
+                  const JsonEncoder.withIndent('  ').convert(observations),
+                ),
+          );
+        }
+        expect(tester.takeException(), isNull);
+        expect(
+          observations.every((frame) => frame['backOpacity'] == 1.0),
+          isTrue,
+          reason: 'The navigation control must remain painted while page content enters.',
+        );
+      },
+    );
+  }
+}

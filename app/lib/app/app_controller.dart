@@ -631,6 +631,16 @@ class AppController extends ChangeNotifier {
   int _walletEntryEpoch = 0;
   bool _walletLockPending = false;
   bool _additionWelcome = false;
+  bool _additionIntroduction = false;
+  bool get showingAdditionIntroduction =>
+      stage == AppStage.welcome &&
+      _additionWelcome &&
+      _additionIntroduction &&
+      _walletEntryState == WalletEntryState.opened;
+  bool get _revokedAdditionWelcome =>
+      stage == AppStage.welcome &&
+      _additionWelcome &&
+      _walletEntryState == WalletEntryState.closed;
   bool _additionTransferInFlight = false;
   bool _additionPresentationCovered = false;
   bool _additionCancelRequested = false;
@@ -2170,9 +2180,24 @@ class AppController extends ChangeNotifier {
     if (!canManageWallet) return;
     _consumeSetupCompletedMessage();
     _additionWelcome = true;
+    _additionIntroduction = true;
     section = AppSection.home;
     _dispatch(AppEvent.walletSetup);
     notifyListeners();
+  }
+
+  void continueAdditionIntroduction() {
+    if (!showingAdditionIntroduction || busy) return;
+    _additionIntroduction = false;
+    notifyListeners();
+  }
+
+  Future<void> _leaveRevokedAdditionWelcome() async {
+    _additionWelcome = false;
+    _additionIntroduction = false;
+    // This route has no native setup ticket. Only ordinary fresh entry can
+    // reopen a vault; a cancelled setup never retains a retry capability.
+    await inspectStorage();
   }
 
   Future<void> closeWalletFull() async {
@@ -2188,8 +2213,15 @@ class AppController extends ChangeNotifier {
     if (stage == AppStage.welcome &&
         _additionWelcome &&
         _walletEntryState == WalletEntryState.opened) {
-      _walletLockPending = true;
-      await _lockAndEnterWallet();
+      if (_additionIntroduction) {
+        _additionIntroduction = false;
+        _additionWelcome = false;
+        section = AppSection.settings;
+        _dispatch(AppEvent.walletSetupReturned);
+      } else {
+        _additionIntroduction = true;
+      }
+      notifyListeners();
       return;
     }
     if (_additionWelcome && _walletEntryState == WalletEntryState.opened) {
@@ -3227,6 +3259,16 @@ class AppController extends ChangeNotifier {
       }
       _settleOperation(lease, PrivateCloseOutcome.released);
       final completedInventoryBeforeReturn = _completedInventorySerial;
+      final cancelledAdditionWelcome =
+          !_disposed &&
+          _active &&
+          attemptEpoch == _navigationEpoch &&
+          _walletEntryState == WalletEntryState.adding &&
+          outcome == RecoveryOutcome.cancelled &&
+          presentationFailure == null &&
+          !setupFlow.cleanupUncertain &&
+          !_setupCleanupFault &&
+          custodyFault == null;
       if (!_disposed &&
           _walletEntryState == WalletEntryState.adding &&
           outcome != RecoveryOutcome.completed) {
@@ -3234,7 +3276,18 @@ class AppController extends ChangeNotifier {
         _walletLockPending = true;
         if (stage != AppStage.walletFull) _dispatch(AppEvent.walletEntryClosed);
       }
-      if (!_disposed) {
+      if (cancelledAdditionWelcome) {
+        // Native has drained and revoked this claimed addition. Welcome is
+        // public navigation, not permission to reuse the consumed claim.
+        _additionWelcome = true;
+        _additionIntroduction = false;
+        _inventoryRequiresAuthentication = true;
+        _pendingInventory = null;
+        recoveryMessage = null;
+        _dispatch(AppEvent.walletSetup);
+        notifyListeners();
+      }
+      if (!_disposed && !cancelledAdditionWelcome) {
         await _requestInventory(_InventoryReason.protectedReadReturn);
         if (!_active) {
           final waiting = _beginOperation(PrivateOperationKind.recovery);
@@ -3246,7 +3299,7 @@ class AppController extends ChangeNotifier {
           }
         }
       }
-      if (!_disposed) {
+      if (!_disposed && !cancelledAdditionWelcome) {
         final sameAttempt = attemptEpoch == _navigationEpoch;
         if (((mode == RecoveryMode.restore &&
                     (outcome == RecoveryOutcome.cancelled ||
@@ -4729,13 +4782,17 @@ class AppController extends ChangeNotifier {
 
   Future<void> begin() async {
     if (busy || stage != AppStage.welcome) return;
+    if (_revokedAdditionWelcome) {
+      await _leaveRevokedAdditionWelcome();
+      return;
+    }
     retirementMessage = null;
     setupMode = RecoveryMode.create;
     _setupConfirmations.clear();
     final available = await _checkSetupCapacity();
     if (!available || !await _beginSetupAddition()) return;
     if (_dispatch(AppEvent.beginSetup)) {
-      _setupIntroductionPending = true;
+      _setupIntroductionPending = !hasWalletAdditionRoute;
       recoveryMessage = null;
     }
     _setupAdditionRouteReady();
@@ -4743,6 +4800,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> beginRestore() async {
+    if (!busy && _revokedAdditionWelcome) {
+      await _leaveRevokedAdditionWelcome();
+      return;
+    }
     if (stage != AppStage.welcome || !_canEnterRestore) return;
     retirementMessage = null;
     recoveryMessage = null;
@@ -4757,7 +4818,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     ++_navigationEpoch;
-    _setupIntroductionPending = true;
+    _setupIntroductionPending = !hasWalletAdditionRoute;
     _dispatch(AppEvent.restoreEntry);
     _setupAdditionRouteReady();
     notifyListeners();
@@ -4977,8 +5038,8 @@ class AppController extends ChangeNotifier {
         _capacityBusy &&
         _walletEntryState == WalletEntryState.opened) {
       ++_capacityEpoch;
-      _walletLockPending = true;
-      await _lockAndEnterWallet();
+      _additionIntroduction = true;
+      notifyListeners();
       return;
     }
     if (_additionTransferInFlight) {
@@ -5040,7 +5101,7 @@ class AppController extends ChangeNotifier {
       case AppStage.welcome:
         return;
       case AppStage.checklist:
-        if (_setupIntroductionPending) {
+        if (_setupIntroductionPending || hasWalletAdditionRoute) {
           _setupIntroductionPending = false;
           _dispatch(AppEvent.backToWelcome);
         } else {
