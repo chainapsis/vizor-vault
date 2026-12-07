@@ -12,7 +12,8 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultSurface;
+    show VaultSurface, VaultPage;
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
@@ -125,11 +126,27 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
+            expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
             expect(tester.takeException(), isNull);
             if (surface.endsWith('guide')) {
               expect(
+                tester
+                    .widget<VaultPage>(find.byType(VaultPage))
+                    .horizontalInset,
+                16,
+              );
+              expect(
                 tester.widget<AppBar>(find.byType(AppBar)).leadingWidth,
                 68,
+              );
+            } else {
+              final result = tester.widget<ResultScaffold>(
+                find.byType(ResultScaffold),
+              );
+              expect(result.actions, isNotEmpty);
+              expect(
+                tester.getTopLeft(find.byWidget(result.actions.first)).dx,
+                24,
               );
             }
             expect(find.text('Check again'), findsNothing);

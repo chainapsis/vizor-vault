@@ -253,6 +253,7 @@ void main() {
     final rig = await host(tester, service, captureViewports[1]);
     await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
     await tester.pumpAndSettle();
+    final modalOwner = tester.element(find.byType(BottomSheet));
     Color airplaneMarkColor() {
       final label = find.text(ScreenCopy.homeTurnOnAirplaneMode);
       final row = find.ancestor(of: label, matching: find.byType(Row)).first;
@@ -277,10 +278,12 @@ void main() {
     );
     await rig.app.connections!.refresh();
     await tester.pumpAndSettle();
+    expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
     expect(airplaneMarkColor(), rowContext.colors.ok);
     await tester.ensureVisible(find.text(ScreenCopy.checkAgain));
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
+    expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
     expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
     expect(rig.app.homeConnectionBlocked, isTrue);
     service.result = const ConnectionObservation(

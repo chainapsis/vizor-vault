@@ -6,12 +6,17 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/motion/swap.dart';
+import 'package:vizor_vault/core/design/theme/design_tokens.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_name_screen.dart';
+import 'package:vizor_vault/features/wallet/screens/account_avatar_picker.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -81,10 +86,25 @@ void main() {
       testWidgets(
         'profile Save $mode preserves selection and destination on $platform',
         (tester) async {
-          tester.view.physicalSize = const Size(375, 812);
+          tester.view.physicalSize = const Size(375, 640);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           final native = _MetadataNative(generation += 10);
+          final haptics = <Object?>[];
+          messenger.setMockMethodCallHandler(SystemChannels.platform, (
+            call,
+          ) async {
+            if (call.method == 'HapticFeedback.vibrate') {
+              haptics.add(call.arguments);
+            }
+            return null;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              SystemChannels.platform,
+              null,
+            ),
+          );
           messenger.setMockMethodCallHandler(channel, native.handle);
           addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
           final signer = VaultController(CustodyObservationNative());
@@ -125,13 +145,100 @@ void main() {
           await tester.ensureVisible(profile);
           await tester.tap(profile);
           await pumpFrames(tester);
+          final nameInput = vaultControlDescendant<TextField>(
+            VaultSemanticIds.settingsNameInput,
+          );
+          final field = tester.widget<TextField>(nameInput);
+          final colors = tester.element(nameInput).colors;
+          expect(field.decoration!.hintText, 'Vault name');
+          expect(
+            field.decoration!.hintStyle!.color,
+            colors.onDarkCard.withValues(alpha: .6),
+          );
+          final heroAvatar = find.byWidgetPredicate(
+            (widget) => widget is AccountAvatarImage && widget.size == 72,
+          );
+          expect(heroAvatar, findsOneWidget);
+          final swap = tester.widget<Swap>(
+            find.ancestor(of: heroAvatar, matching: find.byType(Swap)).first,
+          );
+          expect(swap.scale, .9);
+          final darkCard = find
+              .ancestor(
+                of: nameInput,
+                matching: find.byWidgetPredicate(
+                  (widget) =>
+                      widget is DecoratedBox &&
+                      widget.decoration is ShapeDecoration &&
+                      (widget.decoration as ShapeDecoration).color ==
+                          colors.darkCard,
+                ),
+              )
+              .first;
+          expect(
+            tester.getBottomLeft(darkCard).dy,
+            lessThan(tester.getTopLeft(find.text('Picture')).dy),
+          );
+          final selected = vaultControl(
+            VaultSemanticIds.settingsProfileImageOption('06'),
+          );
+          final selectedRing = tester.widget<AnimatedContainer>(
+            find.descendant(
+              of: selected,
+              matching: find.byType(AnimatedContainer),
+            ),
+          );
+          final ring =
+              (selectedRing.decoration! as BoxDecoration).border! as Border;
+          expect(ring.top.width, 3);
+          expect(ring.top.color, colors.ink);
+          expect(selectedRing.duration, VaultMotion.quick);
+          final grid = find
+              .ancestor(of: selected, matching: find.byType(DecoratedBox))
+              .first;
+          final gridDecoration =
+              tester.widget<DecoratedBox>(grid).decoration as ShapeDecoration;
+          expect(gridDecoration.color, colors.surface);
+          expect(gridDecoration.shadows, isNotEmpty);
+          expect(
+            tester
+                .getTopLeft(vaultControl(VaultSemanticIds.settingsNameSave))
+                .dy,
+            greaterThan(tester.getTopLeft(darkCard).dy),
+          );
+          final saveControl = vaultControl(VaultSemanticIds.settingsNameSave);
+          expect(
+            find.ancestor(of: saveControl, matching: find.byType(Dock)),
+            findsOneWidget,
+          );
+          expect(
+            find.ancestor(of: saveControl, matching: find.byType(Scrollable)),
+            findsNothing,
+          );
+          final saveBeforeScroll = tester.getRect(saveControl);
+          final scroll = find
+              .ancestor(of: nameInput, matching: find.byType(Scrollable))
+              .first;
+          final scrollPosition = tester.state<ScrollableState>(scroll).position;
+          expect(scrollPosition.maxScrollExtent, greaterThan(0));
+          scrollPosition.jumpTo(scrollPosition.maxScrollExtent);
+          await pumpFrames(tester);
+          expect(tester.getRect(saveControl), saveBeforeScroll);
+          scrollPosition.jumpTo(0);
+          await pumpFrames(tester);
           if (mode != 'name only') {
             final picture = vaultControl(
               VaultSemanticIds.settingsProfileImageOption('02'),
             );
             await tester.ensureVisible(picture);
+            haptics.clear();
             await tester.tap(picture);
             await pumpFrames(tester);
+            expect(haptics, ['HapticFeedbackType.mediumImpact']);
+            haptics.clear();
+            await tester.tap(picture);
+            await pumpFrames(tester);
+            expect(haptics, isEmpty);
           }
           final input = vaultControlDescendant<TextField>(
             VaultSemanticIds.settingsNameInput,
@@ -141,6 +248,13 @@ void main() {
           }
           tester.view.viewInsets = const FakeViewPadding(bottom: 300);
           await pumpFrames(tester);
+          expect(saveControl.hitTestable(), findsOneWidget);
+          final keyboardDock = tester.getRect(saveControl);
+          expect(keyboardDock.bottom, lessThanOrEqualTo(640 - 300));
+          final keyboardScroll = tester.state<ScrollableState>(scroll).position;
+          keyboardScroll.jumpTo(keyboardScroll.maxScrollExtent);
+          await pumpFrames(tester);
+          expect(tester.getRect(saveControl), keyboardDock);
           final editedSession = native.session;
           if (mode == 'stale') {
             // Even a newer globally observed session cannot retarget this editor.

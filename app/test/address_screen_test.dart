@@ -16,6 +16,7 @@ import 'package:vizor_vault/features/address_check/state/address_controller.dart
 import 'package:vizor_vault/features/address_check/screens/address_screen.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -34,6 +35,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
+import 'support/address_layout_expectations.dart';
 import 'support/address_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/custody_fakes.dart';
@@ -233,6 +235,11 @@ void main() {
               ? controllerMessageText(controller.message!)
               : ScreenCopy.scanAddressAgain;
           expect(find.text(body), findsOneWidget);
+          final result = tester.widget<ResultScaffold>(
+            find.byType(ResultScaffold),
+          );
+          final action = find.byWidget(result.actions.single);
+          expect(tester.getTopLeft(action).dx, 24);
           expect(
             tester.widget<Text>(find.text(body)).textAlign,
             TextAlign.center,
@@ -532,6 +539,21 @@ void main() {
           );
 
           final title = find.text(ScreenCopy.addressNotConfirmed);
+          final result = tester.widget<ResultScaffold>(
+            find.byType(ResultScaffold),
+          );
+          expect(
+            tester.getTopLeft(find.byWidget(result.actions.single)).dx,
+            24,
+          );
+          final address = find.byType(AddressBlock);
+          expect(
+            find.descendant(
+              of: address,
+              matching: find.byType(VaultChunkedValue),
+            ),
+            findsOneWidget,
+          );
           final titleParagraph = tester.renderObject<RenderParagraph>(
             find.descendant(of: title, matching: find.byType(RichText)),
           );
@@ -648,6 +670,21 @@ void main() {
       final badge = tester.widget<ResultBadge>(find.byType(ResultBadge));
       expect(badge.tone, ResultTone.danger);
       expect(badge.size, 72);
+      final badgeFinder = find.byType(ResultBadge);
+      final title = find.text(ScreenCopy.addressNotFromVault);
+      final guidance = find.text(ScreenCopy.doNotReceiveAtForeignAddress);
+      expect(
+        tester.getTopLeft(title).dy - tester.getBottomLeft(badgeFinder).dy,
+        24,
+      );
+      expect(
+        tester.getTopLeft(guidance).dy - tester.getBottomLeft(title).dy,
+        20,
+      );
+      final style = tester.widget<Text>(guidance).style!;
+      expect(style.fontSize, 20);
+      expect(style.height, 26 / 20);
+      expect(style.color, tester.element(guidance).colors.ink);
       expect(find.byType(CurrentAddressBlock), findsNothing);
       expect(find.byType(AddressBlock), findsOneWidget);
       expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
@@ -826,6 +863,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(fullAddress.hitTestable(), findsOneWidget);
+      expectAddressLayout(
+        tester,
+        fullAddress,
+        groups: reviewAddressGroups(address),
+      );
 
       await tester.longPress(fullAddress);
       await tester.pumpAndSettle();
@@ -913,6 +955,26 @@ void main() {
         expect(find.text(ScreenCopy.addressResultShielded), findsOneWidget);
         expect(find.text('Vault 1'), findsOneWidget);
         expect(find.text('Orchard'), findsNothing);
+        final badge = find.byType(ResultBadge);
+        final title = find.text(_externalTitle);
+        final card = find.byKey(const ValueKey('address-verified-facts'));
+        expect(
+          tester.getTopLeft(badge).dy -
+              tester.getBottomLeft(find.byType(AppBar)).dy,
+          32,
+        );
+        expect(
+          tester.getTopLeft(title).dy - tester.getBottomLeft(badge).dy,
+          24,
+        );
+        expect(tester.getTopLeft(card).dy - tester.getBottomLeft(title).dy, 28);
+        expect(
+          tester
+              .widget<Text>(find.text(ScreenCopy.addressResultShielded))
+              .style!
+              .fontSize,
+          17,
+        );
         await controller.close();
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

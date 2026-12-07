@@ -157,6 +157,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Nothing was signed.'), findsNothing);
 
       expect(
         find.text(

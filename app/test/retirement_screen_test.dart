@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
@@ -30,6 +31,8 @@ import 'support/vault_semantic_finders.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/features/wallet/screens/account_avatar_picker.dart';
 
 void main() {
   setUpAll(() async {
@@ -74,6 +77,44 @@ void main() {
         );
         await t.pumpAndSettle();
         final badge = find.byType(ResultBadge);
+        final title = find.text(ScreenCopy.removeThisWallet);
+        final detail = find.text(
+          ScreenCopy.removeWalletDescription(app.homeWalletName),
+        );
+        final card = find.byType(GroupCard);
+        expect(t.getTopLeft(title).dy - t.getBottomLeft(badge).dy, 24);
+        expect(t.getTopLeft(detail).dy - t.getBottomLeft(title).dy, 10);
+        expect(t.getTopLeft(card).dy - t.getBottomLeft(detail).dy, 28);
+        expect(t.getTopLeft(card).dx, 24);
+        expect(
+          t.getBottomRight(card).dx,
+          t.view.physicalSize.width / t.view.devicePixelRatio - 24,
+        );
+        final shape =
+            t
+                    .widget<DecoratedBox>(
+                      find
+                          .descendant(
+                            of: card,
+                            matching: find.byType(DecoratedBox),
+                          )
+                          .first,
+                    )
+                    .decoration
+                as ShapeDecoration;
+        expect(
+          (shape.shape as RoundedSuperellipseBorder).borderRadius,
+          BorderRadius.circular(24),
+        );
+        expect(
+          shape.shadows?.length ?? 0,
+          brightness == Brightness.light ? 4 : 0,
+        );
+        expect(find.text(app.homeWalletName), findsOneWidget);
+        expect(
+          t.widget<AccountAvatarImage>(find.byType(AccountAvatarImage)).avatar,
+          app.accountAvatar,
+        );
         expect(t.widget<ResultBadge>(badge).tone, ResultTone.danger);
         expect(
           t.getTopLeft(badge).dy,
