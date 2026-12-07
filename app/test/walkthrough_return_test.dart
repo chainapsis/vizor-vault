@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'support/setup_test_steps.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -10,12 +12,14 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
+import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 
 import 'account_name_app_controller_test.dart'
     show RecordingAccountDisplayNameStore;
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/phrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
 void main() {
@@ -75,6 +79,12 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final signer = VaultController(CustodyObservationNative());
+    final outcome = Completer<PhraseOutcome>();
+    final phrase = RecordingPhraseService();
+    phrase.onLaunch = () => outcome.future;
+    phrase.onCancel = () async {
+      if (!outcome.isCompleted) outcome.complete(PhraseOutcome.cancelled);
+    };
     final app = AppController(
       signer,
       vaultService: MemoryVaultService(
@@ -82,6 +92,7 @@ void main() {
         profile: 'android-strongbox',
       ),
       passphraseService: PassphraseFake(),
+      phraseService: phrase,
       accountDisplayNameStore: RecordingAccountDisplayNameStore(),
       accountAvatarStore: MemoryAvatarStore(),
     );
@@ -112,8 +123,14 @@ void main() {
     expect(before, greaterThan(0));
     app.openPhraseView();
     await tester.pumpAndSettle();
-    await app.closePhraseView();
+    expect(app.stage, AppStage.phraseView);
+    expect(app.phraseBusy, isTrue);
+    expect(phrase.launches, hasLength(1));
+    await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
     await tester.pumpAndSettle();
+    expect(phrase.cancellations, [phrase.launches.single]);
+    expect(app.stage, AppStage.shell);
+    expect(app.section, AppSection.settings);
     final after = tester.state<ScrollableState>(scrollable()).position.pixels;
     expect(after, closeTo(before, .01));
   });

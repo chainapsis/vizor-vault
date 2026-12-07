@@ -7,13 +7,14 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
 import 'package:vizor_vault/features/address_check/screens/address_screen.dart';
@@ -70,8 +71,8 @@ void main() {
       'account-failure',
       'receive',
       'receive-failure',
-      'phrase-consent',
-      'phrase-details',
+      'phrase-retry',
+      'phrase-handoff',
       'device-guide',
       'exposure-guide',
       'retirement',
@@ -101,6 +102,7 @@ void main() {
           ..result = observation;
         final connections = ConnectionStateController(connectionClient);
         final rig = RetirementRig(connections: connections);
+        Completer<PhraseOutcome>? phraseOutcome;
         connections.onLifecycle(AppLifecycleState.resumed);
         final presentation = _Presentation();
         addTearDown(() async {
@@ -157,6 +159,19 @@ void main() {
             ),
           );
         } else if (scene.startsWith('phrase')) {
+          if (scene == 'phrase-handoff') {
+            final pending = Completer<PhraseOutcome>();
+            phraseOutcome = pending;
+            rig.phrase.onLaunch = () => pending.future;
+            rig.phrase.onCancel = () async {
+              if (!pending.isCompleted) {
+                pending.complete(PhraseOutcome.cancelled);
+              }
+            };
+          } else {
+            rig.phrase.onLaunch = () =>
+                Future.error(const NativeFailure('vault_unavailable'));
+          }
           rig.app.selectSection(AppSection.settings);
           rig.app.openPhraseView();
         } else if (scene.endsWith('guide')) {
@@ -180,10 +195,18 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        if (scene == 'phrase-details') {
-          await tester.ensureVisible(find.byType(DetailsLink));
-          await tester.tap(find.byType(DetailsLink));
-          await tester.pumpAndSettle();
+        if (scene.startsWith('phrase')) {
+          expect(rig.app.stage, AppStage.phraseView);
+          expect(rig.phrase.launches, hasLength(1));
+          expect(
+            vaultControl(VaultSemanticIds.phraseClose).hitTestable(),
+            findsOneWidget,
+          );
+          expect(rig.app.phraseBusy, scene == 'phrase-handoff');
+          expect(
+            find.byType(SlideToApprove),
+            scene == 'phrase-handoff' ? findsNothing : findsOneWidget,
+          );
         }
         if (scene.startsWith('online-sheet')) {
           ConnectionSignalPanel.debugDisableMotion = true;
@@ -229,6 +252,12 @@ void main() {
           );
         } finally {
           pendingCheck?.complete(observation);
+          if (phraseOutcome != null && !phraseOutcome.isCompleted) {
+            await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
+            await tester.pumpAndSettle();
+            expect(rig.phrase.cancellations, [rig.phrase.launches.single]);
+            expect(rig.app.stage, AppStage.shell);
+          }
           await tester.pumpAndSettle();
         }
         expect(tester.takeException(), isNull);
