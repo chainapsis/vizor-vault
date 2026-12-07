@@ -63,14 +63,23 @@ final class CredentialRouteController extends ChangeNotifier
       (_phase == CredentialRoutePhase.checking || !_foreground);
   bool get paintsCredential => _frame != null && !showsCheckingCover;
   bool get hasOpaquePresentation => paintsCredential || showsCheckingCover;
+
+  /// Presentation and input use the same elapsed time since the native challenge.
+  int get remainingDelayMs {
+    final challenge = _current?.challenge;
+    if (challenge == null) return 0;
+    final remaining =
+        challenge.remainingDelayMs - (_now() - _challengedAt).inMilliseconds;
+    return remaining > 0 ? remaining : 0;
+  }
+
   bool get inputEnabled =>
       !_disposed &&
       !_cleanupUncertain &&
       _foreground &&
       _phase == CredentialRoutePhase.active &&
       _frame != null &&
-      (_current?.challenge?.remainingDelayMs ?? 0) <=
-          (_now() - _challengedAt).inMilliseconds;
+      remainingDelayMs == 0;
 
   @override
   Future<CredentialResult> run(
@@ -147,11 +156,7 @@ final class CredentialRouteController extends ChangeNotifier
       unawaited(_revoke(run));
       return;
     }
-    final remaining =
-        (step.remainingDelayMs - (_now() - _challengedAt).inMilliseconds).clamp(
-          0,
-          step.remainingDelayMs,
-        );
+    final remaining = remainingDelayMs;
     _frame = CredentialFormState(
       context: run.context,
       purpose: step.purpose,

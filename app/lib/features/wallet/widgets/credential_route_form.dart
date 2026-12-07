@@ -90,14 +90,17 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   bool _feedbackDismissed = false;
   final _shake = GlobalKey<ShakerState>();
   Timer? _clock;
-  final _elapsed = Stopwatch();
+  int _remainingMs = 0;
 
   CredentialFormState get frame => widget.frame;
   bool get _enabled => !_retired && widget.controller.inputEnabled;
   bool get _checking =>
       widget.controller.phase == CredentialRoutePhase.checking;
   CredentialFeedback get _visibleFeedback =>
-      _feedbackDismissed ? CredentialFeedback.none : frame.feedback;
+      _feedbackDismissed ||
+          (frame.feedback == CredentialFeedback.delayed && _remainingMs == 0)
+      ? CredentialFeedback.none
+      : frame.feedback;
 
   @override
   void initState() {
@@ -110,12 +113,24 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     );
     _primaryFocus.addListener(_passwordFocusChanged);
     _confirmationFocus.addListener(_passwordFocusChanged);
-    if (frame.remainingMs > 0) {
-      _elapsed.start();
-      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-    }
+    _scheduleDelayTick();
+  }
+
+  void _scheduleDelayTick() {
+    _clock?.cancel();
+    _clock = null;
+    final remaining = widget.controller.remainingDelayMs;
+    if (remaining <= 0) return;
+    // Wake at the next displayed-second boundary, including the exact expiry.
+    final remainder = remaining % 1000;
+    _clock = Timer(
+      Duration(milliseconds: remainder == 0 ? 1000 : remainder),
+      () {
+        if (!mounted) return;
+        setState(() {});
+        _scheduleDelayTick();
+      },
+    );
   }
 
   CredentialMethodShape _publicMethodShape() {
@@ -321,12 +336,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     };
   }
 
-  String get _delayCopy {
-    final ms = (frame.remainingMs - _elapsed.elapsedMilliseconds).clamp(
-      0,
-      frame.remainingMs,
-    );
-    final seconds = (ms / 1000).ceil();
+  String? get _delayCopy {
+    if (_remainingMs == 0) return null;
+    final seconds = (_remainingMs / 1000).ceil();
     return 'Try again in ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
 
@@ -954,6 +966,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   Widget build(BuildContext context) {
+    _remainingMs = widget.controller.remainingDelayMs;
     if (_concealmentGeneration != widget.controller.concealmentGeneration) {
       _concealmentGeneration = widget.controller.concealmentGeneration;
       _clearSubmittedCounts();
@@ -1315,7 +1328,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       widget.controller.markInputCleanupUncertain();
     }
     _clock?.cancel();
-    _elapsed.stop();
     _clearSubmittedCounts();
     _passwordScroll.dispose();
     _primaryFocus.dispose();
