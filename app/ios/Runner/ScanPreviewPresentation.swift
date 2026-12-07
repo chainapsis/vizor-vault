@@ -91,11 +91,15 @@ final class IOSPrivacyCoverAppearance {
   }
 
   private static func installMark(in cover: UIView) {
-    // Freeze the shared public material at its poster; never capture app content.
-    let markView = IOSVaultLiquidMetalMarkView(symbol: .vault)
-    markView.isPrivacyCovered = true
+    // Use only public posters; the protective cover never starts a renderer.
+    let posters = UIImageAsset()
+    for (style, theme) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {
+      if let image = UIImage(named: "LiquidMetal/vault_mark_frame0_" + theme + ".png") {
+        posters.register(image, with: UITraitCollection(userInterfaceStyle: style))
+      }
+    }
+    let markView = UIImageView(image: posters.image(with: cover.traitCollection))
     markView.translatesAutoresizingMaskIntoConstraints = false
-    markView.isAccessibilityElement = false
     cover.addSubview(markView)
     NSLayoutConstraint.activate([
       markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
