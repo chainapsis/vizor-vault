@@ -270,7 +270,7 @@ class CapturePreflightTests(unittest.TestCase):
         }):
             with self.assertRaisesRegex(Error, 'software keyboard missing'):
                 adapter['run_case'](args)
-        reset.assert_called_once()
+        reset.assert_not_called()
         execute.assert_not_called()
 
 

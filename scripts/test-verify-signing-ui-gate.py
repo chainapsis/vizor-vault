@@ -214,6 +214,60 @@ class SigningUiGateTest(unittest.TestCase):
                     with self.assertRaisesRegex(android["AdapterError"], "omitted or skipped :app:assembleE2eAndroidTest"):
                         android["run_build"](Path(temporary))
 
+    def test_ios_preflight_install_is_removed_before_xctest_installs_the_fixture(self):
+        ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
+        events = []
+        device = {"fixtureInstalled": False, "appearance": None, "keyboardChecked": False}
+
+        class UiBoundaryReached(Exception):
+            pass
+
+        def preflight(*args, **kwargs):
+            self.assertEqual(kwargs["app"], Path("/built/Runner.app"))
+            device.update(fixtureInstalled=True, appearance="light", keyboardChecked=True)
+            events.append("preflight")
+
+        def reset(*args):
+            device["fixtureInstalled"] = False
+            events.append("reset")
+
+        def execute(*args, **kwargs):
+            self.assertFalse(device["fixtureInstalled"], "XCTest must perform a fresh installation")
+            self.assertEqual(device["appearance"], "light")
+            self.assertTrue(device["keyboardChecked"])
+            events.append("xctest")
+            raise UiBoundaryReached()
+
+        sha = "8" * 64
+        build = {"source": self.identity, "command": ["build"], "exitCode": 0,
+                 "verifierSha256": sha, "appSha256": sha,
+                 "testArtifactSha256": sha, "xctestrunSha256": sha}
+        built = {"app": Path("/built/Runner.app"), "manifest": Path("/built/tests.xctestrun"),
+                 "appSha256": sha, "testArtifactSha256": sha, "xctestrunSha256": sha}
+        with tempfile.TemporaryDirectory() as temporary:
+            args = argparse.Namespace(
+                case_id=self.case["id"], destination="owned-simulator",
+                resource_manifest=Path("/resources.json"), resource_owner="owner",
+                output=Path(temporary) / "output", derived_data=Path(temporary) / "derived",
+                prebuilt=Path("/preflight"), build_only=False,
+            )
+            with mock.patch.dict(ios["run_case"].__globals__, {
+                "validate_manifest_contract": lambda *_: None,
+                "parse_destination": lambda *_: ("owned-simulator", sha),
+                "source_identity": lambda: self.identity,
+                "strict_json": lambda *_: {"source": self.identity, "build": build},
+                "build_command": lambda *_: ["build"], "resolve_build": lambda *_: built,
+                "digest": lambda *_: sha, "atomic_json": lambda *_: None,
+                "packaged_fixture_contract": lambda *_: {}, "packaged_voting_reviews": lambda *_: {},
+                "inject_manifest": lambda *_: sha, "test_command": lambda *_: ["xctest"],
+                "reset_fixture_installation": reset,
+                "verify_resource_manifest_unchanged": lambda *_: None,
+                "CAPTURE_PREFLIGHT": {"preflight": preflight}, "execute": execute,
+            }):
+                with self.assertRaises(UiBoundaryReached):
+                    ios["run_case"](args)
+        self.assertEqual(events[-3:], ["preflight", "reset", "xctest"])
+
     def test_ios_batch_selects_the_terminal_continuation_case(self):
         batch = self.cases["ios-batch-completion"]
         self.assertIs(batch["implemented"], True)
