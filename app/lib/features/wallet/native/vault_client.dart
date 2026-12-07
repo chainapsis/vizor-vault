@@ -253,7 +253,9 @@ abstract interface class VaultClient {
   Future<bool> capacityReached();
   Future<VaultEntryResult> inspect();
   Future<void> lockWallet({bool publicFramePainted = false});
-  Future<WalletAdditionResult> beginWalletAddition();
+  Future<WalletAdditionResult> beginWalletAddition({
+    bool publicFramePainted = false,
+  });
   Future<PasscodeChangeOutcome> changePasscode(String id);
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id);
   Future<VaultUnlockSettings> readUnlockSettings();
@@ -329,11 +331,13 @@ class PlatformVaultClient implements VaultClient {
   }
 
   @override
-  Future<WalletAdditionResult> beginWalletAddition() async {
+  Future<WalletAdditionResult> beginWalletAddition({
+    bool publicFramePainted = false,
+  }) async {
     try {
       final result = await _channel.invokeMapMethod<String, dynamic>(
         'beginWalletAddition',
-        const {'version': 1},
+        {'version': 1, if (publicFramePainted) 'publicFramePainted': true},
       );
       if (result == null ||
           result.length != 2 ||

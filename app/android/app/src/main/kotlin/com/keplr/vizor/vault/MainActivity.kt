@@ -331,8 +331,10 @@ open class MainActivity : FlutterActivity() {
     private fun publishWalletRetirement(
         method: String,
         retired: Map<String, Any> = nextWalletSelectionRetiredEvent(),
+        publicFramePainted: Boolean = false,
     ) {
-        appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
+        if (!publicFramePainted || !isForeground || appPrivacyCover.held)
+            appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
         accountChannel?.invokeMethod(method, retired)
     }
 
@@ -1270,7 +1272,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     internal fun handleBeginWalletAddition(arguments: Any?, result: MethodChannel.Result) {
-        if (!PresentationRequest.read(arguments)) {
+        val painted = PresentationRequest.lockWallet(arguments)
+        if (painted == null) {
             result.error("invalid_argument", "Invalid wallet lock request.", null)
             return
         }
@@ -1314,8 +1317,8 @@ open class MainActivity : FlutterActivity() {
                             result.success(mapOf("version" to 1, "status" to "full"))
                             return@fold
                         }
-                        // Protect before native selection retirement; no rendered-route acknowledgement.
-                        publishWalletRetirement("walletAdditionRetired")
+                        // Cleared public entry paint may already cover this transfer; OS/fault plates still win.
+                        publishWalletRetirement("walletAdditionRetired", publicFramePainted = painted)
                         probeExecutor.execute {
                             var transfer = runCatching { beginNativeWalletAddition(::current) }
                             var lockConfirmed = transfer.isSuccess
@@ -1333,7 +1336,8 @@ open class MainActivity : FlutterActivity() {
                                 val deliveredCurrent = current()
                                 if (lockConfirmed) {
                                     AndroidViewingBootstrapState.removed()
-                                    appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
+                                    if (painted && transfer.isSuccess && deliveredCurrent && !appPrivacyCover.held) appPrivacyCover.observeLockSettlement()
+                                    else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                                 } else {
                                     if (owner.isCurrent) owner.block()
                                     AndroidViewingBootstrapState.invalidated()

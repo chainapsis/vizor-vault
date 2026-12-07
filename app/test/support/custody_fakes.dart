@@ -85,10 +85,14 @@ class MemoryVaultService implements VaultClient {
   Future<PasscodeChangeOutcome> Function(String)? onCancelPasscodeChange;
   Future<void> Function()? onConfigureBiometrics;
   int walletAdditions = 0;
+  final additionPublicFrames = <bool>[];
   Future<WalletAdditionResult> Function()? onBeginAddition;
   @override
-  Future<WalletAdditionResult> beginWalletAddition() async {
+  Future<WalletAdditionResult> beginWalletAddition({
+    bool publicFramePainted = false,
+  }) async {
     walletAdditions++;
+    additionPublicFrames.add(publicFramePainted);
     return await onBeginAddition?.call() ?? WalletAdditionResult.locked;
   }
 

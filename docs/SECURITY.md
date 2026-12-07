@@ -454,6 +454,18 @@ cancelled and exact cleanup succeeds, show a public Welcome while the source
 vault stays locked. This page retains no native claim or retry authority; Back,
 Create or Import requires ordinary fresh credential entry. Failed or uncertain
 cleanup cannot publish this page and remains blocked.
+An explicit Create or Import may retain only that public mode and the local
+wallet epoch through fresh entry. After native `opened` proof, check capacity
+and perform a new native addition transfer before entering the chosen setup
+flow. Do not publish Home or reuse the cancelled claim. Failed/cancelled entry,
+unavailable context, actual background, selection retirement or the existing
+entry-presentation expiry discards the mode. A transferred result arriving after
+expiry or interruption must drain and revoke under its current owner.
+Only this successor reuses explicit Lock's `publicFramePainted` hint to retain
+the already-cleared, callback-free credential paint. The hint grants no native
+authority and cannot release an existing OS, capture, background or fault cover;
+native transfer admission, retirement, capacity and stale-result checks remain
+mandatory. Transfer failure restores the required cover.
 
 Setup confirms and checks the new credential before word display or optional
 biometric enrollment. The method-page biometric switch is the explicit

@@ -646,6 +646,7 @@ class AppController extends ChangeNotifier {
   bool _additionPresentationCovered = false;
   bool _additionCancelRequested = false;
   int _additionIntentEpoch = 0;
+  ({RecoveryMode mode, int walletEpoch})? _additionRetry;
   bool get hasWalletAdditionRoute =>
       _additionWelcome ||
       _additionTransferInFlight ||
@@ -855,6 +856,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     ++_inventoryEpoch;
+    _additionRetry = null;
     _inventoryFlight = null;
     _pendingInventory = null;
     _inventoryAuthenticationEpoch = null;
@@ -887,6 +889,7 @@ class AppController extends ChangeNotifier {
       !_privacyUnavailable;
 
   void _failPrivacyLock() {
+    _additionRetry = null;
     _privacyLockPending = false;
     _walletLockFailed = true;
     _walletLockPending = true;
@@ -2207,12 +2210,13 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _leaveRevokedAdditionWelcome() async {
+  Future<void> _leaveRevokedAdditionWelcome(RecoveryMode mode) async {
     _additionWelcome = false;
     _additionIntroduction = false;
-    // This route has no native setup ticket. Only ordinary fresh entry can
-    // reopen a vault; a cancelled setup never retains a retry capability.
-    await inspectStorage();
+    // Keep only the chosen public action. Fresh entry and a new native
+    // addition transfer must replace the cancelled setup's consumed claim.
+    _walletLockPending = true;
+    await _lockAndEnterWallet(additionRetry: mode);
   }
 
   void _backFromOpenAdditionWelcome() {
@@ -2276,6 +2280,7 @@ class AppController extends ChangeNotifier {
     _backgroundSelectionPending = false;
     _additionWelcome = false;
     if (!forAddition) {
+      _additionRetry = null;
       ++_additionIntentEpoch;
       _additionTransferInFlight = false;
       _additionPresentationCovered = false;
@@ -2311,7 +2316,10 @@ class AppController extends ChangeNotifier {
     section = AppSection.home;
   }
 
-  Future<void> _lockAndEnterWallet({bool publicAction = false}) async {
+  Future<void> _lockAndEnterWallet({
+    bool publicAction = false,
+    RecoveryMode? additionRetry,
+  }) async {
     if (!_walletLockPending && !canManageWallet) return;
     if (_disposed || !_active || walletEntryBusy || !_privateOwner.isIdle) {
       return;
@@ -2320,6 +2328,9 @@ class AppController extends ChangeNotifier {
     if (lease == null) return;
     _walletLockPending = true;
     _retireWalletPresentation();
+    if (additionRetry != null) {
+      _additionRetry = (mode: additionRetry, walletEpoch: _walletEntryEpoch);
+    }
     _explicitLockPresentation = true;
     _dispatch(AppEvent.walletEntryClosed);
     final epoch = _walletEntryEpoch;
@@ -2394,6 +2405,7 @@ class AppController extends ChangeNotifier {
       );
     } catch (_) {
       if (!_disposed && epoch == _walletEntryEpoch) {
+        _additionRetry = null;
         // No custody file mutation is involved. Keep a retryable lock fence,
         // rather than turning a missing ACK into a permanent storage fault.
         _walletLockPending = !locked;
@@ -2427,6 +2439,8 @@ class AppController extends ChangeNotifier {
     final lease = _beginOperation(PrivateOperationKind.walletLock);
     if (lease == null) return false;
     final intent = ++_additionIntentEpoch;
+    final retry = _additionRetry;
+    var transferStarted = false;
     _additionTransferInFlight = true;
     _additionPresentationCovered = true;
     _additionCancelRequested = false;
@@ -2434,6 +2448,7 @@ class AppController extends ChangeNotifier {
     bool current() =>
         !_disposed &&
         intent == _additionIntentEpoch &&
+        (retry == null || _additionRetry == retry) &&
         _privateOwner.owns(lease);
     try {
       await requests.close(terminal: true);
@@ -2446,7 +2461,12 @@ class AppController extends ChangeNotifier {
           unified.hasCleanupFault) {
         throw const NativeFailure('wallet_lock_unconfirmed');
       }
-      final result = await _vault.beginWalletAddition();
+      transferStarted = true;
+      // Fresh entry already retired its input and retains only public count
+      // paint. Reuse Lock's presentation hint, never its native authority.
+      final result = await _vault.beginWalletAddition(
+        publicFramePainted: retry != null,
+      );
       if (!current()) return false;
       if (!_active) throw const NativeFailure('vault_inactive');
       if (result == WalletAdditionResult.full) {
@@ -2480,6 +2500,15 @@ class AppController extends ChangeNotifier {
       }
       return false;
     } finally {
+      if (retry != null &&
+          _additionRetry != retry &&
+          transferStarted &&
+          !_disposed &&
+          _privateOwner.owns(lease)) {
+        // The public entry successor expired or was interrupted while native
+        // transferred. Drain/revoke that result before releasing its owner.
+        await _revokeFailedSetupAddition();
+      }
       final cancelled = current() && _additionCancelRequested;
       _settleOperation(lease, PrivateCloseOutcome.released);
       if (cancelled) {
@@ -2586,6 +2615,7 @@ class AppController extends ChangeNotifier {
   Future<_InventoryReadOutcome> _readInventory({
     bool authenticate = false,
   }) async {
+    final additionRetry = _additionRetry;
     final route = _state.stamp;
     _settingsNamePresentation = null;
     final epoch = ++_inventoryEpoch;
@@ -2682,6 +2712,9 @@ class AppController extends ChangeNotifier {
       return _InventoryReadOutcome.stale;
     }
     inventoryBusy = false;
+    if (settledFailure != null && _additionRetry == additionRetry) {
+      _additionRetry = null;
+    }
     // A saved setup must not remain under its ground cover after a deferred
     // proof. Use the existing storage problem and deliberate retry below;
     // other deferred observations still wait for a real owner/lifecycle event.
@@ -2784,6 +2817,52 @@ class AppController extends ChangeNotifier {
     } else if (settledInventory != null &&
         settledInventory.state != VaultState.unavailable) {
       _inventoryRequiresAuthentication = false;
+    }
+    if (entryRequested &&
+        additionRetry != null &&
+        _additionRetry == additionRetry) {
+      if (openedProof &&
+          settledFailure == null &&
+          settledInventory?.state == VaultState.locked &&
+          additionRetry.walletEpoch == _walletEntryEpoch &&
+          !_setupCleanupFault &&
+          custodyFault == null) {
+        await _refreshWalletContext();
+        if (_disposed ||
+            !_active ||
+            epoch != _inventoryEpoch ||
+            additionRetry.walletEpoch != _walletEntryEpoch) {
+          if (_additionRetry == additionRetry) _additionRetry = null;
+          return _InventoryReadOutcome.stale;
+        }
+        if (_walletContext != WalletContextKind.base) {
+          _additionRetry = null;
+          _dispatch(AppEvent.storageFault);
+          ++_completedInventorySerial;
+          notifyListeners();
+          return _InventoryReadOutcome.completed;
+        }
+        _additionWelcome = true;
+        _additionIntroduction = false;
+        _additionPresentationCovered = true;
+        _dispatch(AppEvent.walletSetup);
+        ++_completedInventorySerial;
+        // Retain the cleared PIN/password paint until the chosen Prepare route
+        // is ready. The existing entry deadline still rejects late adoption.
+        try {
+          if (additionRetry.mode == RecoveryMode.create) {
+            await begin();
+          } else {
+            await beginRestore();
+          }
+        } finally {
+          if (_additionRetry == additionRetry) _additionRetry = null;
+          if (!_additionTransferInFlight) _additionPresentationCovered = false;
+          if (!_disposed) notifyListeners();
+        }
+        return _InventoryReadOutcome.completed;
+      }
+      _additionRetry = null;
     }
     if (_setupCleanupFault || custodyFault != null) {
       _dispatch(AppEvent.storageFault);
@@ -3793,6 +3872,7 @@ class AppController extends ChangeNotifier {
       _privateOwner.isKind(PrivateOperationKind.account);
 
   void _retireWalletForBackground({bool selectionRetired = false}) {
+    _additionRetry = null;
     _explicitLockPresentation = false;
     _closingPassphrasePresentation = false;
     if (_disposed || _restartAfterBackground) return;
@@ -4861,7 +4941,7 @@ class AppController extends ChangeNotifier {
   Future<void> begin() async {
     if (busy || stage != AppStage.welcome) return;
     if (_revokedAdditionWelcome) {
-      await _leaveRevokedAdditionWelcome();
+      await _leaveRevokedAdditionWelcome(RecoveryMode.create);
       return;
     }
     retirementMessage = null;
@@ -4879,7 +4959,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> beginRestore() async {
     if (!busy && _revokedAdditionWelcome) {
-      await _leaveRevokedAdditionWelcome();
+      await _leaveRevokedAdditionWelcome(RecoveryMode.restore);
       return;
     }
     if (stage != AppStage.welcome || !_canEnterRestore) return;
