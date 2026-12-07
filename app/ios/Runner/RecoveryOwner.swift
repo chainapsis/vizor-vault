@@ -63,7 +63,12 @@ final class IOSRecoveryOwner {
 
   func start() throws {
     precondition(Thread.isMainThread)
-    guard !closed, !started, safe(), transition != nil else { throw IOSVaultFailure.inactive }
+    guard !closed, safe(), transition != nil else { throw IOSVaultFailure.inactive }
+    if started {
+      guard publicDetached else { throw IOSVaultFailure.inactive }
+      try resumeCredentialAdvance()
+      return
+    }
     started = true
     committer.beginSetup { [weak self] result in
       guard let self, !self.closed else { return }

@@ -2673,6 +2673,10 @@ final class VaultTests: XCTestCase {
     try checkSetupFlowPublicOwner(background: false)
   }
 
+  func testSetupFlowPasswordSetBackRetainsAdmissionUntilExactCancellation() throws {
+    try checkSetupFlowPublicOwner(background: false, initialMethod: .password)
+  }
+
   func testSetupFlowActualBackgroundRetiresPublicOwner() throws {
     try checkSetupFlowPublicOwner(background: true)
   }
@@ -2954,7 +2958,8 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  private func checkSetupFlowPublicOwner(background: Bool) throws {
+  private func checkSetupFlowPublicOwner(background: Bool,
+                                        initialMethod: IOSWalletCredentialMethod = .pin) throws {
     let (store, keychain, directory) = try actualMultiWalletStore(installWallet: false)
     defer {
       try? store.lockUntilSettled()
@@ -3004,51 +3009,48 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(terminal["phase"] as? String, "failed")
       XCTAssertEqual(terminal["code"] as? String, "vault_recovery_interrupted")
     } else {
-      let ack = owner.merging(["revision": Int64(1)]) { _, new in new }
-      let returned = expectation(description: "Set Back returns the same admitted public owner")
-      var choice: [String: Any]?
-      onMain {
-        messenger.call("continueSetupFlow", arguments: ack.merging([
-          "method": "pin", "useBiometrics": false
-        ]) { _, new in new }) { choice = $0 as? [String: Any]; returned.fulfill() }
+      let otherMethod: IOSWalletCredentialMethod = initialMethod == .pin ? .password : .pin
+      var revision: Int64 = 1
+      var recovery: IOSRecoveryOwner?
+      for method in [initialMethod, otherMethod, initialMethod, otherMethod] {
+        let returned = expectation(description: "The exact setup owner returns after credential retirement")
+        var choice: [String: Any]?
+        onMain {
+          messenger.call("continueSetupFlow", arguments: owner.merging([
+            "revision": revision, "method": method == .pin ? "pin" : "password", "useBiometrics": false
+          ]) { _, new in new }) { choice = $0 as? [String: Any]; returned.fulfill() }
+        }
+        waitForWalletPIN(in: presenter)
+        try onMain {
+          let pin = try XCTUnwrap(presentedWalletPIN(in: presenter))
+          XCTAssertEqual(pin.testMethod, method)
+          XCTAssertTrue(bridge.testCredentialInputIsActive)
+          XCTAssertEqual(messenger.credentialChallenge?["purpose"] as? String, "set")
+          XCTAssertEqual(messenger.credentialChallenge?["method"] as? String, method == .pin ? "pin" : "password")
+          let current = try XCTUnwrap(bridge.testRecoveryOwner)
+          if let recovery { XCTAssertTrue(current === recovery) } else { recovery = current }
+          XCTAssertFalse(current.testHasRecoverySession)
+          if revision < 7 { XCTAssertEqual(requestCredentialBack(pin), .accepted) }
+        }
+        expectRemovalBlocked(coordinator.storageGate, by: .busy)
+        XCTAssertTrue(rootBefore == keychain.syntheticRecord())
+        if revision == 7 {
+          let operation = try XCTUnwrap(messenger.credentialChallenge?["operation"] as? String)
+          let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
+          XCTAssertEqual(terminal["phase"] as? String, "cancelled")
+          // Match PlatformRecoveryClient._joinChild after public parent cancellation.
+          onMain { messenger.secretCall("revoke", arguments: ["version": 1, "operation": operation]) }
+          wait(for: [returned], timeout: 8)
+          XCTAssertEqual(choice?["phase"] as? String, "cancelled")
+          break
+        }
+        wait(for: [returned], timeout: 5)
+        revision += 2
+        XCTAssertEqual(choice?["phase"] as? String, "lockChoice")
+        XCTAssertEqual((choice?["generation"] as? NSNumber)?.int64Value, generation)
+        XCTAssertEqual((choice?["revision"] as? NSNumber)?.int64Value, revision)
+        onMain { XCTAssertNil(presenter.presentedViewController) }
       }
-      waitForWalletPIN(in: presenter)
-      onMain {
-        enterWalletPIN([1, 2], in: presenter)
-        let pin = presentedWalletPIN(in: presenter)!
-        // Partial digits are retained only by Flutter and never submitted.
-        XCTAssertEqual(messenger.credentialChallenge?["purpose"] as? String, "set")
-        XCTAssertEqual(requestCredentialBack(pin), .accepted)
-      }
-      wait(for: [returned], timeout: 5)
-      XCTAssertEqual(choice?["phase"] as? String, "lockChoice")
-      XCTAssertEqual((choice?["generation"] as? NSNumber)?.int64Value, generation)
-      XCTAssertEqual((choice?["revision"] as? NSNumber)?.int64Value, 3)
-      onMain { XCTAssertNil(presenter.presentedViewController) }
-      expectRemovalBlocked(coordinator.storageGate, by: .busy)
-      XCTAssertTrue(rootBefore == keychain.syntheticRecord())
-      let resumed = owner.merging(["revision": Int64(3)]) { _, new in new }
-      let passwordReturned = expectation(description: "Same owner resumes password then returns to Lock")
-      var passwordChoice: [String: Any]?
-      onMain {
-        messenger.call("continueSetupFlow", arguments: resumed.merging([
-          "method": "password", "useBiometrics": false
-        ]) { _, new in new }) { passwordChoice = $0 as? [String: Any]; passwordReturned.fulfill() }
-      }
-      waitForWalletPIN(in: presenter)
-      try onMain {
-        let pin = try XCTUnwrap(presentedWalletPIN(in: presenter))
-        XCTAssertEqual(pin.testMethod, .password)
-        XCTAssertEqual(messenger.credentialChallenge?["purpose"] as? String, "set")
-        XCTAssertEqual(messenger.credentialChallenge?["method"] as? String, "password")
-        XCTAssertEqual(requestCredentialBack(pin), .accepted)
-      }
-      wait(for: [passwordReturned], timeout: 5)
-      XCTAssertEqual((passwordChoice?["generation"] as? NSNumber)?.int64Value, generation)
-      XCTAssertEqual((passwordChoice?["revision"] as? NSNumber)?.int64Value, 5)
-      XCTAssertEqual(passwordChoice?["method"] as? String, "password")
-      XCTAssertTrue(rootBefore == keychain.syntheticRecord())
-      // Cancellation is valid before the returned public frame has been ACKed.
       let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
       XCTAssertEqual(terminal["phase"] as? String, "cancelled")
       wait(for: [terminated], timeout: 8)

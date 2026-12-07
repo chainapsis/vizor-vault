@@ -26,7 +26,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class RecoveryPublicHandoffTest {
-    private class Fixture(mode: AndroidRecoverySession.Mode, biometrics: Boolean = false) : AutoCloseable {
+    private class Fixture(mode: AndroidRecoverySession.Mode, biometrics: Boolean = false,
+        method: WalletCredentialMethod = WalletCredentialMethod.PIN) : AutoCloseable {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         val root = FrameLayout(activity)
@@ -51,6 +52,7 @@ class RecoveryPublicHandoffTest {
         var sessions = 0
         var safe = true
         var afterCredential: () -> Unit = {}
+        var afterCredentialCancelled: () -> Unit = {}
         val results = mutableListOf<Result<Unit>>()
         val checkedSetup = CheckedRecoverySetup()
         val coordinator = checkedSetup.coordinator
@@ -60,8 +62,9 @@ class RecoveryPublicHandoffTest {
             root.addView(flutter)
             activity.setContentView(root)
             overlay = AndroidRecoveryOwner(activity, { sessions++; session }, AndroidVaultProfile.TEE, coordinator,
-                mode = mode, setupUseBiometrics = biometrics, safe = { safe },
+                mode = mode, setupMethod = method, setupUseBiometrics = biometrics, safe = { safe },
                 credentialAccepted = { afterCredential() },
+                credentialCancelled = { afterCredentialCancelled() },
                 publicPhase = { phase, later ->
                     assertTrue(overlay.detachForPublic())
                     phases.add(phase)
@@ -99,6 +102,45 @@ class RecoveryPublicHandoffTest {
             checkedSetup.close()
             controller.pause().stop().destroy()
             check(fonts.delete())
+        }
+    }
+
+    @Test fun repeatedSetBackCanSwitchBothCredentialMethodsWithoutStartingRecovery() {
+        for (initial in WalletCredentialMethod.entries) {
+            Fixture(AndroidRecoverySession.Mode.RESTORE, method = initial).use { f ->
+                val other = if (initial == WalletCredentialMethod.PIN)
+                    WalletCredentialMethod.PASSWORD else WalletCredentialMethod.PIN
+                var returns = 0
+                for ((index, method) in listOf(initial, other, initial, other).withIndex()) {
+                    val driver = CredentialOperationTestDriver((index + 1).toString().repeat(64))
+                    f.afterCredentialCancelled = { returns++; driver.owner.completed("cancelled") }
+                    if (index == 0) f.overlay.start(driver.owner)
+                    else f.overlay.restartCredential(driver.owner, method, false)
+                    f.settle()
+                    assertEquals("set", driver.fields["purpose"])
+                    assertEquals(if (method == WalletCredentialMethod.PIN) "pin" else "password", driver.fields["method"])
+                    assertEquals(0, f.sessions)
+                    assertEquals(0, f.checkedSetup.checks)
+                    assertTrue(f.phases.isEmpty())
+                    assertTrue(f.results.isEmpty())
+                    if (index < 3) {
+                        val revoked = mutableListOf<CredentialOperationStep>()
+                        driver.owner.revoke(revoked::add)
+                        f.settle()
+                        assertEquals(1, revoked.size)
+                        assertEquals(index + 1, returns)
+                        assertTrue(f.overlay.isPubliclyDetached)
+                    } else {
+                        f.overlay.cancelSetup(VaultFailureCode.CANCELLED)
+                        f.settle()
+                        assertEquals(VaultFailureCode.CANCELLED,
+                            (f.results.single().exceptionOrNull() as VaultFailure).code)
+                        assertEquals(3, returns)
+                        driver.complete(f.results.single())
+                    }
+                    driver.owner.close()
+                }
+            }
         }
     }
 
