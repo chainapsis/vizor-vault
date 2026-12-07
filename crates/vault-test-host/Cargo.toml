@@ -97,5 +97,7 @@ zip32 = "0.2"
 zcash_proofs = { package = "zakura-proofs", version = "=5.4.0", default-features = false }
 
 [dev-dependencies]
+# Allocation bound of the post-quantum funding parser. This workspace.
+vault-pq = { path = "../vault-pq" }
 # Temporary output directories for fixture tests. MIT OR Apache-2.0.
 tempfile = "3"

@@ -2139,6 +2139,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "vault-core",
+ "vault-pq",
  "vault-protocol",
  "vault-store",
  "zakura-address 5.4.0",

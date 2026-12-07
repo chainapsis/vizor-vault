@@ -155,8 +155,9 @@ fn turning_the_setting_off_after_review_refuses_signing() {
         let approved = reviewed.review().hash();
         enable(false);
         enable(back_on);
+        // The empty record shows that the refusal precedes custody.
         assert_eq!(
-            reviewed.sign(&record, None, approved).unwrap_err(),
+            reviewed.sign(&[], None, approved).unwrap_err(),
             VaultNativeStatus::PqTransparentSigningDisabled
         );
     }
@@ -188,7 +189,7 @@ fn mainnet_is_refused_at_review_and_at_signing() {
     let approved = reviewed.review().hash();
     select(NetworkId::Mainnet, &record);
     assert_eq!(
-        reviewed.sign(&record, None, approved).unwrap_err(),
+        reviewed.sign(&[], None, approved).unwrap_err(),
         VaultNativeStatus::NetworkMismatch
     );
     // The seed owner refuses Mainnet by itself as well.
