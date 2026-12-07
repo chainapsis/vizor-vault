@@ -279,6 +279,10 @@ void main() {
     await oldRefresh;
     expect(app.hasViewingContext, isTrue);
     expect(app.homeAccountLabel, 'Account 0');
-    expect(vault.authenticatedInspections, 2);
+    expect(
+      vault.authenticatedInspections,
+      1,
+      reason: 'Native base-context readback retains the selected grace session without another credential',
+    );
   });
 }

@@ -9,6 +9,8 @@ environment:
 dependencies:
   # Official Material Design widgets for the Flutter app from flutter/packages.
   material_ui: 1.0.0
+  # Official iOS button behavior for the native-matched PIN delete control.
+  cupertino_ui: 1.1.6
   # Renders Home's bundled 3D padlock, studio lighting and articulated pose.
   # Requires Flutter GPU/Impeller; failure stays inside Home's visual slot.
   flutter_scene: 0.24.3
@@ -39,6 +41,8 @@ flutter:
     - assets/brand/vizor_wallet_helmet.png
     - assets/brand/vizor_shield.png
     - assets/marks/vault-lock.webp
+    - assets/icons/pin-delete-ios-light.png
+    - assets/icons/pin-delete-ios-dark.png
     - assets/fonts/licenses/OFL-Geist.txt
     - assets/fonts/licenses/OFL-YoungSerif.txt
     - assets/fonts/licenses/Apache-2.0-MaterialSymbols.txt

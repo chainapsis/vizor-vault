@@ -13,6 +13,7 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
+import 'package:vizor_vault/features/home/state/home_attention.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -402,6 +403,26 @@ void main() {
         calls.where((call) => call.method == 'endQrPresentation'),
         hasLength(2),
       );
+      final controller = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      // The native-selected session can survive Auto-lock's grace period.
+      // Its interrupted response still requires a visible notice before Scan.
+      expect(
+        controller.pendingHomeAttention?.kind,
+        HomeAttentionKind.unconfirmed,
+      );
+      await _pumpSharedRoute(tester);
+      expect(
+        find.byKey(const ValueKey('home-attention-sheet')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        vaultControl(VaultSemanticIds.actionClose).hitTestable(),
+      );
+      await _pumpSharedRoute(tester);
+      expect(controller.pendingHomeAttention, isNull);
+      expect(controller.requests.hasUnconfirmedResponse, isTrue);
       await tester.ensureVisible(
         vaultControl(VaultSemanticIds.actionScanRequest),
       );
@@ -411,6 +432,7 @@ void main() {
       await _pumpSharedRoute(tester);
       unified.emitCandidate();
       await _pumpSharedRoute(tester);
+      expect(controller.stage, AppStage.requestReview);
       expect(unified.starts, hasLength(3));
       expect(service.starts, isEmpty);
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);

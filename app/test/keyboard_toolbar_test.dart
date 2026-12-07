@@ -173,6 +173,10 @@ void main() {
       expect(find.byType(EditableText), findsNothing);
       expect(find.text(_fixture), findsNothing);
       for (final call in calls) {
+        if (call.method == 'attachKeyboardFrame') {
+          expect(call.arguments, isNull);
+          continue;
+        }
         expect(call.method, 'update');
         expect((call.arguments as Map).keys.toSet(), {'visible', 'dark'});
         expect(
@@ -328,7 +332,8 @@ void main() {
     await tester.enterText(find.byType(TextField), 'public');
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
-    expect(calls, isEmpty);
+    expect(calls.map((call) => call.method), ['attachKeyboardFrame']);
+    expect(calls.single.arguments, isNull);
   });
 
   testWidgets(

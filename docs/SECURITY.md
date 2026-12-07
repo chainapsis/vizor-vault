@@ -49,8 +49,52 @@ Each vault has one native credential:
 Every occupied slot is checked. Exactly one match opens that vault, no match is
 a credential mismatch, and multiple matches are a storage fault. Opening keeps
 only the selected slot key and non-spending viewing identity in the session.
-Lock, actual background/phone lock and selection change retire them. Opening a
-vault never authorizes later signing or phrase display.
+Explicit Lock, observed device lock and selection change retire them. Actual
+background follows [Auto-lock and background privacy](#auto-lock-and-background-privacy).
+Opening a vault never authorizes later signing or phrase display.
+
+### Auto-lock and background privacy
+
+Auto-lock is one native-authoritative, app-wide preference: Immediately (0s),
+After 30 seconds (the fresh-install default), or After 1 minute (60s). The
+general native channel accepts exactly `autoLockRead {version:1}` and
+`autoLockSet {version:1,delaySeconds:0|30|60}` and returns exactly
+`{version:1,delaySeconds:0|30|60}` after persistence and readback. Reject bools,
+floats, unknown fields and other values. Errors are `invalid_argument` or
+`auto_lock_unavailable`. Only an absent fresh-install preference means 30s;
+corrupt/unreadable state enforces immediate lock and an explicit settings error.
+Do not silently substitute a Dart preference, migrate development state, or
+persist an unlocked session/deadline. A change applies to the next background
+epoch; restart begins locked.
+
+One process-level native owner coalesces lifecycle callbacks and starts a
+sleep-inclusive monotonic deadline only on actual background, not transient
+inactivity during Control Center or a known OS prompt. A timer callback is not
+deadline authority: recheck expiry before foreground/protected admission.
+Returning before expiry preserves only the already-open selected base-vault
+session, as confirmed by native readback. Flutter cannot infer that authority
+from its stored delay, an elapsed timer or public locked-storage inventory.
+Stale callbacks cannot affect a successor. Deny admission before entering the
+existing idempotent lock/drain path at expiry.
+
+Observed phone/device lock overrides grace immediately. Android observes the
+dynamically registered `ACTION_SCREEN_OFF` non-interactive signal and rechecks
+`PowerManager.isInteractive` and `KeyguardManager.isDeviceLocked`. iOS observes
+`protectedDataWillBecomeUnavailableNotification` and rechecks
+`isProtectedDataAvailable`; public protected-data signals do not establish that
+every physical quick-lock race was observed. Verify that boundary on the target
+phone and retain protection if it cannot be confirmed. Never use private OS
+notifications. Unlocking the phone does not open a vault.
+
+The global native snapshot/capture cover and Android `FLAG_SECURE` remain
+immediate. Clear and hide all in-progress PIN/password, revealed input, editing
+state, recovery/quiz/extra-word data and pending approvals on inactivity or
+background, including during grace. Retire scan/review/QR/phrase/account work
+and hidden passphrase contexts under their existing cleanup/drain rules; no
+protected action, input or approval resumes automatically. Grace delays only
+selection locking, never private-operation retirement. Explicit Lock, removal,
+selection replacement, capture-policy failure and storage faults still lock
+immediately. Keep protected-action deadlines and QR auto-close independent.
 
 The native single writer commits every mutation through a temporary file,
 `fsync`, atomic replacement, directory `fsync` and exact readback before Rust
@@ -426,8 +470,10 @@ storage again. Dart stores no inventory-authentication cache.
 Observe public inventory at cold entry, after protected-storage operations, on
 actual foreground return and explicit retry. Temporary busy/inactive results
 preserve the current surface and last verified public snapshot. Actual
-background/lock revokes private operations and selection; return to credential
-entry under the native owner. Returning from account, phrase, address or signing
+background immediately revokes private operations; selection retention follows
+[Auto-lock](#auto-lock-and-background-privacy). Native retirement or an
+unconfirmed retained session returns to confirmed Lock/credential entry.
+Returning from account, phrase, address or signing
 pages does not perform another protected read.
 
 Only exact native `vault_custody_missing` and `vault_custody_corrupt` results

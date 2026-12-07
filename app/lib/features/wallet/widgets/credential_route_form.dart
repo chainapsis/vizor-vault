@@ -12,6 +12,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/motion/shaker.dart';
 import '../../../core/design/widgets/grouped.dart';
+import '../../../core/design/widgets/keyboard_inset_motion.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/step_progress.dart';
@@ -151,7 +152,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           MatrixUtils.transformRect(
             heading.getTransformTo(field),
             heading.paintBounds,
-          ).inflate(12),
+          ),
         );
         if (withHeading.height <= scrollable.position.viewportDimension) {
           rect = withHeading;
@@ -375,27 +376,19 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         ],
       );
     }
-    final compactCurrentPassword =
-        frame.flow == CredentialFlow.change &&
-        frame.purpose == CredentialPurpose.current &&
-        frame.method == CredentialMethod.password &&
-        MediaQuery.viewInsetsOf(context).bottom > 0;
+    final progress = frame.method == CredentialMethod.password
+        ? KeyboardInsetScope.progressOf(context)
+        : 0.0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (!frame.isSetup || frame.method == CredentialMethod.pin) ...[
           ExcludeSemantics(
             child: VaultLogoMetal(
-              size: compactCurrentPassword ? 36 : VaultLogoMetal.promptSize,
+              size: VaultLogoMetal.promptSize - 20 * progress,
             ),
           ),
-          SizedBox(
-            height: compactCurrentPassword
-                ? 12
-                : compact
-                ? VaultSpace.xs
-                : 28,
-          ),
+          SizedBox(height: compact ? VaultSpace.xs : 28 - 16 * progress),
         ],
         CredentialTitle(_prompt, availableWidth: width),
         if (_detail case final detail?) ...[
@@ -412,10 +405,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     );
   }
 
+  String get _statusText => frame.signing == null ? (_feedback ?? '') : '';
+
   Widget _status(BuildContext context) => Semantics(
     liveRegion: _feedback != null,
     child: Text(
-      frame.signing == null ? (_feedback ?? '') : '',
+      _statusText,
       textAlign: TextAlign.center,
       style: context.type.footnote.copyWith(color: context.colors.danger),
     ),
@@ -479,6 +474,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   Widget _rules(BuildContext context) {
     final rules = _password.rules;
+    final progress = KeyboardInsetScope.progressOf(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
@@ -496,7 +492,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
             ),
           ])
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
+              padding: EdgeInsets.symmetric(vertical: 5 * (1 - progress)),
               child: Row(
                 children: [
                   ExcludeSemantics(
@@ -550,70 +546,137 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         child: child,
       );
 
+  double _pinSwitchHeight(BuildContext context, double width) {
+    final style = context.type.caption.copyWith(
+      fontSize: 14,
+      height: 16 / 14,
+      fontWeight: FontWeight.w500,
+    );
+    var height = 0.0;
+    for (final action in frame.actions) {
+      if (action != CredentialAction.switchToPassword &&
+          action != CredentialAction.switchToPin) {
+        continue;
+      }
+      final text = TextPainter(
+        text: TextSpan(
+          text: action == CredentialAction.switchToPassword
+              ? 'Use a password'
+              : 'Use a 6-digit PIN',
+          style: style,
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: math.max(1, width - 24 - 16 - 4));
+      height += math.max(44, text.height + 8);
+      text.dispose();
+    }
+    return height;
+  }
+
+  double _pinStatusHeight(BuildContext context, double width) {
+    final text = TextPainter(
+      text: TextSpan(text: _statusText, style: context.type.footnote),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: math.max(1, width));
+    // Keep the ordinary spacing, but let wrapped feedback and the 14pt dots
+    // determine the minimum at enlarged text before fitting the keypad.
+    final height = math.max(96.0, 14 + 12 + text.height);
+    text.dispose();
+    return height;
+  }
+
   Widget _pinBody(BuildContext context, BoxConstraints bounds) {
     final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
-    final side = ((width - 48) / 3).clamp(44.0, 76.0);
-    return SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: bounds.maxHeight),
-        child: IntrinsicHeight(
+    final widthSide = ((width - 48) / 3).clamp(44.0, 76.0);
+    final bottom = math.max(MediaQuery.paddingOf(context).bottom, 16.0);
+    final switchHeight = _pinSwitchHeight(context, width);
+    final statusHeight = _pinStatusHeight(context, width);
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
           child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              24,
-              16,
-              24,
-              math.max(MediaQuery.paddingOf(context).bottom, 16),
-            ),
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: SizedBox(
-                width: width,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _heading(context, width),
-                    Expanded(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 96),
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Shaker(
-                                key: _shake,
-                                child: VaultPinDots(
-                                  length: _count,
-                                  error:
-                                      frame.feedback != CredentialFeedback.none,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              _status(context),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Tight outer height makes the keypad's LayoutBuilder compatible
-                    // with the scrollable intrinsic composition at enlarged text.
-                    SizedBox(
-                      height: side * 4 + 16 * 3 + 32,
-                      child: VaultPinKeypad(
-                        onDigit: _digit,
-                        onDelete: _delete,
-                        enabled: _enabled,
-                        canDelete: _enabled && _count > 0,
-                        focusNode: _primaryFocus,
-                      ),
-                    ),
-                    ..._switches(context),
-                  ],
-                ),
-              ),
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+            child: Center(
+              child: SizedBox(width: width, child: _heading(context, width)),
             ),
           ),
         ),
-      ),
+        SliverLayoutBuilder(
+          builder: (context, constraints) {
+            // Like the native keypad, fit keys into the actual space left
+            // after the rendered heading. Keep scrolling when even 44pt keys
+            // and full-size guidance cannot fit at enlarged text or short height.
+            final remaining = math.max(
+              0.0,
+              constraints.viewportMainAxisExtent -
+                  constraints.precedingScrollExtent,
+            );
+            final heightSide =
+                (remaining - bottom - switchHeight - statusHeight - 48 - 32) /
+                4;
+            final side = math.min(widthSide, math.max(44.0, heightSide));
+            final keypadHeight = side * 4 + 48 + 32;
+            final height = math.max(
+              remaining,
+              statusHeight + keypadHeight + switchHeight + bottom,
+            );
+            return SliverToBoxAdapter(
+              child: SizedBox(
+                height: height,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, bottom),
+                  child: Center(
+                    child: SizedBox(
+                      width: width,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Shaker(
+                                    key: _shake,
+                                    child: VaultPinDots(
+                                      length: _count,
+                                      error:
+                                          frame.feedback !=
+                                          CredentialFeedback.none,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _status(context),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Center(
+                            child: SizedBox(
+                              width: side * 3 + 48,
+                              height: keypadHeight,
+                              child: VaultPinKeypad(
+                                onDigit: _digit,
+                                onDelete: _delete,
+                                enabled: _enabled,
+                                canDelete: _enabled && _count > 0,
+                                focusNode: _primaryFocus,
+                              ),
+                            ),
+                          ),
+                          ..._switches(context),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 
@@ -678,9 +741,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         frame.feedback == CredentialFeedback.confirmationMismatch;
     final passwordError =
         !confirmationError && frame.feedback != CredentialFeedback.none;
-    final compact =
-        frame.purpose == CredentialPurpose.unlock &&
-        MediaQuery.viewInsetsOf(context).bottom > 0;
+    final progress = pin ? 0.0 : KeyboardInsetScope.progressOf(context);
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
         : LayoutBuilder(
@@ -690,7 +751,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
                     24,
-                    compact ? VaultSpace.xs : 16,
+                    16,
                     24,
                     16 +
                         (frame.isSetup &&
@@ -714,10 +775,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                                 520.0,
                                 math.max(0.0, bounds.maxWidth - 48),
                               ),
-                              compact: compact,
+                              compact: false,
                             ),
                           ),
-                          SizedBox(height: compact ? VaultSpace.xs : 28),
+                          SizedBox(
+                            height: 28 - (frame.isSetup ? 20 : 4) * progress,
+                          ),
                           if (_enabled) ...[
                             _passwordRegion(
                               Shaker(
@@ -843,6 +906,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           navigationControl: navigationControl,
           navigationAtEnd: trailingClose,
           body: body,
+          bodyTopOverlap: !pin && frame.purpose == CredentialPurpose.unlock
+              ? 43 * progress
+              : 0,
           actions: pin
               ? const []
               : [
@@ -900,59 +966,63 @@ class _RetiredPasswordField extends StatelessWidget {
   final bool error;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
-    decoration: ShapeDecoration(
-      color: context.colors.surface,
-      shadows: VaultShadows.raised(context.colors),
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.circular(VaultRadius.row),
-        side: BorderSide(
-          color: error ? context.colors.danger : Colors.transparent,
-          width: VaultStroke.outline,
+  Widget build(BuildContext context) {
+    final progress = KeyboardInsetScope.progressOf(context);
+    return Container(
+      constraints: BoxConstraints(minHeight: 76 - 12 * progress),
+      padding: EdgeInsets.fromLTRB(16, 10 - 2 * progress, 8, 7 - 5 * progress),
+      decoration: ShapeDecoration(
+        color: context.colors.surface,
+        shadows: VaultShadows.raised(context.colors),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(VaultRadius.row),
+          side: BorderSide(
+            color: error ? context.colors.danger : Colors.transparent,
+            width: VaultStroke.outline,
+          ),
         ),
       ),
-    ),
-    child: Row(
-      children: [
-        Expanded(
-          child: Semantics(
-            label: semanticLabel ?? label,
-            enabled: false,
-            excludeSemantics: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  label,
-                  style: context.type.footnote.copyWith(
-                    color: context.colors.inkSecondary,
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              label: semanticLabel ?? label,
+              enabled: false,
+              excludeSemantics: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: context.type.footnote.copyWith(
+                      color: context.colors.inkSecondary,
+                    ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Text('\u200b', style: context.type.body),
-                ),
-              ],
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4 - 3 * progress),
+                    child: Text('\u200b', style: context.type.body),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        Semantics(
-          button: true,
-          enabled: false,
-          label: 'Show ${(semanticLabel ?? label).toLowerCase()}',
-          excludeSemantics: true,
-          child: SizedBox.square(
-            dimension: 48,
-            child: Icon(
-              VaultIcons.eye,
-              size: 22,
-              color: context.colors.inkSecondary,
+          Semantics(
+            button: true,
+            enabled: false,
+            label: 'Show ${(semanticLabel ?? label).toLowerCase()}',
+            excludeSemantics: true,
+            child: SizedBox.square(
+              dimension: 48,
+              child: Icon(
+                VaultIcons.eye,
+                size: 22,
+                color: context.colors.inkSecondary,
+              ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }

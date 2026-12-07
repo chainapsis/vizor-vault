@@ -11,15 +11,18 @@ import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/secret_route_contract.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_heading_layout.dart';
 
 import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/keyboard_geometry_fixture.dart';
 
 const _codec = StandardMethodCodec();
 const _shared = MethodChannel('com.keplr.vizor.vault/native');
@@ -57,7 +60,13 @@ Future<Object?> _native(String method, Object? arguments) {
   return result.future;
 }
 
-Future<void> _paint(WidgetTester tester) async {
+Future<void> _paint(WidgetTester tester, {bool settleKeyboard = true}) async {
+  if (settleKeyboard) {
+    // Static viewport actors use a settled OS frame. Animation actors supply
+    // their own start/end frames and disable this fixture.
+    final inset = tester.view.viewInsets.bottom / tester.view.devicePixelRatio;
+    await announceKeyboardFrame(tester, startInset: inset, endInset: inset);
+  }
   for (var i = 0; i < 3; i++) {
     await tester.pump();
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -149,6 +158,160 @@ void main() {
     await _paint(tester);
   }
 
+  for (final height in [812.0, 568.0]) {
+    testWidgets(
+      'duplicate PIN feedback remains readable at 200 percent / height=$height',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(375, height);
+        tester.view.padding = const FakeViewPadding(top: 50, bottom: 34);
+        tester.view.viewPadding = const FakeViewPadding(top: 50, bottom: 34);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(() {
+          debugDefaultTargetPlatformOverride = null;
+          tester.view.resetDevicePixelRatio();
+          tester.view.resetPhysicalSize();
+          tester.view.resetPadding();
+          tester.view.resetViewPadding();
+          tester.platformDispatcher.clearTextScaleFactorTestValue();
+        });
+        await mount(tester);
+        await present(tester, {
+          ..._frame(
+            flow: 'setupCreate',
+            purpose: 'set',
+            actions: const ['back'],
+          ),
+          'feedback': 'duplicate',
+        });
+        await activate(tester);
+        await tester.pumpAndSettle();
+        final feedback = find.text(
+          'Another vault uses this PIN. Choose a different PIN.',
+        );
+        await tester.ensureVisible(feedback);
+        await tester.pumpAndSettle();
+        final scroll = find.descendant(
+          of: find.byType(CredentialRouteForm),
+          matching: find.byType(CustomScrollView),
+        );
+        final viewport = tester.getRect(scroll);
+        final message = tester.getRect(feedback);
+        expect(message.top, greaterThanOrEqualTo(viewport.top));
+        expect(message.bottom, lessThanOrEqualTo(viewport.bottom));
+        final zero = find.bySemanticsIdentifier('vault.credential.pin.key.0');
+        await tester.ensureVisible(zero);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(zero).shortestSide, greaterThanOrEqualTo(44));
+        expect(tester.getRect(zero).bottom, lessThanOrEqualTo(height - 34));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final scenario in [
+    (name: 'unlock', frame: _frame()),
+    (
+      name: 'set',
+      frame: _frame(
+        flow: 'setupCreate',
+        purpose: 'set',
+        actions: const ['back'],
+      ),
+    ),
+    (
+      name: 'confirm',
+      frame: _frame(
+        flow: 'setupRestore',
+        purpose: 'confirm',
+        actions: const ['back'],
+      ),
+    ),
+    (
+      name: 'current',
+      frame: _frame(
+        flow: 'change',
+        purpose: 'current',
+        actions: const ['back'],
+      ),
+    ),
+    (
+      name: 'remove',
+      frame: _frame(
+        flow: 'removal',
+        purpose: 'delete',
+        actions: const ['cancel'],
+      ),
+    ),
+    (
+      name: 'sign',
+      frame: _frame(
+        flow: 'signing',
+        purpose: 'authorize',
+        actions: const ['cancel'],
+        signing: {'kind': 'amount', 'display': '0.0003 ZEC'},
+      ),
+    ),
+  ]) {
+    for (final largeText in [false, true]) {
+      testWidgets(
+        '12 mini PIN fits or retains accessible scrolling: ${scenario.name} / large=$largeText',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = largeText
+              ? const Size(375, 568)
+              : const Size(375, 812);
+          tester.view.padding = const FakeViewPadding(top: 50, bottom: 34);
+          tester.view.viewPadding = const FakeViewPadding(top: 50, bottom: 34);
+          if (largeText) tester.platformDispatcher.textScaleFactorTestValue = 2;
+          addTearDown(() {
+            debugDefaultTargetPlatformOverride = null;
+            tester.view.resetDevicePixelRatio();
+            tester.view.resetPhysicalSize();
+            tester.view.resetPadding();
+            tester.view.resetViewPadding();
+            tester.platformDispatcher.clearTextScaleFactorTestValue();
+          });
+          await mount(tester);
+          await present(tester, scenario.frame);
+          await activate(tester);
+          await tester.pumpAndSettle();
+          final scroll = find.descendant(
+            of: find.byType(CredentialRouteForm),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  axisDirectionToAxis(widget.axisDirection) == Axis.vertical,
+            ),
+          );
+          final position = tester.state<ScrollableState>(scroll).position;
+          if (largeText) {
+            expect(position.maxScrollExtent, greaterThan(0));
+            await tester.drag(scroll, const Offset(0, -1200));
+            await tester.pumpAndSettle();
+          } else {
+            expect(
+              position.maxScrollExtent,
+              closeTo(0, .01),
+              reason:
+                  'viewport=${position.viewportDimension}, '
+                  'keypad=${tester.getSize(find.byType(VaultPinKeypad)).height}',
+            );
+          }
+          final key = find.bySemanticsIdentifier('vault.credential.pin.key.0');
+          expect(tester.getSize(key).shortestSide, greaterThanOrEqualTo(44));
+          expect(
+            tester.getRect(key).bottom,
+            lessThanOrEqualTo(largeText ? 568 - 34 : 812 - 34),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final state in ['empty', 'mismatching', 'matching']) {
       testWidgets('${platform.name} password match guidance: $state', (
@@ -230,6 +393,84 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final setup in [false, true]) {
+      testWidgets(
+        '${platform.name} Option A shares keyboard progress across mark fields and dock setup=$setup',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = platform;
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = const Size(375, 812)
+            ..padding = const FakeViewPadding(top: 50, bottom: 34)
+            ..viewPadding = const FakeViewPadding(top: 50, bottom: 34);
+          addTearDown(() {
+            tester.view.reset();
+            debugDefaultTargetPlatformOverride = null;
+          });
+          await mount(tester);
+          await present(
+            tester,
+            _frame(
+              flow: setup ? 'setupCreate' : 'unlock',
+              purpose: setup ? 'set' : 'unlock',
+              method: 'password',
+              actions: setup ? const ['back'] : const ['switchToPin'],
+            ),
+          );
+          await activate(tester);
+          final title = find.byType(CredentialTitle);
+          final restingTitleTop = tester.getRect(title).top;
+          await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
+          for (final t in [0.0, .125, .25, .5, .75, .875, 1.0]) {
+            tester.view.viewInsets = FakeViewPadding(bottom: 340 * t);
+            await _paint(tester, settleKeyboard: false);
+            for (final field in find.byType(VaultSecretTextField).evaluate()) {
+              expect(
+                tester.getSize(find.byWidget(field.widget)).height,
+                closeTo(76 - 12 * t, .01),
+              );
+            }
+            if (!setup) {
+              expect(
+                tester
+                    .widget<VaultLogoMetal>(
+                      find.descendant(
+                        of: find.byType(CredentialRouteForm),
+                        matching: find.byType(VaultLogoMetal),
+                      ),
+                    )
+                    .size,
+                closeTo(56 - 20 * t, .01),
+              );
+            } else {
+              expect(tester.getRect(title).top, closeTo(restingTitleTop, .01));
+            }
+            expect(tester.takeException(), isNull);
+          }
+          if (setup) {
+            expect(find.text('Both entries match'), findsOneWidget);
+            final rule = tester.getRect(find.text('Both entries match'));
+            final action = tester.getRect(
+              find.descendant(
+                of: find.byType(CredentialRouteForm),
+                matching: find.byType(VaultButton),
+              ),
+            );
+            expect(rule.bottom, lessThanOrEqualTo(action.top - 12));
+          }
+          await announceKeyboardFrame(tester, startInset: 340, endInset: 0);
+          for (final t in [.875, .5, .25, 0.0]) {
+            tester.view.viewInsets = FakeViewPadding(bottom: 340 * t);
+            await _paint(tester, settleKeyboard: false);
+            expect(
+              tester.getSize(find.byType(VaultSecretTextField).first).height,
+              closeTo(76 - 12 * t, .01),
+            );
+          }
+          expect(tester.getRect(title).top, closeTo(restingTitleTop, .01));
+        },
+      );
+    }
     for (final scenario in [
       'rising keyboard',
       'initial inset',
@@ -318,29 +559,21 @@ void main() {
             );
             final viewport = tester.getRect(find.byWidget(scrollable.widget));
             const lowerClearance = 12.0;
-            expect(
-              viewport.bottom,
-              closeTo(
-                tester.view.physicalSize.height -
-                    340 -
-                    (platform == TargetPlatform.iOS ? 64 : 0),
-                .01,
-              ),
-            );
             final dock = tester.getRect(
               find.descendant(
                 of: find.byType(CredentialRouteForm),
                 matching: find.byType(Dock),
               ),
             );
+            expect(viewport.bottom, closeTo(dock.top, .01));
             expect(field.top, greaterThanOrEqualTo(viewport.top));
             expect(
               field.bottom,
               lessThanOrEqualTo(viewport.bottom - lowerClearance),
             );
             expect(
-              dock.top,
-              greaterThanOrEqualTo(tester.view.physicalSize.height - 340),
+              dock.bottom,
+              closeTo(tester.view.physicalSize.height - 340, .01),
             );
             if (scenario == 'confirmation') {
               final rule = tester.getRect(find.text('Both entries match'));
@@ -621,7 +854,7 @@ void main() {
     }
 
     testWidgets(
-      '${platform.name} password dock stays full width behind IME and returns after outside dismissal',
+      '${platform.name} password dock rides above IME and returns after outside dismissal',
       (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         tester.view.devicePixelRatio = 1;
@@ -649,8 +882,11 @@ void main() {
         tester.view.viewInsets = const FakeViewPadding(bottom: 340);
         await _paint(tester);
         await tester.pumpAndSettle();
-        expect(tester.getRect(submit), before);
-        expect(before.top, greaterThan(812 - 340));
+        expect(tester.getRect(submit).width, before.width);
+        expect(
+          tester.getRect(find.bySemanticsLabel('Use a 6-digit PIN')).bottom,
+          closeTo(812 - 340 - 12, .01),
+        );
         final field = find.byType(VaultSecretTextField);
         expect(tester.getRect(field).bottom, lessThanOrEqualTo(812 - 340 - 12));
         final scrollable = Scrollable.of(
@@ -988,6 +1224,58 @@ void main() {
       }
     },
   );
+
+  testWidgets('wrong PIN resets painted dots and retry fills one at a time', (
+    tester,
+  ) async {
+    await mount(tester);
+    await present(tester, _frame());
+    await activate(tester);
+    for (var i = 0; i < 6; i++) {
+      tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+    }
+    await _paint(tester);
+    expect(submissions, hasLength(1));
+    final hidden = _native('concealCredential', {
+      ..._identity,
+      'revision': 2,
+      'reason': 'replaced',
+    });
+    await _paint(tester);
+    expect((await hidden as Map)['rendered'], isTrue);
+    await present(tester, {..._frame(), 'revision': 3, 'feedback': 'mismatch'});
+    expect(
+      (await _native('activateCredential', {..._identity, 'revision': 3})
+          as Map)['accepted'],
+      isTrue,
+    );
+    await _paint(tester);
+    for (var entered = 0; entered < 6; entered++) {
+      final dots = find.byType(VaultPinDots);
+      final colors = tester.element(dots).colors;
+      final painted = tester
+          .widgetList<Container>(
+            find.descendant(
+              of: dots,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Container && widget.decoration is BoxDecoration,
+              ),
+            ),
+          )
+          .map((widget) => (widget.decoration! as BoxDecoration).color)
+          .toList();
+      expect(painted, hasLength(6));
+      expect(
+        painted.where((color) => color == colors.surfacePressed),
+        hasLength(6 - entered),
+      );
+      expect(tester.widget<VaultPinDots>(dots).length, entered);
+      tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+      await _paint(tester);
+    }
+    expect(submissions, hasLength(2));
+  });
 
   testWidgets(
     'global PIN is inert until native activation and submits exactly once',

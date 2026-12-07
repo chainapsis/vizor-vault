@@ -185,11 +185,14 @@ Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
 action dock reserves its controls, 12 points between actions and the greater of the
 bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
-actions remain legible and reachable while content moves. The dock stays at the
-original screen bottom, including the bottom safe area, behind the keyboard.
-The body alone avoids the reported keyboard and, on iOS, the native dismiss
-control's 48-point height and 16-point gap. Closing the keyboard reveals the same
-full-width dock. A shared outside-tap action unfocuses editable input on touch
+actions remain legible and reachable while content moves. The scaffold resizes
+above the reported keyboard; its full-width dock follows it, with the last
+action 12 points above a raised keyboard, matching Vizor's mobile footer.
+Interpolate the dock's bottom inset from its resting safe-area value to 12
+using the same keyboard progress as the password components. At rest the dock
+retains the bottom safe-area inset or 16 points. The body stays
+above the dock and, when needed, the iOS dismiss control's 48-point height and
+16-point gap. A shared outside-tap action unfocuses editable input on touch
 as well as pointer devices; composite input regions preserve their hit groups
 without consuming navigation or submit actions.
 When revealing a focused form and its guidance, keep the complete heading in
@@ -415,13 +418,35 @@ The shared PIN/password components render through the global credential route;
 native code owns admission and authorization. `VaultPinKeypad` emits
 digit indices with key feedback disabled and static, value-free semantics;
 it never opens system text input. Empty dots use `surfacePressed`; digit keys
-retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
+retain the shared raised shadow in light mode. Fit PIN keys to both the available
+width and the remaining height after the rendered heading and method action,
+within 44–76 points. Ordinary 375×812 PIN entry has no vertical overflow;
+shorter windows and enlarged text keep scrolling with full-size guidance and
+at least 44-point targets. `VaultSecretTextField` uses a
 bounded password input client, obscured by default, with its persistent public
 label above the input inside the raised card and a trailing eye/eye-off reveal
-button. Use row-radius geometry, 16/10/8/8 card padding, the footnote label and
-body input roles, and a 48-point reveal target with a 22-point glyph. Only focus
+button. Use row-radius geometry, the footnote label and body input roles, and a
+48-point reveal target with a 22-point glyph. At ordinary text scale the card
+interpolates from 76 to 64 points as the keyboard rises; outer padding changes
+from 16/10/8/7 to 16/8/8/2 and input vertical padding from 4 to 1. Enlarged text
+can grow beyond those minimums. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
+The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
+on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
+progress value from the engine's current inset and those endpoints; use it for
+password card, prompt-mark, spacing and dock geometry, with no independent
+animation clock, guessed keyboard height or focus-triggered size switch.
+Retarget interruption/reversal from current progress. Floating/hardware absence
+has zero docked inset; Android receives geometry without an iOS check control.
+Ordinary focus loss retains the chosen reveal state; submission, route exit,
+input retirement, lock and lifecycle interruption still clear and hide it.
+PIN feedback never fills an empty dot: retry dots reflect only newly entered
+digits, including while the error message remains visible.
+The PIN delete control has no raised circle. On iOS, use the exported default-
+weight `delete.backward.fill` at its natural 35⅔×29⅓-point extent (28-point
+symbol configuration), with platform button press feedback. Android retains
+its native 28-point erase vector. Hide the control while the PIN is empty.
 The global credential form scrolls the focused label, entire input and reveal
 control into the body viewport with at least 12 points above its visible bottom
 (the keyboard or action dock)
