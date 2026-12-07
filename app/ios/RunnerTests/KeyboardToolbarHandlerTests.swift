@@ -71,6 +71,77 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     }
   }
 
+  func testBottomInsetExcludesFloatingHardwareSafeAreaAndInvalidGeometry() {
+    let view = KeyboardInsetTestView(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+    XCTAssertEqual(VaultKeyboardToolbarHandler.dockedBottomInset(
+      CGRect(x: 0, y: 552, width: 393, height: 300), in: view), 300)
+    XCTAssertEqual(VaultKeyboardToolbarHandler.dockedBottomInset(
+      CGRect(x: 0, y: -10, width: 393, height: 862), in: view), 852)
+    for frame in [CGRect.zero, CGRect(x: 0, y: 852, width: 393, height: 300),
+                  CGRect(x: 0, y: 818, width: 393, height: 34),
+                  CGRect(x: 50, y: 552, width: 300, height: 300),
+                  CGRect(x: 0, y: 400, width: 393, height: 300),
+                  CGRect.infinite, CGRect(x: CGFloat.nan, y: 0, width: 393, height: 300)] {
+      XCTAssertEqual(VaultKeyboardToolbarHandler.dockedBottomInset(frame, in: view), 0)
+    }
+  }
+
+  func testKeyboardFrameConvertsScreenCoordinatesAndReportsHideWithoutToolbarRequest() async throws {
+    let fixture = KeyboardToolbarFixture()
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let previous = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene), root = UIViewController()
+    window.rootViewController = root; window.makeKeyAndVisible(); root.loadViewIfNeeded()
+    fixture.view.frame = CGRect(x: 20, y: 40, width: 300, height: 500)
+    root.view.addSubview(fixture.view)
+    defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    let begin = CGRect(x: 0, y: 500, width: 300, height: 200)
+    let end = CGRect(x: 0, y: 300, width: 300, height: 200)
+    func post(_ start: CGRect, _ finish: CGRect, local: Bool = true) {
+      fixture.notifications.post(name: UIResponder.keyboardWillChangeFrameNotification, object: window.screen,
+        userInfo: [UIResponder.keyboardFrameBeginUserInfoKey: NSValue(cgRect: fixture.view.convert(start, to: window.screen.coordinateSpace)),
+                   UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: fixture.view.convert(finish, to: window.screen.coordinateSpace)),
+                   UIResponder.keyboardIsLocalUserInfoKey: local])
+    }
+    post(begin, end)
+    XCTAssertEqual(fixture.messenger.keyboardFrames.last?["startInset"], 0)
+    XCTAssertEqual(fixture.messenger.keyboardFrames.last?["endInset"], 200)
+    XCTAssertNil(fixture.button)
+    post(end, begin)
+    XCTAssertEqual(fixture.messenger.keyboardFrames.last?["startInset"], 200)
+    XCTAssertEqual(fixture.messenger.keyboardFrames.last?["endInset"], 0)
+    let count = fixture.messenger.keyboardFrames.count
+    post(begin, end, local: false)
+    XCTAssertEqual(fixture.messenger.keyboardFrames.count, count)
+    await fixture.drain()
+  }
+
+  func testAttachRepliesBeforeAsynchronousCurrentGeometryAndReattachReadsAgain() async throws {
+    let fixture = KeyboardToolbarFixture()
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let previous = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene), root = UIViewController()
+    root.view = fixture.view; window.rootViewController = root
+    window.makeKeyAndVisible(); window.layoutIfNeeded()
+    defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    fixture.geometry.frame = CGRect(x: 0, y: fixture.view.bounds.maxY - 200,
+      width: fixture.view.bounds.width, height: 200)
+    var replies = 0
+    fixture.messenger.attachKeyboardFrame { replies += 1 }
+    XCTAssertEqual(replies, 1)
+    XCTAssertTrue(fixture.messenger.keyboardFrames.isEmpty)
+    await fixture.drain()
+    XCTAssertEqual(fixture.messenger.keyboardFrames.last, ["startInset": 200, "endInset": 200])
+    fixture.geometry.frame = .zero
+    fixture.messenger.attachKeyboardFrame { replies += 1 }
+    XCTAssertEqual(replies, 2)
+    XCTAssertEqual(fixture.messenger.keyboardFrames.count, 1)
+    await fixture.drain()
+    XCTAssertEqual(fixture.messenger.keyboardFrames.last, ["startInset": 0, "endInset": 0])
+  }
+
   func testKeyboardReplacement() throws {
     let fixture = KeyboardToolbarFixture()
     fixture.messenger.update(visible: true, dark: true)
@@ -265,6 +336,14 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
   var outgoingMethods: [String] = []
   var outgoingCalls: [FlutterMethodCall] = []
 
+  var keyboardFrames: [[String: Double]] {
+    outgoingCalls.filter { $0.method == "keyboardFrame" }.compactMap { $0.arguments as? [String: Double] }
+  }
+
+  func attachKeyboardFrame(replied: @escaping () -> Void) {
+    handler?(codec.encode(FlutterMethodCall(methodName: "attachKeyboardFrame", arguments: nil)), { _ in replied() })
+  }
+
   func update(visible: Bool, dark: Bool = false) {
     let call = FlutterMethodCall(methodName: "update", arguments: ["visible": visible, "dark": dark])
     handler?(codec.encode(call), { _ in })
@@ -294,6 +373,10 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
 private final class KeyboardToolbarHostView: UIView {
   var endEditingCalls = 0
   override func endEditing(_ force: Bool) -> Bool { endEditingCalls += 1; return true }
+}
+
+private final class KeyboardInsetTestView: UIView {
+  override var safeAreaInsets: UIEdgeInsets { UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 0) }
 }
 
 private final class KeyboardToolbarNativeParent: UIViewController, IOSCredentialNativeParent {

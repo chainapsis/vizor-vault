@@ -46,6 +46,11 @@ final class VaultKeyboardToolbarHandler {
       name: "com.keplr.vizor.vault/keyboard_toolbar", binaryMessenger: messenger
     )
     channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "attachKeyboardFrame", call.arguments == nil || call.arguments is NSNull {
+        result(nil)
+        DispatchQueue.main.async { [weak self] in self?.reportCurrentKeyboardFrame() }
+        return
+      }
       guard call.method == "update",
         let arguments = call.arguments as? [String: Any]
       else {
@@ -78,6 +83,7 @@ final class VaultKeyboardToolbarHandler {
     }
     observe(UIResponder.keyboardWillChangeFrameNotification) { handler, notification in
       guard handler.belongsToHost(notification) else { return }
+      handler.reportKeyboardFrame(notification)
       handler.scheduleLayoutUpdate()
     }
     observe(UIApplication.didBecomeActiveNotification) { handler, _ in
@@ -123,6 +129,34 @@ final class VaultKeyboardToolbarHandler {
     requestedVisible = visible
     requestedDark = dark
     applyRequestedState(forceReport: true)
+  }
+
+  private func reportCurrentKeyboardFrame() {
+    let view = hostViewProvider()
+    let inset = view.flatMap { $0.window == nil ? nil : Self.dockedBottomInset(keyboardFrame($0), in: $0) } ?? 0
+    reportKeyboardFrame(start: inset, end: inset)
+  }
+
+  private func reportKeyboardFrame(_ notification: Notification) {
+    guard let view = hostViewProvider(), let window = view.window,
+          let begin = (notification.userInfo?[UIResponder.keyboardFrameBeginUserInfoKey] as? NSValue)?.cgRectValue,
+          let end = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+    let screen = window.screen.coordinateSpace
+    reportKeyboardFrame(
+      start: Self.dockedBottomInset(screen.convert(begin, to: view), in: view),
+      end: Self.dockedBottomInset(screen.convert(end, to: view), in: view))
+  }
+
+  private func reportKeyboardFrame(start: CGFloat, end: CGFloat) {
+    channel.invokeMethod("keyboardFrame", arguments: ["startInset": Double(start), "endInset": Double(end)])
+  }
+
+  static func dockedBottomInset(_ frame: CGRect, in view: UIView) -> CGFloat {
+    let bounds = view.bounds
+    guard hasDockedKeyboard(frame, bounds: bounds, safeArea: bounds.inset(by: view.safeAreaInsets)),
+          frame.minX <= bounds.minX + 0.5, frame.maxX >= bounds.maxX - 0.5 else { return 0 }
+    let height = frame.intersection(bounds).height
+    return height.isFinite ? max(0, min(bounds.height, height)) : 0
   }
 
   private func applyRequestedState(forceReport: Bool = false) {
