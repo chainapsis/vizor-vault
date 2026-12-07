@@ -1823,7 +1823,14 @@ internal class AndroidVaultCoordinator(
             current.prompt = passcodePresenter.present(authorizationDetail,
                 WalletPasscodePresentationOwner(current.ticket.deadline, current.reservation.credential,
                     cancel = { done ->
-                        if (operation === current) retire(current, VaultFailure(VaultFailureCode.CANCELLED), done)
+                        if (operation === current) {
+                            val preserveFrozenReview = current.intent is Intent.RoundSign &&
+                                current.phase == Phase.AUTHENTICATING &&
+                                current.reservation.credential?.isExplicitRevoke == true &&
+                                current.reservation.owner.isCurrent && activeFailure(current.ticket) == null
+                            retire(current, VaultFailure(VaultFailureCode.CANCELLED), done,
+                                preserveNative = preserveFrozenReview)
+                        }
                         else if (cleanupsPending != 0) cleanupWaiters += done
                         else done(cleanupResult())
                     }) {
