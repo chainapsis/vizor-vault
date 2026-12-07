@@ -149,7 +149,10 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: ListenableBuilder(
             listenable: app,
-            builder: (_, _) => PhraseScreen(controller: app),
+            builder: (_, _) => PhraseScreen(
+              controller: app,
+              accountName: app.accountDisplayName,
+            ),
           ),
         ),
       );

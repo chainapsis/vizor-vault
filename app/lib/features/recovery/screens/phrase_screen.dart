@@ -12,6 +12,7 @@ import '../../wallet/state/account_display_name_controller.dart';
 import '../../../app/app_controller.dart';
 import '../../../app/storage/vault_problem_details.dart';
 import '../../../core/copy/app_copy.dart';
+import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
