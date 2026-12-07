@@ -157,6 +157,15 @@ final class IOSCredentialChannel {
         precondition(Thread.isMainThread)
         guard !replied else { return }
         replied = true
+        if let packet = value as? IOSWordDisplayPacket {
+          guard !self.detached else { packet.close(); reply(nil); return }
+          // The engine retains NSData rather than copying it. Establish an
+          // independent transport allocation before erasing the owned packet.
+          let transport = packet.transportCopy()
+          packet.close()
+          reply(transport)
+          return
+        }
         let encoded = codec.encodeSuccessEnvelope(value)
         guard encoded.count <= IOSCredentialWirePacket.maximumBytes else {
           reply(codec.encodeSuccessEnvelope(IOSCredentialOperationOwner.failure(

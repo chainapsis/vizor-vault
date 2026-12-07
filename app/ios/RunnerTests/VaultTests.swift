@@ -718,6 +718,12 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     }
     return value
   }
+  func wordCall(_ method: String, arguments: [String: Any], reply: @escaping (Any?) -> Void) {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    handlers[IOSCredentialChannel.name]?(codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))) {
+      reply($0.flatMap { codec.decodeEnvelope($0) })
+    }
+  }
   @discardableResult
   func submitCredential(_ bytes: [UInt8], confirmation: [UInt8]? = nil) -> CredentialProtocolTestClient.Submission {
     guard let challenge = credentialChallenge, let token = challenge["token"],
@@ -751,10 +757,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       credentialChallenge = nil
       let result = step["result"] as? [String: Any]
       if let payload = result?["value"], !(payload is NSNull) { current.completion(payload) }
-      else if current.method == "launchPhraseView", result?["outcome"] as? String == "completed",
-              let parentID = current.parentID {
-        call("awaitPhraseViewTerminal", arguments: ["version": 1, "id": parentID], completion: current.completion)
-      } else if ["revealAccount", "revealReceiveAddress"].contains(current.method),
+      else if ["revealAccount", "revealReceiveAddress"].contains(current.method),
               result?["outcome"] as? String == "completed", let parentID = current.parentID {
         call("readAccountReveal", arguments: ["version": 1, "id": parentID], completion: current.completion)
       } else {
@@ -1598,28 +1601,6 @@ final class VaultTests: XCTestCase {
         onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
         continue
       }
-      let reading = expectation(description: "public phrase synthetic protected read held")
-      let phraseReady = expectation(description: "public phrase ready")
-      let phraseDone = expectation(description: "public phrase closed")
-      let releaseRead = DispatchSemaphore(value: 0)
-      defer { releaseRead.signal(); keychain.onCopy = nil }
-      keychain.onCopy = { reading.fulfill(); _ = releaseRead.wait(timeout: .now() + 20) }
-      var phrase: IOSPhraseViewController!
-      try polishOnMain {
-        phrase = IOSPhraseViewController(id: "n1-public-phrase", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in phraseDone.fulfill() }
-        phrase.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { phrase.traitOverrides.preferredContentSizeCategory = profile.category }
-        phrase.setTestCapture { .safe }; phrase.testScreenFocus = { _ in phraseReady.fulfill() }
-        preparePhrase(phrase, from: window.rootViewController!)
-      }
-      wait(for: [reading], timeout: 8)
-      onMain { XCTAssertNil(window.rootViewController!.presentedViewController, "Native words are not presented before authorization") }
-      keychain.onCopy = nil; releaseRead.signal()
-      wait(for: [phraseReady], timeout: 8)
-      try NativePolishCapture.captureState("phrase-words", profile: profile, controller: phrase, test: self)
-      onMain { phrase.close() }
-      wait(for: [phraseDone], timeout: 8)
       try polishOnMain {
         let appearance = IOSPrivacyCoverAppearance()
         appearance.install(in: window, tag: 0x5345414C)
@@ -1926,49 +1907,7 @@ final class VaultTests: XCTestCase {
       onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
     }
   }
-  func testPolishRoundFourPhraseCopy() throws {
-    for profile in NativePolishCapture.profiles {
-      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: FaultVaultSessions())
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let shown = expectation(description: "public changed phrase screen shown")
-      let done = expectation(description: "public changed phrase screen closed")
-      var window: UIWindow!, previous: UIWindow?, phrase: IOSPhraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        phrase = IOSPhraseViewController(id: "polish4-phrase", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        phrase.setTestCapture { .safe }; phrase.testScreenFocus = { _ in shown.fulfill() }
-        preparePhrase(phrase, from: presenter)
-      }
-      wait(for: [shown], timeout: 8)
-      try polishOnMain {
-        let nodes = NativeRecoveryTestUI.descendants(phrase.view)
-        let cells = nodes.compactMap { $0 as? IOSSecretWordCell }
-        guard cells.count == 24, cells.enumerated().allSatisfy({
-          $0.element.accessibilityValue == ($0.offset == 23 ? "art" : "abandon")
-        }) else {
-          phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
-        }
-        let texts = nodes.compactMap { ($0 as? UILabel)?.text }
-        XCTAssertFalse(texts.contains(IOSNativeCopy.writeDownRecoveryWordsPaper))
-        XCTAssertEqual(texts.filter { $0 == IOSNativeCopy.phraseTitle }.count, 1)
-        XCTAssertEqual(texts.filter { $0 == IOSNativeCopy.phraseWarning }.count, 1)
-        XCTAssertFalse(texts.contains("This screen closes automatically."))
-        XCTAssertFalse(texts.contains("Do not photograph or share this screen. It closes automatically."))
-        try NativePolishCapture.record("recovery-words-all", profile: profile, controller: phrase, test: self)
-        phrase.close()
-      }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
+
 
   func testPolishRoundOneNativePrivateSurfaces() throws {
     for profile in NativePolishCapture.profiles {
@@ -2010,29 +1949,6 @@ final class VaultTests: XCTestCase {
         passphrase.testCancelButton.sendActions(for: .touchUpInside)
       }
       wait(for: [passDone], timeout: 8)
-
-      let phraseReady = expectation(description: "public phrase ready")
-      let phraseDone = expectation(description: "public phrase closed")
-      var phrase: IOSPhraseViewController!
-      try polishOnMain {
-        phrase = IOSPhraseViewController(id: "polish-phrase", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in phraseDone.fulfill() }
-        phrase.setTestCapture { .safe }; phrase.testScreenFocus = { _ in phraseReady.fulfill() }
-        preparePhrase(phrase, from: presenter)
-      }
-      wait(for: [phraseReady], timeout: 8)
-      try polishOnMain {
-        let cells = NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? IOSSecretWordCell }
-        XCTAssertEqual(cells.count, 24)
-        guard cells.count == 24, cells.enumerated().allSatisfy({
-          $0.element.accessibilityValue == ($0.offset == 23 ? "art" : "abandon")
-        }) else {
-          phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
-        }
-        try NativePolishCapture.record("recovery-words-all", profile: profile, controller: phrase, test: self)
-        phrase.close()
-      }
-      wait(for: [phraseDone], timeout: 8)
 
       onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
     }
@@ -2786,7 +2702,11 @@ final class VaultTests: XCTestCase {
     try checkSetupCreatePublicIntroduction(interruptBackup: false)
   }
 
-  private func checkSetupCreatePublicIntroduction(interruptBackup: Bool) throws {
+  func testGlobalCoverCaptureRetiresCreatedWordBorrowAndExactSetupParentWithoutQuiz() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, captureWords: true)
+  }
+
+  private func checkSetupCreatePublicIntroduction(interruptBackup: Bool, captureWords: Bool = false) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
@@ -2865,28 +2785,82 @@ final class VaultTests: XCTestCase {
       return
     }
     let publicFrame = owner.merging(["revision": 3]) { _, new in new }
-    let nativeReturned = expectation(description: "Revealed native words return only on terminal cancellation")
-    var nativeResult: [String: Any]?
+    let wordsReady = expectation(description: "Same draft permits a bounded Dart word read")
+    var wordSnapshot: [String: Any]?
     onMain {
       messenger.call("continueSetupFlow", arguments: publicFrame.merging(["action": "revealWords"]) { _, new in new }) {
-        nativeResult = $0 as? [String: Any]; nativeReturned.fulfill()
+        wordSnapshot = $0 as? [String: Any]; wordsReady.fulfill()
       }
     }
-    let words = expectation(for: NSPredicate { _, _ in
-      self.onMainValue {
-        recovery.viewIfLoaded?.window === window && NativeRecoveryTestUI.descendants(recovery.view)
-          .contains { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryBackupWritten }
-      }
-    }, evaluatedWith: recovery)
-    wait(for: [words], timeout: 8)
+    wait(for: [wordsReady], timeout: 8)
+    XCTAssertEqual(wordSnapshot?["phase"] as? String, "wordsReady")
+    let wordFields = owner.merging(["revision": 4]) { _, new in new }
+    let read = expectation(description: "Created draft returns 24 bounded words")
+    let observed = expectation(description: "W retires before explicit native Q")
     onMain {
-      XCTAssertFalse(recovery.view.accessibilityElementsHidden)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(recovery.view).filter { $0 is IOSSecretWordCell }.count, 24)
+      XCTAssertNil(presenter.presentedViewController)
+      XCTAssertTrue(recovery.testPublicBackupDetached)
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
+      messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) { value in
+        XCTAssertEqual((value as? [String: Any])?["reason"] as? String, captureWords ? "capture" : "continued")
+        XCTAssertEqual((value as? [String: Any])?["cleanup"] as? String, "settled")
+        observed.fulfill()
+      }
+      messenger.wordCall("wordDisplay.setup.consume", arguments: wordFields) { value in
+        var result = value as? [String: Any]
+        XCTAssertEqual(result?["status"] as? String, "words")
+        XCTAssertEqual((result?["words"] as? [String])?.count, 24)
+        result?.removeAll(); read.fulfill()
+      }
     }
+    wait(for: [read], timeout: 8)
+    if captureWords {
+      let terminated = expectation(description: "Captured W drains its exact Setup draft")
+      var terminal: [String: Any]?
+      onMain {
+        messenger.call("awaitSetupTermination", arguments: owner) {
+          terminal = $0 as? [String: Any]; terminated.fulfill()
+        }
+        messenger.automaticPrivacyReady = false
+        bridge.wordDisplayWillCover(reason: "capture")
+        IOSScanPreviewHost.installPrivacyCover(in: window)
+        bridge.wordDisplayDidCover()
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        XCTAssertNil(presenter.presentedViewController)
+      }
+      wait(for: [observed, terminated], timeout: 8)
+      XCTAssertEqual(terminal?["phase"] as? String, "failed")
+      XCTAssertEqual(terminal?["code"] as? String, "vault_screen_capture_active")
+      XCTAssertFalse(bridge.hasDeliveredWordDisplay)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+      onMain {
+        XCTAssertTrue(recovery.testShieldVisible)
+        XCTAssertNil(presenter.presentedViewController)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+      }
+      return
+    }
+    let quizEnded = expectation(description: "Explicit Q request waits for native terminal")
+    var quizResult: [String: Any]?
+    onMain {
+      messenger.call("continueSetupFlow", arguments: wordFields.merging(["action": "beginQuiz"]) { _, new in new }) {
+        quizResult = $0 as? [String: Any]; quizEnded.fulfill()
+      }
+    }
+    wait(for: [observed], timeout: 8)
+    let quizMounted = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { recovery.viewIfLoaded?.window === window &&
+        NativeRecoveryTestUI.descendants(recovery.view).filter {
+          $0.accessibilityIdentifier?.hasPrefix("vault.native.recovery.quiz_option_") == true
+        }.count == 5 }
+    }, evaluatedWith: nil)
+    wait(for: [quizMounted], timeout: 8)
+    XCTAssertNil(quizResult)
     let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
-    wait(for: [nativeReturned], timeout: 8)
+    wait(for: [quizEnded], timeout: 8)
     XCTAssertEqual(terminal["phase"] as? String, "cancelled")
-    XCTAssertEqual(nativeResult?["phase"] as? String, "cancelled")
+    XCTAssertEqual(quizResult?["phase"] as? String, "cancelled")
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -3882,7 +3856,7 @@ final class VaultTests: XCTestCase {
                             diagnostics: IOSPhraseDiagnosticTrace? = nil) -> IOSPhraseWords? {
     let done = expectation(description: "protected native phrase read")
     var words: IOSPhraseWords?
-    onMain { coordinator.revealPhrase(
+    onMain { coordinator.revealTestPhrase(
       id: id, conceal: conceal, diagnostics: diagnostics
     ) { result in
       XCTAssertEqual(result.failure, expected); words = try? result.get(); done.fulfill()
@@ -5310,23 +5284,18 @@ final class VaultTests: XCTestCase {
     wait(for: [unlockPINReturned], timeout: 2)
 
     let phraseID = String(repeating: "f", count: 64)
-    let closed = expectation(description: "actual phrase purpose terminal result")
+    let authorized = expectation(description: "actual phrase purpose authorization")
     onMain {
       messenger.call("launchPhraseView", arguments: ["version": 1, "id": phraseID]) { result in
-        XCTAssertEqual((result as? [String: Any])?["status"] as? String, "cancelled")
-        closed.fulfill()
+        XCTAssertEqual((result as? [String: Any])?["status"] as? String, "readAuthorized")
+        authorized.fulfill()
       }
     }
     waitForWalletPIN(in: presenter)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
-    let visible = expectation(for: NSPredicate { _, _ in
-      self.onMainValue {
-        (presenter.presentedViewController as? IOSPhraseViewController).map {
-          NativeRecoveryTestUI.descendants($0.view).filter { $0 is IOSSecretWordCell }.count == 24
-        } == true
-      }
-    }, evaluatedWith: presenter)
-    wait(for: [visible], timeout: 8)
+    wait(for: [authorized], timeout: 8)
+    let closed = expectation(description: "actual phrase terminal cleanup")
+    readWordDisplay(messenger, id: phraseID) { _ in closed.fulfill() }
     XCTAssertEqual((bridgeCall(messenger, "cancelPhraseView",
       ["version": 1, "id": phraseID]) as? [String: Any])?["status"] as? String, "closed")
     wait(for: [closed], timeout: 8)
@@ -5506,7 +5475,7 @@ final class VaultTests: XCTestCase {
     var deliveries = 0
     var inactive = false
     var words: IOSPhraseWords?
-    onMain { coordinator.revealPhrase(id: "phrase", conceal: { _ in }) { result in
+    onMain { coordinator.revealTestPhrase(id: "phrase", conceal: { _ in }) { result in
       XCTAssertNil(result.failure)
       words = try? result.get()
       deliveries += 1
@@ -5562,7 +5531,7 @@ final class VaultTests: XCTestCase {
     }
     var deliveries = 0
     onMain {
-      coordinator.revealPhrase(
+      coordinator.revealTestPhrase(
         id: "phrase", conceal: { _ in },
         diagnostics: diagnostics
       ) { result in
@@ -5709,7 +5678,7 @@ final class VaultTests: XCTestCase {
     let resume = DispatchSemaphore(value: 0), drained = expectation(description: "exact close acknowledged")
     keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
     var acknowledged = false
-    onMain { coordinator.revealPhrase(id: "phrase", conceal: { _ in }) {
+    onMain { coordinator.revealTestPhrase(id: "phrase", conceal: { _ in }) {
       XCTAssertEqual($0.failure, .phraseInterrupted); cancelled.fulfill()
     } }
     wait(for: [reading], timeout: 8)
@@ -5717,7 +5686,7 @@ final class VaultTests: XCTestCase {
       coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.closePhrase(id: "phrase") { XCTAssertNil($0.failure); acknowledged = true; drained.fulfill() }
       coordinator.didBecomeActive()
-      coordinator.revealPhrase(id: "replacement", conceal: { _ in }) { XCTAssertEqual($0.failure, .busy) }
+      coordinator.revealTestPhrase(id: "replacement", conceal: { _ in }) { XCTAssertEqual($0.failure, .busy) }
       XCTAssertFalse(acknowledged); XCTAssertTrue(coordinator.isBusy)
     }
     resume.signal(); wait(for: [cancelled, drained], timeout: 8)
@@ -5736,7 +5705,7 @@ final class VaultTests: XCTestCase {
     let resume = DispatchSemaphore(value: 0), drained = expectation(description: "serial drain")
     sessions.beforePhraseWrite = { writing.fulfill(); _ = resume.wait(timeout: .now() + 8) }
     var acknowledged = false
-    onMain { coordinator.revealPhrase(id: "phrase", conceal: { _ in }) {
+    onMain { coordinator.revealTestPhrase(id: "phrase", conceal: { _ in }) {
       XCTAssertEqual($0.failure, .cancelled); cancelled.fulfill()
     } }
     wait(for: [writing], timeout: 8)
@@ -5878,407 +5847,19 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testPhraseTerminalReturnReleasesRootAndDistinguishesUserCancel() throws {
-    for deliberate in [true, false] {
-      let sessions = FaultVaultSessions()
-      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let done = expectation(description: "terminal phrase return owns no storage lease")
-      var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
-      onMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        let presenter = UIViewController()
-        window = UIWindow(windowScene: scene)
-        window.rootViewController = presenter
-        window.makeKeyAndVisible()
-        controller = IOSPhraseViewController(id: "phrase", coordinator: coordinator,
-          storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-          XCTAssertEqual(result.failure, .cancelled)
-          XCTAssertEqual(controller.cancelledByUser, deliberate)
-          do {
-            let subsequent = try coordinator.storageGate.reserveOwner()
-            subsequent.close()
-          } catch { XCTFail("Terminal callback still holds the phrase storage owner: \(error)") }
-          done.fulfill()
-        }
-        controller.setTestCapture { .safe }
-        controller.testScreenFocus = { _ in
-          if deliberate {
-            controller.selectedPINCancelledByUser()
-            controller.close()
-          }
-          else { presenter.dismiss(animated: false) }
-        }
-        preparePhrase(controller, from: presenter)
-      }
-      wait(for: [done], timeout: 10)
-      onMain { window.isHidden = true; previous?.makeKey() }
-    }
-  }
 
-  func testPhrasePublicationRechecksCaptureAfterRenderingBeforeUnshielding() throws {
-    do {
-      let sessions = FaultVaultSessions()
-      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let setupReads = keychain.readPolicies.count
-      let done = expectation(description: "capture changed during render fails closed")
-      var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?, checks = 0
-      onMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        let presenter = UIViewController(); window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPhraseViewController(id: "phrase", coordinator: coordinator,
-          storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-          XCTAssertEqual(result.failure, .screenCaptureActive)
-          XCTAssertTrue(controller.testShieldVisible)
-          XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).allSatisfy { !$0.isAccessibilityElement || $0.accessibilityValue == nil })
-          XCTAssertNil(presenter.presentedViewController); XCTAssertFalse(coordinator.isBusy); done.fulfill()
-        }
-        controller.setTestCapture {
-          checks += 1
-          return NativeRecoveryTestUI.descendants(controller.view).contains { $0 is IOSSecretWordCell } ? .captured : .safe
-        }
-        preparePhrase(controller, from: presenter)
-      }
-      wait(for: [done], timeout: 8)
-      XCTAssertGreaterThan(checks, 0); XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-      XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-      onMain { window.isHidden = true; previous?.makeKey() }
-    }
-  }
 
-  func testPhraseCaptureUnknownDuringRootReadStaysShieldedUntilSafe() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let setupReads = keychain.readPolicies.count
-    let reading = expectation(description: "protected copy blocked")
-    let rendered = expectation(description: "phrase derivation finished")
-    let resume = DispatchSemaphore(value: 0)
-    let focused = expectation(description: "words focused after capture becomes safe")
-    let done = expectation(description: "exact phrase owner closed")
-    var rootReads = 0
-    keychain.onCopy = {
-      rootReads += 1
-      if rootReads == 2 {
-        reading.fulfill()
-        _ = resume.wait(timeout: .now() + 8)
-      }
-    }
-    sessions.afterPhraseWrite = { rendered.fulfill() }
-    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
-    var capture = IOSPhraseViewController.CaptureState.safe
-    var focusCount = 0
-    var announcements: [String] = []
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPhraseViewController(id: "phrase-capture-wait", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-        XCTAssertEqual(result.failure, .cancelled); done.fulfill()
-      }
-      controller.setTestCapture { capture }
-      controller.testVoiceOverNotice.testIsVoiceOverRunning = { true }
-      controller.testVoiceOverNotice.testAnnouncement = { [weak controller] message in
-        XCTAssertTrue(controller?.testShieldVisible == true)
-        announcements.append(message)
-      }
-      controller.testScreenFocus = { target in
-        focusCount += 1
-        XCTAssertEqual((target as? UILabel)?.text, IOSNativeCopy.phraseTitle)
-        focused.fulfill()
-      }
-      preparePhrase(controller, from: presenter)
-    }
-    wait(for: [reading], timeout: 8)
-    onMain {
-      XCTAssertTrue(coordinator.phrasePresentationIsCurrent(id: "phrase-capture-wait"))
-      capture = .unknown
-      controller.testCaptureChanged()
-      XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true })
-    }
-    resume.signal()
-    wait(for: [rendered], timeout: 8)
-    onMain {
-      XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true })
-      capture = .safe
-      controller.testCaptureChanged()
-    }
-    wait(for: [focused], timeout: 8)
-    onMain {
-      XCTAssertEqual(focusCount, 1)
-      controller.testCaptureChanged()
-      controller.testCaptureChanged()
-      XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
-      XCTAssertFalse(controller.testShieldVisible)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
-      controller.close()
-    }
-    wait(for: [done], timeout: 8)
-    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-  }
 
-  func testPhraseOwnerInvalidationAfterRootReadRetiresBeforeDisplay() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let setupReads = keychain.readPolicies.count
-    let reading = expectation(description: "protected copy blocked")
-    let rendered = expectation(description: "phrase derivation finished")
-    let resume = DispatchSemaphore(value: 0)
-    let neverFocused = expectation(description: "invalidated words never focused")
-    neverFocused.isInverted = true
-    let done = expectation(description: "invalidated phrase owner retired")
-    var rootReads = 0
-    keychain.onCopy = {
-      rootReads += 1
-      if rootReads == 2 {
-        reading.fulfill()
-        _ = resume.wait(timeout: .now() + 8)
-      }
-    }
-    sessions.afterPhraseWrite = { rendered.fulfill() }
-    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
-    var capture = IOSPhraseViewController.CaptureState.safe
-    let root = try coordinator.storageGate.reserveOwner()
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPhraseViewController(id: "phrase-owner-invalidated", coordinator: coordinator,
-        storageOwner: root) { result in
-        XCTAssertEqual(result.failure, .cancelled); done.fulfill()
-      }
-      controller.setTestCapture { capture }
-      controller.testScreenFocus = { _ in neverFocused.fulfill() }
-      preparePhrase(controller, from: presenter)
-    }
-    wait(for: [reading], timeout: 8)
-    onMain {
-      capture = .unknown
-      controller.testCaptureChanged()
-      XCTAssertTrue(controller.testShieldVisible)
-    }
-    resume.signal()
-    wait(for: [rendered], timeout: 8)
-    onMain {
-      root.close()
-      XCTAssertFalse(root.isCurrent)
-      XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: "phrase-owner-invalidated"))
-      capture = .safe
-      controller.testCaptureChanged()
-      XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true })
-    }
-    wait(for: [done], timeout: 8)
-    wait(for: [neverFocused], timeout: 0.2)
-    XCTAssertFalse(coordinator.isBusy)
-    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-  }
 
-  func testPhraseCaptureDetectedDuringRootReadCancelsAfterExactDrain() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let setupReads = keychain.readPolicies.count
-    let reading = expectation(description: "protected copy blocked")
-    let resume = DispatchSemaphore(value: 0)
-    let done = expectation(description: "captured phrase read drained")
-    var rootReads = 0
-    keychain.onCopy = {
-      rootReads += 1
-      if rootReads == 2 {
-        reading.fulfill()
-        _ = resume.wait(timeout: .now() + 8)
-      }
-    }
-    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
-    var capture = IOSPhraseViewController.CaptureState.safe
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPhraseViewController(id: "phrase-capture-cancel", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-        XCTAssertEqual(result.failure, .screenCaptureActive); done.fulfill()
-      }
-      controller.setTestCapture { capture }
-      preparePhrase(controller, from: presenter)
-    }
-    wait(for: [reading], timeout: 8)
-    onMain {
-      capture = .captured
-      controller.testCaptureChanged()
-      XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertTrue(coordinator.isBusy)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true })
-    }
-    resume.signal()
-    wait(for: [done], timeout: 8)
-    XCTAssertFalse(coordinator.isBusy)
-    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-  }
 
-  func testVisiblePhraseRetiresDuringTransientInactive() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let setupReads = keychain.readPolicies.count
-    let visible = expectation(description: "phrase words visible")
-    let done = expectation(description: "visible phrase cancelled by inactivity")
-    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPhraseViewController(id: "phrase-stale-handoff", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-        XCTAssertEqual(result.failure, .phraseInterrupted); done.fulfill()
-      }
-      controller.setTestCapture { .safe }
-      controller.testScreenFocus = { _ in visible.fulfill() }
-      preparePhrase(controller, from: presenter)
-    }
-    wait(for: [visible], timeout: 8)
-    onMain {
-      XCTAssertFalse(controller.testShieldVisible)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
-      coordinator.willResignActive(allowIdleReset: false)
-      controller.willResignActive()
-      XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy {
-          $0.accessibilityLabel?.hasPrefix("Word ") != true
-            && $0.accessibilityValue == nil
-        })
-    }
-    wait(for: [done], timeout: 8)
-    XCTAssertFalse(coordinator.isBusy)
-    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-  }
 
-  func testVisiblePhraseScreenshotReportsExposureAfterConcealingAndReleasingWake() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let setupReads = keychain.readPolicies.count
-    let visible = expectation(description: "phrase words visible")
-    let done = expectation(description: "visible phrase exposure delivered after cleanup")
-    done.assertForOverFulfill = true
-    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
-    var disabled = false
-    var completions = 0
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
-      controller = IOSPhraseViewController(id: "phrase-screenshot", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner(), idle: idle) { result in
-        completions += 1
-        XCTAssertEqual(result.failure, .recoveryScreenshotExposure)
-        XCTAssertTrue(controller.testShieldVisible)
-        XCTAssertFalse(disabled)
-        XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: "phrase-screenshot"))
-        XCTAssertFalse(coordinator.isBusy)
-        done.fulfill()
-      }
-      controller.setTestCapture { .safe }
-      controller.testScreenFocus = { _ in visible.fulfill() }
-      preparePhrase(controller, from: presenter)
-    }
-    wait(for: [visible], timeout: 8)
-    onMain {
-      XCTAssertFalse(controller.testShieldVisible)
-      XCTAssertTrue(disabled)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
-      NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
-      XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertFalse(disabled)
-      XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: "phrase-screenshot"))
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
-        .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true && $0.accessibilityValue == nil })
-      let format = UIGraphicsImageRendererFormat()
-      format.scale = 3
-      let image = UIGraphicsImageRenderer(bounds: controller.view.bounds, format: format).image { _ in
-        controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
-      }
-      let concealed = XCTAttachment(image: image)
-      concealed.name = "ios-phrase-screenshot-concealed.png"
-      concealed.lifetime = .keepAlways
-      add(concealed)
-      NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
-      XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertFalse(disabled)
-    }
-    wait(for: [done], timeout: 8)
-    XCTAssertFalse(coordinator.isBusy)
-    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-    onMain {
-      XCTAssertEqual(completions, 1)
-      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-    }
-  }
+
+
+
+
+
+
+
 
   func testRoundContinuationRefusalHasAnExactLocalStatusAndChannelCode() {
     XCTAssertEqual(IOSVaultFailure.requestRefusal(29), .saplingNewFunds)
@@ -6299,306 +5880,11 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testScreenshotNotificationPreservesPhraseExposureWithBothActualObservers() throws {
-    for sceneObserverFirst in [true, false] {
-      let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-      let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
-        sessions: sessions, admission: admission)
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
-      let messenger = NativeBridgeTestMessenger()
-      var sceneDelegate: SceneDelegate!
-      let id = String(repeating: sceneObserverFirst ? "a" : "b", count: 64)
-      let done = expectation(description: "screenshot exposure delivered after phrase dismissal")
-      let reading = expectation(description: "phrase read waits behind its shield")
-      let resume = DispatchSemaphore(value: 0)
-      defer { resume.signal() }
-      let setupReads = keychain.readPolicies.count
-      let readLock = NSLock()
-      var readCount = 0
-      keychain.onCopy = {
-        readLock.lock()
-        readCount += 1
-        let isPayloadRead = readCount == 2
-        readLock.unlock()
-        if isPayloadRead {
-          reading.fulfill()
-          _ = resume.wait(timeout: .now() + 8)
-        }
-      }
-      var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
-      var completions = 0
-      onMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        sceneDelegate = SceneDelegate()
-        presenter = UIViewController()
-        window = UIWindow(windowScene: scene)
-        window.rootViewController = presenter
-        window.makeKeyAndVisible()
-        sceneDelegate.window = window
-        sceneDelegate.testNativeBridge = bridge
-        if sceneObserverFirst { XCTAssertTrue(sceneDelegate.testInstallCaptureObserver()) }
-        messenger.configure(bridge, presenter: presenter)
-        installFixedSelectedReauthorization(on: coordinator, store: store)
-        bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
-        // This fixture invokes the bridge directly instead of the scene's
-        // initial activation, and has no credential route to acknowledge.
-        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
-          cleanupRequiresCover: bridge.requiresPrivacyCover)
-      }
-      awaitPrivacyTuple(messenger)
-      onMain {
-        XCTAssertEqual(messenger.privacyReady(messenger.privacyTuple!)?["status"] as? String, "released")
-        // The late-observer fixture has no SceneDelegate observer yet.
-        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
-          cleanupRequiresCover: bridge.requiresPrivacyCover)
-      }
-      let activated = expectation(for: NSPredicate { _, _ in
-        self.onMainValue { window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) == nil }
-      }, evaluatedWith: nil)
-      // XCTest's predicate polling must outlive its first polling interval;
-      // the actual native fade duration is checked by the cover suite.
-      wait(for: [activated], timeout: 2)
-      onMain {
-        messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
-          completions += 1
-          let failure = response as? FlutterError
-          XCTAssertEqual(failure?.code, "vault_recovery_screenshot_exposure")
-          XCTAssertEqual((failure?.details as? [String: Any])?["reason"] as? String,
-                         "recovery-screenshot-exposure")
-          XCTAssertNil(presenter.presentedViewController)
-          XCTAssertFalse(bridge.hasPhrasePresentation)
-          XCTAssertFalse(bridge.hasPrivatePresentation)
-          XCTAssertFalse(coordinator.isBusy)
-          done.fulfill()
-        }
-      }
-      wait(for: [reading], timeout: 8)
-      try onMain {
-        XCTAssertNil(presenter.presentedViewController, "Words remain unpresented until native authorization completes")
-        if !sceneObserverFirst {
-          XCTAssertTrue(sceneDelegate.testInstallCaptureObserver())
-          XCTAssertEqual(messenger.privacyReady(messenger.privacyTuple!)?["status"] as? String, "released")
-        }
-        NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
-        XCTAssertTrue(bridge.hasPhrasePresentation)
-        XCTAssertTrue(coordinator.isBusy)
-        XCTAssertTrue(coordinator.phrasePresentationIsCurrent(id: id))
-        XCTAssertEqual(completions, 0)
-        XCTAssertEqual(sessions.cancellations, 0)
-        XCTAssertFalse(NativeRecoveryTestUI.descendants(window).contains { $0 is IOSSecretWordCell })
-      }
-      let uncovered = expectation(for: NSPredicate { _, _ in
-        self.onMainValue { window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) == nil }
-      }, evaluatedWith: nil)
-      wait(for: [uncovered], timeout: 2)
-      resume.signal()
-      let visible = expectation(for: NSPredicate { _, _ in
-        var ready = false
-        self.onMain {
-          ready = NativeRecoveryTestUI.descendants(window).filter {
-            $0.accessibilityLabel?.hasPrefix("Word ") == true
-          }.count == 24
-        }
-        return ready
-      }, evaluatedWith: presenter)
-      wait(for: [visible], timeout: 8)
-      try onMain {
-        let phrase = try XCTUnwrap(presenter.presentedViewController as? IOSPhraseViewController)
-        XCTAssertTrue(bridge.hasPhrasePresentation)
-        XCTAssertFalse(phrase.testShieldVisible)
-        // Both production observers are registered; do not call either handler directly.
-        NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
-        XCTAssertTrue(phrase.testShieldVisible)
-        XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: id))
-        XCTAssertTrue(NativeRecoveryTestUI.descendants(phrase.view).allSatisfy {
-          $0.accessibilityLabel?.hasPrefix("Word ") != true && $0.accessibilityValue == nil
-        })
-        NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
-      }
-      wait(for: [done], timeout: 8)
-      onMain {
-        XCTAssertEqual(completions, 1)
-        XCTAssertEqual(sessions.cancellations, 1)
-        XCTAssertEqual(sessions.resets, 0)
-        XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-        window.isHidden = true
-        window.rootViewController = nil
-        sceneDelegate.window = nil
-        previous?.makeKey()
-      }
-    }
-  }
 
-  func testPhraseGridMovesFocusAfterOldDeadlineAndSuppressesLateFocusAfterClose() throws {
-    let sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions, now: clock.now)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let shown = expectation(description: "phrase presented")
-    let firstFocused = expectation(description: "phrase grid focused")
-    let lateFocus = expectation(description: "closed phrase must not move screen focus")
-    lateFocus.isInverted = true
-    let done = expectation(description: "phrase closed")
-    var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
-    var suppressFocus = false
-    var captureChecks = 0
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPhraseViewController(id: "phrase-focus", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()) { result in
-          XCTAssertEqual(result.failure, .phraseInterrupted)
-          done.fulfill()
-        }
-      controller.setTestCapture {
-        captureChecks += 1
-        if captureChecks == 5 { clock.set(220) }
-        return .safe
-      }
-      controller.testScreenFocus = { target in
-        if suppressFocus { lateFocus.fulfill(); return }
-        XCTAssertEqual(clock.now(), 220)
-        let label = target as? UILabel
-        XCTAssertEqual(label?.text, IOSNativeCopy.phraseTitle)
-        XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
-        XCTAssertNil(target.accessibilityValue, "Focus must not publish a recovery word")
-        firstFocused.fulfill()
-      }
-      controller.loadViewIfNeeded()
-      controller.prepare { if case .success = $0 { presenter.present(controller, animated: false) { shown.fulfill() } } }
-    }
-    wait(for: [shown, firstFocused], timeout: 8)
-    XCTAssertGreaterThanOrEqual(captureChecks, 5)
-    onMain {
-      let visualCells = NativeRecoveryTestUI.descendants(controller.view)
-        .compactMap { $0 as? IOSSecretWordCell }
-      let expected = (1...24).map(IOSNativeAccessibilityID.phraseWord)
-      XCTAssertEqual(visualCells.compactMap(\.accessibilityIdentifier), expected)
-      let grid = NativeRecoveryTestUI.descendants(controller.view)
-        .compactMap { $0 as? IOSSecretWordGrid }.first
-      XCTAssertEqual((grid?.accessibilityElements as? [IOSSecretWordCell])?
-        .compactMap(\.accessibilityIdentifier), expected)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-        .contains { $0.configuration?.title == IOSNativeCopy.doneViewing })
-      let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
-      let cardHeaderLabels = labels.filter { $0.text == IOSNativeCopy.recoveryCardRange || $0.text == IOSNativeCopy.recoveryCardTotal }
-      XCTAssertEqual(cardHeaderLabels.map(\.text), [IOSNativeCopy.recoveryCardRange])
-      for label in cardHeaderLabels {
-        XCTAssertEqual(label.numberOfLines, 0)
-        XCTAssertEqual(label.lineBreakMode, .byWordWrapping)
-        XCTAssertFalse(label.adjustsFontSizeToFitWidth)
-      }
-      let title = labels.first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.phraseScreen }
-      XCTAssertEqual(title?.text, IOSNativeCopy.phraseTitle)
-      XCTAssertEqual(title?.numberOfLines, 0)
-      XCTAssertEqual(title?.lineBreakMode, .byWordWrapping)
-      if let title {
-        XCTAssertEqual(title.font, IOSVaultFoundation.headline.font(compatibleWith: title.traitCollection))
-      }
-      XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.writeDownRecoveryWordsPaper })
-      XCTAssertTrue(labels.contains { $0.text == "Anyone who sees these words can take your funds." })
-      if let warning = labels.first(where: { $0.text == IOSNativeCopy.phraseWarning }) {
-        let callout = IOSVaultFoundation.callout
-        let role = IOSVaultFoundation.TypeRole(size: callout.size, lineHeight: callout.lineHeight,
-          weight: .semibold, tracking: callout.tracking, tabular: callout.tabular)
-        XCTAssertEqual(warning.font, role.font(compatibleWith: warning.traitCollection))
-      }
-      XCTAssertEqual(IOSNativeCopy.doneViewing, "Hide")
-      suppressFocus = true
-      NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-    }
-    wait(for: [lateFocus], timeout: 0.2)
-    wait(for: [done], timeout: 8)
-    onMain { window.isHidden = true; previous?.makeKey() }
-    XCTAssertEqual(sessions.cancellations, 1)
-  }
 
-  func testNativePhraseChannelUsesExactIdsBlocksResetAndRepliesAfterDismissal() throws {
-    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-    let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
-      sessions: sessions, admission: admission)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let messenger = NativeBridgeTestMessenger()
-    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
-    let id = String(repeating: "a", count: 64), other = String(repeating: "b", count: 64)
-    let closed = expectation(description: "launch terminal after native dismissal")
-    let read = expectation(description: "phrase protected read starts after native presentation")
-    let setupReads = keychain.readPolicies.count
-    let readLock = NSLock()
-    var readCount = 0
-    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
-    keychain.onCopy = {
-      readLock.lock()
-      readCount += 1
-      let isPayloadRead = readCount == 2
-      readLock.unlock()
-      if isPayloadRead { read.fulfill() }
-    }
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      presenter = UIViewController(); window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      messenger.configure(bridge, presenter: presenter)
-      installFixedSelectedReauthorization(on: coordinator, store: store)
-      bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
-      messenger.call("launchPhraseView", arguments: ["version": true, "id": id]) { XCTAssertEqual(($0 as? FlutterError)?.code, "invalid_argument") }
-      messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
-        let payload = response as? [String: Any]
-        XCTAssertEqual(Set(payload?.keys.map { $0 } ?? []), ["version", "id", "status"])
-        XCTAssertEqual(payload?["id"] as? String, id)
-        XCTAssertEqual(payload?["status"] as? String, "cancelled")
-        XCTAssertNil(presenter.presentedViewController); XCTAssertFalse(bridge.hasPrivatePresentation); XCTAssertFalse(coordinator.isBusy)
-        closed.fulfill()
-      }
-    }
-    wait(for: [read], timeout: 8)
-    let visible = expectation(for: NSPredicate { _, _ in
-      var ready = false
-      self.onMain { ready = NativeRecoveryTestUI.descendants(window).filter { $0.accessibilityLabel == "Word 1" }.count == 1 }
-      return ready
-    }, evaluatedWith: presenter)
-    wait(for: [visible], timeout: 8)
-    let first = expectation(description: "first exact close"), second = expectation(description: "joined exact close")
-    onMain {
-      messenger.call("cancelPhraseView", arguments: ["version": 1, "id": other]) {
-        XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "absent")
-        XCTAssertTrue(bridge.hasPrivatePresentation); XCTAssertTrue(coordinator.isBusy)
-      }
-      messenger.call("nativeCall", arguments: FlutterStandardTypedData(bytes: Data(#"{"op":"reset"}"#.utf8))) {
-        XCTAssertEqual(($0 as? FlutterError)?.code, "session_pending")
-      }
-      for done in [first, second] {
-        messenger.call("cancelPhraseView", arguments: ["version": 1, "id": id]) { reply in
-          XCTAssertEqual((reply as? [String: Any])?["status"] as? String, "closed")
-          XCTAssertNil(presenter.presentedViewController); done.fulfill()
-        }
-      }
-      let controller = presenter.presentedViewController as! IOSPhraseViewController
-      XCTAssertTrue(controller.testShieldVisible)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).allSatisfy { $0.accessibilityLabel != "Word 1" })
-    }
-    wait(for: [closed, first, second], timeout: 8)
-    XCTAssertEqual(sessions.resets, 0); XCTAssertEqual(sessions.cancellations, 1)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-    onMain { window.isHidden = true; previous?.makeKey() }
-  }
+
+
+
 
   func testPhraseDiagnosticTraceRetainsFirstAllowlistedFailure() {
     let diagnostics = IOSPhraseDiagnosticTrace()
@@ -11166,59 +10452,70 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_custody_round_scan_begin().status, 14)
   }
 
-  func testBridgePhrasePINSurvivesTransientInactiveAndRevealsPublicFixture() throws {
+  func testBridgePhraseAuthorizationRequiresObservedOneUseConsumeWithoutNativeRenderer() throws {
     let context = try preparedBridgePhrase()
     defer { closeBridgePhrase(context) }
-    let replied = expectation(description: "phrase channel replies after explicit close")
-    var response: Any?
-    let setupReads = context.keychain.readPolicies.count
+    authenticateWordDisplay(context)
+    XCTAssertEqual(context.sessions.phraseWrites, 0)
+    var rejected: Any?
     onMain {
-      context.messenger.call(
-        "launchPhraseView", arguments: ["version": 1, "id": context.id]
-      ) {
-        response = $0
-        replied.fulfill()
+      context.messenger.wordCall("wordDisplay.phrase.consume", arguments: ["version": 1, "id": context.id]) { rejected = $0 }
+    }
+    XCTAssertEqual((rejected as? [String: Any])?["code"] as? String, "staleRead")
+    XCTAssertEqual(context.sessions.phraseWrites, 0)
+    let terminal = expectation(description: "exact read closes after drain")
+    readWordDisplay(context.messenger, id: context.id) {
+      XCTAssertEqual($0["reason"] as? String, "closed")
+      XCTAssertEqual($0["cleanup"] as? String, "settled")
+      terminal.fulfill()
+    }
+    XCTAssertEqual(context.sessions.phraseWrites, 1)
+    onMain { XCTAssertNil(context.presenter.presentedViewController) }
+    XCTAssertEqual((bridgeCall(context.messenger, "cancelPhraseView", ["version": 1, "id": context.id]) as? [String: Any])?["status"] as? String, "closed")
+    wait(for: [terminal], timeout: 8)
+    XCTAssertFalse(context.coordinator.isBusy)
+    XCTAssertEqual(context.sessions.cancellations, 1)
+  }
+
+  func testPhraseAuthorizationWaitsForExistingGlobalReadyWithoutFreshCredentialOrRead() throws {
+    let context = try preparedBridgePhrase()
+    defer { closeBridgePhrase(context) }
+    let authorized = expectation(description: "same authorization resumes after global Ready")
+    let compared = expectation(description: "original credential comparison completed")
+    var returned = false
+    onMain {
+      context.messenger.automaticPrivacyReady = false
+      context.bridge.resumeCredentialVisualProtectionIfSafe()
+      context.messenger.call("launchPhraseView", arguments: ["version": 1, "id": context.id]) { value in
+        XCTAssertEqual((value as? [String: Any])?["status"] as? String, "readAuthorized")
+        returned = true; authorized.fulfill()
       }
     }
     waitForWalletPIN(in: context.presenter)
+    context.keychain.onCopy = { compared.fulfill() }
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
+    wait(for: [compared], timeout: 8)
+    let settledPrompt = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { context.bridge.testCredentialPrompt == nil }
+    }, evaluatedWith: nil)
+    wait(for: [settledPrompt], timeout: 8)
+    context.keychain.onCopy = nil
+    let reads = context.keychain.readPolicies.count
     onMain {
-      context.bridge.willResignActive()
-      XCTAssertNotNil(presentedWalletPIN(in: context.presenter))
-      context.bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: context.bridge)
-      enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter)
+      XCTAssertFalse(returned)
+      XCTAssertEqual(context.sessions.phraseWrites, 0)
+      var denied: Any?
+      context.messenger.wordCall("wordDisplay.phrase.awaitTerminal", arguments: ["version": 1, "id": context.id]) { denied = $0 }
+      XCTAssertEqual((denied as? [String: Any])?["code"] as? String, "inactive")
+      let tuple = context.messenger.privacyTuple!
+      XCTAssertEqual(context.messenger.privacyReady(tuple)?["status"] as? String, "released")
     }
-    let visible = expectation(for: NSPredicate { _, _ in
-      self.onMainValue {
-        guard let phrase = context.presenter.presentedViewController
-          as? IOSPhraseViewController,
-          phrase.presentedViewController == nil else { return false }
-        return NativeRecoveryTestUI.descendants(phrase.view)
-          .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count == 24
-      }
-    }, evaluatedWith: context.presenter)
-    wait(for: [visible], timeout: 8)
-    #if VAULT_NATIVE_POLISH_CAPTURE
-    let phrase = onMainValue { context.presenter.presentedViewController as! IOSPhraseViewController }
-    for profile in NativePolishCapture.remainingBoardProfiles {
-      try polishOnMain {
-        let labels = NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? UILabel }
-        XCTAssertTrue(labels.contains { $0.text == IOSNativeCopy.walletPINNumberedWalletName(1) }, "The actual selected-PIN route includes its native wallet eyebrow")
-        try NativePolishCapture.record("phrase-selected", profile: profile, controller: phrase, test: self)
-      }
-    }
-    #endif
-    XCTAssertNil(response)
-    XCTAssertEqual(context.sessions.phraseWrites, 1)
-    XCTAssertEqual(context.keychain.readPolicies.count, setupReads + 2)
-    let closed = bridgeCall(
-      context.messenger, "cancelPhraseView",
-      ["version": 1, "id": context.id]) as? [String: Any]
-    XCTAssertEqual(closed?["status"] as? String, "closed")
-    wait(for: [replied], timeout: 8)
-    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "cancelled")
-    XCTAssertFalse(context.bridge.hasPhrasePresentation)
-    XCTAssertFalse(context.coordinator.isBusy)
-    XCTAssertEqual(context.sessions.cancellations, 1)
+    wait(for: [authorized], timeout: 8)
+    XCTAssertEqual(context.keychain.readPolicies.count, reads)
+    let ended = expectation(description: "same granted purpose closes normally")
+    readWordDisplay(context.messenger, id: context.id) { _ in ended.fulfill() }
+    _ = bridgeCall(context.messenger, "cancelPhraseView", ["version": 1, "id": context.id])
+    wait(for: [ended], timeout: 8)
   }
 
   func testBridgePhrasePINBackReturnsNormalUserCancellation() throws {
@@ -11521,65 +10818,80 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(context.presenter.presentedViewController)
   }
 
-  func testPhraseAuthorizationReleasesCredentialChildBeforeInactiveWordReadAndKeepsPurposeOutcome() throws {
-    for background in [false, true] {
+  func testWordReadBackgroundDrainsWithoutWordGraceAtEveryAutoLockDelay() throws {
+    for delay in [0, 30, 60] {
       let context = try preparedBridgePhrase()
       defer { closeBridgePhrase(context) }
-      let reading = expectation(description: "word payload read after credential grant")
-      let written = background ? nil : expectation(description: "native words prepared while inactive")
-      context.sessions.afterPhraseWrite = { written?.fulfill() }
+      let preferences = IOSVaultPresentationStore(directory: context.directory.appendingPathComponent("word-preferences"))
+      try preferences.writeAutoLockDelay(delay)
+      onMain {
+        context.bridge.testAutoLockStore = preferences
+        context.bridge.testAllScenesBackground = { true }
+      }
+      authenticateWordDisplay(context)
+      let reading = expectation(description: "authorized payload read held")
+      let consumed = expectation(description: "late consume rejected")
+      let terminal = expectation(description: "native drain ends observed read")
       let release = DispatchSemaphore(value: 0)
       defer { release.signal(); context.keychain.onCopy = nil }
-      var reads = 0
-      context.keychain.onCopy = {
-        reads += 1
-        if reads == 2 {
-          reading.fulfill()
-          XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+      context.keychain.onCopy = { reading.fulfill(); _ = release.wait(timeout: .now() + 8) }
+      var ended = false
+      onMain {
+        let fields: [String: Any] = ["version": 1, "id": context.id]
+        context.messenger.wordCall("wordDisplay.phrase.awaitTerminal", arguments: fields) { value in
+          let result = value as? [String: Any]
+          XCTAssertEqual(result?["reason"] as? String, "interrupted")
+          XCTAssertEqual(result?["cleanup"] as? String, "settled")
+          ended = true; terminal.fulfill()
+        }
+        context.messenger.wordCall("wordDisplay.phrase.consume", arguments: fields) { value in
+          XCTAssertNotEqual((value as? [String: Any])?["status"] as? String, "words")
+          consumed.fulfill()
         }
       }
-      let terminal = expectation(description: "native word purpose terminal after cleanup")
-      var outcome: Any?
+      wait(for: [reading], timeout: 8)
       onMain {
-        context.messenger.call("launchPhraseView", arguments: ["version": 1, "id": context.id]) {
-          outcome = $0; terminal.fulfill()
-        }
-      }
-      waitForWalletPIN(in: context.presenter)
-      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
-      wait(for: [reading], timeout: 3)
-      onMain {
-        XCTAssertNil(context.bridge.testCredentialPrompt, "Credential child must settle before the word payload read")
-        XCTAssertTrue(context.bridge.hasPhrasePresentation)
-        XCTAssertNil(context.presenter.presentedViewController)
+        XCTAssertNil(context.bridge.testCredentialPrompt)
+        if let tuple = context.messenger.privacyTuple {
+          XCTAssertEqual(context.messenger.privacyReady(tuple)?["status"] as? String, "unsafe")
+        } else { XCTFail("Missing native privacy tuple") }
         context.bridge.willResignActive()
-        if background { context.bridge.resetSensitiveState() }
+        context.bridge.didEnterBackground()
+        XCTAssertTrue(context.bridge.requiresPrivacyCover)
+        XCTAssertFalse(ended, "A stalled payload worker is not settled cleanup")
       }
-      release.signal()
-      if background {
-        wait(for: [terminal], timeout: 8)
-        XCTAssertEqual((outcome as? FlutterError)?.code, "vault_phrase_interrupted")
-        onMain { XCTAssertNil(context.presenter.presentedViewController) }
-      } else {
-        wait(for: [written!], timeout: 3)
-        onMain {
-          XCTAssertNil(outcome)
-          XCTAssertNil(context.presenter.presentedViewController)
-          context.bridge.didBecomeActive()
-        }
-        let visible = expectation(for: NSPredicate { _, _ in
-          self.onMainValue {
-            (context.presenter.presentedViewController as? IOSPhraseViewController).map {
-              NativeRecoveryTestUI.descendants($0.view).filter { $0 is IOSSecretWordCell }.count == 24
-            } == true
-          }
-        }, evaluatedWith: nil)
-        wait(for: [visible], timeout: 3)
-        _ = bridgeCall(context.messenger, "cancelPhraseView", ["version": 1, "id": context.id])
-        wait(for: [terminal], timeout: 3)
-        XCTAssertEqual((outcome as? [String: Any])?["status"] as? String, "cancelled")
-      }
-      XCTAssertNoThrow(try context.coordinator.storageGate.reserveRemoval().close())
+      context.keychain.onCopy = nil; release.signal()
+      wait(for: [consumed, terminal], timeout: 8)
+      XCTAssertEqual(context.sessions.phraseWrites, 0)
+      onMain { context.bridge.didBecomeActive() }
+      XCTAssertFalse(context.bridge.hasDeliveredWordDisplay)
+    }
+  }
+
+  func testGlobalCoverInterruptsDeliveredWordsWithoutFlutterAndRepublishesSettlement() throws {
+    let context = try preparedBridgePhrase()
+    defer { closeBridgePhrase(context) }
+    authenticateWordDisplay(context)
+    let terminal = expectation(description: "exposure survives real native cleanup")
+    readWordDisplay(context.messenger, id: context.id) { value in
+      XCTAssertEqual(value["reason"] as? String, "exposure")
+      XCTAssertEqual(value["cleanup"] as? String, "settled")
+      terminal.fulfill()
+    }
+    var epoch: Int64 = 0
+    onMain {
+      context.messenger.automaticPrivacyReady = false
+      epoch = (context.messenger.privacyTuple?["coverEpoch"] as? NSNumber)?.int64Value ?? 0
+      context.bridge.wordDisplayWillCover(reason: "exposure")
+      IOSScanPreviewHost.installPrivacyCover(in: context.window)
+      context.bridge.wordDisplayDidCover()
+      XCTAssertTrue(context.bridge.hasDeliveredWordDisplay)
+    }
+    wait(for: [terminal], timeout: 8)
+    onMain {
+      XCTAssertFalse(context.bridge.hasDeliveredWordDisplay)
+      XCTAssertGreaterThan((context.messenger.privacyTuple?["coverEpoch"] as? NSNumber)?.int64Value ?? 0, epoch)
+      XCTAssertTrue(context.bridge.requiresPrivacyCover)
     }
   }
 
@@ -12367,6 +11679,42 @@ final class VaultTests: XCTestCase {
       id: String(repeating: "8b", count: 32))
   }
 
+
+  private func authenticateWordDisplay(_ context: BridgePhraseContext) {
+    let ready = expectation(description: "fresh credential authorizes one word read")
+    onMain {
+      context.messenger.call("launchPhraseView", arguments: ["version": 1, "id": context.id]) { value in
+        XCTAssertEqual((value as? [String: Any])?["status"] as? String, "readAuthorized")
+        XCTAssertNil((value as? [String: Any])?["words"])
+        ready.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.presenter)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
+    wait(for: [ready], timeout: 8)
+    XCTAssertEqual(context.sessions.phraseWrites, 0)
+  }
+
+  private func readWordDisplay(_ messenger: NativeBridgeTestMessenger, id: String,
+                               terminal: @escaping ([String: Any]) -> Void) {
+    let read = expectation(description: "one bounded public-fixture W reply")
+    onMain {
+      let fields: [String: Any] = ["version": 1, "id": id]
+      messenger.wordCall("wordDisplay.phrase.awaitTerminal", arguments: fields) { value in
+        guard let result = value as? [String: Any] else { XCTFail("Missing terminal result"); return }
+        terminal(result)
+      }
+      messenger.wordCall("wordDisplay.phrase.consume", arguments: fields) { value in
+        var result = value as? [String: Any]
+        XCTAssertEqual(result?["status"] as? String, "words")
+        XCTAssertEqual((result?["words"] as? [String])?.count, 24)
+        result?.removeAll()
+        read.fulfill()
+      }
+    }
+    wait(for: [read], timeout: 8)
+  }
+
   private func waitForWalletPIN(in presenter: UIViewController) {
     let shown = expectation(for: NSPredicate { _, _ in
       self.onMainValue { self.presentedWalletPIN(in: presenter) != nil }
@@ -12429,12 +11777,7 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  private func preparePhrase(_ controller: IOSPhraseViewController, from presenter: UIViewController) {
-    controller.loadViewIfNeeded()
-    controller.prepare { result in
-      if case .success = result { presenter.present(controller, animated: false) }
-    }
-  }
+
 
   private func onMainValue<T>(_ action: () -> T) -> T {
     if Thread.isMainThread { return action() }
@@ -13048,4 +12391,15 @@ extension VaultTests {
     }
   }
 
+}
+
+// Coordinator fault tests explicitly release the new observer/consume gate;
+// product callers cannot request an eager protected phrase read.
+private extension IOSVaultCoordinator {
+  func revealTestPhrase(id: String, conceal: @escaping (IOSVaultFailure) -> Void,
+                       diagnostics: IOSPhraseDiagnosticTrace? = nil,
+                       completion: @escaping PhraseCompletion) {
+    revealPhrase(id: id, conceal: conceal, diagnostics: diagnostics,
+      readAuthorized: { _ = self.consumePhrase(id: id) }, completion: completion)
+  }
 }

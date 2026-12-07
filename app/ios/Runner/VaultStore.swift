@@ -1827,6 +1827,8 @@ final class IOSVaultCoordinator {
     var delivered = false
     var responseStage = ResponseStage.raw
     var selectedGrantCleanupPending = false
+    var phraseRead: (() -> Void)?
+    var cancelPhraseRead: (() -> Void)?
     var accountAuthorizationPending = false
     var deferredRetirement: (failure: IOSVaultFailure?, invalidateViewing: Bool)?
 
@@ -3089,6 +3091,7 @@ final class IOSVaultCoordinator {
 
   func revealPhrase(id: String, conceal: @escaping (IOSVaultFailure) -> Void,
                     diagnostics: IOSPhraseDiagnosticTrace? = nil,
+                    readAuthorized: @escaping () -> Void,
                     completion: @escaping PhraseCompletion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure {
@@ -3124,7 +3127,7 @@ final class IOSVaultCoordinator {
       }
       let owner = IOSPhraseOwner(id: id, deadline: deadline, handle: &begin.handle, conceal: conceal)
       read(ticket: ticket, intent: .phrase(owner), custody: custody, admissionTicket: admissionTicket,
-           diagnostics: diagnostics) { result in
+           diagnostics: diagnostics, phraseReadAuthorized: readAuthorized) { result in
         switch result {
         case .failure(let failure): completion(.failure(failure))
         case .success(.phrase(let words)): completion(.success(words))
@@ -3140,6 +3143,19 @@ final class IOSVaultCoordinator {
       diagnostics?.fail(failure.diagnosticReason)
       completion(.failure(failure))
     }
+  }
+
+  /// Releases only the already authenticated, exact one-use phrase read.
+  /// The original lifetime, custody and grant are rechecked by the worker.
+  func consumePhrase(id: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let operation, case .read(.phrase(let owner)) = operation.intent,
+          owner.id == id, operation.custody.isCurrent,
+          lifetime.isCurrent(operation.ticket), let read = operation.phraseRead else { return false }
+    operation.phraseRead = nil
+    operation.cancelPhraseRead = nil
+    read()
+    return true
   }
 
   func closePhrase(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
@@ -3236,6 +3252,7 @@ final class IOSVaultCoordinator {
                     admissionTicket: IOSRustAdmission.Ticket,
                     diagnostics: IOSPhraseDiagnosticTrace? = nil,
                     protectedStore: IOSVaultStore? = nil,
+                    phraseReadAuthorized: (() -> Void)? = nil,
                     completion: @escaping NativeCompletion) {
     let operation = Operation(
       ticket: ticket, intent: .read(intent), custody: custody,
@@ -3302,7 +3319,19 @@ final class IOSVaultCoordinator {
               operation, intent: intent, result: .failure(.storage))
             return
           }
-          dispatchRead(request.intent, grant)
+          if case .phrase = intent {
+            guard let phraseReadAuthorized else {
+              self.finishTerminalSelectedReauthorization(operation, result: .success(grant)); return
+            }
+            // Keep the unconsumed grant under this operation's cancellation
+            // and original deadline, without blocking the serial worker.
+            operation.phraseRead = { dispatchRead(request.intent, grant) }
+            operation.cancelPhraseRead = { [weak self, weak operation] in
+              guard let self, let operation else { return }
+              self.finishTerminalSelectedReauthorization(operation, result: .success(grant))
+            }
+            phraseReadAuthorized()
+          } else { dispatchRead(request.intent, grant) }
         case .failure(let failure):
           // Selected reauthorization authenticates the same fixed Root64 and
           // wallet document as useProtected. Preserve its custody taxonomy so
@@ -3378,7 +3407,7 @@ final class IOSVaultCoordinator {
           self.retire(
             operation,
             failure: released
-              ? (self.lifetime.currentFailure(operation.ticket) ?? .cancelled)
+              ? (deferred?.failure ?? self.lifetime.currentFailure(operation.ticket) ?? .cancelled)
               : .storage,
             invalidateViewing: deferred?.invalidateViewing ?? false)
         }
@@ -3606,6 +3635,12 @@ final class IOSVaultCoordinator {
     invalidateViewing: Bool = false
   ) {
     guard self.operation === operation else { return }
+    if let cancel = operation.cancelPhraseRead {
+      operation.phraseRead = nil; operation.cancelPhraseRead = nil
+      operation.deferredRetirement = (failure, invalidateViewing)
+      cancel()
+      return
+    }
     if operation.selectedGrantCleanupPending || operation.accountAuthorizationPending {
       if operation.accountAuthorizationPending { lifetime.cancel(operation.ticket) }
       if let deferred = operation.deferredRetirement {

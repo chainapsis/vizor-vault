@@ -24,7 +24,7 @@ MINIMUM_SUITE_PASSES = {
     "CaptureAuthorityTests": 13,
     "ConnectionPathMonitorTests": 14,
     "CredentialBiometricLifecycleTests": 7,
-    "CredentialChannelTests": 23,
+    "CredentialChannelTests": 20,
     "HomePresentationEffectsTests": 3,
     "MultiWalletTests": 120,
     "NativeWorkTests": 13,
@@ -34,7 +34,7 @@ MINIMUM_SUITE_PASSES = {
     "PrivacyCoverAppearanceTests": 8,
     "QrAutoClosePreferenceTransactionTests": 12,
     "QrCameraTeardownTests": 6,
-    "RecoveryTests": 81,
+    "RecoveryTests": 77,
     "RunnerTests": 29,
     "ScanPreviewPresentationTests": 14,
     "SecurityLogTests": 11,
@@ -45,15 +45,26 @@ MINIMUM_SUITE_PASSES = {
     "VaultKeyboardToolbarHandlerTests": 15,
     "VaultLiquidMetalMarkTests": 16,
     "VaultStorageGateTests": 13,
-    "VaultTests": 278,
+    "VaultTests": 271,
+    "WordDisplayTests": 8,
 }
 
 SELECTED_PIN_TESTS = [
     "VaultTests/testCaptureRetiresPasscodeParentAfterConfirmBackBeforeItCanResume()",
     "VaultTests/testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations()",
+    "WordDisplayTests/testExactPurposeSchemaRejectsExtraFieldsWrongTypesAndOversizeBeforeDecode()",
+    "WordDisplayTests/testIndependentTransportCopySurvivesFullOwnedAllocationWipe()",
+    "WordDisplayTests/testPartialEncodeFailureWipesAll4096Bytes()",
+    "WordDisplayTests/testChannelCopyOutlivesReplyCallbackAndDetachWipesLatePacket()",
+    "WordDisplayTests/testObserverDoesNotReadOrBlockChannelAndConsumeIsOneUse()",
+    "WordDisplayTests/testLateReadIsWipedAfterNativeInterruptionAndTerminalWaitsForDrain()",
+    "WordDisplayTests/testDuplicateObserverAndProcessWideReplacementStayFencedUntilDrain()",
+    "WordDisplayTests/testCleanupUncertaintyRetainsExposureCauseAndDoesNotAdmitReplacement()",
+    "VaultTests/testGlobalCoverCaptureRetiresCreatedWordBorrowAndExactSetupParentWithoutQuiz()",
     "VaultTests/testEngineReplacementRetainsAcceptedWorkerUntilDrainForLiveAndDetachedRoots()",
     "VaultTests/testEngineReplacementRetiresPasscodeParentAfterConfirmBackWithoutActiveChild()",
-    "VaultTests/testPhraseAuthorizationReleasesCredentialChildBeforeInactiveWordReadAndKeepsPurposeOutcome()",
+    "VaultTests/testBridgePhraseAuthorizationRequiresObservedOneUseConsumeWithoutNativeRenderer()",
+    "VaultTests/testPhraseAuthorizationWaitsForExistingGlobalReadyWithoutFreshCredentialOrRead()",
     "AppPrivacyCoverTests/testUnsafeReadyCannotReleaseAndSafeResumeRepublishesANewTuple()",
     "AppPrivacyCoverTests/testPendingCommitKeepsPrivacyResponsiveAndRevokesBeforeExactWorkerCleanup()",
     "AppPrivacyCoverTests/testSelectionRetirementFencesOldOpenFrameAndFaultGuidanceNeverChangesCustody()",
@@ -125,7 +136,7 @@ SIGNING_TESTS = [
     "SharedSpendTests/testSigningRoundVotingReviewBindsMemberIdentityAndNetwork()",
     "SharedSpendTests/testSigningRoundVotingReviewRejectsArithmeticAndJSONTypeDrift()",
     "SharedSpendTests/testSigningRoundVotingReviewRequiresExactRootContentAndMemberKeys()",
-    "SharedSpendTests/testUntimedQrStillBoundsProtectedAction()"
+    "SharedSpendTests/testUntimedQrStillBoundsProtectedAction()",
 ]
 
 SCAN_TESTS = [
@@ -219,7 +230,7 @@ SCAN_TESTS = [
     "VaultTests/testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement()",
     "VaultTests/testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption()",
     "VaultTests/testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity()",
-    "VaultTests/testViewingScanUsesInstalledIdentityWithoutProtectedKeychainReadOrReset()"
+    "VaultTests/testViewingScanUsesInstalledIdentityWithoutProtectedKeychainReadOrReset()",
 ]
 
 ADDRESS_TESTS = [
@@ -232,13 +243,15 @@ ADDRESS_TESTS = [
     "VaultTests/testAddressResignActiveCancelsViewingOperation()",
     "VaultTests/testAddressUnknownExactCleanupSuppressesResultAndLatchesCustodyFault()",
     "VaultTests/testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments()",
-    "VaultTests/testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset()"
+    "VaultTests/testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset()",
 ]
 
 PHRASE_TESTS = [
     "VaultTests/testBridgePhrasePINActualBackgroundClosesPresentationAndOwnerTogether()",
-    "VaultTests/testBridgePhrasePINSurvivesTransientInactiveAndRevealsPublicFixture()",
-    "VaultTests/testNativePhraseChannelUsesExactIdsBlocksResetAndRepliesAfterDismissal()",
+    "VaultTests/testBridgePhraseAuthorizationRequiresObservedOneUseConsumeWithoutNativeRenderer()",
+    "VaultTests/testPhraseAuthorizationWaitsForExistingGlobalReadyWithoutFreshCredentialOrRead()",
+    "WordDisplayTests/testObserverDoesNotReadOrBlockChannelAndConsumeIsOneUse()",
+    "WordDisplayTests/testDuplicateObserverAndProcessWideReplacementStayFencedUntilDrain()",
     "VaultTests/testPhraseActionDeadlineDoesNotExpireTransferredDisplay()",
     "VaultTests/testPhraseActualBackgroundDuringRootReadCancelsOnceAndDrains()",
     "VaultTests/testPhraseAmbiguousBeginLatchesFaultWithoutGlobalResetOrKeyAccess()",
@@ -249,10 +262,12 @@ PHRASE_TESTS = [
     "VaultTests/testPhraseKnownBeginRejectionDoesNotAccessKeychainOrResetAnotherOwner()",
     "VaultTests/testPhraseMalformedOutputAndUnknownCancellationBlockFurtherCustody()",
     "VaultTests/testPhraseNativeAllocationIsUntimedAndZeroedOnExplicitCloseOrMalformedWriter()",
-    "VaultTests/testPhrasePublicationRechecksCaptureAfterRenderingBeforeUnshielding()",
+    "VaultTests/testGlobalCoverInterruptsDeliveredWordsWithoutFlutterAndRepublishesSettlement()",
+    "VaultTests/testGlobalCoverCaptureRetiresCreatedWordBorrowAndExactSetupParentWithoutQuiz()",
+    "WordDisplayTests/testLateReadIsWipedAfterNativeInterruptionAndTerminalWaitsForDrain()",
     "VaultTests/testPhraseRootFailureRetiresExactOwnerWithoutReadingWordsOrReset()",
     "VaultTests/testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices()",
-    "VaultTests/testStalePhraseCloseDoesNotCancelOrJoinReplacementOrAccountOwner()"
+    "VaultTests/testStalePhraseCloseDoesNotCancelOrJoinReplacementOrAccountOwner()",
 ]
 
 STORAGE_TESTS = [
@@ -299,7 +314,7 @@ STORAGE_TESTS = [
     "VaultTests/testRemovalFailureLatchesCoordinatorClosedEvenIfPublicStorageAppearsEmpty()",
     "VaultTests/testRemovalPreservesExpectationForEveryKeychainDeleteOrAbsenceFailure()",
     "VaultTests/testRemovalRefusesMalformedExpectationAndUnconfirmedDeletionWithoutReadingSecrets()",
-    "VaultTests/testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker()"
+    "VaultTests/testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker()",
 ]
 
 GATE_TESTS = [
@@ -313,7 +328,7 @@ GATE_TESTS = [
     "VaultStorageGateTests/testQueuedObservationsExcludeCustodyAndRemovalUntilActualClose()",
     "VaultStorageGateTests/testRemovalCommitIsOneUseAndCallsOutsideGateLock()",
     "VaultStorageGateTests/testStaleOwnersUsesAndRemovalsCannotReleaseOrPoisonReplacement()",
-    "VaultStorageGateTests/testUnknownRemovalFailurePermanentlyBlocksCustodyAfterClose()"
+    "VaultStorageGateTests/testUnknownRemovalFailurePermanentlyBlocksCustodyAfterClose()",
 ]
 
 CUSTODY_GATE_TESTS = [
@@ -321,7 +336,7 @@ CUSTODY_GATE_TESTS = [
     "VaultTests/testCoordinatorBorrowedRootCancellationWaitsForActualViewingWorkerDrain()",
     "VaultTests/testCoordinatorBorrowedRootOutlivesResponseCleanupAndCannotBeJoinedImplicitly()",
     "VaultTests/testCoordinatorRemovalRetainsExclusionThroughTerminalReply()",
-    "VaultTests/testSigningRoundReviewHonorsExactStorageOwnerAndExclusiveAdmission()"
+    "VaultTests/testSigningRoundReviewHonorsExactStorageOwnerAndExclusiveAdmission()",
 ]
 
 NATIVE_WORK_TESTS = [
@@ -347,7 +362,7 @@ NATIVE_WORK_TESTS = [
     "VaultTests/testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns()",
     "VaultTests/testRecoveryPreflightRetainsRootThroughRefusedPresentationReply()",
     "VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()",
-    "VaultTests/testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead()"
+    "VaultTests/testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead()",
 ]
 
 RETIREMENT_FLOW_TESTS = [
@@ -382,7 +397,6 @@ SETUP_FLOW_TESTS = [
     "AppPrivacyCoverTests/testFreshNativeFaultCannotBeReleasedByAnEarlierLockedReady()",
     "SetupFlowTests/testPublicBackupActionsRequireExactNativeCheckpointWithoutFrameTimers()",
     "SetupFlowTests/testRestoreCannotPublishOrContinueCreateBackup()",
-    "RecoveryTests/testAcceptedCreateSaveRetainsOwnershipUntilExactNativeCleanup()",
     "SetupFlowTests/testAcceptedSaveMayCompleteBeforePublishingSaving()",
     "VaultTests/testSetupFlowSetBackRetainsAdmissionUntilExactCancellation()",
     "VaultTests/testSetupFlowActualBackgroundRetiresPublicOwner()",
@@ -399,68 +413,58 @@ SETUP_FLOW_TESTS = [
 ]
 
 RECOVERY_TESTS = [
-    "RecoveryTests/testCompactNoticeBadgeDoesNotCoverTheWarningText()",
-    "RecoveryTests/testSetupCompletionWaitsForForegroundBeforeCreatingRecovery()",
-    "RecoveryTests/testBackupStatusTitleFitsAgainstTheAvailableWidthAtLargeText()",
-    "RecoveryTests/testCreatedSeedPhraseUsesOneRowMajorGridWithoutCopyingThePhrase()",
-    "RecoveryTests/testPublicPhraseRevealProgression()",
-    "RecoveryTests/testQuizFeedbackCannotReopenAfterClose()",
-    "RecoveryTests/testReadOnlyPhraseFitsOneUnbrokenWordAtNarrowWidth()",
-    "RecoveryTests/testRestoreSpringContinuesAndCloseClearsIndexView()",
-    "RecoveryTests/testRetryUsesBalancedPublicCopy()",
-    "RecoveryTests/testSeedPhraseContinueUsesExactHeldFillAndLegibleInkInBothAppearances()",
-    "RecoveryTests/testAcceptedNativeCreateCompletionRetainsExactDraftUntilTerminalClose()",
-    "RecoveryTests/testAcceptedNativeRestoreCompletionTransfersDraftAndRetainsWordsUntilTerminalClose()",
-    "RecoveryTests/testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup()",
-    "RecoveryTests/testAcceptedPublicationWinsCancellationOnlyAfterWorkerAndExactCleanup()",
-    "RecoveryTests/testAcceptedPublicationCleanupFailureStillFaultsCancellation()",
-    "RecoveryTests/testCreatePublicBackupDetachesSecretsAcrossExhaustionAndFreshConfirmation()",
     "RecoveryTests/testAcceptedCreateSaveRetainsOwnershipUntilExactNativeCleanup()",
     "RecoveryTests/testAcceptedCreateSaveSourceLossWaitsForActualTerminalWithoutCancellation()",
-    "RecoveryTests/testRestoreKeepsNativeFinalWordAndBusyContinueWithPublicSetupBinding()",
-    "RecoveryTests/testQuizOptionsPacketUsesTheExactPublishedNativeLayout()",
+    "RecoveryTests/testAcceptedNativeCreateCompletionRetainsExactDraftUntilTerminalClose()",
+    "RecoveryTests/testAcceptedNativeRestoreCompletionTransfersDraftAndRetainsWordsUntilTerminalClose()",
+    "RecoveryTests/testAcceptedPublicationCleanupFailureStillFaultsCancellation()",
+    "RecoveryTests/testAcceptedPublicationWinsCancellationOnlyAfterWorkerAndExactCleanup()",
+    "RecoveryTests/testAcceptedRestoreKeepsWordsCoveredAndCannotRenewItsDeadline()",
+    "RecoveryTests/testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup()",
     "RecoveryTests/testBackupFailureUIReissuesChoicesAndReshowsTheSameDraft()",
     "RecoveryTests/testBackupMismatchRetainsDraftAndOnlyAllNativeChoicesEnableOneSave()",
+    "RecoveryTests/testBackupStatusTitleFitsAgainstTheAvailableWidthAtLargeText()",
     "RecoveryTests/testCancelledExternalDisappearanceKeepsSecretsHiddenAndCompletesOnce()",
     "RecoveryTests/testCaptureDuringOwnedProtectionKeepsShieldThroughTerminalCleanup()",
     "RecoveryTests/testCaptureStartingDuringInitialRenderNeverRevealsSecretControls()",
-    "RecoveryTests/testQuizOptionsAreRetiredWhenClosing()",
-    "RecoveryTests/testCreateGridAndConfirmationMoveFocusToNonSecretHeadingsAndSuppressLateFocus()",
+    "RecoveryTests/testCompactNoticeBadgeDoesNotCoverTheWarningText()",
+    "RecoveryTests/testCompletedRestoreKeepsProgressAndReleasesWakeOnInterruption()",
     "RecoveryTests/testCreateInputHasNoElapsedTimeExpiry()",
-    "RecoveryTests/testCreateWarningAndConfirmedMarkUseApprovedPresentation()",
+    "RecoveryTests/testCreatePublicBackupDetachesSecretsAcrossExhaustionAndFreshConfirmation()",
     "RecoveryTests/testCreationShowsSaveOnlyAfterTwentyFourChoices()",
     "RecoveryTests/testDisabledConfirmBackupButtonUsesDedicatedSurfaceWithoutOpacityFade()",
     "RecoveryTests/testEmptyRestoreScreenshotIsNotReportedAsExposureOrExplicitCancellation()",
     "RecoveryTests/testExhaustedQuizClosePreservesReplacementDraft()",
+    "RecoveryTests/testExhaustedQuizShowsTheSameWordsBeforeASeparateAcknowledgment()",
+    "RecoveryTests/testExplicitNativeQuizKeepsApprovedProgressAndConfirmation()",
+    "RecoveryTests/testExplicitNativeQuizMovesFocusToPublicHeadingAndSuppressesLateFocus()",
     "RecoveryTests/testFailedWordReadRetiresTheExactCreatedDraft()",
     "RecoveryTests/testGeneratedDraftShowsOnlyBoundedIndividualWordsAndClosesOnce()",
     "RecoveryTests/testInFlightSetupInterruptionDoesNotClaimThatAnAppDraftWasDiscarded()",
-    "RecoveryTests/testCompletedRestoreKeepsProgressAndReleasesWakeOnInterruption()",
     "RecoveryTests/testInitiallyCapturedOrUnknownUIHasNoDraftOrSecretControls()",
     "RecoveryTests/testInputPrefixIsBoundedAndDeletionClearsSelectedWords()",
     "RecoveryTests/testInvalidChecksumRetainsWordsUntilStartOver()",
     "RecoveryTests/testLateCloseWithoutCurrentAdmissionCannotResetAReplacementDraft()",
     "RecoveryTests/testLateQuizResultCannotReviveClosedEditorOrResetReplacement()",
-    "RecoveryTests/testExhaustedQuizShowsTheSameWordsBeforeASeparateAcknowledgment()",
-    "RecoveryTests/testOldQuizOptionCannotAnswerTheNextWord()",
     "RecoveryTests/testNativeHeaderCloseUsesApprovedAssetAndPreservesAction()",
+    "RecoveryTests/testNativeQuizKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy()",
     "RecoveryTests/testNativeScrollEdgeDoesNotCoverFocusedInputOrMoveFocus()",
     "RecoveryTests/testNativeScrollEdgesArePassiveThemePaintWithoutContentCopies()",
     "RecoveryTests/testNativeScrollEdgesFollowOverflowAndKeyboardInsets()",
     "RecoveryTests/testNativeStatusTitleCapsScaleWithoutChangingGeneralTitleOrBody()",
     "RecoveryTests/testNativeTitleFitsWholeWordsAtLargeTextWithoutReducingBodyScale()",
     "RecoveryTests/testNativeVaultIconsLoadApprovedTemplateAssets()",
-    "RecoveryTests/testNativeWordGridAdaptsColumnsWithoutShrinkingTheWords()",
     "RecoveryTests/testOldEntryCanCreateAndCommitDraftAfterFormerInputDeadline()",
+    "RecoveryTests/testOldQuizOptionCannotAnswerTheNextWord()",
     "RecoveryTests/testOnlyYoungSerifMediumRegistersBundledFontWithLiningFigures()",
-    "RecoveryTests/testVisibleRecoveryWordsActualBackgroundConcealsWordsAndInterruptsKnownDraft()",
-    "RecoveryTests/testVisibleRecoveryWordsScreenshotConcealsWordsReleasesWakeAndCleansExactDraft()",
-    "RecoveryTests/testAcceptedRestoreKeepsWordsCoveredAndCannotRenewItsDeadline()",
-    "RecoveryTests/testPublicCreateGridDesignCaptures()",
     "RecoveryTests/testPublicNativeRecoveryDesignCaptures()",
     "RecoveryTests/testPublicTitleUsesApprovedLineBoxesWithoutClippingGlyphs()",
+    "RecoveryTests/testQuizFailureClosesExactDraftRatherThanEnablingSave()",
+    "RecoveryTests/testQuizFeedbackCannotReopenAfterClose()",
+    "RecoveryTests/testQuizOptionsAreRetiredWhenClosing()",
+    "RecoveryTests/testQuizOptionsPacketUsesTheExactPublishedNativeLayout()",
+    "RecoveryTests/testReadOnlyPhraseFitsOneUnbrokenWordAtNarrowWidth()",
     "RecoveryTests/testRecoveryButtonRecalculatesConfigurationTypographyAndHeightForDynamicType()",
-    "RecoveryTests/testRecoveryKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy()",
     "RecoveryTests/testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion()",
     "RecoveryTests/testRecoveryLaunchStatusDoesNotConvertFaultsToCancellation()",
     "RecoveryTests/testRecoverySetupSurvivesInactiveButRetiresOnActualBackground()",
@@ -469,16 +473,22 @@ RECOVERY_TESTS = [
     "RecoveryTests/testRecoveryWordLayoutWrapsAtLargeTextWithoutShrinking()",
     "RecoveryTests/testRejectedNativeAdmissionRetainsExactDraftCleanupWithEditor()",
     "RecoveryTests/testRejectedSecondBeginPreservesTheExistingNativeDraft()",
+    "RecoveryTests/testRestoreKeepsNativeFinalWordAndBusyContinueWithPublicSetupBinding()",
     "RecoveryTests/testRestoreSkipsBackupChallengeAndRemainsUntimedUntilSubmit()",
+    "RecoveryTests/testRestoreSpringContinuesAndCloseClearsIndexView()",
     "RecoveryTests/testRestoreUIUsesSecureSystemInputLocalCandidatesAndOneRestoreAction()",
     "RecoveryTests/testRestoreUniquePrefixAndChecksumErrorStartsOver()",
+    "RecoveryTests/testRetryUsesBalancedPublicCopy()",
     "RecoveryTests/testSecretWordHeaderWrapsLongTitleWithoutScalingOrClipping()",
+    "RecoveryTests/testSeedPhraseContinueUsesExactHeldFillAndLegibleInkInBothAppearances()",
     "RecoveryTests/testSensitiveAccessibilityFrozenWordCellPublishesItsIndividualValue()",
     "RecoveryTests/testSetupCloseReportsExhaustionOnlyAfterThreeFailedChoices()",
-    "RecoveryTests/testQuizFailureClosesExactDraftRatherThanEnablingSave()",
+    "RecoveryTests/testSetupCompletionWaitsForForegroundBeforeCreatingRecovery()",
     "RecoveryTests/testSynchronousRejectedSubmissionCannotCancelAnotherCustodyOperation()",
     "RecoveryTests/testUnconfirmedAbortRequiresResetAndKeepsCleanupFailureTerminal()",
     "RecoveryTests/testUnconfirmedMalformedSuccessImmediatelyErasesAndPermanentlyClosesRestoreInput()",
+    "RecoveryTests/testVisibleRecoveryWordsActualBackgroundConcealsWordsAndInterruptsKnownDraft()",
+    "RecoveryTests/testVisibleRecoveryWordsScreenshotConcealsWordsReleasesWakeAndCleansExactDraft()",
     "RecoveryTests/testVisibleSetupWakeReleasesAfterConcealmentAndPreservesTheInterruptionFact()",
 ]
 

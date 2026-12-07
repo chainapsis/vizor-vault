@@ -1,4 +1,5 @@
 import XCTest
+import Flutter
 import CoreText
 import CryptoKit
 import UIKit
@@ -388,7 +389,11 @@ final class NativeRecoveryTestUI {
     try controller.continuePublicBackup(action)
     if action == .save { return }
     publicBackupPhase = nil
-    presenter.present(controller, animated: false)
+    if action == .beginQuiz {
+      let shown = XCTestExpectation(description: "Explicit native quiz presentation completed")
+      presenter.present(controller, animated: false) { shown.fulfill() }
+      guard XCTWaiter.wait(for: [shown], timeout: 3) == .completed else { throw IOSVaultFailure.inactive }
+    }
   }
   func waitForNativeWords(waitForUnmask: Bool = true) throws {
     let deadline = Date().addingTimeInterval(1.5)
@@ -399,10 +404,11 @@ final class NativeRecoveryTestUI {
     throw IOSVaultFailure.unavailable
   }
   private func nativeWordsAreReady(waitForUnmask: Bool) -> Bool {
-    controller.view.layoutIfNeeded()
-    let cells = Self.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
-    return presenter.presentedViewController === controller && controller.view.window === window &&
-      cells.count == 24 && (!waitForUnmask || cells.allSatisfy { $0.accessibilityValue != nil })
+    guard controller.testPublicBackupDetached else { return false }
+    let request = IOSWordDisplayRequest(id: String(repeating: "a", count: 64), generation: 1, revision: 1)
+    guard let packet = try? controller.wordDisplayPacket(request) else { return false }
+    packet.close()
+    return true
   }
   private func notifyWhenNativeWordsAreReady(deadline: Date = Date().addingTimeInterval(1.5),
                                             completion: @escaping () -> Void) {
@@ -428,7 +434,8 @@ final class NativeRecoveryTestUI {
   }
   func startBackupQuiz() throws {
     try showSetupWordsIfNeeded()
-    try click(IOSNativeCopy.wroteAllRecoveryWords)
+    controller.retireWordDisplay()
+    try resumePublicBackup(.beginQuiz)
   }
   func enter(_ word: String) throws {
     let input = try XCTUnwrap(Self.descendants(controller.view).compactMap { $0 as? UITextField }.first)
@@ -946,8 +953,15 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(native.aborts, 0)
       try ui.showBackupWordsAgain()
       XCTAssertEqual(native.creates, 1)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? IOSSecretWordCell }.count, 24)
+      let request = IOSWordDisplayRequest(id: String(repeating: "a", count: 64), generation: 1, revision: 1)
+      let packet = try ui.controller.wordDisplayPacket(request)
+      defer { packet.close() }
+      let transport = try XCTUnwrap(packet.transportCopy())
+      XCTAssertLessThanOrEqual(transport.count, IOSCredentialWirePacket.maximumBytes)
+      var payload = FlutterStandardMethodCodec.sharedInstance().decodeEnvelope(transport) as? [String: Any]
+      XCTAssertEqual((payload?["words"] as? [String])?.count, 24)
+      payload?.removeAll()
+      assertPublicBackupDetached(ui)
       ui.hide()
     }
     wait(for: [done], timeout: 8)
@@ -975,6 +989,8 @@ final class RecoveryTests: XCTestCase {
             for _ in 0..<3 { try choosePublicQuiz(ui, option: 1) }
             XCTAssertEqual(ui.publicBackupPhase, .backupExhausted)
             assertPublicBackupDetached(ui)
+          } else {
+            try ui.startBackupQuiz()
           }
           if exhausted {
             // The real public owner closes this detached controller. Exercise
@@ -1272,7 +1288,7 @@ final class RecoveryTests: XCTestCase {
       "The lining zero must stay distinct from lowercase o")
   }
 
-  func testCreateWarningAndConfirmedMarkUseApprovedPresentation() throws {
+  func testExplicitNativeQuizKeepsApprovedProgressAndConfirmation() throws {
     for style in [UIUserInterfaceStyle.light, .dark] {
       let shown = expectation(description: "public native create shown")
       let done = expectation(description: "public native create closed")
@@ -1286,31 +1302,6 @@ final class RecoveryTests: XCTestCase {
       }
       wait(for: [shown], timeout: 8)
       try onMain {
-        try ui.showSetupWordsIfNeeded()
-        let intro = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-          .compactMap { $0 as? IOSSeedPhraseIntro }.first)
-        XCTAssertEqual(NativeRecoveryTestUI.descendants(intro)
-          .compactMap { ($0 as? UILabel)?.text },
-          [IOSNativeCopy.setupPhraseTitle, IOSNativeCopy.setupPhrasePaper])
-        let introTitle = try XCTUnwrap(NativeRecoveryTestUI.descendants(intro)
-          .compactMap { $0 as? UILabel }.first { $0.text == IOSNativeCopy.setupPhraseTitle })
-        XCTAssertEqual(introTitle.font.fontName,
-          IOSVaultFoundation.title.font(compatibleWith: introTitle.traitCollection).fontName)
-        XCTAssertTrue(introTitle.font.fontDescriptor.symbolicTraits.contains(.traitBold))
-        ui.controller.view.layoutIfNeeded()
-        let notice = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-          .compactMap { $0 as? IOSNativeDashedNotice }.first)
-        let noteViews = NativeRecoveryTestUI.descendants(notice)
-        let message = try XCTUnwrap(noteViews.compactMap { $0 as? UILabel }.first)
-        XCTAssertEqual(message.text, IOSNativeCopy.setupPhraseNotice)
-        XCTAssertEqual(message.textAlignment, .center)
-        XCTAssertEqual(notice.backgroundColor, .clear)
-        let shield = try XCTUnwrap(noteViews.compactMap { $0 as? UIImageView }.first)
-        XCTAssertNotNil(shield.image)
-        XCTAssertEqual(shield.bounds.size, CGSize(width: 28, height: 28))
-        XCTAssertEqual(shield.convert(shield.bounds, to: notice).midX, notice.bounds.midX, accuracy: 0.5)
-        XCTAssertEqual(shield.convert(shield.bounds, to: notice).midY, 14, accuracy: 0.5)
-        XCTAssertTrue(shield.superview?.accessibilityElementsHidden == true)
         try ui.startBackupQuiz()
         ui.controller.view.setNeedsLayout(); ui.controller.view.layoutIfNeeded()
         let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
@@ -1337,82 +1328,9 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
-  func testCreatedSeedPhraseUsesOneRowMajorGridWithoutCopyingThePhrase() throws {
-    for style in [UIUserInterfaceStyle.light, .dark] {
-      try checkCreatedSeedPhraseGrid(style: style)
-    }
-  }
 
-  private func checkCreatedSeedPhraseGrid(style: UIUserInterfaceStyle) throws {
-    let shown = expectation(description: "public native secret passphrase shown")
-    let done = expectation(description: "public native secret passphrase closed")
-    let native = RecoveryFaultNative()
-    native.publicDisplay = true
-    var ui: NativeRecoveryTestUI!
-    try onMain {
-      let controller = IOSRecoveryViewController(testMode: .create, native: native,
-        committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
-      controller.overrideUserInterfaceStyle = style
-      ui = try NativeRecoveryTestUI(controller, publicBackup: true, shown: { shown.fulfill() })
-    }
-    wait(for: [shown], timeout: 8)
-    try onMain {
-      XCTAssertEqual(ui.publicBackupPhase, .backupIntroduction)
-      assertPublicBackupDetached(ui)
-      try ui.showSetupWordsIfNeeded()
-      XCTAssertTrue(ui.presenter.presentedViewController === ui.controller)
-      XCTAssertTrue(ui.controller.view.window === ui.window)
-      for (width, category, columns) in [(393.0, UIContentSizeCategory.large, 3),
-                                          (320.0, .accessibilityExtraExtraLarge, 1),
-                                          (1024.0, .large, 3)] {
-        let controller = ui.controller
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = category }
-        controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 740)
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-        try ui.waitForNativeWords()
-        let descendants = NativeRecoveryTestUI.descendants(controller.view)
-        let ids = (1...24).map(IOSNativeAccessibilityID.recoveryWord)
-        let cells = descendants.compactMap { $0 as? IOSSecretWordCell }
-        XCTAssertEqual(cells.compactMap(\.accessibilityIdentifier), ids)
-        XCTAssertEqual(cells.map(\.accessibilityValue), (Array(repeating: "abandon", count: 23) + ["art"]).map(Optional.some))
-        let grid = try XCTUnwrap(descendants.compactMap { $0 as? IOSSecretWordGrid }.first)
-        XCTAssertEqual(grid.columns, columns)
-        XCTAssertEqual(grid.arrangedSubviews.count, 24 / columns)
-        for (row, stack) in grid.arrangedSubviews.enumerated() {
-          XCTAssertEqual((stack as? UIStackView)?.arrangedSubviews.compactMap(\.accessibilityIdentifier),
-            Array(ids[(row * columns)..<((row + 1) * columns)]))
-        }
-        let card = try XCTUnwrap(grid.superview as? IOSSeedPhraseCard)
-        XCTAssertEqual(card.layer.cornerRadius, 28)
-        XCTAssertEqual(card.directionalLayoutMargins.leading, 12)
-        XCTAssertEqual(card.directionalLayoutMargins.top, 12)
-        XCTAssertLessThanOrEqual(card.bounds.width, 520.5)
-        XCTAssertEqual(card.convert(card.bounds, to: controller.view).midX,
-          controller.view.bounds.midX, accuracy: 1)
-        XCTAssertEqual((grid.accessibilityElements as? [UIView])?.compactMap(\.accessibilityIdentifier), ids)
-        let scroll = try XCTUnwrap(descendants.compactMap { $0 as? UIScrollView }.first)
-        grid.layoutIfNeeded()
-        controller.view.layoutIfNeeded()
-        if columns < 3 { XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height) }
-        let last = try XCTUnwrap(cells.last)
-        let rect = last.convert(last.bounds, to: scroll)
-        XCTAssertFalse(rect.isEmpty)
-        scroll.scrollRectToVisible(rect, animated: false)
-        scroll.layoutIfNeeded()
-        XCTAssertTrue(scroll.bounds.insetBy(dx: -1, dy: -1).contains(last.convert(last.bounds, to: scroll)))
-        let attachment = XCTAttachment(data: ui.captureVerifiedPublicFixture(), uniformTypeIdentifier: "public.png")
-        attachment.name = "public-handoff-create-grid-\(Int(width))-\(style == .dark ? "dark" : "light").png"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-      }
-      try ui.startBackupQuiz()
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? IOSSecretWordCell }.isEmpty)
-      ui.hide()
-    }
-    wait(for: [done], timeout: 8)
-  }
+
+
 
   func testPublicTitleUsesApprovedLineBoxesWithoutClippingGlyphs() throws {
     try IOSRecoveryStyle.registerFonts()
@@ -1829,7 +1747,6 @@ final class RecoveryTests: XCTestCase {
           func record(_ state: String) throws {
             try NativePolishCapture.record(state, profile: profile, controller: ui.controller, test: self)
           }
-          try record("create-write")
           try ui.startBackupQuiz()
           try record("create-quiz-first-word")
           try choosePublicQuiz(ui, option: 1)
@@ -2720,23 +2637,17 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(native.creates, 1)
     }
 
-    let revealed = expectation(description: "Native recovery words reattached")
     try onMain {
-      XCTAssertFalse(ui.presenter.view.accessibilityElementsHidden)
       try controller.continuePublicBackup(.revealWords)
-      ui.presenter.present(controller, animated: false) { revealed.fulfill() }
+      XCTAssertNil(ui.presenter.presentedViewController)
+      let packet = try controller.wordDisplayPacket(.init(id: String(repeating: "a", count: 64), generation: 1, revision: 1))
+      XCTAssertLessThanOrEqual(packet.count, 4096)
+      packet.close()
     }
-    wait(for: [revealed], timeout: 8)
-    onMain { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
     var retiredChoices: [UIButton] = []
     let exhausted = expectation(description: "Public backup exhaustion")
     expectedTransition = (.backupExhausted, exhausted)
     try onMain {
-      let cells = NativeRecoveryTestUI.descendants(controller.view)
-        .compactMap { $0 as? IOSSecretWordCell }
-      XCTAssertEqual(cells.count, 24)
-      XCTAssertEqual(cells.map(\.accessibilityValue),
-        Array(repeating: "abandon", count: 23) + ["art"])
       try ui.startBackupQuiz()
       retiredChoices = NativeRecoveryTestUI.descendants(controller.view)
         .compactMap { $0 as? UIButton }.filter {
@@ -2752,12 +2663,10 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(native.confirmationChecks, 3)
     }
 
-    let shownAgain = expectation(description: "Same draft words reattached")
     try onMain {
       try controller.continuePublicBackup(.showWordsAgain)
-      ui.presenter.present(controller, animated: false) { shownAgain.fulfill() }
+      XCTAssertNil(ui.presenter.presentedViewController)
     }
-    wait(for: [shownAgain], timeout: 8)
     let confirmed = expectation(description: "Public backup confirmation")
     expectedTransition = (.backupConfirmed, confirmed)
     try onMain {
@@ -2825,7 +2734,7 @@ final class RecoveryTests: XCTestCase {
       start: { _, _, _ in },
       continueBackup: { action in
         try controller.continuePublicBackup(action)
-        if action != .save {
+        if action == .beginQuiz {
           let shown = try XCTUnwrap(nativeShown)
           ui.presenter.present(controller, animated: false) { shown.fulfill() }
         }
@@ -2862,26 +2771,31 @@ final class RecoveryTests: XCTestCase {
       assertPublicBackupDetached(ui)
     }
 
-    let revealed = expectation(description: "Owner reattached native words")
+    let revealed = expectation(description: "Owner explicitly mounted native quiz")
     nativeShown = revealed
     try onMain {
-      try owner.proceed(setupFlowRequest("continueSetupFlow", id: id,
-        revision: 3, action: .revealWords)) { snapshot in
-          XCTAssertEqual(snapshot["phase"] as? String, "backupConfirmed")
-        }
+      try owner.proceed(setupFlowRequest("continueSetupFlow", id: id, revision: 3, action: .revealWords)) { snapshot in
+        XCTAssertEqual(snapshot["phase"] as? String, "wordsReady")
+      }
+      let request = IOSWordDisplayRequest(id: id, generation: 1, revision: 4)
+      let packet = try controller.wordDisplayPacket(request)
+      packet.close()
+      owner.deliveredWords(request)
+      controller.retireWordDisplay()
+      try owner.proceed(setupFlowRequest("continueSetupFlow", id: id, revision: 4, action: .beginQuiz)) { snapshot in
+        XCTAssertEqual(snapshot["phase"] as? String, "backupConfirmed")
+      }
     }
     wait(for: [revealed], timeout: 8)
-    onMain { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
     let confirmed = expectation(description: "Owner received backup confirmation")
     phaseReady = confirmed
     try onMain {
-      try ui.startBackupQuiz()
       try finishPublicQuiz(ui)
     }
     wait(for: [confirmed], timeout: 8)
     onMain {
       XCTAssertEqual(owner.snapshot["phase"] as? String, "backupConfirmed")
-      XCTAssertEqual(owner.revision, 5)
+      XCTAssertEqual(owner.revision, 6)
       XCTAssertEqual(committer.cancels, 0)
       assertPublicBackupDetached(ui)
     }
@@ -2892,7 +2806,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(committer.cancels, 0,
         "Returning the public checkpoint must retain native ownership")
       try owner.proceed(setupFlowRequest("continueSetupFlow", id: id,
-        revision: 5, action: .save)) { snapshot in
+        revision: 6, action: .save)) { snapshot in
           XCTAssertEqual(snapshot["phase"] as? String, losesSource ? "completed" : "saving")
           if losesSource { completionCallbacks += 1; exactCompletion.fulfill() }
         }
@@ -2919,7 +2833,7 @@ final class RecoveryTests: XCTestCase {
     wait(for: [try XCTUnwrap(saving)], timeout: 8)
     try onMain {
       XCTAssertEqual(owner.snapshot["phase"] as? String, "saving")
-      XCTAssertEqual(owner.revision, 6)
+      XCTAssertEqual(owner.revision, 7)
       XCTAssertEqual(committer.submissions, 1)
       XCTAssertEqual(committer.cancels, 0)
       XCTAssertTrue(root.isCurrent)
@@ -2928,7 +2842,7 @@ final class RecoveryTests: XCTestCase {
         XCTAssertEqual($0 as? IOSVaultFailure, .busy)
       }
       try owner.awaitCompletion(
-        setupFlowRequest("awaitSetupCompletion", id: id, revision: 6)) { snapshot in
+        setupFlowRequest("awaitSetupCompletion", id: id, revision: 7)) { snapshot in
           XCTAssertEqual(snapshot["phase"] as? String, "completed")
           XCTAssertFalse(root.isCurrent)
           XCTAssertFalse(ui.presenter.view.accessibilityElementsHidden)
@@ -3217,7 +3131,9 @@ final class RecoveryTests: XCTestCase {
       let controller = IOSRecoveryViewController(testMode: .create, native: native,
         committer: ManualRecoveryCommitter(), capture: {
           let rendered = renderedController?.viewIfLoaded.map {
-            NativeRecoveryTestUI.descendants($0).contains { $0 is IOSSecretWordCell }
+            NativeRecoveryTestUI.descendants($0).contains {
+              $0.accessibilityIdentifier?.hasPrefix("vault.native.recovery.quiz_option_") == true
+            }
           } ?? false
           unsafeCaptureObserved = unsafeCaptureObserved || rendered
           return rendered ? .captured : .safe
@@ -3229,12 +3145,14 @@ final class RecoveryTests: XCTestCase {
       ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
     }
     defer { onMain { ui?.hide() } }
-    wait(for: [shown, done], timeout: 8)
+    wait(for: [shown], timeout: 8)
+    try onMain { try ui!.startBackupQuiz() }
+    wait(for: [done], timeout: 8)
     onMain {
       XCTAssertTrue(ui!.controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }.isEmpty)
     }
-    // Capture becomes unsafe only after the real word controls are built under the shield.
+    // Native Q remains private: capture becomes unsafe while its choices are built under the shield.
     XCTAssertTrue(unsafeCaptureObserved)
     XCTAssertEqual(callbacks, 1)
     XCTAssertEqual(native.creates, 1, "The capture change must happen after draft creation")
@@ -3261,70 +3179,37 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
-  func testCreateGridAndConfirmationMoveFocusToNonSecretHeadingsAndSuppressLateFocus() throws {
-    let shown = expectation(description: "native create shown")
-    let initialFocused = expectation(description: "first reveal heading focused")
-    let confirmationFocused = expectation(description: "confirmation heading focused")
-    let lateFocus = expectation(description: "closed recovery must not move screen focus")
-    lateFocus.isInverted = true
-    let done = expectation(description: "native create cancelled")
-    var suppressFocus = false
-    var hasFocusedInitial = false
-    var announcements: [String] = []
+  func testExplicitNativeQuizMovesFocusToPublicHeadingAndSuppressesLateFocus() throws {
+    let shown = expectation(description: "create words available without native renderer")
+    let focused = expectation(description: "native quiz public heading focused")
+    let late = expectation(description: "closed quiz cannot move focus"); late.isInverted = true
+    let done = expectation(description: "quiz cleanup")
     let native = RecoveryFaultNative(); native.publicDisplay = true
-    var ui: NativeRecoveryTestUI?
+    var ui: NativeRecoveryTestUI!
+    var closed = false
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .create, native: native,
-        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
-          self.assertFailure(result, .cancelled)
-          done.fulfill()
-        }
-      controller.testVoiceOverNotice.testIsVoiceOverRunning = { true }
-      controller.testVoiceOverNotice.testAnnouncement = { announcements.append($0) }
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
       controller.testScreenFocus = { target in
-        if suppressFocus { lateFocus.fulfill(); return }
-        let label = target as? UILabel
-        XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
-        XCTAssertNil(target.accessibilityValue, "Focus must not publish a recovery word")
-        switch label?.text {
-        case IOSNativeCopy.setupPhraseTitle: if !hasFocusedInitial { hasFocusedInitial = true; initialFocused.fulfill() }
-        case IOSNativeCopy.backupQuizSelectWord(1): confirmationFocused.fulfill()
-        default: break
-        }
+        if closed { late.fulfill(); return }
+        XCTAssertNil(target.accessibilityValue)
+        XCTAssertTrue((target as? UILabel)?.accessibilityTraits.contains(.header) == true)
+        focused.fulfill()
       }
       ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
     }
-    wait(for: [shown, initialFocused], timeout: 8)
+    wait(for: [shown], timeout: 8)
     try onMain {
-      let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? IOSRecoveryTitleBar }.first)
-      XCTAssertEqual(header.titleLabel.text, "")
-      let covered = NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? IOSSecretWordCell }
-      XCTAssertEqual(covered.count, 24); XCTAssertTrue(covered.allSatisfy { $0.accessibilityValue != nil })
-      XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
-      try ui!.showSetupWordsIfNeeded()
-      let cells = NativeRecoveryTestUI.descendants(ui!.controller.view).filter { $0 is IOSSecretWordCell }
-      XCTAssertEqual(cells.count, 24)
-      XCTAssertEqual((cells.first?.superview?.superview as? IOSSecretWordGrid)?.columns, 3)
-      try ui!.startBackupQuiz()
+      XCTAssertNil(ui.presenter.presentedViewController)
+      XCTAssertTrue(ui.controller.testPublicBackupDetached)
+      try ui.startBackupQuiz()
     }
-    wait(for: [confirmationFocused], timeout: 2)
-    try onMain {
-      let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? IOSRecoveryTitleBar }.first)
-      XCTAssertEqual(header.titleLabel.text, "")
-      suppressFocus = true
-      XCTAssertEqual(header.control.accessibilityLabel, IOSNativeCopy.walletPINBack)
-      header.control.sendActions(for: .touchUpInside)
-      XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
-      ui!.controller.close()
-    }
-    wait(for: [lateFocus], timeout: 0.2)
-    wait(for: [done], timeout: 8)
-    onMain { ui?.window.isHidden = true }
+    wait(for: [focused], timeout: 8)
+    onMain { closed = true; ui.hide() }
+    wait(for: [done, late], timeout: 8)
   }
 
-  func testRecoveryKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy() throws {
+  func testNativeQuizKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy() throws {
     let shown = expectation(description: "native create shown")
     let done = expectation(description: "native create cancelled")
     let native = RecoveryFaultNative(); native.publicDisplay = true
@@ -3347,7 +3232,8 @@ final class RecoveryTests: XCTestCase {
       }
     }
     wait(for: [shown], timeout: 8)
-    onMain {
+    try onMain {
+      try ui!.startBackupQuiz()
       XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
       let texts = NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { ($0 as? UILabel)?.text }
@@ -3552,70 +3438,12 @@ final class RecoveryTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
-  func testNativeWordGridAdaptsColumnsWithoutShrinkingTheWords() throws {
-    XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 342, fontScale: 1), 3)
-    XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 272, fontScale: 2), 1)
-    XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 342, fontScale: 1.4), 2)
-    XCTAssertEqual(IOSSecretWordGrid.columnCount(width: 0, fontScale: 1), 1)
-  }
 
-  func testPublicPhraseRevealProgression() throws {
-    let shown = expectation(description: "public reveal progression")
-    let done = expectation(description: "public reveal progression retired")
-    let native = RecoveryFaultNative(); native.publicDisplay = true
-    var ui: NativeRecoveryTestUI!
-    try onMain {
-      let controller = IOSRecoveryViewController(testMode: .create, native: native,
-        committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
-      controller.overrideUserInterfaceStyle = .light
-      ui = try NativeRecoveryTestUI(controller, publicBackup: true, shown: { shown.fulfill() })
-    }
-    wait(for: [shown], timeout: 8)
-    try onMain {
-      try ui.showSetupWordsIfNeeded(waitForUnmask: false)
-      let start = Date()
-      for milliseconds in [0, 80, 200, 460] {
-        RunLoop.main.run(until: start.addingTimeInterval(Double(milliseconds) / 1000))
-        let cells = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? IOSSecretWordCell }
-        XCTAssertEqual(cells.count, 24)
-        for (position, cell) in cells.enumerated() {
-          if let word = cell.accessibilityValue { XCTAssertEqual(word, position == 23 ? "art" : "abandon") }
-        }
-        let image = XCTAttachment(data: ui.captureVerifiedPublicFixture(), uniformTypeIdentifier: "public.png")
-        image.name = "native-reveal-progression-\(milliseconds)ms.png"; image.lifetime = .keepAlways; add(image)
-        if milliseconds == 80 { XCTAssertNotNil(cells.first?.accessibilityValue); XCTAssertNil(cells.last?.accessibilityValue) }
-        if milliseconds == 460 { XCTAssertTrue(cells.allSatisfy { $0.accessibilityValue != nil }) }
-      }
-      ui.hide()
-    }
-    wait(for: [done], timeout: 8)
-  }
+
+
 
   #if VAULT_NATIVE_POLISH_CAPTURE
-  func testPublicReadOnlyGridTrackingCaptures() throws {
-    for profile in NativePolishCapture.rulesProfiles.filter({ $0.width == 393 }) {
-      let shown = expectation(description: "public phrase typography")
-      let done = expectation(description: "public phrase typography retired")
-      let native = RecoveryFaultNative(); native.publicDisplay = true
-      var ui: NativeRecoveryTestUI!
-      try onMain {
-        let controller = IOSRecoveryViewController(testMode: .create, native: native,
-          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        ui = try NativeRecoveryTestUI(controller, publicBackup: true, shown: { shown.fulfill() })
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
-      try onMain {
-        NativePolishCapture.apply(profile, to: ui.controller)
-        try NativePolishCapture.record("create-covered", profile: profile, controller: ui.controller, test: self)
-        try ui.showSetupWordsIfNeeded()
-        try NativePolishCapture.record("create-revealed", profile: profile, controller: ui.controller, test: self)
-        ui.hide()
-      }
-      wait(for: [done], timeout: 8)
-    }
-  }
+
 
   func testPublicNativeSetupCanonicalCaptures() throws {
     for profile in NativePolishCapture.rulesProfiles {
@@ -3634,9 +3462,7 @@ final class RecoveryTests: XCTestCase {
       NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
       try onMain {
         NativePolishCapture.apply(profile, to: ui.controller)
-        try NativePolishCapture.record("create-covered", profile: profile, controller: ui.controller, test: self)
         try ui.showSetupWordsIfNeeded()
-        try NativePolishCapture.record("create-revealed", profile: profile, controller: ui.controller, test: self)
         try ui.startBackupQuiz()
         try NativePolishCapture.record("quiz", profile: profile, controller: ui.controller, test: self)
         let wrong = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
@@ -3655,79 +3481,7 @@ final class RecoveryTests: XCTestCase {
 
   #endif
 
-  func testPublicCreateGridDesignCaptures() throws {
-    let profiles: [(String, CGFloat, CGFloat, UIUserInterfaceStyle, UIContentSizeCategory)] = [
-      ("393-light", 393, 852, .light, .large), ("393-dark", 393, 852, .dark, .large),
-      ("320-large-light", 320, 740, .light, .accessibilityExtraExtraLarge),
-      ("320-large-dark", 320, 740, .dark, .accessibilityExtraExtraLarge),
-    ]
-    for (profile, width, height, style, category) in profiles {
-      let shown = expectation(description: profile + " public create adapter shown")
-      let done = expectation(description: profile + " public create adapter cancelled")
-      var ui: NativeRecoveryTestUI?
-      try onMain {
-        let native = RecoveryFaultNative(); native.publicDisplay = true
-        let controller = IOSRecoveryViewController(testMode: .create, native: native,
-          committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
-            self.assertFailure(result, .cancelled); done.fulfill()
-          }
-        controller.overrideUserInterfaceStyle = style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = category }
-        ui = try NativeRecoveryTestUI(controller, publicBackup: true, shown: { shown.fulfill() })
-      }
-      wait(for: [shown], timeout: 8)
-      try onMain {
-        let controller = ui!.controller
-        defer { ui!.hide() }
-        func capture(_ name: String, range: ClosedRange<Int>) -> Bool {
-          controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
-          controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-          let cells = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
-          let expected = Set(range.map(IOSNativeAccessibilityID.recoveryWord))
-          let valid = cells.count == expected.count && Set(cells.compactMap(\.accessibilityIdentifier)) == expected &&
-            cells.allSatisfy { cell in
-              guard let role = cell.accessibilityIdentifier,
-                    let position = Int(role.split(separator: ".").last ?? "") else { return false }
-              return cell.accessibilityValue == (position == 24 ? "art" : "abandon")
-            }
-          guard valid else {
-            controller.close(); XCTFail("Public display fixture did not match \(name); no screenshot retained"); return false
-          }
-          let attachment = XCTAttachment(data: ui!.captureVerifiedPublicFixture(),
-            uniformTypeIdentifier: "public.png")
-          attachment.name = "native-\(name)-\(profile).png"; attachment.lifetime = .keepAlways; add(attachment)
-          return true
-        }
-        XCTAssertEqual(ui!.publicBackupPhase, .backupIntroduction)
-        assertPublicBackupDetached(ui!)
-        try ui!.showSetupWordsIfNeeded()
-        // The separately required progression test checks timing; this catalog
-        // must capture only after every exact public fixture word is revealed.
-        let deadline = Date().addingTimeInterval(1.5)
-        while Date() < deadline {
-          let cells = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
-          if cells.count == 24 && cells.allSatisfy({ cell in
-            guard let role = cell.accessibilityIdentifier,
-                  let position = Int(role.split(separator: ".").last ?? "") else { return false }
-            return cell.accessibilityValue == (position == 24 ? "art" : "abandon")
-          }) { break }
-          RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        }
-        guard capture("create-grid", range: 1...24) else { return }
-        let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first)
-        scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
-        guard capture("create-grid-bottom", range: 1...24) else { return }
-        try ui!.startBackupQuiz()
-        let descendants = NativeRecoveryTestUI.descendants(controller.view)
-        XCTAssertTrue(descendants.compactMap { $0 as? IOSSecretWordCell }.isEmpty)
-        XCTAssertFalse(descendants.contains { $0 is UITextField })
-        XCTAssertEqual(descendants.compactMap { $0 as? UIButton }.filter {
-          $0.accessibilityIdentifier?.hasPrefix("vault.native.recovery.quiz_option_") == true
-        }.count, 5)
-      }
-      wait(for: [done], timeout: 8)
-    }
-  }
+
 
 
   #if VAULT_NATIVE_POLISH_CAPTURE
@@ -3803,7 +3557,7 @@ final class RecoveryTests: XCTestCase {
           XCTAssertEqual(progress.accessibilityLabel, "Step 3 of 3: Back up")
           XCTAssertEqual(progress.fraction, IOSNativeSetupProgress.backupFraction(enteredCount), accuracy: 0.001)
           XCTAssertNil(committer.token)
-          let noInlineGrid = !views.contains { $0 is IOSSecretWordGrid }
+          let noInlineGrid = enteredPreview || cells.count <= 1
           var valid = noInlineGrid && committer.token == nil &&
             progress.accessibilityLabel == "Step 3 of 3: Back up" &&
             abs(progress.fraction - IOSNativeSetupProgress.backupFraction(enteredCount)) <= 0.001
@@ -3928,7 +3682,8 @@ final class RecoveryTests: XCTestCase {
     }
     defer { onMain { ui?.hide() } }
     wait(for: [shown], timeout: 8)
-    onMain {
+    try onMain {
+      try ui!.startBackupQuiz()
       let controller = ui!.controller
       XCTAssertFalse(controller.testShieldVisible)
       controller.beginAppearanceTransition(false, animated: true)
@@ -4009,16 +3764,16 @@ extension RecoveryTests {
       }
       wait(for: [shown], timeout: 8)
       try onMain {
-        XCTAssertTrue(disabled)
         if mode == .restore {
+          XCTAssertTrue(disabled)
           if screenshot { try ui.typeAndSubmit("abandon") }
           else {
             for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
             try ui.typeAndSubmit("art")
           }
         } else if mode == .create {
-          if screenshot { try ui.showSetupWordsIfNeeded() }
-          else { try ui.startBackupQuiz() }
+          XCTAssertFalse(disabled, "Detached W has no native view wake owner")
+          try ui.startBackupQuiz()
         }
         XCTAssertTrue(disabled, "The visible confirmation and completed restore entry keep the same wake owner")
         if screenshot { ui.controller.testScreenshotTaken() }
@@ -4170,15 +3925,12 @@ extension RecoveryTests {
   }
 
   func testVisibleRecoveryWordsScreenshotConcealsWordsReleasesWakeAndCleansExactDraft() throws {
-    for mode in [IOSRecoverySession.Mode.create, .restore] {
-      try assertVisibleRecoveryWordsExposureCleanup(mode: mode, background: false)
-    }
+    // W uses the global-cover borrow tests; native R keeps its existing owner.
+    try assertVisibleRecoveryWordsExposureCleanup(mode: .restore, background: false)
   }
 
   func testVisibleRecoveryWordsActualBackgroundConcealsWordsAndInterruptsKnownDraft() throws {
-    for mode in [IOSRecoverySession.Mode.create, .restore] {
-      try assertVisibleRecoveryWordsExposureCleanup(mode: mode, background: true)
-    }
+    try assertVisibleRecoveryWordsExposureCleanup(mode: .restore, background: true)
   }
 
   private func assertVisibleRecoveryWordsExposureCleanup(

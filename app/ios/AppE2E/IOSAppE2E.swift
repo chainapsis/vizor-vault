@@ -5382,7 +5382,7 @@ private enum IOSPhraseLifecycleE2E {
   private static var releaseGeneration = 0
   private static var observers: [NSObjectProtocol] = []
   private static var events: [[String: Any]] = []
-  private static weak var observedPhrase: IOSPhraseViewController?
+  private static weak var observedPhrase: UIViewController?
   private static var installed = false
   private static let trace = FileManager.default.urls(
     for: .documentDirectory, in: .userDomainMask
@@ -5444,12 +5444,12 @@ private enum IOSPhraseLifecycleE2E {
   }
 
   @MainActor
-  static func observeCaptureTrait(_ phrase: IOSPhraseViewController) {
+  static func observeCaptureTrait(_ phrase: UIViewController) {
     guard enabled, observedPhrase !== phrase else { return }
     observedPhrase = phrase
     if #available(iOS 17.0, *) {
       phrase.registerForTraitChanges([UITraitSceneCaptureState.self]) {
-        (_: IOSPhraseViewController, _: UITraitCollection) in
+        (_: UIViewController, _: UITraitCollection) in
         record("phraseSceneCaptureTraitChanged")
       }
     }
@@ -5485,22 +5485,8 @@ private enum IOSPhraseLifecycleE2E {
     writeTrace()
   }
 
-  private static func phraseController() -> IOSPhraseViewController? {
-    func find(_ controller: UIViewController?) -> IOSPhraseViewController? {
-      guard let controller else { return nil }
-      if let phrase = controller as? IOSPhraseViewController { return phrase }
-      if let found = find(controller.presentedViewController) { return found }
-      for child in controller.children {
-        if let found = find(child) { return found }
-      }
-      return nil
-    }
-    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-      for window in scene.windows {
-        if let phrase = find(window.rootViewController) { return phrase }
-      }
-    }
-    return nil
+  private static func phraseController() -> UIViewController? {
+    NativeBridge.shared.hasPhrasePresentation ? NativeBridge.shared.appE2EPassphrasePresentationSource() : nil
   }
 
   private static func applicationState(_ state: UIApplication.State) -> String {
@@ -5576,8 +5562,6 @@ private final class IOSAppE2EAuthentication {
     var presenter = source
     while let presented = presenter.presentedViewController {
       switch presented {
-      case let phrase as IOSPhraseViewController:
-        presenter = phrase
       case let recovery as IOSRecoveryViewController:
         // Recovery remains the exact native owner across the shared editor.
         presenter = recovery
@@ -5601,9 +5585,7 @@ private final class IOSAppE2EAuthentication {
       guard let presenter = self.resolvePresenter(from: source) else {
         self.finish(errSecNotAvailable); return
       }
-      if let phrase = presenter as? IOSPhraseViewController {
-        IOSPhraseLifecycleE2E.observeCaptureTrait(phrase)
-      }
+      IOSPhraseLifecycleE2E.observeCaptureTrait(presenter)
       guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
       guard let scene = source.viewIfLoaded?.window?.windowScene,

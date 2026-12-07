@@ -12,9 +12,6 @@ protocol IOSSelectedWalletAuthorizationHost: AnyObject {
     selectedSession: IOSWalletSelectionSession
   ) -> Bool
   func selectedAuthorizationPresentationSource() -> UIViewController?
-  func selectedAuthorizationPhrasePresenter() -> IOSPhraseViewController?
-  func selectedAuthorizationDidAcceptPhraseCredential()
-  func selectedAuthorizationDidCancelPhrase(from presenter: UIViewController)
   func selectedAuthorizationRequestCredential(_ prompt: IOSCredentialPrompt,
     from presenter: UIViewController, current: @escaping () -> Bool) throws
   func beginCredentialBiometrics(current: @escaping () -> Bool) throws
@@ -250,16 +247,10 @@ final class IOSSelectedWalletAuthorizationPresenter {
           grant.resetBytes(in: grant.startIndex..<grant.endIndex)
           completion(.failure(.storage)); return
         }
-        if request.isPhrase { host?.selectedAuthorizationDidAcceptPhraseCredential() }
         completion(.success(grant))
       case .success(let value):
         completion(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
       case .failure(let failure):
-        if failure == .cancelled, current(),
-           let host, let phrase = presenter as? IOSPhraseViewController,
-           host.selectedAuthorizationPhrasePresenter() === phrase {
-          host.selectedAuthorizationDidCancelPhrase(from: presenter)
-        }
         completion(.failure(failure))
       }
     }
