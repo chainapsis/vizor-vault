@@ -911,12 +911,54 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun phraseCredentialSettlementDefersTheProtectedReadAndCannotBeConsumedTwice() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+        val read = fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 })
+        try {
+            read.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                assertTrue(attempt.commit(lifetime, ticket).isEmpty())
+            }
+            assertEquals(0, fixture.wallet.selectedReadCalls)
+            assertTrue(fixture.native.phrasePackets.isEmpty())
+            val packet = read.consumeWords(lifetime, ticket)
+            try {
+                assertEquals(1, fixture.wallet.selectedReadCalls)
+                assertEquals(1, fixture.native.phrasePackets.size)
+                expect(VaultFailureCode.CANCELLED) { read.consumeWords(lifetime, ticket) }
+                assertEquals(1, fixture.wallet.selectedReadCalls)
+            } finally { packet.fill(0) }
+        } finally { read.close(); lifetime.cancel(ticket); fixture.close() }
+    }
+
+    @Test fun cancellingAnAuthorizedUnconsumedPhraseErasesAndRevokesItsUnusedReadGrant() {
+        for (beforeRead in listOf(false, true)) {
+            val fixture = fixture(); fixture.installRootAndDocument()
+            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            val read = fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 })
+            try {
+                read.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
+                }
+                val cancelled = fixture.wallet.cancelCount
+                if (beforeRead) {
+                    lifetime.cancel(ticket)
+                    expect(VaultFailureCode.CANCELLED) { read.consumeWords(lifetime, ticket) }
+                } else read.close()
+                assertEquals(cancelled + 1, fixture.wallet.cancelCount)
+                assertEquals(0, fixture.wallet.selectedReadCalls)
+                assertTrue(fixture.native.phrasePackets.isEmpty())
+            } finally { read.close(); lifetime.cancel(ticket); fixture.close() }
+        }
+    }
+
     @Test
     fun phraseReadPreservesTheNativePacketForTheWordDecoderUntilClose() {
         val fixture = fixture()
         try {
             fixture.installRootAndDocument()
-            val packet = fixture.finishSelectedRead(
+            val packet = fixture.authorizeAndConsumeWords(
                 fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 }),
             )
             try {
@@ -957,7 +999,7 @@ class AndroidMultiWalletStoreTest {
                 fixture.installRootAndDocument()
                 fixture.native.phrasePacketOverride = packet
                 expect(VaultFailureCode.NATIVE) {
-                    fixture.finishSelectedRead(
+                    fixture.authorizeAndConsumeWords(
                         fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 }),
                     ).fill(0)
                 }
@@ -976,7 +1018,7 @@ class AndroidMultiWalletStoreTest {
                 fixture.installRootAndDocument()
                 fixture.native.phrasePacketOverride = ByteBuffer.allocate(52).putInt(status).array()
                 expect(code) {
-                    fixture.finishSelectedRead(
+                    fixture.authorizeAndConsumeWords(
                         fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 }),
                     ).fill(0)
                 }
@@ -997,7 +1039,10 @@ class AndroidMultiWalletStoreTest {
         val lifetime = activeLifetime()
         val ticket = lifetime.reserve()
         try {
-            phrase.finishWithPasscode(PIN.copyOf(), lifetime, ticket).fill(0)
+            phrase.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                assertTrue(attempt.commit(lifetime, ticket).isEmpty())
+            }
+            phrase.consumeWords(lifetime, ticket).fill(0)
         } finally {
             lifetime.cancel(ticket)
             phrase.close()
@@ -1350,11 +1395,16 @@ class AndroidMultiWalletStoreTest {
             }
         }
 
-        fun finishSelectedRead(prepared: VaultSelectedRead): ByteArray {
+        fun authorizeAndConsumeWords(prepared: VaultWordRead): ByteArray {
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
             return try {
-                prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+                val before = wallet.selectedReadCalls
+                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
+                }
+                assertEquals(before, wallet.selectedReadCalls)
+                prepared.consumeWords(lifetime, ticket)
             } finally {
                 lifetime.cancel(ticket)
                 prepared.close()

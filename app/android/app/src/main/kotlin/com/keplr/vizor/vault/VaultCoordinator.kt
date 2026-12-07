@@ -466,6 +466,7 @@ internal class AndroidVaultCoordinator(
         READY_TO_AUTHENTICATE,
         AUTHENTICATING,
         AUTH_RETRY_READY,
+        WORDS_AUTHORIZED,
         RUNNING,
         RESPONDED,
         RENDERING,
@@ -506,7 +507,8 @@ internal class AndroidVaultCoordinator(
         ) : Intent {
             val published = AtomicBoolean(false)
         }
-        class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit) : Intent
+        class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit,
+            val whenDisplaySafe: (() -> Unit) -> Unit) : Intent
         class PassphraseOpen(
             val id: String,
             val token: ByteArray,
@@ -1044,6 +1046,7 @@ internal class AndroidVaultCoordinator(
     }
 
     fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailure) -> Unit,
+        whenDisplaySafe: (() -> Unit) -> Unit,
         completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         val now = scheduler.now()
@@ -1068,7 +1071,7 @@ internal class AndroidVaultCoordinator(
                     handle.fill(0)
                     throw VaultFailure(VaultFailureCode.STORAGE)
                 }
-                Intent.PhraseReveal(id, handle, conceal)
+                Intent.PhraseReveal(id, handle, conceal, whenDisplaySafe)
             }
         } catch (error: Exception) {
             if (beginAttempted && error !is VaultBeginRejection) cleanupFault = true
@@ -1094,6 +1097,26 @@ internal class AndroidVaultCoordinator(
         } else if (cleanupsPending != 0 || inactivityRetirement != null) {
             cleanupWaiters.add(completion)
         } else completion(cleanupResult())
+    }
+
+    fun consumePhrase(id: String, completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        val current = operation
+        if (current == null || (current.intent as? Intent.PhraseReveal)?.id != id ||
+            current.phase != Phase.WORDS_AUTHORIZED) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); return
+        }
+        activeFailure(current.ticket)?.let { failure ->
+            retire(current, failure); completion(Result.failure(failure)); return
+        }
+        val prepared = current.prepared.get() as? VaultWordRead
+            ?: run { completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return }
+        current.phase = Phase.RUNNING
+        current.completion = completion
+        scheduler.worker {
+            val result = runCatching { prepared.consumeWords(lifetime, current.ticket) }
+            scheduler.main { handleRunResult(current, prepared, result) }
+        }
     }
 
     fun passphraseContextKind(): AndroidPassphraseContextKind = try {
@@ -1919,7 +1942,26 @@ internal class AndroidVaultCoordinator(
                         activeFailure(current.ticket) == null && signingIntent
                     retire(current, stable, preserveNative = preserveFrozenReview)
                 } else {
-                    if (current.intent is Intent.PhraseReveal) current.reservation.credential?.completed("completed")
+                    if (current.intent is Intent.PhraseReveal) {
+                        current.response?.fill(0)
+                        current.response = null
+                        if (prepared !is VaultWordRead) {
+                            retire(current, VaultFailure(VaultFailureCode.NATIVE)); return@present
+                        }
+                        current.phase = Phase.WORDS_AUTHORIZED
+                        try { current.intent.whenDisplaySafe publish@{
+                            scheduler.requireMain()
+                            if (operation !== current || current.phase != Phase.WORDS_AUTHORIZED) return@publish
+                            activeFailure(current.ticket)?.let { retire(current, it); return@publish }
+                            val callback = current.completion
+                            current.completion = null
+                            current.reservation.credential?.completed("completed", value = mapOf(
+                                "version" to 1, "id" to current.intent.id, "status" to "readAuthorized"))
+                            if (runCatching { callback?.invoke(Result.success(null)) }.isFailure)
+                                retire(current, VaultFailure(VaultFailureCode.NATIVE))
+                        } } catch (error: Exception) { retire(current, stableFailure(error)) }
+                        return@present
+                    }
                     val response = current.response
                     current.response = null
                     current.phase = Phase.RUNNING

@@ -737,8 +737,9 @@ internal class AndroidMultiWalletStore(
         operation: ByteArray,
         begin: (() -> ByteArray)? = null,
         verificationOnly: Boolean = false,
+        deferWords: Boolean = false,
         body: (ByteArray, ByteArray?) -> ByteArray,
-    ): VaultSelectedRead {
+    ): VaultWordRead {
         if ((!verificationOnly && purpose !in 1.toByte()..4.toByte()) ||
             (verificationOnly && purpose != 8.toByte()) || operation.size != 32 ||
             operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
@@ -750,10 +751,43 @@ internal class AndroidMultiWalletStore(
                 .also { ownedIntent = it }
             val session = selectedSession().also { ownedSession = it }
             val (cipher, envelope) = prepareRootRead()
-            return object : VaultSelectedRead {
+            return object : VaultWordRead {
                 override val cipher = cipher
                 private val closed = AtomicBoolean(false)
                 private val running = AtomicBoolean(false)
+                private val wordGrant = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+
+                override fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    if (!deferWords || closed.get() || !running.compareAndSet(false, true))
+                        throw VaultFailure(VaultFailureCode.CANCELLED)
+                    var grant: ByteArray? = null
+                    var root: ByteArray? = null
+                    try {
+                        grant = wordGrant.getAndSet(null) ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        lifetime.requireActive(ticket)
+                        val current = selectedSession()
+                        try { if (!session.contentEquals(current)) throw VaultFailure(VaultFailureCode.CANCELLED) }
+                        finally { current.fill(0) }
+                        root = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
+                        lifetime.requireActive(ticket)
+                        val snapshot = files.snapshot()
+                        return wallet.call(5, root, snapshot.document ?: ByteArray(0), ByteArray(0),
+                            ByteArray(0), intent, ByteArray(0), ByteArray(0), checkNotNull(grant)).use { selected ->
+                            grant?.fill(0); grant = null
+                            if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
+                            if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                            lifetime.requireActive(ticket)
+                            body(selected.extra, null)
+                        }
+                    } finally {
+                        root?.fill(0)
+                        val unused = grant
+                        if (unused != null) try {
+                            if (!wallet.cancel(unused)) throw VaultFailure(VaultFailureCode.STORAGE)
+                        } finally { unused.fill(0) }
+                        running.set(false)
+                    }
+                }
 
                 override fun finish(
                     authenticated: Cipher?,
@@ -886,6 +920,11 @@ internal class AndroidMultiWalletStore(
                                                 grant = authorized.token.copyOf()
                                             }
                                             lifetime.requireActive(ticket)
+                                            if (deferWords) {
+                                                check(wordGrant.compareAndSet(null, checkNotNull(grant)))
+                                                grant = null
+                                                return ByteArray(0)
+                                            }
                                             begun = begin?.invoke()
                                             lifetime.requireActive(ticket)
                                             val snapshot = files.snapshot()
@@ -944,10 +983,12 @@ internal class AndroidMultiWalletStore(
 
                 override fun close() {
                     closed.set(true)
-                    intent.fill(0)
-                    session.fill(0)
-                    envelope.close()
-                    use.close()
+                    val unused = wordGrant.getAndSet(null)
+                    try {
+                        if (unused != null && !wallet.cancel(unused)) throw VaultFailure(VaultFailureCode.STORAGE)
+                    } finally {
+                        unused?.fill(0); intent.fill(0); session.fill(0); envelope.close(); use.close()
+                    }
                 }
             }
         } catch (failure: Exception) {
@@ -1038,7 +1079,7 @@ internal class AndroidMultiWalletStore(
         }
 
     override fun preparePhraseReveal(handle: ByteArray) =
-        selectedAuthorizedRead(4, handle) { payload, _ ->
+        selectedAuthorizedRead(4, handle, deferWords = true) { payload, _ ->
             val packet = native.revealPhrase(handle, payload)
             var transferred = false
             try {

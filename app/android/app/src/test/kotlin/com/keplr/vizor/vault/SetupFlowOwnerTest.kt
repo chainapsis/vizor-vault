@@ -88,16 +88,49 @@ class SetupFlowOwnerTest {
         refused(VaultFailureCode.INVALID_INPUT) { owner.continueFlow(action(3, "save")) {} }
         owner.continueFlow(action(3, "revealWords"), replies::add)
         refused(VaultFailureCode.CANCELLED) { owner.continueFlow(action(3, "revealWords")) {} }
+        val installations = mutableListOf<Long>()
+        owner.publishPublic(SetupBackupPhase.WORDS_READY, beforeReply = {
+            assertEquals(1, replies.size)
+            installations += it["revision"] as Long
+        })
+        refused(VaultFailureCode.INVALID_INPUT) { owner.continueFlow(action(5, "save")) {} }
+        owner.continueFlow(action(5, "beginQuiz"), replies::add)
+        assertEquals("nativeFlow", owner.snapshot()["phase"])
+        assertEquals(2, replies.size)
         owner.publishPublic(SetupBackupPhase.EXHAUSTED)
-        owner.continueFlow(action(5, "showWordsAgain"), replies::add)
+        owner.continueFlow(action(7, "showWordsAgain"), replies::add)
+        owner.publishPublic(SetupBackupPhase.WORDS_READY, beforeReply = { installations += it["revision"] as Long })
+        refused(VaultFailureCode.CANCELLED) { owner.continueFlow(action(5, "beginQuiz")) {} }
+        owner.continueFlow(action(9, "beginQuiz"), replies::add)
         owner.publishPublic(SetupBackupPhase.CONFIRMED)
-        owner.continueFlow(action(7, "save"), replies::add)
-        refused(VaultFailureCode.BUSY) { owner.continueFlow(action(7, "save")) {} }
+        owner.continueFlow(action(11, "save"), replies::add)
+        refused(VaultFailureCode.BUSY) { owner.continueFlow(action(11, "save")) {} }
         owner.publishPublic(SetupBackupPhase.SAVING)
-        assertEquals(listOf("revealWords", "showWordsAgain", "save"), actions)
-        assertEquals(listOf(3L, 5L, 7L, 8L), replies.map { it["revision"] })
+        assertEquals(listOf("revealWords", "beginQuiz", "showWordsAgain", "beginQuiz", "save"), actions)
+        assertEquals(listOf(5L, 9L), installations)
+        assertEquals(listOf(3L, 5L, 7L, 9L, 11L, 12L), replies.map { it["revision"] })
         assertTrue(replies.all { it["generation"] == owner.generation })
         assertEquals(setOf("version", "id", "generation", "revision", "phase"), owner.snapshot().keys)
+    }
+
+    @Test fun wordOwnerInstallationFailureKeepsThePendingCallerUntilNativeCleanupSettles() {
+        val owner = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { _, _ -> }, {})
+        owner.continueFlow(request(owner)) {}
+        owner.publishPublic(SetupBackupPhase.INTRODUCTION)
+        var reply: Map<String, Any>? = null
+        owner.continueFlow(SetupFlowRequest(id, owner.generation, 3, action = "revealWords")) { reply = it }
+        refused(VaultFailureCode.UNAVAILABLE) {
+            owner.publishPublic(SetupBackupPhase.WORDS_READY, beforeReply = {
+                throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+            })
+        }
+        assertNull(reply)
+        owner.cancel(VaultFailureCode.CANCELLED)
+        assertNull(reply)
+        owner.finish(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
+        assertEquals("failed", reply!!["phase"])
+        assertEquals("vault_unavailable", reply!!["code"])
     }
 
     @Test fun savingWaitIsSingleFlightAndCompletionFencesTheOldRequest() {

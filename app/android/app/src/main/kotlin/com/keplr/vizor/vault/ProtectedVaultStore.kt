@@ -45,6 +45,11 @@ internal interface VaultSelectedRead : VaultProtectedRead, VaultSelectedAuthoriz
     }
 }
 
+/** Authorization settles first; only an exact later consume spends the retained native read grant. */
+internal interface VaultWordRead : VaultSelectedRead {
+    fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray
+}
+
 /** A credential action whose Rust mutation remains prepared until its optional second factor. */
 internal interface VaultCredentialAction : VaultProtectedRead {
     fun prepareFirstFactor(

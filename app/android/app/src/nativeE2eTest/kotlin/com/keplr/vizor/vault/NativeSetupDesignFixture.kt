@@ -212,45 +212,13 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             val view = checkNotNull(overlay)
             check(view.isAttachedToWindow && view.isShown && view.width > 0 && view.height > 0)
             check(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
-            if (editor?.phase == AndroidRecoverySession.Phase.REVEALING) {
-                repeat(24) { check(editor!!.wordIndex(it) == if (it == 23) 102 else 0) }
+            check(editor?.phase != AndroidRecoverySession.Phase.REVEALING && !WordDisplayUi(actor).isVisible()) {
+                "Native word-display image fixtures are retired"
             }
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
             File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
-            val publicTitle = descendants(view).filterIsInstance<NativeSeedPhraseIntroduction>().firstOrNull()?.title
-            if (publicTitle != null) {
-                check(publicTitle.text.toString() == activity.getString(R.string.native_recovery_setup_phrase_title))
-                val label = publicTitle.text.toString()
-                val longest = label.split(Regex("\\s+")).maxByOrNull { it.length }.orEmpty()
-                val layout = publicTitle.layout
-                val lines = JSONArray()
-                if (layout != null) repeat(layout.lineCount - 1) { line ->
-                    val end = layout.getLineEnd(line)
-                    check(end <= 0 || end >= label.length || label[end - 1].isWhitespace() || label[end].isWhitespace())
-                }
-                check(publicTitle.paint.measureText(longest) <= publicTitle.measuredWidth - publicTitle.compoundPaddingLeft - publicTitle.compoundPaddingRight)
-                if (layout != null) repeat(layout.lineCount) { line -> lines.put(JSONObject()
-                    .put("text", label.substring(layout.getLineStart(line), layout.getLineEnd(line)))
-                    .put("width", layout.getLineWidth(line)).put("visibleWidth", layout.getLineMax(line))) }
-                if (layout != null) repeat(layout.lineCount) { line -> check(layout.getLineMax(line) <= layout.width + 1f) }
-                val nominal = android.graphics.Paint(publicTitle.paint).apply {
-                    textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 30f, view.resources.displayMetrics)
-                    letterSpacing = publicTitle.letterSpacing * publicTitle.textSize / textSize
-                }
-                File(directory, "$name-public-title.json").writeText(JSONObject()
-                    .put("publicTitleOnly", true).put("title", label)
-                    .put("measuredWidth", publicTitle.measuredWidth)
-                    .put("compoundPaddingLeft", publicTitle.compoundPaddingLeft).put("compoundPaddingRight", publicTitle.compoundPaddingRight)
-                    .put("textSizePx", publicTitle.textSize).put("paintTextSizePx", publicTitle.paint.textSize)
-                    .put("letterSpacing", publicTitle.letterSpacing).put("textScaleX", publicTitle.textScaleX)
-                    .put("trackingLogicalPt", publicTitle.letterSpacing * publicTitle.textSize / view.resources.displayMetrics.density)
-                    .put("longestWord", longest).put("longestWordPaintWidth", publicTitle.paint.measureText(longest))
-                    .put("longestWordNominalWidth", nominal.measureText(longest)).put("nominalTextSizePx", nominal.textSize)
-                    .put("layoutWidth", layout?.width ?: -1).put("breakStrategy", publicTitle.breakStrategy)
-                    .put("fontScale", view.resources.configuration.fontScale).put("lines", lines).toString(2))
-            }
             val insets = view.rootWindowInsets
             val field = descendants(view).filterIsInstance<EditText>().firstOrNull()
             if (field != null && view.resources.configuration.fontScale == 1f) {

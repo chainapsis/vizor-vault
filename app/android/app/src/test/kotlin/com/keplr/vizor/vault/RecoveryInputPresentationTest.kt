@@ -82,39 +82,6 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun readOnlyWordGridStepsDownToOneColumnAtFontScale2WithoutSqueezingWords() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val activity = controller.get()
-        try {
-            for (setup in listOf(false, true)) for (scale in listOf(1f, 2f)) {
-                activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
-                    fontScale = scale
-                }, activity.resources.displayMetrics)
-                val cells = List(24) { position ->
-                    object : NativeSecretWordCell(activity, position, android.graphics.Typeface.DEFAULT, 0, 0, 0,
-                        inPhraseCard = true, readOnlyPhrase = true, setupBackup = setup) {
-                        override fun word() = "squirrel"
-                    }
-                }
-                val card = NativeSeedPhraseCard(activity, null, cells, readOnlyPhrase = true, setupBackup = setup)
-                measureAndLayout(card, 327, 3000)
-                val grid = descendants(card).filterIsInstance<NativeSecretWordGrid>().single()
-                assertEquals(if (scale == 1f) 8 else 24, grid.childCount)
-                assertEquals(if (scale == 1f) 3 else 1, (grid.getChildAt(0) as ViewGroup).childCount)
-                assertEquals((1..24).map { "Word $it" }, cells.map { it.createAccessibilityNodeInfo().contentDescription })
-                if (scale == 2f) {
-                    val cell = cells.first()
-                    val paint = NativeSecretWordCell::class.java.getDeclaredField("wordPaint")
-                        .apply { isAccessible = true }.get(cell) as android.graphics.Paint
-                    val wordX = NativeSecretWordCell::class.java.getDeclaredMethod("getWordX")
-                        .apply { isAccessible = true }.invoke(cell) as Float
-                    assertTrue("Complete word must fit at full horizontal scale",
-                        paint.measureText("squirrel") <= cell.width - wordX)
-                }
-            }
-        } finally { controller.pause().stop().destroy() }
-    }
-
     @Test fun nativeWindowStyleRestoresFlutterChromeWithoutChangingWindowFlags() {
         for (dark in listOf(false, true)) {
             val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
@@ -288,27 +255,6 @@ class RecoveryInputPresentationTest {
             root.removeView(passphrase)
             passphrase.close()
 
-            setNightMode(Configuration.UI_MODE_NIGHT_NO)
-            val phrase = AndroidPhraseOverlay(activity, "public-phrase-appearance", coordinator, { true }) {}
-            val packet = ByteArray(52).also { it[51] = 102 }
-            AndroidPhraseOverlay::class.java.getDeclaredField("words").apply { isAccessible = true }
-                .set(phrase, AndroidPhraseWords(packet))
-            AndroidPhraseOverlay::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(phrase)
-            root.addView(phrase, ViewGroup.LayoutParams(-1, -1))
-            val phraseTitle = phrase.findViewById<TextView>(R.id.vault_native_phrase_title)
-            val phraseIdentity = System.identityHashCode(phrase)
-            val phraseTitleIdentity = System.identityHashCode(phraseTitle)
-            for ((night, colors) in listOf(
-                Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
-                Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
-            )) {
-                setNightMode(night)
-                assertPalette(phrase, phraseTitle, colors.first, colors.second)
-                assertEquals(phraseIdentity, System.identityHashCode(phrase))
-                assertEquals(phraseTitleIdentity, System.identityHashCode(phraseTitle))
-            }
-            root.removeView(phrase)
-            phrase.close()
 
         } finally {
             controller.pause().stop().destroy()
@@ -378,37 +324,6 @@ class RecoveryInputPresentationTest {
     @Test fun largeSerifTitlesKeepWordFitAndScaledLeadingWithoutClipping() = checkTitleLeading(2f)
 
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    @Test fun seedPhraseIntroductionUsesFoundationTitleWithoutClipping() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val activity = controller.get()
-        val fonts = repositoryFontAssets()
-        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
-            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
-        try {
-            val introduction = NativeSeedPhraseIntroduction(activity, setup = true)
-            measureAndLayout(introduction, 288, 240)
-            val title = descendants(introduction).filterIsInstance<NativeVizorText>()
-                .single { it.text.toString() == "Your secret passphrase" }
-            assertEquals("Your secret passphrase", title.text.toString())
-            assertEquals(VaultFoundationTokens.title.typeface(), title.typeface)
-            assertEquals(30f, title.textSize)
-            assertEquals(2, title.lineCount)
-            val layout = title.layout
-            for (line in 0 until layout.lineCount) {
-                assertEquals(0, layout.getEllipsisCount(line))
-                val end = layout.getLineEnd(line)
-                if (line + 1 < layout.lineCount) {
-                    assertTrue(title.text[end - 1].isWhitespace() || title.text[end].isWhitespace())
-                }
-            }
-            assertEquals(title.text.length, layout.getLineEnd(layout.lineCount - 1))
-            assertTrue(layout.height <= title.height - title.compoundPaddingTop - title.compoundPaddingBottom)
-        } finally {
-            controller.pause().stop().destroy()
-            check(fonts.delete())
-        }
-    }
-
     @Test fun primaryButtonUsesTheSpecifiedSolidPressedFill() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
@@ -965,7 +880,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun creationHasNoInputTimerAndKeepsSecurityWarningsWithOwnedWakeGrant() =
+    @Test fun creationWordReadStaysDetachedUntilExplicitConsume() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE)
 
     @Test fun confirmedBackupOffersSaveWalletWithTheExistingRationale() =
@@ -1073,7 +988,7 @@ class RecoveryInputPresentationTest {
     @Test fun mismatchedBackupReturnsToTheSameEditorWithoutSuccess() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true, backupFailure = 24)
 
-    @Test fun exhaustedBackupActionShowsSameWordsWithoutClosingTheOverlay() =
+    @Test fun exhaustedBackupAuthorizesAFreshDetachedWordReadUnderTheSameDraft() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true, backupFailure = 25)
 
     @Test fun exhaustedBackupCloseKeepsItsDistinctDefinitelyUnsavedResultAfterExactCleanup() {
@@ -1152,9 +1067,12 @@ class RecoveryInputPresentationTest {
                 assertEquals(0, native.aborts)
                 overlay.continuePublicBackup("revealWords")
                 settle(parent, 375, 812)
-                assertEquals(listOf("This screen hides your secret passphrase from TalkBack."), privacyAnnouncements)
+                assertTrue(privacyAnnouncements.isEmpty())
+                assertEquals(SetupBackupPhase.WORDS_READY, publicPhases.last())
+                assertEquals(0, native.wordReads)
             }
-            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+            if (confirmed) assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+            else assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             if (confirmed) {
                 val count = when (backupFailure) { 24 -> 1; 25 -> 3; else -> 24 }
                 repeat(count) { step ->
@@ -1213,12 +1131,18 @@ class RecoveryInputPresentationTest {
                     assertTrue(completions.isEmpty())
                     assertEquals(1, native.creates)
                     assertEquals(AndroidRecoverySession.Phase.REVEALING, session.phase)
-                    assertEquals(24, session.selectedCount)
-                    assertEquals(0, session.wordIndex(0))
+                    assertEquals(0, session.selectedCount)
+                    assertNull(session.wordIndex(0))
+                    assertEquals(SetupBackupPhase.WORDS_READY, publicPhases.last())
                     assertFalse(session.quizVerified)
                     assertNull(session.quizIndex)
                     settle(parent, 375, 812)
-                    assertEquals(24, descendants(overlay).filterIsInstance<NativeSecretWordCell>().size)
+                    assertTrue(overlay.isPubliclyDetached)
+                    assertTrue(descendants(parent).none { it is NativeSecretWordCell })
+                    val read = overlay.consumePublicWords(WordDisplayRequest("1".repeat(64), 1, 2))
+                    val packet = WordDisplayPacket.encode(read)
+                    WordDisplayPacket.wipe(packet); read.erase()
+                    assertEquals(1, native.wordReads)
                     assertTrue(completions.isEmpty())
                     assertEquals(1, native.creates)
                     assertEquals(0, native.aborts)
@@ -1235,35 +1159,17 @@ class RecoveryInputPresentationTest {
                 return
             }
             assertNoInputTimer(overlay)
-            val sharingWarning = "Never type these words into another phone or app."
-            val warning = descendants(overlay).filterIsInstance<TextView>()
-                .single { it.text.contains(sharingWarning) }
-            val grid = descendants(overlay).filterIsInstance<NativeSecretWordGrid>().single()
-            val card = grid.parent as NativeSeedPhraseCard
-            assertEquals(28f, (card.background as android.graphics.drawable.GradientDrawable).cornerRadius, 0.01f)
-            assertEquals(12, card.paddingLeft)
-            assertEquals(12, card.paddingTop)
-            assertFalse("of 24" in labels)
-            val parent = card.parent as ViewGroup
-            val warningBlock = warning.parent as ViewGroup
-            assertSame(parent, warningBlock.parent)
-            assertTrue(parent.indexOfChild(warningBlock) > parent.indexOfChild(card))
-            assertTrue("Write these 24 words on paper, in order." in labels)
-            assertTrue(sharingWarning in labels)
-            val cells = descendants(card).filterIsInstance<NativeSecretWordCell>()
-            assertEquals((1..24).map { "Word $it" },
-                cells.map { it.createAccessibilityNodeInfo().contentDescription.toString() })
-            assertEquals(3, (grid.getChildAt(0) as LinearLayout).childCount)
-            assertEquals(8, grid.childCount)
-            assertEquals("I wrote them down", overlay.findViewById<Button>(R.id.vault_native_recovery_primary).text.toString())
-            val icon = descendants(warningBlock).filterIsInstance<ImageView>().single()
-            assertNotNull(icon.drawable)
-            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, icon.importantForAccessibility)
-            assertEquals(16f, warning.textSize)
-            assertEquals(0, labels.count {
-                it == activity.getString(R.string.native_phrase_expiry)
-            })
-            assertEquals(1, labels.count { it == sharingWarning })
+            assertTrue(overlay.isPubliclyDetached)
+            assertEquals(SetupBackupPhase.WORDS_READY, publicPhases.last())
+            assertTrue(descendants(parent).none { it is NativeSecretWordCell || it is EditText })
+            assertEquals(0, native.challenges)
+            val read = overlay.consumePublicWords(WordDisplayRequest("1".repeat(64), 1, 2))
+            val packet = WordDisplayPacket.encode(read)
+            try { assertTrue(packet.isDirect && packet.position() <= 4096) }
+            finally { WordDisplayPacket.wipe(packet); read.erase() }
+            assertEquals(1, native.wordReads)
+            assertEquals(0, session.selectedCount)
+            assertEquals(0, native.challenges)
         } finally {
             overlay.close()
             checkedSetup.close()

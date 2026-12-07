@@ -20,6 +20,17 @@ internal class AppPrivacyCoverGate(
     /** Inactive/background/capture and safe return each invalidate old frame proof. */
     fun requireProtection() = transition(current.state, selectionRetired = false)
 
+    /** Invalidate old frame proof before borrow observers run; the opaque cover is already installed. */
+    fun wordBorrowSettled() {
+        if (!held || exhausted) return
+        try {
+            val epoch = nextCoverEpoch()
+            check(epoch > current.coverEpoch)
+            current = current.copy(coverEpoch = epoch)
+            publish(current)
+        } catch (_: Exception) { exhausted = true }
+    }
+
     fun nativeState(state: AppPrivacyState, selectionRetired: Boolean = false) {
         if (exhausted || state == current.state && !selectionRetired) return
         if (current.state == AppPrivacyState.LOCKED && state == AppPrivacyState.OPEN && !selectionRetired) {
@@ -48,8 +59,8 @@ internal class AppPrivacyCoverGate(
 
     /** Called only by the exact engine/window adapter after checking OS and native word shields. */
     fun ready(tuple: AppPrivacyTuple, engineCurrent: Boolean, osSafe: Boolean,
-        nativeSecretSurfacesSafe: Boolean): CredentialOperationReply.Privacy {
-        if (!engineCurrent || exhausted) return status(AppPrivacyReadyStatus.UNSAFE)
+        nativeSecretSurfacesSafe: Boolean, wordBorrowOpen: Boolean = false): CredentialOperationReply.Privacy {
+        if (!engineCurrent || exhausted || wordBorrowOpen) return status(AppPrivacyReadyStatus.UNSAFE)
         if (tuple != current) return stale()
         if (!osSafe || !nativeSecretSurfacesSafe) {
             if (!held) {
