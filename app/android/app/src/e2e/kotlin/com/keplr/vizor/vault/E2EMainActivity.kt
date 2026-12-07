@@ -798,15 +798,17 @@ class E2EMainActivity : MainActivity() {
         }, observeBackup = true)
     }
 
-    internal fun answerGeneratedQuiz(wrong: Boolean = false): Int {
+    internal fun generatedQuizSelection(wrong: Boolean = false): Pair<Int, Int> {
         check((walkthroughR3 || creationMode) && generatedWordRelay.hasWords())
-        val (word, option) = generatedWordRelay.quizSelection(wrong)
-        val overlay = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
-            .single { it.isShown }
-        val choice = e2eViews(overlay).filterIsInstance<android.widget.Button>()
-            .single { it.isShown && it.isEnabled && it.tag == "backup-option-${option + 1}" }
-        check(choice.performClick())
-        return word
+        return generatedWordRelay.quizSelection(wrong)
+    }
+
+    /** Excluded actor observation only; no proof, action, word or native authority is supplied. */
+    internal fun setupDisplayMetadata(): Map<String, Any>? {
+        check(packageName == "com.keplr.vizor.vault.e2e" && Looper.myLooper() == Looper.getMainLooper())
+        val parent = MainActivity::class.java.getDeclaredField("setupFlow").apply { isAccessible = true }
+            .get(this) as? SetupFlowOwner ?: return null
+        return parent.snapshot().filterKeys { it in setOf("phase", "generation", "revision", "round", "triesLeft") }
     }
 
     internal fun clearGeneratedWords() = generatedWordRelay.clear()

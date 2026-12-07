@@ -8,11 +8,6 @@
     <string name="native_recovery_previous_word">Previous word</string>
     <string name="native_recovery_view_entered">View entered</string>
     <string name="native_recovery_entered_words">Entered words</string>
-    <string name="native_recovery_quiz_select">Select word %1$d</string>
-    <string name="native_recovery_quiz_instructions">Find it on your paper.\nAfter 3 wrong picks, the check restarts.</string>
-    <string name="native_recovery_quiz_option">Option %1$d</string>
-    <string name="native_recovery_quiz_one_try">1 wrong pick left</string>
-    <string name="native_recovery_quiz_tries">%1$d wrong picks left</string>
     <string name="native_cancel">Cancel</string>
     <string name="native_passphrase_body">Your 24 words plus an extra word open a hidden vault. The extra word isn\'t stored, and a typo opens an empty vault.</string>
     <string name="native_passphrase_confirmation_field">Confirm extra word</string>

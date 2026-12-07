@@ -81,4 +81,42 @@ class WordDisplayProtocolTest {
         assertTrue(runCatching { encode.invoke(WordDisplayPacket, reply, packet) }.isFailure)
         assertTrue((0 until packet.capacity()).all { packet.get(it) == 0.toByte() })
     }
+
+    @Test fun quizAndWordReleaseUseOnlyTheClosedTupleAndSlotShapes() {
+        val round = setup.copy(round = 1)
+        assertEquals(setup, WordDisplayRequest.parse("wordDisplay.setup.advance", setup.fields()))
+        assertEquals(round, WordDisplayRequest.parse("wordDisplay.setup.advance", round.fields()))
+        assertEquals(round.copy(slot = 5), WordDisplayRequest.parse("quizDisplay.setup.choose", round.fields() + ("slot" to 5)))
+        for (slot in listOf(0, 6, true, 1.0, "1")) {
+            val malformed = round.fields() + ("slot" to slot)
+            assertNull(WordDisplayRequest.parse("quizDisplay.setup.choose", malformed))
+            assertEquals(round, WordDisplayRequest.failureIdentity("quizDisplay.setup.choose", malformed))
+        }
+        for (bad in listOf(round.fields() + ("extra" to 1), round.fields() + ("round" to 25),
+            round.fields() + ("round" to 0), round.fields() + ("round" to 1.0)))
+            assertNull(WordDisplayRequest.parse("wordDisplay.setup.advance", bad))
+        assertNull(WordDisplayRequest.parse("wordDisplay.setup.consume", round.fields()))
+        assertNull(WordDisplayRequest.parse("quizDisplay.setup.consume", round.fields()))
+        assertNull(WordDisplayRequest.parse("wordDisplay.setup.advance", round.fields() + ("slot" to 1)))
+    }
+
+    @Test fun quizPacketsMatchTheSharedFixtureAndNeverReturnIndicesOrTheSelectedSlot() {
+        val round = setup.copy(round = 1)
+        val dictionary = listOf("fixture", "sample", "canary", "public", "marker")
+        val fields = decoded(WordDisplayReply.Words(round, dictionary, { it }, {}, 3))
+        assertEquals(round.fields() + mapOf("phase" to "quizReady", "triesLeft" to 3,
+            "status" to "choices", "choices" to dictionary), fields)
+        for (correct in listOf(true, false)) {
+            val tries = if (correct) 3 else 0
+            assertEquals(round.fields() + mapOf("status" to "answered", "feedback" to if (correct) "correct" else "wrong",
+                "triesLeft" to tries), decoded(WordDisplayReply.Answered(round, correct, tries)))
+        }
+        assertEquals(setup.fields() + mapOf("status" to "retired", "cleanup" to "settled"),
+            decoded(WordDisplayReply.Retired(setup, false)))
+        assertEquals(setup.fields() + mapOf("phase" to "backupConfirmed", "status" to "advanced", "cleanup" to "settled"),
+            decoded(WordDisplayReply.Advanced(setup, SetupBackupPhase.CONFIRMED)))
+        assertTrue(runCatching { WordDisplayPacket.encode(WordDisplayReply.Answered(round, false, 3)) }.isFailure)
+        assertTrue(runCatching { WordDisplayPacket.encode(WordDisplayReply.Words(round, dictionary, { 0 }, {}, 3)) }.isFailure)
+        assertTrue(runCatching { WordDisplayPacket.encode(WordDisplayReply.Words(round, dictionary, { it }, {}, 0)) }.isFailure)
+    }
 }

@@ -3327,10 +3327,8 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun walkthroughAnswer(activity: E2EMainActivity, wrong: Boolean) {
         repeat(if (wrong) 1 else 24) { expected ->
-            mainNow {
-                val index = activity.answerGeneratedQuiz(wrong)
-                if (!wrong) check(index == expected + 1)
-            }
+            val index = SetupBackupUi(this).answerGeneratedQuiz(activity, wrong)
+            if (!wrong) check(index == expected + 1)
             waitForIdleSync()
         }
     }
@@ -3987,7 +3985,12 @@ class RecoveryInstrumentation : Instrumentation() {
             continueFlutterPreparation(action)
             clickFlutter(action)
             enterPublicTestWalletPasscode(activity)
-            if (mode == AndroidRecoverySession.Mode.CREATE) SetupBackupUi(this).revealWords()
+            if (mode == AndroidRecoverySession.Mode.CREATE) {
+                SetupBackupUi(this).revealWords()
+                WordDisplayUi(this).awaitVisible()
+                return mainNowResult { MainActivity::class.java.getDeclaredField("recoveryOverlay")
+                    .apply { isAccessible = true }.get(activity) as AndroidRecoveryOverlay }
+            }
             await { descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
                 .any { it.isShown } }
             return mainNowResult {
@@ -7063,13 +7066,15 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyAdditionalSensitiveSurfaces(activity: E2EMainActivity, evidence: JSONObject, runNonce: String) {
-        fun recovery() = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+        fun recovery() = MainActivity::class.java.getDeclaredField("recoveryOverlay").apply { isAccessible = true }
+            .get(activity) as AndroidRecoveryOverlay
         fun recoveryButton(id: Int, expectedText: String) =
             descendants(recovery()).filterIsInstance<Button>().single { it.id == id }.also {
                 check(it.text.toString() == expectedText)
             }
         fun closeRecovery() {
-            mainNow { recovery().close() }
+            if (SetupBackupUi(this).quizVisible()) SetupBackupUi(this).exit()
+            else mainNow { recovery().close() }
             await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
             mainNow {
                 check((activity.recoveryResult!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
@@ -7089,18 +7094,18 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         enterPublicTestWalletPasscode(activity)
         SetupBackupUi(this).revealWords()
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        WordDisplayUi(this).awaitVisible()
         mainNow {
             check(activity.nativeProductionCreates.get() == 0 && activity.nativePublicDraftRestores.get() == 1)
-            val cells = descendants(recovery()).filterIsInstance<NativeSecretWordCell>().toList()
-            assertPublicNativeWordGrid(cells)
-            cells.forEach { cell -> check(cell.createAccessibilityNodeInfo().text == null) }
-            check(recoveryButton(R.id.vault_native_recovery_primary, "I wrote them down").performClick())
-            val choices = descendants(recovery()).filterIsInstance<Button>().filter {
-                (it.tag as? String)?.startsWith("backup-option-") == true
-            }.toList()
-            check(choices.size == 5)
-            check(choices.all { it.createAccessibilityNodeInfo().text == null })
+        }
+        check(WordDisplayUi(this).assertPositionsOnly() == 24)
+        WordDisplayUi(this).continueBackup()
+        await { SetupBackupUi(this).quizReady() }
+        for (slot in 1..5) {
+            val node = checkNotNull(SetupBackupUi(this).quizOptionNode(slot))
+            check(node.text == null && node.contentDescription?.toString() == "Option $slot")
+            check(node.hintText == null && node.stateDescription == null && node.tooltipText == null && node.error == null)
+            check(node.extras.isEmpty && !node.isEditable)
         }
         closeRecovery()
         mainNow { activity.recoveryNativeOverride = null }
@@ -8398,37 +8403,20 @@ class RecoveryInstrumentation : Instrumentation() {
             creationFromFlutter = true
             record("create-introduction")
             SetupBackupUi(this).revealWords()
-            await { recovery() != null && recovery()?.parent != null }
+            WordDisplayUi(this).awaitVisible()
             record("create-words")
-            click(activity, R.id.vault_native_recovery_primary)
-            stage = "native catalog $profile public backup quiz"
+            WordDisplayUi(this).continueBackup()
+            stage = "Flutter catalog $profile public backup quiz"
             fun quizSession(): AndroidRecoverySession =
                 AndroidRecoveryOverlay::class.java.getDeclaredField("recoverySession").apply { isAccessible = true }
                     .get(checkNotNull(recovery())) as AndroidRecoverySession
             fun answer(option: Int) {
-                // Native quiz feedback deliberately disables clicks until its
-                // next rendered choices. Looper idle alone does not prove that.
-                await {
-                    descendants(checkNotNull(recovery())).filterIsInstance<Button>().any {
-                        it.tag == "backup-option-$option" && it.isShown && it.isEnabled && it.isClickable
-                    }
-                }
                 val previous = mainNowResult { quizSession().quizGeneration }
-                mainNow {
-                    val choice = descendants(checkNotNull(recovery())).filterIsInstance<Button>().single {
-                        it.tag == "backup-option-$option"
-                    }
-                    check(choice.isEnabled && choice.isClickable && choice.performClick())
-                }
-                await {
-                    val overlay = checkNotNull(recovery())
-                    quizSession().quizGeneration > previous && (overlay.isPubliclyDetached ||
-                        descendants(overlay).filterIsInstance<Button>().any {
-                            it.tag == "backup-option-$option" && it.isShown && it.isEnabled && it.isClickable
-                        })
-                }
+                SetupBackupUi(this).choose(activity, option)
+                check(mainNowResult { quizSession().quizGeneration } > previous)
             }
-            await { recovery() != null && quizSession().quizIndex == 0 }
+            await { SetupBackupUi(this).quizReady() }
+            check(quizSession().quizIndex == 0)
             record("create-confirm")
             if (polishFg13) {
                 answer(2)
@@ -8441,7 +8429,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 SetupBackupUi(this).showWordsAgain()
                 await { quizSession().phase == AndroidRecoverySession.Phase.REVEALING }
                 record("create-confirm-fresh-start")
-                click(activity, R.id.vault_native_recovery_primary)
+                WordDisplayUi(this).continueBackup()
+                await { SetupBackupUi(this).quizReady() }
                 check(quizSession().quizIndex == 0 && quizSession().quizTriesLeft == 3)
                 record("create-quiz-restart")
                 answer(1)

@@ -165,14 +165,9 @@ class CreationModeInstrumentation : Instrumentation() {
         mainValue { check(descendants(owned.window.decorView).none { it is NativeSecretWordCell }) }
         captureSetupSurface(owned, "create-backup-introduction")
         SetupBackupUi(this).revealWords()
-        awaitNativeText(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
-        assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
-        mainValue {
-            val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
-            assertNativeWordGridLabels(cells)
-            cells.forEach { cell -> check(cell.createAccessibilityNodeInfo().text == null) }
-        }
-        click(owned, R.id.vault_native_recovery_primary)
+        WordDisplayUi(this).awaitVisible()
+        check(WordDisplayUi(this).assertPositionsOnly() == 24)
+        WordDisplayUi(this).continueBackup()
         backupChallengePositions = answerChallenge(owned)
         commit(owned)
         captureAccountQr(owned)
@@ -303,13 +298,11 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun answerChallenge(owned: E2EMainActivity): List<Int> {
-        stage = "$phase native challenge"
+        stage = "$phase Flutter challenge"
         val positions = mutableListOf<Int>()
         for (expected in 1..24) {
-            await { descendants(owned.window.decorView).any {
-                it is Button && it.isShown && it.isEnabled && it.tag == "backup-option-1"
-            } }
-            val position = mainValue { owned.answerGeneratedQuiz() }
+            await { SetupBackupUi(this).quizReady() }
+            val position = SetupBackupUi(this).answerGeneratedQuiz(owned)
             check(position == expected)
             positions += position
             waitForIdleSync()

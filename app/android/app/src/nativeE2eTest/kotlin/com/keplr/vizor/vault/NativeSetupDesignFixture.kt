@@ -19,7 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Excluded component fixture. Public abandon/art bindings; no vault commit or protected read. */
+/** Excluded native recovery-entry fixture. W/Q render in Flutter; no vault commit or protected read. */
 internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
     private lateinit var activity: E2EMainActivity
     private var overlay: AndroidRecoveryOverlay? = null
@@ -36,30 +36,11 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             val profile = checkNotNull(arguments.getString("profile"))
             check(profile in setOf("393-light", "393-dark", "320-large-light", "320-large-dark"))
             (if (profile.endsWith("dark")) SystemAppearance.DARK else SystemAppearance.LIGHT).apply(actor)
-            val restoreOnly = arguments.getString("states") == "restore-only"
-            directory = File(actor.targetContext.filesDir, "native-setup-design/${if (restoreOnly) "restore-final-" else ""}$profile").apply { mkdirs() }
+            check(arguments.getString("states") == "restore-only") { "Native W/Q image fixtures are retired; select restore-only" }
+            directory = File(actor.targetContext.filesDir, "native-setup-design/restore-final-$profile").apply { mkdirs() }
             activity = launchActivity()
             actor.waitForIdleSync()
             main { check(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
-            if (!restoreOnly) {
-            create(AndroidRecoverySession.Mode.CREATE)
-            SystemClock.sleep(65)
-            capture("create-revealing", settle = false)
-            SystemClock.sleep(400)
-            capture("create-revealed")
-            scrollBody(true); capture("create-revealed-bottom"); scrollBody(false)
-            click(R.id.vault_native_recovery_primary)
-            capture("quiz")
-            scrollBody(true); capture("quiz-bottom"); scrollBody(false)
-            answer(2)
-            capture("quiz-wrong", settle = false)
-            SystemClock.sleep(550)
-            capture("quiz-retry")
-            repeat(2) { answer(2); SystemClock.sleep(550) }
-            check(editor?.phase == AndroidRecoverySession.Phase.EXHAUSTED)
-            check(mainResult { checkNotNull(overlay).isPubliclyDetached })
-            close()
-            }
             create(AndroidRecoverySession.Mode.RESTORE)
             capture("restore-keyboard")
             main {
@@ -183,10 +164,6 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
     private fun enter() {
         main { input().apply { setText("abandon"); onEditorAction(EditorInfo.IME_ACTION_NEXT) } }
         actor.waitForIdleSync()
-    }
-    private fun answer(number: Int) {
-        main { check(descendants(checkNotNull(overlay)).filterIsInstance<Button>()
-            .single { it.tag == "backup-option-$number" }.performClick()) }
     }
     private fun scrollBody(bottom: Boolean, entered: Boolean = false) {
         main {

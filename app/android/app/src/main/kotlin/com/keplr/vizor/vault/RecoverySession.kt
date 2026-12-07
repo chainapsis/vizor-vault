@@ -222,6 +222,12 @@ internal class AndroidRecoverySession(
         return dictionary[readIndex(quizOptions, position)]
     }
 
+    fun takeQuizChoices(): ByteArray {
+        requireLive()
+        if (phase != Phase.CONFIRMING || quizIndex == null) throw VaultFailure(VaultFailureCode.CANCELLED)
+        return quizOptions.copyOf().also { quizOptions.fill(0) }
+    }
+
     fun chooseQuiz(generation: Long, position: Int) {
         val index = quizIndex ?: return
         val current = token ?: return
