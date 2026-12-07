@@ -35,7 +35,6 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/warn_mark.dart';
 import '../../../core/design/widgets/vault_icon.dart';
-import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/haptics.dart';
 import '../../connectivity/widgets/connection_signal_panel.dart';
@@ -1080,60 +1079,40 @@ class _ProfileCard extends StatelessWidget {
           ),
           shadows: VaultShadows.raised(c),
         ),
-        child: LayoutBuilder(
-          builder: (context, bounds) {
-            final stackedBadge =
-                isHidden &&
-                PassphraseWalletBadge.naturalWidth(context) >
-                    bounds.maxWidth - avatarSize - 16;
-            final identity = Row(
-              children: [
-                AccountAvatarImage(avatar: avatar, size: avatarSize),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: nameIsNotice ? null : 2,
-                        overflow: nameIsNotice ? null : TextOverflow.ellipsis,
-                        style: t.title2.copyWith(color: c.ink),
-                      ),
-                      if (!stackedBadge) ...[
-                        SizedBox(height: isHidden ? 6 : 2),
-                        if (isHidden)
-                          const PassphraseWalletBadge()
-                        else
-                          Text(
-                            detail,
-                            style: t.callout.copyWith(color: c.inkSecondary),
-                          ),
-                      ],
-                    ],
+        child: Row(
+          children: [
+            AccountAvatarImage(avatar: avatar, size: avatarSize),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: nameIsNotice ? null : 2,
+                    overflow: nameIsNotice ? null : TextOverflow.ellipsis,
+                    style: t.title2.copyWith(color: c.ink),
                   ),
-                ),
-                if (!isHidden) ...[
-                  const SizedBox(width: 6),
-                  Icon(
-                    VaultIcons.chevronRight,
-                    size: 24,
-                    color: c.inkSecondary,
+                  const SizedBox(height: 2),
+                  Text(
+                    isHidden ? 'Hidden vault' : detail,
+                    style: t.callout.copyWith(color: c.inkSecondary),
                   ),
                 ],
-              ],
-            );
-            return stackedBadge
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      identity,
-                      const SizedBox(height: 8),
-                      const PassphraseWalletBadge(),
-                    ],
-                  )
-                : identity;
-          },
+              ),
+            ),
+            const SizedBox(width: 6),
+            SizedBox.square(
+              dimension: 24,
+              child: isHidden
+                  ? null
+                  : Icon(
+                      VaultIcons.chevronRight,
+                      size: 24,
+                      color: c.inkSecondary,
+                    ),
+            ),
+          ],
         ),
       ),
     );
