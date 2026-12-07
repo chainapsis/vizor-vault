@@ -358,28 +358,13 @@ internal class NativeVizorTitle(
 
 internal object NativeEntryMotion {
     const val DURATION_MS = 200L
-    const val RETURN_DURATION_MS = 220L
     const val BODY_DURATION_MS = 140L
     private val bodies = java.util.WeakHashMap<ViewGroup, List<View>>()
-    private val returns = java.util.WeakHashMap<ViewGroup, View>()
-    private val returnFrames = java.util.WeakHashMap<View, Runnable>()
-
-    private fun cancelReturnFrame(cover: View) {
-        returnFrames.remove(cover)?.let(cover::removeCallbacks)
-    }
     private val reveals = java.util.WeakHashMap<ViewGroup, Any>()
     private val pendingDraws = java.util.WeakHashMap<ViewGroup, ViewTreeObserver.OnDrawListener>()
 
     fun showContent(root: ViewGroup) {
         cancel(root)
-        // The incoming opaque root replaces only this helper's public cover.
-        (root.parent as? ViewGroup)?.let { parent ->
-            returns.remove(parent)?.let { cover ->
-                cancelReturnFrame(cover)
-                cover.animate().cancel()
-                parent.removeView(cover)
-            }
-        }
         val motionEnabled = ValueAnimator.areAnimatorsEnabled()
         val token = Any()
         reveals[root] = token
@@ -462,63 +447,7 @@ internal object NativeEntryMotion {
         }
     }
 
-    /**
-     * Installs an independent public ground cover above the native surface.
-     * The caller still conceals secrets, drains native work, removes the exact
-     * owner, and delivers its terminal callback without waiting for this cover.
-     */
-    fun installFlutterReturnCover(root: ViewGroup): View? {
-        cancel(root)
-        val parent = root.parent as? ViewGroup ?: return null
-        repeat(root.childCount) { index ->
-            root.getChildAt(index).apply {
-                alpha = 0f
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            }
-        }
-        return nativeVizorPrivacyCover(root.context).also { cover ->
-            parent.addView(cover, ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            returns.put(parent, cover)?.let { previous ->
-                cancelReturnFrame(previous)
-                previous.animate().cancel()
-                parent.removeView(previous)
-            }
-        }
-    }
 
-    fun revealFlutter(cover: View?) {
-        cover ?: return
-        val parent = cover.parent as? ViewGroup ?: return
-        if (returns[parent] !== cover) return
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            cancelReturnFrame(cover)
-            returns.remove(parent)
-            parent.removeView(cover)
-            return
-        }
-        cover.animate().cancel()
-        cover.animate().setDuration(RETURN_DURATION_MS)
-        // Terminal delivery/cleanup has already run. Start only the visual
-        // reveal on a subsequent frame, without retaining the private surface.
-        cancelReturnFrame(cover)
-        val frame = Runnable {
-            returnFrames.remove(cover)
-            if (returns[parent] !== cover || cover.parent !== parent) return@Runnable
-            if (!cover.isAttachedToWindow || cover.windowVisibility != View.VISIBLE) {
-                returns.remove(parent)
-                parent.removeView(cover)
-                return@Runnable
-            }
-            cover.animate().alpha(0f).setDuration(RETURN_DURATION_MS)
-                .setInterpolator(DecelerateInterpolator()).withEndAction {
-                    if (returns[parent] === cover) returns.remove(parent)
-                    parent.removeView(cover)
-                }.start()
-        }
-        returnFrames[cover] = frame
-        cover.postOnAnimation(frame)
-    }
 }
 
 /** Covers contain only the public mark or fixed lock-failure guidance. */

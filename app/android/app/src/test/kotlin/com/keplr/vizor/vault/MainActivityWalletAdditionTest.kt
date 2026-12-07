@@ -101,76 +101,35 @@ class MainActivityWalletAdditionTest {
         assertNull(reply.error)
         assertEquals(0, activity.transferCalls)
         assertEquals(0, activity.revokeCalls)
-        assertNull(field<View>(activity, "walletEntryPrivacyCover"))
+        assertFalse("Full precheck never creates the global cover", field<Lazy<AppPrivacyCover>>(activity, "appPrivacyCover\$delegate")!!.isInitialized())
         assertNotNull("The owner must close before the full result", observationAtDelivery)
         shutdown(activity)
     }
 
     @Test
-    fun lockedProofStillWaitsForTheExactRenderedSetupFrame() {
+    fun lockedResultReleasesStorageIndependentlyOfGlobalPrivacyReadiness() {
         val activity = activity<WalletAdditionActivity>()
         var observationAtDelivery: Long? = null
         val reply = Reply { observationAtDelivery = AndroidVaultStorageGate.process.observationTicket() }
-
         activity.handleBeginWalletAddition(mapOf("version" to 1), reply)
         await(reply)
-
         assertEquals(mapOf("version" to 1, "status" to "locked"), reply.value)
         assertNull(reply.error)
         assertEquals(1, activity.transferCalls)
-        assertNotNull("Rust completion must not remove the cover", field<View>(activity, "walletEntryPrivacyCover"))
-        assertNotNull("The storage owner must close before terminal delivery", observationAtDelivery)
-
-        val gate = checkNotNull(field<WalletRetirementCoverGate>(activity, "walletRetirementCoverGate"))
-        val epoch = WalletRetirementCoverGate::class.java.getDeclaredField("epoch").apply {
-            isAccessible = true
-        }.getLong(gate)
-        assertTrue(gate.isPending())
-        MainActivity::class.java.getDeclaredMethod("walletRetirementRendered", Any::class.java).apply {
-            isAccessible = true
-        }.invoke(activity, mapOf("version" to 1, "epoch" to epoch, "rendered" to true))
-        assertFalse(gate.isPending())
-        assertNull(field<View>(activity, "walletEntryPrivacyCover"))
-        shutdown(activity)
-    }
-
-    @Test
-    fun lifecycleRetirementSupersedesAStaleAdditionFrameAck() {
-        val activity = activity<WalletAdditionActivity>()
-        val reply = Reply()
-        activity.handleBeginWalletAddition(mapOf("version" to 1), reply)
-        await(reply)
-        assertEquals(mapOf("version" to 1, "status" to "locked"), reply.value)
-
-        val gate = checkNotNull(field<WalletRetirementCoverGate>(activity, "walletRetirementCoverGate"))
-        val epochField = WalletRetirementCoverGate::class.java.getDeclaredField("epoch").apply {
-            isAccessible = true
-        }
-        val additionEpoch = epochField.getLong(gate)
+        assertNotNull("Storage must close before terminal delivery", observationAtDelivery)
+        val privacy = field<Lazy<AppPrivacyCover>>(activity, "appPrivacyCover\$delegate")!!.value
+        assertTrue(privacy.held)
+        val events = mutableListOf<AppPrivacyTuple>()
+        val engine = Any()
+        privacy.bind(engine, events::add)
+        assertEquals(AppPrivacyState.LOCKED, events.last().state)
+        val addition = events.last()
         activity.lifecycleWalletLock = { true }
-        MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply {
-            isAccessible = true
-        }.invoke(activity)
-        val lifecycleEpoch = epochField.getLong(gate)
-        assertTrue(lifecycleEpoch > additionEpoch)
-
-        val rendered = MainActivity::class.java.getDeclaredMethod(
-            "walletRetirementRendered",
-            Any::class.java,
-        ).apply { isAccessible = true }
-        rendered.invoke(
-            activity,
-            mapOf("version" to 1, "epoch" to additionEpoch, "rendered" to true),
-        )
-        assertNotNull(field<View>(activity, "walletEntryPrivacyCover"))
-        assertTrue(gate.isPending())
-
-        rendered.invoke(
-            activity,
-            mapOf("version" to 1, "epoch" to lifecycleEpoch, "rendered" to true),
-        )
-        assertNull(field<View>(activity, "walletEntryPrivacyCover"))
-        assertFalse(gate.isPending())
+        MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }.invoke(activity)
+        assertTrue(events.last().coverEpoch > addition.coverEpoch)
+        assertTrue(events.last().selectionEpoch > addition.selectionEpoch)
+        assertEquals("stale", privacy.ready(engine, addition).fields()["status"])
+        assertTrue(privacy.held)
         shutdown(activity)
     }
 

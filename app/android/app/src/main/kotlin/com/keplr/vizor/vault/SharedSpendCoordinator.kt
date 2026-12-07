@@ -21,7 +21,6 @@ internal interface SharedSpendProtectedAccess {
         requestRetire: ByteArray,
         terminal: ByteArray,
         deadline: Long,
-        signingHeader: CredentialSigningHeader? = null,
         completion: (Result<ByteArray>) -> Unit,
     ) {
         completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
@@ -82,6 +81,8 @@ internal class AndroidSharedSpendCoordinator(
         binding: String,
         completion: (Result<Map<String, Any?>>) -> Unit,
     ) = rounds.finish(id, reviewId, binding, completion)
+    fun finishRound(id: String, reviewId: String, binding: String, admitted: () -> Unit,
+        completion: (Result<Map<String, Any?>>) -> Unit) = rounds.finish(id, reviewId, binding, admitted, completion)
     fun concealRound(id: String, displayId: String, completion: (Boolean) -> Unit) =
         rounds.conceal(id, displayId, completion)
     fun roundResponseFrame(

@@ -76,7 +76,6 @@ internal class AndroidSigningRoundAdapter(
         val id: String, val handle: ByteArray, val retire: ByteArray,
         val binding: ByteArray, val prior: Boolean, var lifetime: AndroidQrLifetime, val roundIndex: Long,
         val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
-        val signingHeader: CredentialSigningHeader?,
     ) {
         fun erase() { handle.fill(0); retire.fill(0); binding.fill(0) }
     }
@@ -387,7 +386,6 @@ internal class AndroidSigningRoundAdapter(
                                     ((facts.third["end_ordinal"] as Number).toLong() - (facts.third["first_ordinal"] as Number).toLong()).toInt(),
                                     ((facts.third["projected_response_geometry"] as Map<*, *>)["canonical_bytes"] as Number).toInt(),
                                     ((facts.third["projected_response_geometry"] as Map<*, *>)["fragment_count"] as Number).toInt(),
-                                    verifiedRoundCredentialHeader(facts.third) ?: fail(VaultFailureCode.NATIVE),
                                 )
                                 current.review = review
                                 current.phase = Phase.REVIEW
@@ -421,6 +419,11 @@ internal class AndroidSigningRoundAdapter(
     }
 
     @Synchronized fun finish(id: String, reviewId: String, binding: String, completion: (Result<Map<String, Any?>>) -> Unit) {
+        finish(id, reviewId, binding, {}, completion)
+    }
+
+    @Synchronized fun finish(id: String, reviewId: String, binding: String, admitted: () -> Unit,
+        completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
         if (!approvalPresentationClear(id)) return completion(failure(VaultFailureCode.BUSY))
         val current = operation?.takeIf { it.id == id && it.phase == Phase.REVIEW }
@@ -443,7 +446,11 @@ internal class AndroidSigningRoundAdapter(
         val actionDeadline = signingLifetime.protectedActionDeadline(scheduler.now())
             ?: return completion(failure(VaultFailureCode.EXPIRED))
         current.lease = lease; current.phase = Phase.AUTH
-        protected.finishRound(id, lease, review.retire, current.terminal!!, actionDeadline, review.signingHeader) { result ->
+        try { admitted() } catch (failure: Exception) {
+            terminate(id) { completion(Result.failure(failure)) }
+            return
+        }
+        protected.finishRound(id, lease, review.retire, current.terminal!!, actionDeadline) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.AUTH || current.review !== review) {
@@ -996,6 +1003,9 @@ internal fun validSigningRoundReview(
     }) return false
     when (root["purpose"]) {
         "payment" -> {
+            // Preserve the native mixed/unknown-network refusal independently of UI titles.
+            if (members.map { obj(it["review"])?.get("network") }.toSet().singleOrNull()
+                !in setOf("mainnet", "testnet")) return false
             if (members.any { member ->
                 val review = obj(member["review"]) ?: return false
                 val inputs = objects(review["inputs"], 128) ?: return false
@@ -1076,34 +1086,4 @@ internal class SelectedScanHintDelivery(callback: (Map<String, Any?>) -> Unit,
         catch (_: Throwable) { debt.failCapture() }
         finally { debt.close() }
     }
-}
-
-
-/** Display projection of an already bound/validated native review, never a new total. */
-internal fun verifiedRoundCredentialHeader(root: Map<*, *>): CredentialSigningHeader? {
-    if (root["purpose"] == "voting_delegation") return CredentialSigningHeader.Vote
-    if (root["purpose"] != "payment") return null
-    val content = root["content"] as? Map<*, *> ?: return null
-    fun zat(value: Any?): Long? = when (value) {
-        is Int -> value.toLong()
-        is Long -> value
-        else -> null
-    }?.takeIf { it in 0..2_100_000_000_000_000L }
-    val total = zat(content["total_leaving_zat"]) ?: return null
-    val pools = content["pools"] as? List<*> ?: return null
-    if (pools.isEmpty() || pools.size > 4) return null
-    pools.forEach { zat((it as? Map<*, *>)?.get("external_output_zat")) ?: return null }
-    // Always show Rust's verified Total leaving, including the fee alone for
-    // an internal-only move. Do not recompute a payment or moved amount here.
-    val members = content["members"] as? List<*> ?: return null
-    if (members.isEmpty() || members.size > MAX_SIGNING_ROUND_MEMBERS) return null
-    val networks = members.map {
-        ((it as? Map<*, *>)?.get("review") as? Map<*, *>)?.get("network") as? String ?: return null
-    }.toSet()
-    val network = networks.singleOrNull() ?: return null
-    val unit = when (network) { "mainnet" -> "ZEC"; "testnet" -> "TAZ"; else -> return null }
-    val fraction = (total % 100_000_000).toString().padStart(8, '0').trimEnd('0')
-    val whole = total / 100_000_000
-    val amount = if (fraction.isEmpty()) "$whole $unit" else "$whole.$fraction $unit"
-    return CredentialSigningHeader.Amount(amount, fixtureTestnet = network == "testnet")
 }

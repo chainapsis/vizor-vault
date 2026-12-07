@@ -60,15 +60,8 @@ internal fun walletCredentialMethod(bytes: ByteArray): WalletCredentialMethod? =
     else -> null
 }
 
-internal interface WalletCredentialOverlay : AutoCloseable {
-    val blocksUserBack: Boolean
-    fun handleBack(): Boolean
-    fun interrupt(failure: VaultFailure)
-}
-
-internal interface WalletCredentialPresentation : AutoCloseable {
-    fun concealForBiometrics(ready: (Boolean) -> Unit)
-    fun nativeHandoffCompleted()
+internal interface WalletCredentialHandle : AutoCloseable {
+    fun prepareBiometrics(ready: (Boolean) -> Unit)
 }
 
 internal data class WalletCredentialBinding(

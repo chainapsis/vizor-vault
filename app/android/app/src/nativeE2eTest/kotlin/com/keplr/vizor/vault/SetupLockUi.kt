@@ -15,7 +15,7 @@ internal class SetupLockUi(private val actor: Instrumentation) {
             click("vault.setup.lock.biometrics.switch")
             await { node("vault.setup.lock.biometrics.switch")?.isChecked == true }
         }
-        // Continue becomes enabled only after the exact public-frame ACK.
+        // The actual Flutter Lock page owns selection and Continue readiness.
         click("vault.setup.lock.continue")
         await { !isVisible() }
     }

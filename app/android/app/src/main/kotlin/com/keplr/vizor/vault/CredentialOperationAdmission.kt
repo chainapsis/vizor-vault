@@ -1,0 +1,94 @@
+package com.keplr.vizor.vault
+
+import io.flutter.plugin.common.MethodChannel
+
+/** A start reply becomes operation-scoped only when its native owner is actually admitted. */
+internal class CredentialOperationAdmission(
+    val operation: String,
+    private val registry: CredentialOperationRegistry,
+    private val reply: MethodChannel.Result,
+    private val selectionSession: (Map<String, Any?>?) -> String? = { null },
+    private val nativeFailure: (String) -> Unit = {},
+    observeCompletion: (MethodChannel.Result) -> MethodChannel.Result = { it },
+) : MethodChannel.Result {
+    var owner: CredentialOperationOwner? = null
+        private set
+    private var finished = false
+    // Observe native purpose results before step encoding; challenges and resumed replies bypass this observer.
+    private val completion = observeCompletion(object : MethodChannel.Result {
+        override fun success(result: Any?) = completeSuccess(result)
+        override fun error(code: String, message: String?, details: Any?) = completeError(code, message, details)
+        override fun notImplemented() = completeNotImplemented()
+    })
+
+    init { require(CredentialOperationProtocol.operation(operation)) }
+
+    fun admit(current: () -> Boolean, cancelParent: () -> Unit): CredentialOperationOwner {
+        check(owner == null && !finished)
+        return registry.admit(operation, ::step, current, cancelParent).also { owner = it }
+    }
+
+    private fun step(value: CredentialOperationStep) {
+        val fields = value.fields()
+        try { reply.success(fields) } finally {
+            // The normal work messenger also wipes its own encoded response after JNI copies it.
+            if (value is CredentialOperationStep.Need) (fields["token"] as? ByteArray)?.fill(0)
+        }
+    }
+
+    override fun success(result: Any?) = completion.success(result)
+    override fun error(code: String, message: String?, details: Any?) = completion.error(code, message, details)
+    override fun notImplemented() = completion.notImplemented()
+
+    private fun completeSuccess(result: Any?) {
+        if (finished) return
+        val fields = result as? Map<*, *>
+        // Shared-spend's existing pre-admission refusal is a typed purpose reply.
+        if (owner == null && fields?.get("kind") == "sharedSpend" && fields["phase"] == "error") {
+            finished = true
+            reply.success(result)
+            return
+        }
+        val value = fields?.entries?.associate { (key, item) -> checkNotNull(key as? String) to item }
+        val outcome = when (value?.get("status") ?: value?.get("phase")) {
+            "cancelled", "cancelledAfterBackupExhaustion", "rewound", "lockChoice" -> "cancelled"
+            "absent" -> "absent"
+            else -> "completed"
+        }
+        val admitted = try { owner ?: admit({ true }, {}) } catch (failure: VaultFailure) {
+            error(androidVaultChannelCode(failure.code), null, null)
+            return
+        }
+        finished = true
+        try {
+            admitted.completed(outcome, if (outcome == "completed") selectionSession(value) else null, value = value)
+        } catch (_: Exception) {
+            runCatching { nativeFailure("vault_storage") }
+            admitted.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+        }
+    }
+
+    private fun completeError(code: String, message: String?, details: Any?) {
+        if (finished) return
+        finished = true
+        runCatching { nativeFailure(code) }
+        val admitted = owner
+        if (admitted == null) reply.error(code, message, details)
+        else if (code == "vault_cancelled") admitted.completed("cancelled")
+        else admitted.settledFailure(when (code) {
+            "invalid_argument", "vault_invalid_input" -> CredentialOperationFailure.INVALID_REQUEST
+            "vault_busy" -> CredentialOperationFailure.BUSY
+            "vault_inactive" -> CredentialOperationFailure.INACTIVE
+            "vault_expired" -> CredentialOperationFailure.EXPIRED
+            "vault_storage" -> CredentialOperationFailure.CLEANUP_UNCERTAIN
+            "vault_denied", "vault_binding_mismatch" -> CredentialOperationFailure.DENIED
+            else -> CredentialOperationFailure.UNAVAILABLE
+        })
+    }
+
+    private fun completeNotImplemented() {
+        if (owner == null) {
+            if (!finished) { finished = true; reply.notImplemented() }
+        } else error("invalid_argument", null, null)
+    }
+}

@@ -261,7 +261,7 @@ internal class E2EVaultKeys(
 /** Observes native authorization lifecycle while the production Flutter host
  * receives public fixture input through actual accessible controls. */
 internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity) : WalletPasscodePresenter {
-    var presentation: WalletCredentialPresentation? = null
+    var presentation: WalletCredentialHandle? = null
         private set
     private var sequence = 0
     private val events = mutableListOf<org.json.JSONObject>()
@@ -278,17 +278,19 @@ internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity)
         presentationOwner: WalletPasscodePresentationOwner,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialPresentation {
+    ): WalletCredentialHandle {
         val current = synchronized(this) { ++sequence }
         record(current, "presented")
-        lateinit var exact: WalletCredentialPresentation
-        exact = AndroidWalletPasscodePresenter(activity).present(
+        var exact: WalletCredentialHandle? = null
+        var resolved = false
+        val handle = AndroidWalletPasscodePresenter().present(
             authorizationDetail = authorizationDetail,
             presentationOwner = presentationOwner,
             attempt = attempt,
             completed = { result ->
                 record(current, "resolved", if (result.isSuccess) "passcode" else "cancel")
-                if (presentation === exact) presentation = null
+                resolved = true
+                if (exact != null && presentation === exact) presentation = null
                 val deliver = { completed(result) }
                 if (result.isSuccess &&
                     activity.signingFaultScenario == SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION) {
@@ -299,8 +301,9 @@ internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity)
                 } else deliver()
             },
         )
-        presentation = exact
-        return exact
+        exact = handle
+        if (!resolved) presentation = handle
+        return handle
     }
 
     fun dispatchSavedSigningSuccess(): Boolean {
@@ -1717,7 +1720,8 @@ class E2EMainActivity : MainActivity() {
                 onAdmission,
                 nativeAccess = native,
                 passcodePresenter = if (intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
-                    AndroidWalletPasscodePresenter(this) else testAuth,
+                    AndroidWalletPasscodePresenter() else testAuth,
+                credentialOwner = ::credentialForNativeOwner,
             )
         }
         return AndroidVaultCoordinator({ storageOwner ->
@@ -1740,7 +1744,7 @@ class E2EMainActivity : MainActivity() {
             AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner).coordinatorFixture()
         }, admission, E2EVaultScheduler(this), sessions, exactOwner, onAdmission,
             nativeAccess = native,
-            passcodePresenter = testAuth)
+            passcodePresenter = testAuth, credentialOwner = ::credentialForNativeOwner)
     }
 
     /** Debug-only entry requests the real Flutter route; actors still choose and ACK through UI. */
@@ -1781,32 +1785,33 @@ class E2EMainActivity : MainActivity() {
         ) { recoveryResult = it }
     }
 
-    internal fun presentActualSystemUnlock(
-        completion: (Result<Unit>) -> Unit,
-    ) {
+    internal fun presentActualSystemUnlock(completion: (Result<Unit>) -> Unit) {
         check(actualSystemStoreMode && componentOwner == null)
-        componentOwner = AndroidVaultStorageGate.process.reserveOwner()
-        val worker = Executors.newSingleThreadExecutor()
-        val flow = AndroidWalletFlow(this, nativeVault, worker, 1) { result ->
-            worker.shutdown()
-            componentOwner?.close()
-            componentOwner = null
-            completion(result)
-        }
-        flow.present()
+        requestFlutterWalletAction("beginWalletEntry", "opened", completion)
     }
 
     internal fun presentActualSystemRemoval(completion: (Result<Unit>) -> Unit) {
         check(actualSystemStoreMode && componentOwner == null)
-        componentOwner = AndroidVaultStorageGate.process.reserveOwner()
-        val worker = Executors.newSingleThreadExecutor()
-        val flow = AndroidWalletFlow(this, nativeVault, worker, 5) { result ->
-            worker.shutdown()
-            componentOwner?.close()
-            componentOwner = null
-            completion(result)
-        }
-        flow.present()
+        requestFlutterWalletAction("beginRetirement", "removed", completion)
+    }
+
+    /** Excluded actors request the real Dart controller; credentials use normal operation admission. */
+    private fun requestFlutterWalletAction(method: String, completedStatus: String,
+        completion: (Result<Unit>) -> Unit) {
+        checkNotNull(fixtureNetworkChannel).invokeMethod(method, null, object : MethodChannel.Result {
+            override fun success(value: Any?) {
+                val fields = value as? Map<*, *>
+                val outcome = if (fields?.keys == setOf("status") && fields["status"] == completedStatus)
+                    Result.success(Unit) else Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
+                completion(outcome)
+            }
+            override fun error(code: String, message: String?, details: Any?) {
+                completion(Result.failure(VaultFailure(VaultFailureCode.entries.singleOrNull {
+                    "vault_${it.name.lowercase(java.util.Locale.ROOT)}" == code
+                } ?: VaultFailureCode.NATIVE)))
+            }
+            override fun notImplemented() = completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
+        })
     }
 
     internal fun beginCreate() {

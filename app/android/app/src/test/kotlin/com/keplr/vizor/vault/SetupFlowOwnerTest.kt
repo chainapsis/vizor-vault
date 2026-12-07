@@ -4,11 +4,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SetupFlowOwnerTest {
+    @Test fun confirmRewindKeepsParentAndChoicesWithIncreasingRevisionAndNoNewStart() {
+        var starts = 0
+        var resumes = 0
+        val owner = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { _, _ -> starts++ }, {}, resumeCredential = { resumes++ })
+        val replies = mutableListOf<Map<String, Any>>()
+        owner.continueFlow(request(owner), replies::add)
+        owner.rewindCredential()
+        val rewind = replies.single()
+        assertEquals(setOf("version", "id", "generation", "revision", "status"), rewind.keys)
+        assertEquals("rewound", rewind["status"])
+        assertEquals(3L, rewind["revision"])
+        val next = SetupFlowRequest(id, owner.generation, 3, method = WalletCredentialMethod.PIN)
+        refused(VaultFailureCode.CANCELLED) { owner.continueFlow(next.copy(method = WalletCredentialMethod.PASSWORD)) {} }
+        refused(VaultFailureCode.CANCELLED) { owner.continueFlow(next.copy(revision = 2)) {} }
+        owner.continueFlow(next, replies::add)
+        assertEquals(1, starts)
+        assertEquals(1, resumes)
+        assertEquals(4L, owner.snapshot()["revision"])
+        owner.credentialAccepted()
+        refused(VaultFailureCode.CANCELLED) { owner.rewindCredential() }
+        owner.finish(Result.success(Unit))
+        assertEquals("completed", replies.last()["phase"])
+    }
+
+    @Test fun setBackReturnsChoiceOnlyAfterNativeDrainAndPreservesTheParentForNewChoices() {
+        val methods = mutableListOf<WalletCredentialMethod>()
+        val owner = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { method, _ -> methods += method }, {})
+        val replies = mutableListOf<Map<String, Any>>()
+        owner.continueFlow(request(owner), replies::add)
+        assertTrue(replies.isEmpty())
+        owner.returnToSetupChoice()
+        assertEquals("lockChoice", replies.single()["phase"])
+        assertEquals(3L, replies.single()["revision"])
+        assertEquals(owner.generation, replies.single()["generation"])
+        assertFalse(owner.isTerminal)
+        owner.continueFlow(SetupFlowRequest(id, owner.generation, 3, method = WalletCredentialMethod.PASSWORD), replies::add)
+        assertEquals(listOf(WalletCredentialMethod.PIN, WalletCredentialMethod.PASSWORD), methods)
+        assertEquals(4L, owner.snapshot()["revision"])
+        owner.finish(Result.failure(VaultFailure(VaultFailureCode.RECOVERY_INTERRUPTED)))
+        assertEquals("vault_recovery_interrupted", replies.last()["code"])
+    }
+
     @Test fun restoreNeverPublishesPublicBackupOrSavingAndKeepsItsOriginalContinuation() {
         val owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            { true }, { _, _ -> }, {}, mode = AndroidRecoverySession.Mode.RESTORE)
+            { _, _ -> }, {}, mode = AndroidRecoverySession.Mode.RESTORE)
         val lock = request(owner)
-        owner.acknowledge(lock)
         var completion: Map<String, Any>? = null
         owner.continueFlow(lock) { completion = it }
         for (phase in SetupBackupPhase.entries)
@@ -33,26 +76,21 @@ class SetupFlowOwnerTest {
         assertNull(SetupFlowRequest.parse("awaitSetupCompletion", wait + ("revision" to 3.0)))
     }
 
-    @Test fun backupActionsRequireExactAckedPhaseAndPreserveMonotonicOwner() {
+    @Test fun backupActionsRequireExactPhaseAndPreserveMonotonicOwnerWithoutFrameReplies() {
         val actions = mutableListOf<String>()
         val owner = SetupFlowOwner(id, "Fingerprint", AndroidVaultBiometrics.Availability.AVAILABLE,
-            { true }, { _, _ -> }, {}, backupAction = actions::add)
+            { _, _ -> }, {}, backupAction = actions::add)
         val replies = mutableListOf<Map<String, Any>>()
-        owner.acknowledge(request(owner))
         owner.continueFlow(request(owner), replies::add)
         owner.publishPublic(SetupBackupPhase.INTRODUCTION, true)
         assertEquals("later", replies.single()["biometricNotice"])
         fun action(revision: Long, value: String) = SetupFlowRequest(id, owner.generation, revision, action = value)
-        refused(VaultFailureCode.BUSY) { owner.continueFlow(action(3, "revealWords")) {} }
-        owner.acknowledge(action(3, "revealWords"))
         refused(VaultFailureCode.INVALID_INPUT) { owner.continueFlow(action(3, "save")) {} }
         owner.continueFlow(action(3, "revealWords"), replies::add)
         refused(VaultFailureCode.CANCELLED) { owner.continueFlow(action(3, "revealWords")) {} }
         owner.publishPublic(SetupBackupPhase.EXHAUSTED)
-        owner.acknowledge(action(5, "showWordsAgain"))
         owner.continueFlow(action(5, "showWordsAgain"), replies::add)
         owner.publishPublic(SetupBackupPhase.CONFIRMED)
-        owner.acknowledge(action(7, "save"))
         owner.continueFlow(action(7, "save"), replies::add)
         refused(VaultFailureCode.BUSY) { owner.continueFlow(action(7, "save")) {} }
         owner.publishPublic(SetupBackupPhase.SAVING)
@@ -62,11 +100,9 @@ class SetupFlowOwnerTest {
         assertEquals(setOf("version", "id", "generation", "revision", "phase"), owner.snapshot().keys)
     }
 
-    @Test fun savingWaitIsSingleFlightAndCompletionBeforeAckFencesTheOldFrame() {
-        var hides = 0
+    @Test fun savingWaitIsSingleFlightAndCompletionFencesTheOldRequest() {
         val owner = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            { hides++; true }, { _, _ -> }, {}, mode = AndroidRecoverySession.Mode.CREATE)
-        owner.acknowledge(request(owner))
+            { _, _ -> }, {}, mode = AndroidRecoverySession.Mode.CREATE)
         owner.continueFlow(request(owner)) {}
         owner.publishPublic(SetupBackupPhase.SAVING)
         val saving = SetupFlowRequest(id, owner.generation, 3)
@@ -76,22 +112,18 @@ class SetupFlowOwnerTest {
         refused(VaultFailureCode.BUSY) { owner.awaitCompletion(saving) {} }
         owner.finish(Result.success(Unit))
         assertEquals("completed", terminal!!["phase"])
-        refused(VaultFailureCode.CANCELLED) { owner.acknowledge(saving) }
-        assertEquals(1, hides)
+        refused(VaultFailureCode.CANCELLED) { owner.continueFlow(saving) {} }
         val successor = owner()
-        refused(VaultFailureCode.CANCELLED) { successor.acknowledge(saving) }
+        refused(VaultFailureCode.CANCELLED) { successor.continueFlow(saving) {} }
     }
 
-    @Test fun lostSavingAckRetainsWorkAndActualCancelCompletionConverges() {
+    @Test fun savingRetainsWorkAndActualCancelCompletionConvergesWithoutFrameReplies() {
         var cancels = 0
         val owner = owner(cancel = { cancels++ })
-        owner.acknowledge(request(owner))
         owner.continueFlow(request(owner)) {}
         owner.publishPublic(SetupBackupPhase.SAVING)
-        owner.revokeSavingFrame()
         assertEquals(0, cancels)
         assertEquals("saving", owner.snapshot()["phase"])
-        refused(VaultFailureCode.EXPIRED) { owner.acknowledge(SetupFlowRequest(id, owner.generation, 3)) }
         val replies = mutableListOf<Map<String, Any>>()
         owner.awaitCompletion(SetupFlowRequest(id, owner.generation, 3), replies::add)
         owner.cancel(VaultFailureCode.CANCELLED, replies::add)
@@ -105,11 +137,9 @@ class SetupFlowOwnerTest {
         for (backup in listOf(false, true)) {
             var cancels = 0
             val owner = owner(cancel = { cancels++ })
-            owner.acknowledge(request(owner))
             if (backup) {
                 owner.continueFlow(request(owner)) {}
                 owner.publishPublic(SetupBackupPhase.INTRODUCTION)
-                owner.acknowledge(request(owner, 3))
             }
             val observed = mutableListOf<Map<String, Any>>()
             val watch = SetupFlowRequest(id, owner.generation)
@@ -140,10 +170,9 @@ class SetupFlowOwnerTest {
     }
     private fun owner(
         available: AndroidVaultBiometrics.Availability = AndroidVaultBiometrics.Availability.AVAILABLE,
-        ack: () -> Boolean = { true },
         start: (WalletCredentialMethod, Boolean) -> Unit = { _, _ -> },
         cancel: (VaultFailureCode) -> Unit = {},
-    ) = SetupFlowOwner(id, "Fingerprint", available, ack, start, cancel)
+    ) = SetupFlowOwner(id, "Fingerprint", available, start, cancel)
 
     @Test fun requestsRejectUnknownKeysWrongIntegersAndMalformedCorrelation() {
         val begin = mapOf("version" to 1, "id" to id, "mode" to "create", "profile" to "android-tee")
@@ -163,21 +192,15 @@ class SetupFlowOwnerTest {
             SetupFlowRequest.absent(SetupFlowRequest(id, 1)).keys)
     }
 
-    @Test fun nativeEntryRequiresExactAcknowledgedFrameAndRunsOnlyOnce() {
+    @Test fun nativeEntryUsesExactParentRevisionAndRunsOnlyOnceWithoutFrameReplies() {
         var starts = 0
-        var frameHidden = false
-        val owner = owner(ack = { frameHidden }, start = { _, _ -> starts++ })
+        val owner = owner(start = { _, _ -> starts++ })
         val request = request(owner)
-        refused(VaultFailureCode.BUSY) { owner.continueFlow(request) {} }
-        refused(VaultFailureCode.BUSY) { owner.acknowledge(request) }
-        frameHidden = true
-        assertEquals(owner.acknowledge(request), owner.acknowledge(request))
         owner.continueFlow(request) {}
         assertEquals(1, starts)
         assertEquals("nativeFlow", owner.snapshot()["phase"])
         assertEquals(2L, owner.snapshot()["revision"])
         assertEquals(setOf("version", "id", "generation", "revision", "phase"), owner.snapshot().keys)
-        refused(VaultFailureCode.CANCELLED) { owner.acknowledge(request) }
         refused(VaultFailureCode.CANCELLED) { owner.continueFlow(request) {} }
         assertEquals(1, starts)
     }
@@ -187,7 +210,6 @@ class SetupFlowOwnerTest {
             it != AndroidVaultBiometrics.Availability.AVAILABLE }) {
             var starts = 0
             val owner = owner(availability, start = { _, _ -> starts++ })
-            owner.acknowledge(request(owner))
             refused(VaultFailureCode.UNAVAILABLE) { owner.continueFlow(request(owner, biometrics = true)) {} }
             assertEquals(0, starts)
             owner.continueFlow(request(owner)) {}
@@ -195,17 +217,14 @@ class SetupFlowOwnerTest {
         }
     }
 
-    @Test fun staleGenerationOrRevisionCannotAcknowledgeOrStartSuccessor() {
+    @Test fun staleGenerationOrRevisionCannotStartSuccessor() {
         val first = owner()
         first.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
-        var acks = 0
         var starts = 0
-        val next = owner(ack = { acks++; true }, start = { _, _ -> starts++ })
+        val next = owner(start = { _, _ -> starts++ })
         assertTrue(next.generation > first.generation)
-        refused(VaultFailureCode.CANCELLED) { next.acknowledge(request(first)) }
-        refused(VaultFailureCode.CANCELLED) { next.acknowledge(request(next, 2)) }
+        refused(VaultFailureCode.CANCELLED) { next.continueFlow(request(next, 2)) {} }
         refused(VaultFailureCode.CANCELLED) { next.continueFlow(request(first)) {} }
-        assertEquals(0, acks)
         assertEquals(0, starts)
     }
 
@@ -213,7 +232,6 @@ class SetupFlowOwnerTest {
         var cancels = 0
         val owner = owner(cancel = { cancels++ })
         val delivered = mutableListOf<Map<String, Any>>()
-        owner.acknowledge(request(owner))
         owner.continueFlow(request(owner), delivered::add)
         owner.cancel(VaultFailureCode.CANCELLED, delivered::add)
         owner.cancel(VaultFailureCode.CANCELLED, delivered::add)
@@ -228,14 +246,14 @@ class SetupFlowOwnerTest {
         assertEquals(1, cancels)
     }
 
-    @Test fun publicCancelRevokesBeforeFrameAckAndDoesNotClaimCleanupUntilFinished() {
+    @Test fun publicCancelRevokesAdmissionAndDoesNotClaimCleanupUntilFinished() {
         var cancels = 0
         val owner = owner(cancel = { cancels++ })
         var reply: Map<String, Any>? = null
         owner.cancel(VaultFailureCode.EXPIRED) { reply = it }
         assertNull(reply)
         assertEquals(1, cancels)
-        refused(VaultFailureCode.CANCELLED) { owner.acknowledge(request(owner)) }
+        refused(VaultFailureCode.CANCELLED) { owner.continueFlow(request(owner)) {} }
         owner.finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
         assertEquals("failed", reply!!["phase"])
         assertEquals("vault_storage", reply!!["code"])

@@ -97,6 +97,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var lastPacket: ByteArray? = null
     var responseCount = 1
     var memberCount = 1
+    var paymentNetworks = listOf("mainnet")
     var canonicalBytes = 400
     var acceptedPrefix = "14".repeat(32)
     var responseSide = 21
@@ -121,7 +122,7 @@ internal class RoundNativeFake : SigningRoundNative {
         "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
         "content" to mapOf("fee_zat" to 10_000, "fee_above_standard" to false, "change_index_unusual" to false, "total_leaving_zat" to 10_001,
             "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
-            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "change_index_unusual" to false, "review" to mapOf("network" to "mainnet", "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
+            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "change_index_unusual" to false, "review" to mapOf("network" to paymentNetworks[it % paymentNetworks.size], "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
     ) else mapOf(
         "ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
         "operationId" to nativeId, "roundIndex" to roundIndex, "roundDigest" to "22".repeat(32),
@@ -137,7 +138,7 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
     var failure: VaultFailureCode? = null
     var lastDeadline: Long? = null
     override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
-        deadline: Long, signingHeader: CredentialSigningHeader?, completion: (Result<ByteArray>) -> Unit) {
+        deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         reads++
         failure?.let { completion(Result.failure(VaultFailure(it))); return }
         lastDeadline = deadline
@@ -153,36 +154,28 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
 class SigningRoundAdapterTest {
-    @Test fun credentialHeaderUsesTheExactNativeWalletDebitIncludingFee() {
-        // Deliberately different recipient/output facts prove the title is not
-        // summed again and is independent of recipient count or addresses.
-        fun review(total: Any = 125_010_000L, external: Any = 125_000_000L,
-            network: String = "mainnet", secondNetwork: String = network) = mapOf(
-            "purpose" to "payment", "content" to mapOf(
-                "total_leaving_zat" to total,
-                "pools" to listOf(mapOf("external_output_zat" to external)),
-                "members" to listOf(network, secondNetwork).map { mapOf("review" to mapOf(
-                    "network" to it, "outputs" to listOf(mapOf("amount_zat" to 1)))) },
-            ))
-        assertEquals(mapOf("kind" to "amount", "display" to "1.2501 ZEC"),
-            verifiedRoundCredentialHeader(review())?.fields())
-        assertEquals(mapOf("kind" to "amount", "display" to "1.2501 TAZ"),
-            verifiedRoundCredentialHeader(review(network = "testnet"))?.fields())
-        assertEquals(mapOf("kind" to "amount", "display" to "21000000 ZEC"),
-            verifiedRoundCredentialHeader(review(total = 2_100_000_000_000_000L))?.fields())
-        assertEquals(mapOf("kind" to "amount", "display" to "0.0001 ZEC"),
-            verifiedRoundCredentialHeader(review(total = 10_000L, external = 0))?.fields())
-        assertEquals(mapOf("kind" to "amount", "display" to "0 ZEC"),
-            verifiedRoundCredentialHeader(review(total = 0, external = 0))?.fields())
-        assertSame(CredentialSigningHeader.Vote,
-            verifiedRoundCredentialHeader(mapOf("purpose" to "voting_delegation")))
-        assertNull(verifiedRoundCredentialHeader(review(total = 2_100_000_000_000_001L)))
-        assertNull(verifiedRoundCredentialHeader(review(total = 1.0)))
-        assertNull(verifiedRoundCredentialHeader(review() + mapOf(
-            "content" to ((review()["content"] as Map<*, *>) - "total_leaving_zat"))))
-        assertNull(verifiedRoundCredentialHeader(review(external = -1)))
-        assertNull(verifiedRoundCredentialHeader(review(secondNetwork = "testnet")))
-        assertNull(verifiedRoundCredentialHeader(review(network = "unknown")))
+    @Test fun removingCredentialTitleProjectionPreservesNativeNetworkAndMoneyBounds() {
+        val native = RoundNativeFake().apply { memberCount = 2 }
+        fun valid() = validSigningRoundReview(native.decode(byteArrayOf(1)), native.binding.hex())
+        assertTrue(valid())
+        native.paymentNetworks = listOf("mainnet", "testnet")
+        assertFalse(valid())
+        native.paymentNetworks = listOf("unknown")
+        assertFalse(valid())
+        native.paymentNetworks = listOf("mainnet")
+        val root = native.decode(byteArrayOf(1))
+        val content = root["content"] as Map<*, *>
+        assertFalse(validSigningRoundReview(root + ("content" to content +
+            ("total_leaving_zat" to 2_100_000_000_000_001L)), native.binding.hex()))
+    }
+
+    @Test fun productionSigningMetadataFitsTheCredentialEnvelopeWithoutAnyResponseMatrix() {
+        val response = Fixture().response()
+        val done = CredentialOperationStep.Done("a".repeat(64), "completed", null, false, response)
+        val encoded = io.flutter.plugin.common.StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(done.fields())
+        assertTrue(encoded.position() <= CredentialOperationProtocol.maxEnvelopeBytes)
+        assertFalse(response.containsKey("modules"))
+        println("CredentialSigningMetadataEnvelopeBytes=" + encoded.position())
     }
 
     private class Fixture {

@@ -142,6 +142,9 @@ internal class AndroidPassphraseOverlay(
     }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
+    private var detaching = false
+    private var privateSurfaceReady = false
+    internal val privacyReady get() = privateSurfaceReady && !closing && parent != null
     private var accepted = false
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
@@ -300,6 +303,7 @@ internal class AndroidPassphraseOverlay(
         NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
+        privateSurfaceReady = true
         coordinator.beginPassphrase(id) { result ->
             if (closing) return@beginPassphrase
             if (result.isSuccess) finish(Result.success(Unit), opened = true)
@@ -427,13 +431,15 @@ internal class AndroidPassphraseOverlay(
     }
 
     override fun onDetachedFromWindow() {
-        if (!closing) close()
-        super.onDetachedFromWindow()
+        detaching = true
+        try { if (!closing) close() }
+        finally { detaching = false; super.onDetachedFromWindow() }
     }
 
     private fun finish(result: Result<Unit>, opened: Boolean = false) {
         if (closing) return
         closing = true
+        privateSurfaceReady = false
         removeCallbacks(focusRevealTask)
         focusRevealPosted = false
         submitSpinner.visibility = View.GONE
@@ -447,13 +453,15 @@ internal class AndroidPassphraseOverlay(
         actionDock.removeAllViews()
         header.removeAllViews()
         fun delivered(cleanup: Result<Unit>) {
+            if (detaching) {
+                android.os.Handler(Looper.getMainLooper()).post { delivered(cleanup) }
+                return
+            }
             val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
             finished = cleanup
-            val returnCover = NativeEntryMotion.installFlutterReturnCover(this)
             (parent as? ViewGroup)?.removeView(this)
             hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
             hiddenSiblings.clear()
-            NativeEntryMotion.revealFlutter(returnCover)
             val callback = completion
             completion = null
             val waiters = closeWaiters.toList()

@@ -32,7 +32,9 @@ import org.robolectric.annotation.Config
 class QrCameraViewHandoffTest {
     /** Exact native owner/registry with synthetic STREAMING, never a camera or protected storage. */
     private class PreviewFixture : AutoCloseable {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        private val controller = Robolectric.buildActivity(MainActivity::class.java)
+        val activity = controller.get()
+        val privacy: AppPrivacyCover
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
         val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions")
@@ -62,6 +64,15 @@ class QrCameraViewHandoffTest {
         val stream: MutableLiveData<PreviewView.StreamState>
         init {
             activityField("isForeground", true)
+            activity.setContentView(android.widget.FrameLayout(activity))
+            controller.visible()
+            val tuples = mutableListOf<AppPrivacyTuple>()
+            val engine = Any()
+            privacy = AppPrivacyCover(activity, { true }, { true })
+            activityField("appPrivacyCover\$delegate", lazyOf(privacy))
+            privacy.bind(engine, tuples::add)
+            privacy.nativeState(AppPrivacyState.OPEN)
+            assertEquals("released", privacy.ready(engine, tuples.last()).fields()["status"])
             check(cameras.beginScan("11".repeat(32), CameraPurpose.UNIFIED))
             physical = cameras.reserve(5, "11".repeat(32))!!
             view = QrCameraView(activity, messenger, 5, physical.handle, physical)
@@ -117,7 +128,11 @@ class QrCameraViewHandoffTest {
             assertEquals(listOf("com.keplr.vizor.vault/qr-camera/5"), channels)
             assertEquals(listOf(true), publishedOnMain)
         }
-        override fun close() { view.dispose(); endpoint.retire() }
+        override fun close() {
+            view.dispose(); endpoint.retire(); privacy.destroy()
+            if (activity.window.decorView.isAttachedToWindow)
+                activity.windowManager.removeViewImmediate(activity.window.decorView)
+        }
     }
 
     private class TorchCamera(val hasFlash: Boolean = true) {
@@ -288,8 +303,7 @@ class QrCameraViewHandoffTest {
             { it.activityField("recoveryStarting", true) },
             { it.activityField("unifiedPrivacyId", "44".repeat(32)) },
             { it.activityField("addressPrivacyId", "44".repeat(32)) },
-            { it.activityField("reviewPrivacyCover", View(it.activity)) },
-            { it.activityField("accountPrivacyCover", View(it.activity)) },
+            { it.privacy.protectForOsTransition() },
             { it.activityField("currentCapture", null) },
             { it.installScope(2) },
             { it.viewField("admission", it.physical.copy(token = it.physical.token + 1)) },

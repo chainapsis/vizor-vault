@@ -1,0 +1,82 @@
+package com.keplr.vizor.vault
+
+import io.flutter.plugin.common.MethodChannel
+import org.junit.Assert.*
+import org.junit.Test
+
+class CredentialOperationAdmissionTest {
+    private val operation = "3".repeat(64)
+    private class Reply : MethodChannel.Result {
+        var value: Any? = null
+        var code: String? = null
+        var details: Any? = null
+        var calls = 0
+        override fun success(result: Any?) { calls++; value = result }
+        override fun error(code: String, message: String?, details: Any?) {
+            calls++; this.code = code; this.details = details
+        }
+        override fun notImplemented() { calls++ }
+    }
+    private fun registry() = CredentialOperationRegistry({ true }, {}, { _, _ -> },
+        { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
+
+    @Test fun preAdmissionCustodyErrorsRetainTheirExactTypedCodeAndFixedDetails() {
+        for (code in listOf("vault_custody_missing", "vault_custody_corrupt", "vault_storage")) {
+            val reply = Reply()
+            val start = CredentialOperationAdmission(operation, registry(), reply)
+            val diagnostic = mapOf("diagnostic" to "rootState")
+            start.error(code, "Provider text is not credential protocol data", diagnostic)
+            assertEquals(code, reply.code)
+            assertSame(diagnostic, reply.details)
+            assertNull(start.owner)
+            assertEquals(1, reply.calls)
+        }
+    }
+
+    @Test fun nativeSettlementAfterAdmissionUsesOnlyTheClosedUnionAndIgnoresDuplicateCompletion() {
+        val reply = Reply()
+        val start = CredentialOperationAdmission(operation, registry(), reply)
+        start.admit({ true }, {})
+        start.error("vault_storage", "Provider text", mapOf("unexpected" to "private provider field"))
+        start.success(mapOf("status" to "changed"))
+        assertNull(reply.code)
+        assertEquals(mapOf("version" to 1, "operation" to operation, "next" to "failed", "code" to "cleanupUncertain"), reply.value)
+        assertEquals(1, reply.calls)
+    }
+
+    @Test fun committedChangeAndItsNewRustSelectionAreOneObservableReceipt() {
+        val reply = Reply()
+        val start = CredentialOperationAdmission(operation, registry(), reply,
+            selectionSession = { assertEquals("changed", it?.get("status")); "4".repeat(16) })
+        start.admit({ true }, {})
+        val purpose = mapOf("version" to 1, "id" to "5".repeat(64), "status" to "changed")
+        start.success(purpose)
+        val fields = reply.value as Map<*, *>
+        val result = fields["result"] as Map<*, *>
+        assertEquals("completed", result["outcome"])
+        assertEquals("4".repeat(16), result["selectionSession"])
+        assertEquals(purpose, result["value"])
+        start.owner!!.revoke { assertEquals(fields, it.fields()) }
+        assertEquals(1, reply.calls)
+    }
+
+    @Test fun aPrivacyPublicationFailureCannotStrandTheAlreadySettledNativeFailure() {
+        val reply = Reply()
+        val start = CredentialOperationAdmission(operation, registry(), reply,
+            nativeFailure = { throw IllegalStateException() })
+        start.admit({ true }, {})
+        start.error("vault_storage", null, null)
+        assertEquals("cleanupUncertain", (reply.value as Map<*, *>)["code"])
+        assertEquals(1, reply.calls)
+    }
+
+    @Test fun sharedSpendPreAdmissionRefusalNeverAdmitsAnOperation() {
+        val reply = Reply()
+        val start = CredentialOperationAdmission(operation, registry(), reply)
+        val refusal = mapOf("version" to 1, "kind" to "sharedSpend", "id" to "6".repeat(64),
+            "phase" to "error", "result" to mapOf("code" to "busy"))
+        start.success(refusal)
+        assertEquals(refusal, reply.value)
+        assertNull(start.owner)
+    }
+}

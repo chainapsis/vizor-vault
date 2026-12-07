@@ -73,6 +73,7 @@ class MainActivityBiometricSettingsTest {
         val root = FrameLayout(activity)
         val host: ViewGroup get() = activity.findViewById(android.R.id.content)
         val scheduler = RoundScheduler()
+        val client = CredentialActivityTestClient(activity)
         val walletId = ByteArray(16) { 11 }
         val done = CountDownLatch(1)
         var value: Any? = null
@@ -101,7 +102,6 @@ class MainActivityBiometricSettingsTest {
             activity.configured = configured
             LockTestDictionaryBridge.selectedCredential = byteArrayOf(method.wire) + walletId
             field("isForeground", true)
-            CredentialTestRenderer.forActivity(activity)
             val action = object : VaultCredentialAction {
                 override val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
@@ -155,7 +155,7 @@ class MainActivityBiometricSettingsTest {
                 override fun notImplemented() = fail("Settings handler is required")
             }
             MainActivity::class.java.getDeclaredMethod("configureVaultBiometrics", MethodChannel.Result::class.java,
-                WalletSigningPolicy::class.java).apply { isAccessible = true }.invoke(activity, reply, null)
+                WalletSigningPolicy::class.java).apply { isAccessible = true }.invoke(activity, client.start(reply), null)
         }
         fun await() {
             repeat(200) {
@@ -165,18 +165,16 @@ class MainActivityBiometricSettingsTest {
             fail("Settings owner did not drain")
         }
         fun submit() {
-            val renderer = CredentialTestRenderer.forActivity(activity)
-            renderer.idle()
-            if (method == WalletCredentialMethod.PIN) {
-                assertEquals(SecretCredentialStatus.ACCEPTED, renderer.submit())
-            } else {
-                assertEquals(SecretCredentialStatus.ACCEPTED, renderer.submit("PublicFixture1!".encodeToByteArray()))
-            }
-            renderer.idle(); scheduler.drain(); renderer.idle()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(client.submit())
+            shadowOf(Looper.getMainLooper()).idle()
+            scheduler.drain()
+            shadowOf(Looper.getMainLooper()).idle()
         }
-        fun assertNoCredential() = assertFalse(CredentialTestRenderer.forActivity(activity).inputActive)
+        fun assertNoCredential() = assertNull(client.need)
         override fun close() {
             if (get("biometricConfiguration") != null) {
+                client.revoke()
                 MainActivity::class.java.getDeclaredMethod("cancelBiometricConfigurationForLifecycle")
                     .apply { isAccessible = true }.invoke(activity)
                 await()
@@ -274,10 +272,8 @@ class MainActivityBiometricSettingsTest {
         f.mismatch = true; f.start(); checkNotNull(f.activity.removalResult)(AndroidVaultBiometrics.Outcome.UNAVAILABLE)
         f.submit(); assertTrue(f.activity.configured); assertEquals(1, f.firstFactors); assertEquals(0, f.factorCommits)
         assertEquals(0, f.replies); assertEquals(0, f.secondFactors)
-        val renderer = CredentialTestRenderer.forActivity(f.activity)
-        assertEquals("delayed", renderer.frame?.get("feedback"))
-        assertTrue((renderer.frame?.get("remainingMs") as Long) > 0)
-        assertFalse(renderer.inputActive)
+        assertEquals("mismatch", f.client.need?.get("feedback"))
+        assertTrue((f.client.need?.get("remainingDelayMs") as Long) > 0)
     }
 
     @Test fun mismatchedFallbackVaultCannotCommitRemoval() = Fixture(true).use { f ->

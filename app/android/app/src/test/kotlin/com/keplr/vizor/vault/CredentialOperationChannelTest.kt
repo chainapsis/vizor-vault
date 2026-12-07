@@ -1,0 +1,171 @@
+package com.keplr.vizor.vault
+
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.StandardMethodCodec
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import org.junit.Assert.*
+import org.junit.Test
+
+class CredentialOperationChannelTest {
+    private val codec = StandardMethodCodec.INSTANCE
+    private val operation = "1".repeat(64)
+    private fun fields() = mapOf("version" to 1, "operation" to operation,
+        "token" to ByteArray(32) { 1 }, "method" to "pin",
+        "primary" to byteArrayOf(49, 50, 51, 52, 53, 54), "confirmation" to null)
+    private fun packet(method: String = "verify", fields: Any? = fields()) =
+        codec.encodeMethodCall(MethodCall(method, fields)).apply { flip() }
+    private class Messenger : BinaryMessenger {
+        var handler: BinaryMessenger.BinaryMessageHandler? = null
+        val events = mutableListOf<ByteArray>()
+        val engineBorrowed = mutableListOf<ByteBuffer>()
+        val replies = mutableListOf<ByteArray>()
+        override fun send(channel: String, message: ByteBuffer?) = send(channel, message, null)
+        override fun send(channel: String, message: ByteBuffer?, callback: BinaryMessenger.BinaryReply?) {
+            assertEquals(CredentialOperationProtocol.channel, channel)
+            assertNull(callback)
+            // Pinned Android Flutter JNI copies synchronously; retain only that copy as the engine.
+            val source = checkNotNull(message)
+            engineBorrowed += source
+            val view = source.duplicate().apply { flip() }
+            events += ByteArray(view.remaining()).also(view::get)
+        }
+        override fun setMessageHandler(channel: String, handler: BinaryMessenger.BinaryMessageHandler?) {
+            assertEquals(CredentialOperationProtocol.channel, channel)
+            this.handler = handler
+        }
+        fun receive(source: ByteBuffer) {
+            checkNotNull(handler).onMessage(source) { encoded ->
+                val buffer = checkNotNull(encoded)
+                engineBorrowed += buffer
+                val view = buffer.duplicate().apply { flip() }
+                replies += ByteArray(view.remaining()).also(view::get)
+            }
+        }
+    }
+
+    private class Endpoint : CredentialOperationEndpoint {
+        var calls = 0
+        var detached = 0
+        var failed = 0
+        var command: CredentialOperationCommand? = null
+        var complete: ((CredentialOperationReply) -> Unit)? = null
+        var adopt: ((CredentialOperationCommand) -> Unit)? = null
+        override fun receive(command: CredentialOperationCommand, completed: (CredentialOperationReply) -> Unit) {
+            calls++; this.command = command; complete = completed; adopt?.invoke(command)
+        }
+        override fun engineDetached() { detached++ }
+        override fun transportFailed() { failed++ }
+    }
+
+    @Test fun asynchronousOperationReplyOwnsNoDecodedInputAndDoesNotModifyEngineRequest() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        val channel = CredentialOperationChannel(messenger, endpoint)
+        var worker: ByteArray? = null
+        endpoint.adopt = { worker = (it as CredentialOperationCommand.Submit).primary.copyOf() }
+        val input = packet()
+        val original = ByteArray(input.remaining()).also { input.duplicate().get(it) }
+        messenger.receive(input)
+        assertTrue(messenger.replies.isEmpty())
+        val decoded = endpoint.command as CredentialOperationCommand.Submit
+        assertTrue(decoded.primary.all { it == 0.toByte() } && decoded.token.all { it == 0.toByte() })
+        assertTrue(worker!!.any { it != 0.toByte() })
+        assertArrayEquals(original, ByteArray(input.remaining()).also { input.duplicate().get(it) })
+        endpoint.complete!!(CredentialOperationReply.Step(CredentialOperationStep.Done(operation, "completed")))
+        endpoint.complete!!(CredentialOperationReply.Step(CredentialOperationStep.Done(operation, "completed")))
+        assertEquals(1, messenger.replies.size)
+        val result = codec.decodeEnvelope(ByteBuffer.wrap(messenger.replies.single())) as Map<*, *>
+        assertEquals("done", result["next"])
+        assertTrue(messenger.engineBorrowed.all { buffer -> (0 until buffer.position()).all { buffer.get(it) == 0.toByte() } })
+        worker!!.fill(0); channel.close()
+    }
+
+    @Test fun rawBoundsRejectOversizeDeclaredAllocationNestedDuplicateAndTrailingBeforeEndpoint() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        CredentialOperationChannel(messenger, endpoint)
+        val duplicate = ByteBuffer.allocate(100).order(ByteOrder.nativeOrder()).apply {
+            put(7).put(13).put("privacyAttach".toByteArray()).put(13).put(2)
+            repeat(2) { put(7).put(7).put("version".toByteArray()).put(3).putInt(1) }
+            flip()
+        }
+        val huge = ByteBuffer.allocate(6).order(ByteOrder.nativeOrder()).apply {
+            put(7).put(255.toByte()).putInt(Int.MAX_VALUE); flip()
+        }
+        val trailing = packet("privacyAttach", mapOf("version" to 1)).let {
+            ByteBuffer.allocate(it.remaining()+1).put(it).put(0).apply { flip() }
+        }
+        val bad = listOf(ByteBuffer.allocate(4097), huge, duplicate, trailing,
+            packet(fields = fields() + ("primary" to ByteArray(65))),
+            packet(fields = fields() + ("version" to mapOf("nested" to 1))))
+        bad.forEach(messenger::receive)
+        assertEquals(0, endpoint.calls)
+        assertEquals(bad.size, messenger.replies.size)
+        messenger.replies.forEach { assertArrayEquals(byteArrayOf(0, 0), it) }
+    }
+
+    @Test fun engineDetachCompletesTransportOnceButRetainsNativeWorkerUntilItsActualDrain() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        val channel = CredentialOperationChannel(messenger, endpoint)
+        var worker: ByteArray? = null
+        endpoint.adopt = { worker = (it as CredentialOperationCommand.Submit).primary.copyOf() }
+        messenger.receive(packet())
+        channel.close(); channel.close()
+        assertNull(messenger.handler)
+        assertEquals(1, endpoint.detached)
+        assertArrayEquals(byteArrayOf(0, 0), messenger.replies.single())
+        assertTrue(worker!!.any { it != 0.toByte() })
+        endpoint.complete!!(CredentialOperationReply.Step(CredentialOperationStep.Done(operation, "completed")))
+        assertEquals(1, messenger.replies.size)
+        worker!!.fill(0)
+    }
+
+    @Test fun capabilityReplyErasesOnlyOwnedCopyAndCannotErasePurposePayloadBorrow() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        CredentialOperationChannel(messenger, endpoint)
+        val originalToken = ByteArray(32) { 7 }
+        messenger.receive(packet())
+        endpoint.complete!!(CredentialOperationReply.Step(CredentialOperationStep.Need(operation,
+            "unlock", WalletCredentialMethod.PIN, 0, originalToken)))
+        assertTrue(originalToken.all { it == 7.toByte() })
+        val need = codec.decodeEnvelope(ByteBuffer.wrap(messenger.replies.last())) as Map<*, *>
+        assertArrayEquals(originalToken, need["token"] as ByteArray)
+        val nativePayload = ByteArray(8) { 5 }
+        messenger.receive(packet())
+        endpoint.complete!!(CredentialOperationReply.Step(CredentialOperationStep.Done(operation,
+            "completed", value = mapOf("ownedPurposeFixture" to nativePayload))))
+        assertTrue(nativePayload.all { it == 5.toByte() })
+        originalToken.fill(0); nativePayload.fill(0)
+    }
+
+    @Test fun oversizedNativeReplyAndEndpointFailureNeverEchoInputOrProviderError() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        CredentialOperationChannel(messenger, endpoint)
+        messenger.receive(packet())
+        endpoint.complete!!(CredentialOperationReply.Step(CredentialOperationStep.Done(operation,
+            "completed", value = mapOf("boundedFixture" to "x".repeat(4096)))))
+        assertArrayEquals(byteArrayOf(0, 0), messenger.replies.single())
+        assertEquals(1, endpoint.failed)
+        endpoint.adopt = { throw IllegalStateException("Untrusted provider detail must not cross") }
+        messenger.receive(packet())
+        assertEquals(2, endpoint.failed)
+        assertArrayEquals(byteArrayOf(0, 0), messenger.replies.last())
+        assertTrue((endpoint.command as CredentialOperationCommand.Submit).primary.all { it == 0.toByte() })
+    }
+
+    @Test fun onlyClosedPrivacyAndRevocationEventsAreSentWithoutAnyRenderedAck() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        val channel = CredentialOperationChannel(messenger, endpoint)
+        val tuple = AppPrivacyTuple(2, 1, AppPrivacyState.LOCKED)
+        channel.privacyCover(tuple)
+        channel.operationRevoked(operation, "background")
+        val cover = codec.decodeMethodCall(ByteBuffer.wrap(messenger.events[0]))
+        assertEquals("privacyCover", cover.method); assertEquals(tuple.fields(), cover.arguments)
+        val revoked = codec.decodeMethodCall(ByteBuffer.wrap(messenger.events[1]))
+        assertEquals("operationRevoked", revoked.method)
+        assertEquals(mapOf("version" to 1, "operation" to operation, "reason" to "background"), revoked.arguments)
+        assertTrue(messenger.engineBorrowed.all { buffer -> (0 until buffer.position()).all { buffer.get(it) == 0.toByte() } })
+        channel.close(); channel.privacyCover(tuple)
+        assertEquals(2, messenger.events.size)
+    }
+}

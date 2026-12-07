@@ -1,8 +1,10 @@
 import 'package:flutter/services.dart';
 
+import '../../core/copy/app_messages.dart';
 import '../../core/wallet/signer_network_client.dart';
 import '../../core/native/native_client.dart';
 import '../../features/setup/native/recovery_client.dart';
+import '../../features/wallet/native/vault_client.dart';
 import '../app_controller.dart';
 
 const _channel = MethodChannel('com.keplr.vizor.vault/fixture-network');
@@ -12,6 +14,27 @@ void bindFixtureNetwork(AppController controller) {
   _channel.setMethodCallHandler((call) async {
     if (call.method == 'beginSetup') {
       return _beginSetup(controller, call.arguments);
+    }
+    if (call.method == 'beginWalletEntry' && call.arguments == null) {
+      await controller.inspectStorage();
+      if (!controller.hasViewingContext) {
+        throw PlatformException(code: 'fixture_entry_not_opened');
+      }
+      return {'status': 'opened'};
+    }
+    if (call.method == 'beginRetirement' && call.arguments == null) {
+      controller.openRetirement();
+      if (!controller.canLaunchRetirement) {
+        throw PlatformException(code: 'fixture_retirement_not_ready');
+      }
+      await controller.launchRetirement();
+      if (controller.inventory?.state == VaultState.empty) {
+        return {'status': 'removed'};
+      }
+      if (controller.retirementMessage == AppMessage.removalCancelled) {
+        return {'status': 'cancelled'};
+      }
+      throw PlatformException(code: 'fixture_retirement_unconfirmed');
     }
     final target = call.arguments;
     if (call.method != 'activate' ||

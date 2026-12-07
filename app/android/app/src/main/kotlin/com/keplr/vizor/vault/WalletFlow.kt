@@ -3,7 +3,6 @@ package com.keplr.vizor.vault
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
-import android.view.ViewGroup
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -85,25 +84,25 @@ internal class AndroidWalletFlow(
     private val coordinator: AndroidVaultCoordinator,
     private val worker: Executor,
     private val purpose: Int,
-    private val walletName: String? = null,
-    private val entryPresented: ((FlutterCredentialHost.Presentation) -> Unit)? = null,
+    private val id: String,
+    private var credentialOwner: CredentialOperationOwner,
     private val ownerCurrent: () -> Boolean = { !activity.isDestroyed },
-    private val presentCredential: (FlutterCredentialRequest) -> FlutterCredentialHost.Presentation = {
-        (activity as? MainActivity)?.presentFlutterCredential(it)
-            ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-    },
-    private val completion: (Result<Unit>) -> Unit,
+    private var completion: (Result<Unit>) -> Unit,
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
-    private var overlay: FlutterCredentialHost.Presentation? = null
-    private var credentialPresentation: FlutterCredentialHost.Presentation? = null
+    private var overlay: CredentialSecurityOwner? = null
+    private var step = purpose
     private var authorization = ByteArray(0)
     private var authorizationDeadline: Long? = null
+    private val parentDeadline = CredentialParentDeadline(::expireAuthorization)
     private var terminal = false
     private var closing = false
     private var finalizing = false
     private var cleanupReceipt: Result<Unit>? = null
     private val waiters = mutableListOf<(Result<Unit>) -> Unit>()
+    internal val hasRetainedCredentialCheckpoint: Boolean
+        get() = !terminal && !closing && !finalizing && step == 4 && overlay == null &&
+            authorization.isNotEmpty() && authorizationDeadline != null && ownerCurrent()
     fun present() {
         show(purpose)
     }
@@ -126,7 +125,6 @@ internal class AndroidWalletFlow(
             5 -> WalletPasscodePurpose.DELETE
             else -> WalletPasscodePurpose.UNLOCK
         }
-        var step = kind
         val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
             val submittedStep = step
             val actionDeadline = walletFlowAuthorizationDeadline(
@@ -139,7 +137,7 @@ internal class AndroidWalletFlow(
                 concealExpired = { overlay?.interrupt(VaultFailure(VaultFailureCode.EXPIRED)) },
                 deadline = actionDeadline,
                 biometricPresented = { ready ->
-                    if (!terminal && !closing) overlay?.concealForBiometrics(ready) ?: ready(false)
+                    if (!terminal && !closing) overlay?.prepareBiometrics(ready) ?: ready(false)
                     else ready(false)
                 },
             ) { result ->
@@ -182,6 +180,7 @@ internal class AndroidWalletFlow(
                         ByteArray(0),
                         ByteArray(0)
                     ).use { throw walletRefusal(it) }
+                    if (submittedStep == 3) parentDeadline.retain(checkNotNull(authorizationDeadline))
                     reply(Result.success(ByteArray(0)))
                 } catch (error: Exception) {
                     reply(Result.failure(error))
@@ -195,34 +194,31 @@ internal class AndroidWalletFlow(
             result.getOrNull()?.fill(0)
             if (!terminal) finish(result.map { Unit })
         }
-        val label = if (kind == 1) null else selectedVaultLabel()
-        val actions = mutableSetOf(CredentialAction.BACK)
-        if (kind == 1) {
-            actions += CredentialAction.SWITCH_PIN
-            actions += CredentialAction.SWITCH_PASSWORD
-        }
-        val next = presentCredential(FlutterCredentialRequest(
-            flow = when (kind) { 1 -> CredentialFlow.UNLOCK; 5 -> CredentialFlow.REMOVAL; else -> CredentialFlow.CHANGE },
-            purpose = screen, method = method, actions = actions, vault = label,
-            // Before OLD succeeds, each native attempt owns its own expiry.
-            // Only its accepted change grant binds SET/CONFIRM presentation.
+        overlay = credentialOwner.credential(CredentialSecurityRequest(
+            credentialOwner.operation, screen, method,
             deadline = { authorizationDeadline.takeIf { step == 4 } },
             current = { !terminal && !closing && !finalizing && ownerCurrent() },
             attempt = attempt, cancel = ::cancelWork,
             currentAccepted = if (kind == 3) { { step = 4 } } else null,
+            rewound = if (purpose == 3) { deadline ->
+                check(step == 4 && deadline == authorizationDeadline &&
+                    walletAuthorizationIsFresh(deadline, android.os.SystemClock.elapsedRealtime()))
+                overlay = null
+                credentialOwner.completed("cancelled", value = mapOf("version" to 1, "id" to id, "status" to "rewound"))
+            } else null,
             completed = completion,
         ))
-        overlay = next
-        credentialPresentation = next
-        if (kind == 1) entryPresented?.invoke(next)
     }
 
-    private fun selectedVaultLabel(): CredentialVaultLabel {
-        val presentation = WalletPresentation.read()
-        val session = presentation.copySessionBytes()
-        return try {
-            CredentialVaultLabel(walletName ?: presentation.name.orEmpty(), WalletPresentation.selectedWalletSummary(session).first)
-        } finally { session.fill(0) }
+    /** The retained native Set checkpoint is the only fresh-child resume point. */
+    fun resume(owner: CredentialOperationOwner, completed: (Result<Unit>) -> Unit) {
+        if (terminal || closing || finalizing || purpose != 3 || step != 4 || overlay != null ||
+            !ownerCurrent() || !walletAuthorizationIsFresh(authorizationDeadline, android.os.SystemClock.elapsedRealtime()))
+            throw VaultFailure(VaultFailureCode.EXPIRED)
+        parentDeadline.retain(checkNotNull(authorizationDeadline))
+        credentialOwner = owner
+        completion = completed
+        show(4)
     }
 
     private fun selectedCredentialMethod(): WalletCredentialMethod = readSelectedCredentialBinding().let { binding ->
@@ -243,6 +239,16 @@ internal class AndroidWalletFlow(
                     )
                 }
             }
+        }
+    }
+
+    private fun expireAuthorization() {
+        if (terminal || closing || finalizing) return
+        val failure = VaultFailure(VaultFailureCode.EXPIRED)
+        val child = overlay
+        if (child != null) child.interrupt(failure)
+        else cancelWork { cleanup ->
+            finish(Result.failure(if (cleanup.isSuccess) failure else VaultFailure(VaultFailureCode.STORAGE)))
         }
     }
 
@@ -274,6 +280,7 @@ internal class AndroidWalletFlow(
     private fun finish(result: Result<Unit>) {
         if (terminal || finalizing) return
         finalizing = true
+        parentDeadline.close()
         // Successful old-PIN authorization is carried only by this exact owner.
         val owned = authorization
         authorization = ByteArray(0)
@@ -289,8 +296,7 @@ internal class AndroidWalletFlow(
                         Result.success(Unit)
                     else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
                 publishWalletFlowBootstrapOutcome(purpose, outcome)
-                try { completion(outcome) }
-                finally { if (cleared.isSuccess) credentialPresentation?.nativeHandoffCompleted() }
+                completion(outcome)
                 val callbacks = waiters.toList()
                 waiters.clear()
                 callbacks.forEach { it(checkNotNull(cleanupReceipt)) }

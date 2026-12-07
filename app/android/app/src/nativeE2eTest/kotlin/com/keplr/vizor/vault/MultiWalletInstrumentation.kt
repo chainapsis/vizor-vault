@@ -128,8 +128,8 @@ class MultiWalletInstrumentation : Instrumentation() {
             result.putString("failureClass", failure.javaClass.name)
             result.putString(
                 "failureMessage",
-                if (requestedCase == "actual-keystore-last-removal") {
-                    "withheld for generated-word flow"
+                if (requestedCase in setOf("actual-keystore-last-removal", "actual-keystore-flow")) {
+                    "withheld for protected flow"
                 } else failure.message ?: "none"
             )
             result.putString("failureCode", (failure as? VaultFailure)?.code?.name ?: "none")
@@ -662,10 +662,10 @@ class MultiWalletInstrumentation : Instrumentation() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra("vaultMultiWalletStoreMode", true)
                     .putExtra("vaultActualSystemStoreMode", true)
+                    .putExtra("vaultActualSystemSetupAdmission", true)
                     .putExtra("vaultE2ERootNamespace", namespace),
             ) as E2EMainActivity
             val fixtureRoot = activity.testRoot
-            var response: ByteArray? = null
             try {
                 // Activity creation precedes Flutter's first storage observation.
                 // Wait for that public read to release its gate before setup.
@@ -797,13 +797,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 AndroidViewingBootstrapState.removed()
                 var unlock: Result<Unit>? = null
                 runOnMainSync { activity.presentActualSystemUnlock { unlock = it } }
-                awaitCondition("actual-keystore-unlock-keypad") {
-                    var shown = false
-                    runOnMainSync {
-                        shown = CredentialUi(this).isVisible()
-                    }
-                    shown
-                }
+                awaitCondition("actual-keystore-unlock-keypad") { CredentialUi(this).isVisible() }
                 submitPasscode()
                 awaitCondition("actual-keystore-native-wallet-flow-opened") {
                     unlock != null
@@ -819,63 +813,11 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
 
                 step = "actual-keystore-product-network-entry"
-                var networkResult: Map<*, *>? = null
-                var networkFailure: String? = null
-                val selectionSession = WalletPresentation.selectionSessionBytes()
-                runOnMainSync {
-                    val method = MainActivity::class.java.getDeclaredMethod(
-                        "switchNetwork",
-                        VaultNetwork::class.java,
-                        ByteArray::class.java,
-                        MethodChannel.Result::class.java,
-                    ).apply { isAccessible = true }
-                    method.invoke(activity, VaultNetwork.TESTNET, selectionSession,
-                        object : MethodChannel.Result {
-                            override fun success(result: Any?) { networkResult = result as? Map<*, *> }
-                            override fun error(code: String, message: String?, details: Any?) {
-                                networkFailure = code
-                            }
-                            override fun notImplemented() { networkFailure = "not_implemented" }
-                        })
-                }
-                awaitCondition("actual-keystore-testnet-entry") {
-                    networkResult != null || networkFailure != null
-                }
-                check(networkFailure == null && NativeBridge.signerNetwork() == 2)
-
-                step = "actual-keystore-qr-frame-review"
-                runOnMainSync {
-                    check(activity.componentOwner == null) { "component owner remained after unlock" }
-                    activity.componentOwner = AndroidVaultStorageGate.process.reserveOwner()
-                }
-                val round = NativeRoundFixture.open(targetContext)
-                val lease = round.approve()
-                val responsePath = location.toPath().resolve("actual-keystore-response-frames.json")
-                val request = targetContext.assets.open("${NativeRoundFixture.BASE}-request.cbor").use { it.readBytes() }
-                val requestHash = try { sha256(request) } finally { request.fill(0) }
-                val responseHash: String
-                try {
-                    step = "actual-keystore-native-keypad-sign"
-                    var signing: Result<ByteArray>? = null
-                    runOnMainSync {
-                        activity.nativeVault.finishRound("41".repeat(32), lease, round.requestRetire,
-                            round.terminal, android.os.SystemClock.elapsedRealtime() + 120_000) { signing = it }
-                    }
-                    awaitCondition("actual-keystore-signing-pin") { CredentialUi(this).isVisible() }
-                    submitPasscode()
-                    awaitCondition("actual-keystore-signing-complete") { signing != null && !activity.nativeVault.isBusy }
-                    response = signing!!.getOrThrow()
-                    val rasters = NativeRoundFixture.captureFrames(checkNotNull(response), location)
-                    Files.write(responsePath, rasters.toString(2).encodeToByteArray())
-                    responseHash = sha256(Files.readAllBytes(responsePath))
-                } finally {
-                    lease.fill(0)
-                    round.close()
-                    runOnMainSync {
-                        checkNotNull(activity.componentOwner).close()
-                        activity.componentOwner = null
-                    }
-                }
+                var activated: Boolean? = null
+                runOnMainSync { activity.activateFixtureNetwork(2) { activated = it } }
+                awaitCondition("actual-keystore-testnet-entry") { activated != null }
+                check(activated == true && NativeBridge.signerNetwork() == 2)
+                val signing = actualKeystoreFlutterSigning(activity)
 
                 rows.put(
                     JSONObject().put("name", "actual-android-keystore-store-and-signing-receipt")
@@ -895,26 +837,24 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .put("walletStartStoredValue", storedWalletStartAfterUnlock.value)
                         .put("walletStartVerifiedAfterCreate", storedWalletStartAfterCreate == expectedWalletStart)
                         .put("walletStartVerifiedAfterLockUnlock", storedWalletStartAfterUnlock == expectedWalletStart)
-                        .put("requestInput", "decoded public QR frames")
-                        .put("requestSha256", requestHash)
-                        .put("responseSha256", responseHash)
-                        .put("responsePath", responsePath.toString())
-                        .put("nativeFinish", "DirectVaultNativeAccess.vaultRoundFinish")
-                        .put("responseEncoding", "round-qr-png-manifest")
+                        .put("requestInput", "public QR frames through Dart Scan Request")
+                        .put("signing", signing)
+                        .put("nativeRoundFinishObserved", true)
+                        .put("responseEncoding", "visible protected response QR semantics; no pixel capture")
                         .put("frontend", JSONArray(listOf(
                             "native recovery word entry",
-                            "native set and confirm passcode keypads",
-                            "production NativeWalletFlow unlock keypad",
-                            "native signing reauthorization keypad",
+                            "Flutter set and confirm credential operation",
+                            "Flutter wallet-entry credential operation",
+                            "Flutter Scan Request and verified review",
+                            "Flutter signing credential operation",
+                            "Flutter protected response and Done cleanup",
                         )))
                         .put("frontendNotCovered", JSONArray(listOf(
                             "Flutter Settings tap sequence",
-                            "Flutter transaction review rendering",
                             "camera sensor and QR pixel decoding",
                         ))),
                 )
             } finally {
-                response?.fill(0)
                 runCatching {
                     runOnMainSync {
                         activity.componentOwner?.close()
@@ -929,6 +869,150 @@ class MultiWalletInstrumentation : Instrumentation() {
                 WalletNative.lock()
             }
         }
+    }
+
+    /** Public request feed only; operation issuance, approval and credentials stay on the real Dart route. */
+    private fun actualKeystoreFlutterSigning(activity: E2EMainActivity): JSONObject {
+        val ui = CredentialUi(this)
+        fun node(id: String): android.view.accessibility.AccessibilityNodeInfo? {
+            val root = uiAutomation.rootInActiveWindow ?: return null
+            if (root.packageName?.toString() != targetContext.packageName) return null
+            fun find(value: android.view.accessibility.AccessibilityNodeInfo): android.view.accessibility.AccessibilityNodeInfo? {
+                if (value.isVisibleToUser && value.viewIdResourceName == id) return value
+                repeat(value.childCount) { value.getChild(it)?.let { child -> find(child)?.let { return it } } }
+                return null
+            }
+            return find(root)
+        }
+        fun click(id: String) {
+            step = "actual-keystore-flutter-$id"
+            val deadline = android.os.SystemClock.elapsedRealtime() + 15_000
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                val role = node(id)
+                var action = role
+                if (role != null) {
+                    fun childAction(value: android.view.accessibility.AccessibilityNodeInfo): android.view.accessibility.AccessibilityNodeInfo? {
+                        if (value.isVisibleToUser && value.isEnabled && value.isClickable) return value
+                        repeat(value.childCount) { value.getChild(it)?.let { child -> childAction(child)?.let { return it } } }
+                        return null
+                    }
+                    action = childAction(role)
+                    var parent = role.parent
+                    while (action == null && parent?.packageName?.toString() == targetContext.packageName) {
+                        if (parent!!.isVisibleToUser && parent!!.isEnabled && parent!!.isClickable) action = parent
+                        parent = parent!!.parent
+                    }
+                }
+                if (action?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true) {
+                    waitForIdleSync(); return
+                }
+                fun scroll(value: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+                    if (value.isScrollable && value.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return true
+                    return (0 until value.childCount).any { value.getChild(it)?.let(::scroll) == true }
+                }
+                uiAutomation.rootInActiveWindow?.takeIf { it.packageName?.toString() == targetContext.packageName }?.let(::scroll)
+                android.os.SystemClock.sleep(50)
+            }
+            error("Public Flutter signing control unavailable")
+        }
+        fun mainField(name: String): Any? = MainActivity::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }.get(activity)
+        fun field(owner: Any, name: String): Any? = owner.javaClass.getDeclaredField(name)
+            .apply { isAccessible = true }.get(owner)
+        fun authCount(event: String): Int {
+            val events = activity.testAuth.snapshot()
+            return (0 until events.length()).count { events.getJSONObject(it).getString("event") == event }
+        }
+
+        step = "actual-keystore-dart-home"
+        awaitCondition(step) { node(FlutterControlId.HOME_DISMISS_INTRODUCTION.value) != null ||
+            node(FlutterControlId.ACTION_SCAN_REQUEST.value) != null || node(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING.value) != null }
+        if (node(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING.value) != null)
+            click(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING.value)
+        if (node(FlutterControlId.HOME_DISMISS_INTRODUCTION.value) != null)
+            click(FlutterControlId.HOME_DISMISS_INTRODUCTION.value)
+        val source = targetContext.assets.open("${NativeRoundFixture.BASE}-request-frames.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
+        }
+        val frames = (0 until source.length()).map(source::getString)
+        check(frames.isNotEmpty())
+        val readsBefore = activity.selectedPayloadReads.get()
+        val finishesBefore = activity.appFaultCounters.finishCalls.get()
+        runOnMainSync { check(activity.componentOwner == null); activity.testAuth.resetEvidence() }
+        activity.twoAppRequestFrames = frames
+        click(FlutterControlId.ACTION_SCAN_REQUEST.value)
+        step = "actual-keystore-dart-home-unlock"
+        awaitCondition(step) { node(FlutterControlId.HOME_UNLOCK.value)?.let {
+            it.isEnabled && it.isClickable
+        } == true || node(FlutterScreenId.REQUEST_SCAN.value) != null ||
+            node(FlutterScreenId.REVIEW.value) != null }
+        val homeUnlock = node(FlutterControlId.HOME_UNLOCK.value)
+        if (homeUnlock != null) {
+            // This full-screen role owns the unlock action. Searching its
+            // children could select Back instead of opening the scanner.
+            check(homeUnlock.isEnabled && homeUnlock.isClickable)
+            check(homeUnlock.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            waitForIdleSync()
+        }
+        step = "actual-keystore-dart-verified-review"
+        awaitCondition(step) { node(FlutterScreenId.REVIEW.value) != null &&
+            node(FlutterControlId.REVIEW_APPROVE.value) != null }
+        runOnMainSync {
+            check(activity.unifiedRequestPresentationConfirmed())
+            val state = activity.signingRoundRuntimeDiagnostic()
+            check(state.getBoolean("ownerPresent") && state.getBoolean("reviewPresent") && !state.getBoolean("responsePresent"))
+        }
+        check(activity.selectedPayloadReads.get() == readsBefore && authCount("presented") == 0)
+        click(FlutterControlId.REVIEW_APPROVE.value)
+        step = "actual-keystore-dart-signing-credential"
+        awaitCondition(step) { ui.isPin() }
+        var operation: CredentialOperationOwner? = null
+        runOnMainSync {
+            val registry = checkNotNull(mainField("credentialOperations"))
+            operation = field(registry, "active") as CredentialOperationOwner
+            val scope = checkNotNull(mainField("nativeScope"))
+            check(field(scope, "credential") === operation)
+            check(checkNotNull(operation).hasPrivateWork &&
+                CredentialOperationProtocol.operation(checkNotNull(operation).operation))
+            check(activity.testAuth.presentation != null)
+        }
+        submitPasscode()
+        step = "actual-keystore-dart-response"
+        awaitCondition(step) { node(FlutterScreenId.RESPONSE.value) != null }
+        check(checkNotNull(operation).completedSuccessfully)
+        check(activity.selectedPayloadReads.get() - readsBefore == 1)
+        check(activity.appFaultCounters.finishCalls.get() - finishesBefore == 1)
+        check(authCount("presented") == 1 && authCount("resolved") == 1)
+        var frameCount = 0
+        var responseBytes = 0
+        runOnMainSync {
+            val shared = (checkNotNull(mainField("sharedSpends\$delegate")) as Lazy<*>).value!!
+            val rounds = checkNotNull(field(shared, "rounds"))
+            val owner = checkNotNull(field(rounds, "operation"))
+            val response = checkNotNull(field(owner, "response"))
+            frameCount = field(response, "frameCount") as Int
+            responseBytes = field(response, "canonicalBytes") as Int
+            check(frameCount in 1..256 && responseBytes in 1..70 * 1024)
+            check(field(response, "itemCount") == 1)
+        }
+        val visibleFrames = mutableSetOf<Int>()
+        awaitCondition("actual-keystore-visible-response-frames") {
+            for (index in 1..frameCount) if (node(FlutterIndexedControlId.responseQrFrame(index).value) != null) visibleFrames += index
+            visibleFrames.size == frameCount
+        }
+        click(FlutterControlId.RESPONSE_DONE.value)
+        step = "actual-keystore-dart-response-cleanup"
+        awaitCondition(step) { node(FlutterScreenId.HOME.value) != null && node(FlutterScreenId.RESPONSE.value) == null &&
+            !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent") && !activity.nativeVault.isBusy }
+        activity.twoAppRequestFrames = null
+        return JSONObject().put("dartScanReviewApproval", true).put("normalCredentialOperationAdmitted", true)
+            .put("homeUnlockActionPerformed", homeUnlock != null)
+            .put("sameNativePurposeCredentialOwner", true).put("credentialOperationCompleted", true)
+            .put("selectedPayloadReads", 1).put("nativeFinishCalls", 1).put("credentialPrompts", 1)
+            .put("requestFrames", frames.size).put("visibleResponseFrames", visibleFrames.size)
+            .put("responseBytes", responseBytes).put("responseClosedToHome", true)
+            .put("directFinishRoundCalled", false).put("responsePixelsCaptured", false)
+            .put("responsePayloadExported", false).put("rawAccessibilityTreeRetained", false)
     }
 
     private fun enterSetAndConfirmPasscode(activity: E2EMainActivity) {

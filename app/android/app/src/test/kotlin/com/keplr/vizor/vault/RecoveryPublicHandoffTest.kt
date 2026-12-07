@@ -48,7 +48,6 @@ class RecoveryPublicHandoffTest {
         }
         val phases = mutableListOf<SetupBackupPhase>()
         val results = mutableListOf<Result<Unit>>()
-        var cover: SetupFrameCover? = null
         val checkedSetup = CheckedRecoverySetup()
         val coordinator = checkedSetup.coordinator
         lateinit var overlay: AndroidRecoveryOverlay
@@ -58,10 +57,8 @@ class RecoveryPublicHandoffTest {
             activity.setContentView(root)
             overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.TEE, coordinator,
                 mode = mode,
-                presentCredential = CredentialTestRenderer.forActivity(activity)::present, publicPhase = { phase, _ ->
-                    cover?.close()
-                    cover = SetupFrameCover(root) { overlay.detachForPublic() }
-                    assertTrue(cover!!.secretChildDetached)
+                publicPhase = { phase, _ ->
+                    assertTrue(overlay.detachForPublic())
                     phases.add(phase)
                 }, completion = results::add)
         }
@@ -74,7 +71,7 @@ class RecoveryPublicHandoffTest {
                 root.layout(0, 0, width, 844)
             }
         }
-        fun action(value: String) { assertTrue(cover!!.acknowledge()); overlay.continuePublicBackup(value); settle() }
+        fun action(value: String) { overlay.continuePublicBackup(value); settle() }
         fun answer(option: Int) {
             val button = descendants(overlay).filterIsInstance<Button>().single { it.tag == "backup-option-${option + 1}" }
             assertTrue(button.performClick())
@@ -83,7 +80,6 @@ class RecoveryPublicHandoffTest {
         override fun close() {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
-            cover?.close()
             checkedSetup.close()
             controller.pause().stop().destroy()
             check(fonts.delete())
@@ -95,7 +91,6 @@ class RecoveryPublicHandoffTest {
             f.show()
             assertTrue(f.overlay.isPubliclyDetached)
             assertTrue(descendants(f.root).none { it is NativeSecretWordCell })
-            assertTrue(f.cover!!.acknowledge())
             f.overlay.continuePublicBackup("revealWords")
             // Check before advancing any animator clock: only the native cells
             // unmask here, while the already visible public chrome stays put.
@@ -136,7 +131,7 @@ class RecoveryPublicHandoffTest {
             assertNull(f.overlay.parent)
             assertEquals(0, f.native.aborts)
             assertTrue(descendants(f.root).none { it is NativeSecretWordCell || it is EditText })
-            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.flutter.importantForAccessibility)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.flutter.importantForAccessibility)
             f.action("revealWords")
             assertEquals(24, descendants(f.overlay).filterIsInstance<NativeSecretWordCell>().size)
             assertTrue(f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick())

@@ -207,7 +207,7 @@ class MainActivityRecoveryEntryTest {
         assertNotNull(AndroidVaultStorageGate.process.observationTicket())
     }
 
-    @Test fun lostInitialFrameAckExpiresAndReleasesExactAdmission() {
+    @Test fun publicLockChoiceRetainsAdmissionUntilActualCancellationWithoutAFrameReply() {
         val activity = Robolectric.buildActivity(PublicSetupEntryActivity::class.java).get()
         activity.setContentView(FrameLayout(activity))
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
@@ -216,21 +216,19 @@ class MainActivityRecoveryEntryTest {
             "mode" to "create", "profile" to "android-tee"), begin)
         await(begin)
         val snapshot = begin.value as Map<*, *>
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(SETUP_FRAME_ACK_WAIT_MS))
-        repeat(100) {
-            if (AndroidVaultStorageGate.process.observationTicket() == null) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(10)
-            }
-        }
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(11))
         val read = Reply()
         activity.handleSetupFlow("readSetupFlow", mapOf("version" to 1, "id" to snapshot["id"],
             "generation" to snapshot["generation"]), read)
         await(read)
-        val expired = read.value as Map<*, *>
-        assertEquals("failed", expired["phase"])
-        assertEquals("vault_expired", expired["code"])
-        assertEquals(1, activity.revokes)
+        assertEquals("lockChoice", (read.value as Map<*, *>)["phase"])
+        assertEquals(0, activity.revokes)
+        assertNull(AndroidVaultStorageGate.process.observationTicket())
+        val cancel = Reply()
+        activity.handleSetupFlow("cancelSetupFlow", mapOf("version" to 1, "id" to snapshot["id"],
+            "generation" to snapshot["generation"]), cancel)
+        await(cancel)
+        assertEquals("cancelled", (cancel.value as Map<*, *>)["phase"])
         assertNotNull(AndroidVaultStorageGate.process.observationTicket())
     }
 
