@@ -48,7 +48,7 @@ def identity(bundle):
 
 def source_identity():
     files = []
-    for directory in ("app/ios/Runner", "app/ios/AppE2E", "app/ios/RunnerAppUITests", "app/lib", "app/assets", "crates", "fixtures/native-vault"):
+    for directory in ("app/ios/Runner", "app/ios/AppE2E", "app/ios/RunnerAppUITests", "app/lib", "app/assets", "crates", "third_party", "fixtures/native-vault"):
         files += [path for path in (ROOT / directory).rglob("*") if path.is_file()]
     files += [ROOT / name for name in ("app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
               "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
