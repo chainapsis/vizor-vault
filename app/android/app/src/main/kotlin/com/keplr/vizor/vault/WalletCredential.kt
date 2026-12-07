@@ -53,7 +53,10 @@ internal enum class WalletCredentialMethod(val wire: Byte) {
 
 internal fun walletCredentialMethod(bytes: ByteArray): WalletCredentialMethod? = when {
     bytes.size == 6 && bytes.all { it.toInt() in 48..57 } -> WalletCredentialMethod.PIN
-    bytes.size in 8..64 && bytes.all { it.toInt() in 0x21..0x7e } -> WalletCredentialMethod.PASSWORD
+    bytes.size in 8..64 && bytes.all { it.toInt() in 0x21..0x7e } &&
+        bytes.any { it.toInt().toChar().isLetter() } &&
+        bytes.any { it.toInt().toChar().isDigit() } &&
+        bytes.any { !it.toInt().toChar().isLetterOrDigit() } -> WalletCredentialMethod.PASSWORD
     else -> null
 }
 

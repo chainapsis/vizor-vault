@@ -38,8 +38,8 @@ initialization or overwrite.
 Each vault has one native credential:
 
 - A PIN is exactly six ASCII digits, including leading zeroes.
-- A password is 8–64 visible ASCII bytes (`0x21`–`0x7e`), without spaces.
-  No character-class combination is required.
+- A password is 8–64 visible ASCII bytes (`0x21`–`0x7e`) and contains a letter,
+  digit and symbol.
 - Compare exact bytes without trimming or normalization.
 - One Argon2id call uses 65,536 KiB, three iterations and one lane, bound to the
   credential method, store ID and random store salt, and derives five disjoint

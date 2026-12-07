@@ -1002,7 +1002,12 @@ final class IOSWalletPIN {
       guard input.count == pinCount, input.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
     case .password:
       guard (passwordMinimum...passwordMaximum).contains(input.count),
-            input.allSatisfy({ (0x21...0x7e).contains($0) }) else { return nil }
+            input.allSatisfy({ (0x21...0x7e).contains($0) }),
+            input.contains(where: { (0x41...0x5a).contains($0) || (0x61...0x7a).contains($0) }),
+            input.contains(where: { (0x30...0x39).contains($0) }),
+            input.contains(where: {
+              !((0x30...0x39).contains($0) || (0x41...0x5a).contains($0) || (0x61...0x7a).contains($0))
+            }) else { return nil }
     }
     guard let source = input.baseAddress else { return nil }
     let owned = IOSWalletPIN(method: method)
@@ -1028,7 +1033,12 @@ final class IOSWalletPIN {
     }
     guard candidate.count >= Self.passwordMinimum,
           candidate.count <= Self.passwordMaximum,
-          candidate.allSatisfy({ (0x21...0x7e).contains($0) }) else { return false }
+          candidate.allSatisfy({ (0x21...0x7e).contains($0) }),
+          candidate.contains(where: { (65...90).contains($0) || (97...122).contains($0) }),
+          candidate.contains(where: { (48...57).contains($0) }),
+          candidate.contains(where: {
+            !((48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0))
+          }) else { return false }
     erase()
     candidate.withUnsafeBytes { source in
       guard let base = source.baseAddress else { return }

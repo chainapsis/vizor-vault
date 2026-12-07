@@ -84,7 +84,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use 8–64 visible ASCII characters without spaces."
+            "value": "Use 8–64 characters with a letter, number and symbol."
           }
         }
       }

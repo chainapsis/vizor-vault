@@ -100,7 +100,11 @@ pub enum CredentialMethod {
 }
 
 fn password_is_valid(password: &[u8]) -> bool {
-    (8..=64).contains(&password.len()) && password.iter().all(|byte| (0x21..=0x7e).contains(byte))
+    (8..=64).contains(&password.len())
+        && password.iter().all(|byte| (0x21..=0x7e).contains(byte))
+        && password.iter().any(u8::is_ascii_alphabetic)
+        && password.iter().any(u8::is_ascii_digit)
+        && password.iter().any(|byte| !byte.is_ascii_alphanumeric())
 }
 
 /// Exact native-entered credential bytes. No Debug/Clone/serialization implementation.

@@ -164,7 +164,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   bool _passwordReady(VaultPasswordController input) {
     final rules = input.rules;
-    return rules.length;
+    return rules.length && rules.letter && rules.digit && rules.symbol;
   }
 
   bool get _canSubmitPassword =>
@@ -403,7 +403,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   List<({String label, bool satisfied})> get _passwordChecks {
     final rules = _password.rules;
     return [
-      (label: 'At least 8 characters', satisfied: rules.length),
+      (label: '8–64 characters', satisfied: rules.length),
+      (
+        label: 'English letters, numbers and symbols',
+        satisfied: rules.letter && rules.digit && rules.symbol,
+      ),
       (
         label: 'Both entries match',
         satisfied: _password.matches(_confirmation),

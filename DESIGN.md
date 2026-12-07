@@ -496,9 +496,7 @@ suggestions, personalization, clipboard actions, handwriting or restoration.
 Platform replacement edits and focused Backspace/Delete share the same bounded
 current value and selection; key repeats never add editing history.
 For every purpose, enable password submission only when each submitted field
-contains 8–64 visible ASCII characters without spaces. Show only two live
-setting rules: **At least 8 characters** and **Both entries match**. Do not
-require a letter, number or symbol combination. Native still compares confirmation and
+meets the native password format. Native still compares confirmation and
 credentials under the existing attempt policy.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean

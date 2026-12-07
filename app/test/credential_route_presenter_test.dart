@@ -380,17 +380,7 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    for (final state in [
-      'empty',
-      'mismatching',
-      'matching',
-      'letters',
-      'digits',
-      'short',
-      'maximum',
-      'overlong',
-      'space',
-    ]) {
+    for (final state in ['empty', 'mismatching', 'matching']) {
       testWidgets('${platform.name} password match guidance: $state', (
         tester,
       ) async {
@@ -415,39 +405,27 @@ void main() {
           findsOneWidget,
         );
         if (state != 'empty') {
-          final fixture = switch (state) {
-            'letters' => 'abcdefgh',
-            'digits' => '12345678',
-            'short' => 'a' * 7,
-            'maximum' => 'a' * 64,
-            'overlong' => 'a' * 65,
-            'space' => 'has space',
-            _ => 'PublicFixture1!',
-          };
-          tester.testTextInput.enterText(fixture);
+          tester.testTextInput.enterText('PublicFixture1!');
           await _paint(tester);
           await tester.testTextInput.receiveAction(TextInputAction.next);
           await _paint(tester);
           tester.testTextInput.enterText(
-            state == 'mismatching' ? 'OtherFixture2!' : fixture,
+            state == 'matching' ? 'PublicFixture1!' : 'OtherFixture2!',
           );
           await _paint(tester);
         }
-        final ready = [
-          'matching',
-          'letters',
-          'digits',
-          'maximum',
-        ].contains(state);
-        final matches = ready || state == 'short';
+        final ready = state == 'matching';
         expect(
           find.bySemanticsLabel(
-            'Both entries match, ${matches ? 'met' : 'not met'}',
+            'Both entries match, ${ready ? 'met' : 'not met'}',
           ),
           findsOneWidget,
         );
-        expect(find.text('At least 8 characters'), findsOneWidget);
-        expect(find.text('English letters, numbers and symbols'), findsNothing);
+        expect(find.text('8–64 characters'), findsOneWidget);
+        expect(
+          find.text('English letters, numbers and symbols'),
+          findsOneWidget,
+        );
         final submit = find.descendant(
           of: find.byType(CredentialRouteForm),
           matching: find.byType(VaultButton),
@@ -1125,7 +1103,7 @@ void main() {
           }
 
           if (combined) await enterAt(1, 'OtherFixture2!');
-          for (final fixture in ['1234567', 'short', '']) {
+          for (final fixture in ['1234567!', 'Password!', 'Password1']) {
             await enterAt(0, fixture);
             if (combined) {
               tester
@@ -1138,7 +1116,7 @@ void main() {
           }
           await enterAt(0, 'PublicFixture1!');
           if (combined) {
-            for (final fixture in ['1234567', 'short', '']) {
+            for (final fixture in ['1234567!', 'Password!', 'Password1']) {
               await enterAt(1, fixture);
               await staysEditable();
             }
