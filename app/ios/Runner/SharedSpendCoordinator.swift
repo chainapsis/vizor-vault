@@ -1345,6 +1345,8 @@ final class IOSSigningRoundCoordinator {
     }
   }
 
+  var reviewsPublicKeys: Bool { operation?.stage?.review?.review["purpose"] as? String == "pq_keys" }
+
   func finish(id: String, reviewId: String, binding: String,
               admitted: () -> Void = {},
               completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {

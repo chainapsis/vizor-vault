@@ -134,6 +134,13 @@ class SecurityLogSourceTest {
         assertNull(event("launchRecovery", "cancelled"))
         assertNull(SecurityLogSource.event("launchRecovery", mapOf("mode" to "restore"), mapOf("status" to "completed")))
         assertEquals(SecurityEventKind.SIGNED, SecurityLogSource.event("finishSharedSpend", null, mapOf("phase" to "response")))
+        // Dart's arguments and the reply cannot choose; only the native review's purpose can.
+        assertEquals(SecurityEventKind.SIGNED, SecurityLogSource.event("finishSharedSpend", mapOf("publicKeys" to true, "purpose" to "pq_keys"),
+            mapOf("phase" to "response", "publicKeys" to true, "purpose" to "pq_keys")))
+        assertEquals(SecurityEventKind.SHARED_KEYS, SecurityLogSource.event("finishSharedSpend", null, mapOf("phase" to "response"), publicKeys = true))
+        assertEquals(10, SecurityEventKind.SHARED_KEYS.tag)
+        assertNull(SecurityLogSource.event("finishSharedSpend", null, mapOf("phase" to "error"), publicKeys = true))
+        assertNull(SecurityLogSource.event("finishSharedSpend", null, mapOf("phase" to "response"), eligibleAtStart = false, publicKeys = true))
         for (method in listOf("redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet", "closePassphraseWallet"))
             assertNull(SecurityLogSource.event(method, null, mapOf("phase" to "response", "status" to "completed")))
         for (method in listOf("vaultPresentationWrite", "vaultAvatarWrite")) {

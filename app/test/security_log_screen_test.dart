@@ -111,14 +111,19 @@ void main() {
       );
       log.events = [
         SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026, 12, 1)),
+        SecurityLogEvent(
+          SecurityEventKind.sharedKeys,
+          DateTime.utc(2026, 12, 2),
+        ),
       ];
       await mount(tester, SettingsScreen(controller: app));
-      expect(find.text('1 event'), findsOneWidget);
+      expect(find.text('2 events'), findsOneWidget);
       await tester.ensureVisible(find.text('Security log'));
       await tester.tap(find.text('Security log'));
       await tester.pumpAndSettle();
-      expect(find.byType(SecurityLogEntry), findsOneWidget);
+      expect(find.byType(SecurityLogEntry), findsNWidgets(2));
       expect(find.text('Signed request'), findsOneWidget);
+      expect(find.text('Shared public keys'), findsOneWidget);
       expect(
         find.text('Vizor Vault keeps the last 20 events.'),
         findsOneWidget,

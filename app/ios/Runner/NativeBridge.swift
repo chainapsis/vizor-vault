@@ -4562,6 +4562,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
     lifecycleGate.ticketIfActive() != nil && IOSWalletSecurityLog.isCurrent(session: ticket.session, walletID: ticket.walletID)
   }
+  var securityLogReviewsPublicKeys: Bool { signingRounds.reviewsPublicKeys }
   func securityLogSelectedPresentation() -> IOSWalletPresentation? {
     try? multiWallet.selectedPresentation()
   }

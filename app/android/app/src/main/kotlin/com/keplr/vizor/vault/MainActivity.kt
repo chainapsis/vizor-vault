@@ -3512,6 +3512,7 @@ open class MainActivity : FlutterActivity() {
         isForeground && WalletSecurityLog.isCurrent(ticket.session, ticket.walletId)
     internal fun securityLogExperimentalSetting(method: String): Boolean? =
         runCatching { experimentalSettingFor(method)?.read() }.getOrNull()
+    internal fun securityLogReviewsPublicKeys(): Boolean = sharedSpends.reviewsPublicKeys
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
 

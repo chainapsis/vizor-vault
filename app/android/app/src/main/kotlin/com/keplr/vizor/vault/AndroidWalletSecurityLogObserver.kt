@@ -32,6 +32,8 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
             else -> true
         }
         val previous = owner.securityLogExperimentalSetting(call.method)
+        // The review this call approves; a successful finish has already released it.
+        val publicKeys = owner.securityLogReviewsPublicKeys()
         val delivered = AtomicBoolean()
         return object : MethodChannel.Result {
             override fun success(value: Any?) {
@@ -39,7 +41,7 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
                     val currentOwner = activity.get()
                     val kind = SecurityLogSource.event(
                         call.method, call.arguments, value, previous, metadataChanged,
-                        eligibleAtStart = initial != null,
+                        eligibleAtStart = initial != null, publicKeys = publicKeys,
                     )
                     val current = if (kind == null || currentOwner == null) null
                     else if (call.method == "finishSharedSpend") {

@@ -4,7 +4,7 @@ import Foundation
 
 /// Fixed local activity kinds, never request-derived text or hidden-vault events.
 enum IOSSecurityEventKind: UInt8, CaseIterable {
-  case created = 1, restored, signed, wifi, bluetooth, cellular, network, ignored, settings
+  case created = 1, restored, signed, wifi, bluetooth, cellular, network, ignored, settings, sharedKeys
 }
 struct IOSSecurityLogEvent: Equatable {
   let kind: IOSSecurityEventKind
@@ -216,12 +216,12 @@ enum IOSSecurityLogSource {
   static let methods: Set<String> = ["finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
     "qrAutoCloseSet", "oneTimeAddressVerificationSet", "pqTransparentSigningSet", "launchVaultPasscodeChange",
     "configureVaultBiometrics"]
-  static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true) -> IOSSecurityEventKind? {
+  static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true, publicKeys: Bool = false) -> IOSSecurityEventKind? {
     guard eligibleAtStart else { return nil }
     guard let value = response as? [String: Any] else { return nil }
     let args = arguments as? [String: Any]
     switch method {
-    case "finishSharedSpend": return value["phase"] as? String == "response" ? .signed : nil
+    case "finishSharedSpend": return value["phase"] as? String == "response" ? (publicKeys ? .sharedKeys : .signed) : nil
     case "vaultPresentationWrite", "vaultAvatarWrite": return metadataChanged && value["version"] as? Int == 2 && value["session"] is String ? .settings : nil
     case "launchVaultPasscodeChange": return value["status"] as? String == "changed" ? .settings : nil
     case "configureVaultBiometrics": return value["status"] as? String == "configured" ? .settings : nil

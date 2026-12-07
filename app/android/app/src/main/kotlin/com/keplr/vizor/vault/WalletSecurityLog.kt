@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class SecurityEventKind(val tag: Int) {
-    CREATED(1), RESTORED(2), SIGNED(3), WIFI(4), BLUETOOTH(5), CELLULAR(6), NETWORK(7), IGNORED(8), SETTINGS(9);
+    CREATED(1), RESTORED(2), SIGNED(3), WIFI(4), BLUETOOTH(5), CELLULAR(6), NETWORK(7), IGNORED(8), SETTINGS(9), SHARED_KEYS(10);
     companion object { fun from(tag: Int) = entries.singleOrNull { it.tag == tag } }
 }
 internal data class SecurityLogEvent(val kind: SecurityEventKind, val timestamp: Long) {
@@ -180,12 +180,13 @@ internal object SecurityLogSource {
     val methods = setOf("finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
         "qrAutoCloseSet", "oneTimeAddressVerificationSet", "pqTransparentSigningSet", "launchVaultPasscodeChange",
         "configureVaultBiometrics")
-    fun event(method: String, arguments: Any?, response: Any?, previousEnabled: Boolean? = null, metadataChanged: Boolean = true, eligibleAtStart: Boolean = true): SecurityEventKind? {
+    fun event(method: String, arguments: Any?, response: Any?, previousEnabled: Boolean? = null, metadataChanged: Boolean = true, eligibleAtStart: Boolean = true, publicKeys: Boolean = false): SecurityEventKind? {
         if (!eligibleAtStart) return null
         val value = response as? Map<*, *> ?: return null
         val args = arguments as? Map<*, *>
         return when (method) {
-            "finishSharedSpend" -> if (value["phase"] == "response") SecurityEventKind.SIGNED else null
+            "finishSharedSpend" -> if (value["phase"] != "response") null
+                else if (publicKeys) SecurityEventKind.SHARED_KEYS else SecurityEventKind.SIGNED
             "vaultPresentationWrite", "vaultAvatarWrite" -> if (metadataChanged && value["version"] == 2 && value["session"] is String) SecurityEventKind.SETTINGS else null
             "launchVaultPasscodeChange" -> if (value["status"] == "changed") SecurityEventKind.SETTINGS else null
             "configureVaultBiometrics" -> if (value["status"] == "configured") SecurityEventKind.SETTINGS else null

@@ -55,7 +55,7 @@ fn plain_length(bytes: &[u8]) -> Result<usize, MultiWalletError> {
     }
     for event in bytes[2..length].chunks_exact(9) {
         let time = u64::from_be_bytes(event[1..].try_into().expect("fixed event timestamp"));
-        if !(1..=9).contains(&event[0]) || time > 8_640_000_000_000_000 {
+        if !(1..=10).contains(&event[0]) || time > 8_640_000_000_000_000 {
             return Err(MultiWalletError::InvalidInput);
         }
     }

@@ -39,6 +39,8 @@ final class IOSWalletSecurityLogObserver {
       }
     }
     let previous = bridge.securityLogExperimentalSetting(call.method)
+    // The review this call approves; a successful finish has already released it.
+    let publicKeys = bridge.securityLogReviewsPublicKeys
     let deliveredGate = NSLock()
     var delivered = false
     return { [weak self] value in
@@ -47,7 +49,7 @@ final class IOSWalletSecurityLogObserver {
          let kind = IOSSecurityLogSource.event(
           method: call.method, arguments: call.arguments, response: value,
           previousEnabled: previous, metadataChanged: metadataChanged,
-          eligibleAtStart: initial != nil),
+          eligibleAtStart: initial != nil, publicKeys: publicKeys),
          let current = call.method == "finishSharedSpend" ? initial :
             IOSSecurityLogSource.completionSession(
               method: call.method, initial: initial?.session, response: value)

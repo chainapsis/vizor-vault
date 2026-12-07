@@ -893,10 +893,11 @@ Explicit ownership transfer makes the receiver responsible for cleanup.
 
 The Security log stores at most 20 events per base vault, newest insertion
 first. Each event is a fixed kind and int64 UTC epoch-millisecond device time.
-Allowed kinds are creation, restoration, completed signing, detected
-network/radio signals, ignored online warning and confirmed setting changes. No
-amounts, addresses, request/review IDs, payloads, vault names, output counts or
-credential values are allowed. Device-clock changes do not reorder entries.
+Allowed kinds are creation, restoration, completed signing, shared public keys,
+detected network/radio signals, ignored online warning and confirmed setting
+changes. No amounts, addresses, request/review IDs, payloads, vault names, output
+counts or credential values are allowed. Device-clock changes do not reorder
+entries.
 This is best-effort local activity, not a complete, append-only,
 rollback-resistant or tamper-proof audit log. Hidden vaults have no log.
 
