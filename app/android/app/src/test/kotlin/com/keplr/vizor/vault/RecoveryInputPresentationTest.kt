@@ -177,8 +177,8 @@ class RecoveryInputPresentationTest {
         val density = context.resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
         try {
-            val glyph = nativeVizorGlyph(context, NativeVizorGlyph.LOCK, ink, circled = true)
-            assertEquals(R.drawable.vault_icon_lock, shadowOf(glyph.drawable).createdFromResId)
+            val glyph = nativeVizorGlyph(context, NativeVizorGlyph.SHIELD, ink, circled = true)
+            assertEquals(R.drawable.vault_icon_shield, shadowOf(glyph.drawable).createdFromResId)
             assertEquals(ink, glyph.imageTintList!!.defaultColor)
             assertEquals(dp(24), glyph.drawable.intrinsicWidth)
             assertEquals(dp(24), glyph.drawable.intrinsicHeight)
