@@ -90,14 +90,20 @@ void main() {
     await _paint(tester);
   }
 
-  Future<void> present(WidgetTester tester, Map<String, Object?> frame) async {
+  Future<void> present(
+    WidgetTester tester,
+    Map<String, Object?> frame, {
+    CredentialSigningHeader? signingHeader,
+  }) async {
     final flow = CredentialFlow.values.byName(frame['flow'] as String);
     final signing = frame['signing'] as Map?;
     context = CredentialContext(
       flow,
-      signing: signing == null
-          ? null
-          : CredentialSigningHeader.amount(signing['display'] as String),
+      signing:
+          signingHeader ??
+          (signing == null
+              ? null
+              : CredentialSigningHeader.amount(signing['display'] as String)),
     );
     unawaited(
       controller.run(
@@ -118,6 +124,46 @@ void main() {
   }
 
   Future<void> activate(WidgetTester tester) => _paint(tester);
+
+  for (final signingCase in [
+    (
+      header: CredentialSigningHeader.amount('1.2501 ZEC'),
+      title: 'To sign 1.2501 ZEC',
+    ),
+    (
+      header: CredentialSigningHeader.amount('0.0001 ZEC'),
+      title: 'To sign 0.0001 ZEC',
+    ),
+    (
+      header: CredentialSigningHeader.amount('0.0003 ZEC'),
+      title: 'To sign 0.0003 ZEC',
+    ),
+    (
+      header: CredentialSigningHeader.amount('0.0002 ZEC'),
+      title: 'To sign 0.0002 ZEC',
+    ),
+    (header: const CredentialSigningHeader.vote(), title: 'To sign the vote'),
+  ]) {
+    testWidgets('signing displays the verified heading ${signingCase.title}', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await mount(tester);
+        await present(
+          tester,
+          _frame(flow: 'signing', purpose: 'authorize'),
+          signingHeader: signingCase.header,
+        );
+        expect(find.text('Enter your PIN'), findsOneWidget);
+        expect(find.bySemanticsLabel(signingCase.title), findsOneWidget);
+        expect(find.text('To sign this request'), findsNothing);
+        expect(find.byType(VaultPinKeypad), findsOneWidget);
+      } finally {
+        semantics.dispose();
+      }
+    });
+  }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final purpose in ['current', 'set', 'confirm']) {
