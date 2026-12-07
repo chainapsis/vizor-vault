@@ -1701,6 +1701,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> retryFailure() async {
     if (!canRetryFailure) return;
+    final previousEntryFailure = _entryInspectionFailure;
     _failureRetryInFlight = true;
     notifyListeners();
     try {
@@ -1708,12 +1709,14 @@ class AppController extends ChangeNotifier {
     } finally {
       if (!_disposed) {
         _failureRetryInFlight = false;
+        final entryCancelledThisAttempt =
+            !identical(_entryInspectionFailure, previousEntryFailure) &&
+            _entryInspectionFailure?.classificationCode ==
+                VaultInspectionCode.inspectionCancelled;
         _failureRetryFailed =
             _walletLockFailed ||
             _privacyUnavailable ||
-            (stage == AppStage.storageBlocked &&
-                _entryInspectionFailure?.classificationCode !=
-                    VaultInspectionCode.inspectionCancelled);
+            (stage == AppStage.storageBlocked && !entryCancelledThisAttempt);
         notifyListeners();
       }
     }

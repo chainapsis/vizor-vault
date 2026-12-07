@@ -76,6 +76,34 @@ Future<void> turns(WidgetTester tester) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  test(
+    'a later retry failure cannot reuse a prior cancelled entry classification',
+    () async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.onNativePrivacyCover(const PrivacyCover(5, 1, PrivacyState.open));
+      rig.vault.onLock = () async =>
+          throw const NativeFailure('wallet_lock_unconfirmed');
+      await rig.app.lockWallet();
+      rig.vault.onLock = null;
+      rig.vault.onEntry = () async => const VaultEntryCancelled();
+      await rig.app.retryFailure();
+      expect(rig.app.failureRetryFailed, isFalse);
+      rig.app.onNativePrivacyCover(
+        const PrivacyCover(6, 2, PrivacyState.unavailable),
+      );
+      expect(rig.app.canRetryFailure, isTrue);
+      rig.vault.onVerifyNetwork = () async =>
+          throw const NativeFailure('vault_unavailable');
+      await rig.app.retryFailure();
+      expect(
+        rig.app.failureRetryFailed,
+        isTrue,
+        reason: 'A cancellation from the prior check cannot classify this failed check.',
+      );
+    },
+  );
   testWidgets(
     'retry is visible above released privacy; Lock ACK then fresh entry decide success',
     (tester) async {
