@@ -103,6 +103,7 @@ class VaultPasswordController extends ChangeNotifier {
 
   /// Transfers one bounded submission. The receiver must wipe the byte buffer.
   Uint8List takeBytes() {
+    if (!_extraWord && (_disposed || _sealed)) return Uint8List(0);
     if (_disposed ||
         _sealed ||
         isComposing ||
