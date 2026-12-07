@@ -33,7 +33,8 @@ typedef enum VaultUrMessageType {
 enum { VAULT_STATUS_UNSUPPORTED_REQUEST = 22, VAULT_STATUS_UNSUPPORTED_VERSION = 23,
        VAULT_STATUS_ROUND_CONTINUATION_UNAVAILABLE = 26,
        VAULT_STATUS_EXTERNAL_SAPLING_RECIPIENT = 27,
-       VAULT_STATUS_ORCHARD_INFLOW = 28, VAULT_STATUS_SAPLING_NEW_FUNDS = 29 };
+       VAULT_STATUS_ORCHARD_INFLOW = 28, VAULT_STATUS_SAPLING_NEW_FUNDS = 29,
+       VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 30 };
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
 /* Direct native custody only. These values never cross a Flutter channel. */

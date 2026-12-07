@@ -1148,7 +1148,7 @@ final class IOSSigningRoundCoordinator {
         case 5: failure = .expired
         case 9: failure = .storage
         case 11: failure = .networkMismatch
-        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29:
+        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
             Self.zero(native.response.display) && Self.zero(native.response.acknowledgement) &&
@@ -1830,6 +1830,7 @@ final class IOSSigningRoundCoordinator {
     case .roundContinuationUnavailable: return "round_continuation_unavailable"
     case .networkMismatch: return "network_mismatch"
     case .consensusBranchExpiry: return "consensus_branch_expiry"
+    case .expiryOutOfRange: return "expiry_out_of_range"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
     default: return "native"
     }

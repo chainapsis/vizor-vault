@@ -63,6 +63,8 @@ String controllerMessageText(
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.saplingUnsupported => 'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
   ControllerMessageCode.consensusBranchExpiry => 'This transaction expires before the selected network upgrade starts. Return to your wallet app to prepare a new request.',
+  ControllerMessageCode.expiryOutOfRange =>
+    ScreenCopy.expiryOutOfRangeRefusalDetail,
   ControllerMessageCode.cameraAccessRetry =>
     'Camera access is unavailable. Try scanning again.',
   ControllerMessageCode.unconfirmedSigningResponse =>

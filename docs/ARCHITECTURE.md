@@ -160,7 +160,7 @@ authority. The secret channel continues to reject every error envelope.
 | Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
 | Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
-| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
+| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
 
 `finishSharedSpend` also retains its exact pre-admission sharedSpend error map
 in a success envelope; its existing closed purpose error decoder runs before
@@ -480,11 +480,14 @@ random ciphertext; do not reject valid padding solely because it cannot be
 decrypted. Refuse formats whose ordinary memo cannot be verified/displayed.
 Signing API success alone is not semantic validation.
 
-Admission selects exactly NU6.3 or NU7 from bounded PCZT data. Unknown or mixed
-round branches fail closed. Governance also binds the selected network's
+Admission selects exactly NU6.3, NU7 or NU8 from bounded PCZT data. Unknown or
+mixed round branches fail closed. Governance also binds the selected network's
 snapshot-height branch. Nonzero NU7 expiry before that network's activation is
-invalid; zero keeps its consensus no-expiry meaning. Signer-side NU7 support
-does not establish support in the pinned online voting producer.
+invalid; zero keeps its consensus no-expiry meaning. NU8 has no scheduled
+activation and cannot activate before NU7: its expiry must be at least the
+network's NU7 activation height, and zero or a height above 499,999,999 is
+refused as out of range. Signer-side NU7 and NU8 support does not establish
+support in the pinned online voting producer.
 
 Reference-vector shape does not limit the current validator to one input,
 recipient or change output. Ordinary self/Max and multiple-owned-output cases,

@@ -72,6 +72,7 @@ const _responseFailureCodes = {
   'sapling_new_funds',
   'one_time_address_verification_disabled',
   'consensus_branch_expiry',
+  'expiry_out_of_range',
   'round_continuation_unavailable',
 };
 
@@ -238,6 +239,9 @@ final class SharedRequestController extends ChangeNotifier {
   );
   static const consensusBranchExpiryMessage = ControllerMessage(
     ControllerMessageCode.consensusBranchExpiry,
+  );
+  static const expiryOutOfRangeMessage = ControllerMessage(
+    ControllerMessageCode.expiryOutOfRange,
   );
   static const cameraUnavailableMessage = ControllerMessage(
     ControllerMessageCode.cameraAccessRetry,
@@ -1943,6 +1947,8 @@ final class SharedRequestController extends ChangeNotifier {
       oneTimeAddressVerificationDisabledMessage,
     NativeFailure(code: 'consensus_branch_expiry') when !signing =>
       consensusBranchExpiryMessage,
+    NativeFailure(code: 'expiry_out_of_range') when !signing =>
+      expiryOutOfRangeMessage,
     NativeFailure(code: 'round_continuation_unavailable') =>
       const ControllerMessage(
         ControllerMessageCode.roundContinuationUnavailable,

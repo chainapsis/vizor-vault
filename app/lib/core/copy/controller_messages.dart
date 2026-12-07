@@ -38,6 +38,7 @@ enum ControllerMessageCode {
   orchardInflow,
   saplingNewFunds,
   consensusBranchExpiry,
+  expiryOutOfRange,
   cameraAccessRetry,
   unconfirmedSigningResponse,
   unconfirmedVotingSignature,

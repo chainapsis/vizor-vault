@@ -1480,6 +1480,7 @@ fn map_prepare(
         SigningRoundPrepareError::OrchardInflow => VaultNativeStatus::OrchardInflow,
         SigningRoundPrepareError::SaplingNewFunds => VaultNativeStatus::SaplingNewFunds,
         SigningRoundPrepareError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
+        SigningRoundPrepareError::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {
             VaultNativeStatus::ResourceLimit
         }
@@ -2359,6 +2360,8 @@ pub(super) struct RoundRetirementReceipt {
 mod fixture_tests;
 #[cfg(test)]
 mod nu7_tests;
+#[cfg(test)]
+mod nu8_tests;
 
 #[cfg(test)]
 pub(crate) mod intake_tests;

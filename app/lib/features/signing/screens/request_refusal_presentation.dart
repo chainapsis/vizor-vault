@@ -131,6 +131,11 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.warn,
     detail: ScreenCopy.upgradeExpiryRefusalDetail,
   ),
+  ControllerMessageCode.expiryOutOfRange => _refusal(
+    ScreenCopy.expiryOutOfRangeRefusal,
+    ResultTone.warn,
+    detail: ScreenCopy.expiryOutOfRangeRefusalDetail,
+  ),
   _ => null,
 };
 

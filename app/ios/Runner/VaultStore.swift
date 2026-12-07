@@ -9,7 +9,7 @@ enum IOSVaultFailure: Error, Equatable {
   case biometricPolicyChangedOpticID, biometricPolicyChangedBiometrics
   case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
-  case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, oneTimeAddressVerificationDisabled
+  case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, expiryOutOfRange, oneTimeAddressVerificationDisabled
   case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
   case bindingMismatch, signingFailed
   case backupMismatch, backupExhausted
@@ -41,6 +41,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .orchardInflow: return "vault_orchard_inflow"
     case .saplingNewFunds: return "vault_sapling_new_funds"
     case .consensusBranchExpiry: return "vault_consensus_branch_expiry"
+    case .expiryOutOfRange: return "vault_expiry_out_of_range"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
     case .networkMismatch: return "vault_network_mismatch"
     case .recoveryInterrupted: return "vault_recovery_interrupted"
@@ -70,6 +71,7 @@ enum IOSVaultFailure: Error, Equatable {
     case 28: return .orchardInflow
     case 29: return .saplingNewFunds
     case 20: return .consensusBranchExpiry
+    case 30: return .expiryOutOfRange
     case 21: return .oneTimeAddressVerificationDisabled
     case 22: return .unsupportedRequest
     case 23: return .unsupportedVersion

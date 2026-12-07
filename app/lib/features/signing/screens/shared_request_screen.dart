@@ -1557,6 +1557,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
+      SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
       const ControllerMessage(
@@ -1615,6 +1616,9 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   }
   if (message == SharedRequestController.consensusBranchExpiryMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryTooEarly);
+  }
+  if (message == SharedRequestController.expiryOutOfRangeMessage) {
+    return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryOutOfRange);
   }
   if (message.code == ControllerMessageCode.requestVerificationRetry) {
     return (

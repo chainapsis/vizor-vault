@@ -85,6 +85,7 @@ internal fun parseRoundResponseFrame(
         throw VaultFailure(when (status) {
             4 -> VaultFailureCode.BUSY; 5 -> VaultFailureCode.EXPIRED
             13 -> VaultFailureCode.RESOURCE_LIMIT; 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+            30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
             21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
             22 -> VaultFailureCode.UNSUPPORTED_REQUEST; 23 -> VaultFailureCode.UNSUPPORTED_VERSION
             else -> VaultFailureCode.NATIVE

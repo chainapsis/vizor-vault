@@ -499,6 +499,7 @@ void main() {
       'orchard_inflow',
       'external_sapling_recipient',
       'sapling_new_funds',
+      'expiry_out_of_range',
       'one_time_address_verification_disabled',
     ]) {
       final refusal = UnifiedScanEvent.fromNative({
@@ -677,6 +678,7 @@ void main() {
         'signing_failed',
         'unsupported_address',
         'consensus_branch_expiry',
+        'expiry_out_of_range',
         'unsupported_qr',
         'unsupported_request',
         'unsupported_version',

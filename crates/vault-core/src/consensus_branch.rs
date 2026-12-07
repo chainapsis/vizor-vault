@@ -4,10 +4,14 @@ use zcash_protocol::consensus::{BranchId, NetworkUpgrade, Parameters as _};
 
 use crate::{Error, NetworkId, bounded, network_params};
 
+/// The node's maximum transaction expiry height.
+const MAX_EXPIRY_HEIGHT: u32 = 499_999_999;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportedConsensusBranch {
     Nu6_3,
     Nu7,
+    Nu8,
 }
 
 impl SupportedConsensusBranch {
@@ -19,6 +23,7 @@ impl SupportedConsensusBranch {
         match self {
             Self::Nu6_3 => "NU6.3",
             Self::Nu7 => "NU7",
+            Self::Nu8 => "NU8",
         }
     }
 
@@ -38,6 +43,20 @@ impl SupportedConsensusBranch {
                 return Err(Error::ConsensusBranchExpiry);
             }
         }
+        if self == Self::Nu8 {
+            // Zero (no expiry) and anything above the node's maximum are refused as
+            // out of range. NU8 is unscheduled and cannot activate before NU7, so an
+            // expiry below the NU7 activation height expires before NU8 can start.
+            if expiry == 0 || expiry > MAX_EXPIRY_HEIGHT {
+                return Err(Error::ExpiryOutOfRange);
+            }
+            let floor = network_params(network)
+                .activation_height(NetworkUpgrade::Nu7)
+                .ok_or(Error::UnsupportedConsensusBranch)?;
+            if expiry < u32::from(floor) {
+                return Err(Error::ConsensusBranchExpiry);
+            }
+        }
         Ok(())
     }
 }
@@ -49,6 +68,7 @@ impl TryFrom<u32> for SupportedConsensusBranch {
         match BranchId::try_from(raw) {
             Ok(BranchId::Nu6_3) => Ok(Self::Nu6_3),
             Ok(BranchId::Nu7) => Ok(Self::Nu7),
+            Ok(BranchId::Nu8) => Ok(Self::Nu8),
             _ => Err(Error::UnsupportedConsensusBranch),
         }
     }
@@ -59,6 +79,7 @@ impl From<SupportedConsensusBranch> for BranchId {
         match value {
             SupportedConsensusBranch::Nu6_3 => Self::Nu6_3,
             SupportedConsensusBranch::Nu7 => Self::Nu7,
+            SupportedConsensusBranch::Nu8 => Self::Nu8,
         }
     }
 }
