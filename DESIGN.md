@@ -356,7 +356,8 @@ curve is `(0.77, 0, 0.175, 1)`. The spring uses unit mass, damping ratio
 1 and a 0.4 s response. Use Reveal for entrance, Swap for sequential label
 changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
-the platform HapticFeedback API.
+the platform HapticFeedback API. StepScaffold can disable heading reveal
+separately from content reveal when a frame persists across an in-place update.
 
 ResultBadge keeps a fixed circle: its fill fades over Quick, a transient
 1.6-point perimeter draws over Base and fades away by Entrance, and its existing
@@ -607,7 +608,7 @@ scaffold under the same native owner. Render only fixed decorative placeholders
 before Show words. Authorized W uses the shared Flutter scaffold and a read-only
 dark card with all 24 numbered cells, reflowing from three to one column with
 available width and text scale. Keep word styling and the full warning; expose
-only Word 1–24 semantics and the public accessibility privacy notice. Hide/Back
+only Word 1–24 semantics and the public accessibility privacy notice on the card. Hide/Back
 and Continue dispose before native cleanup or Q handoff, with no snapshot or
 outgoing reveal. Quiz choices use the same Security exception; draft authority and proof stay
 native. Restore keeps its

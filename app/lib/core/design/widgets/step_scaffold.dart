@@ -39,6 +39,7 @@ class StepScaffold extends StatelessWidget {
     this.showBack = true,
     this.centered = false,
     this.animateContent = true,
+    this.animateHeading = true,
     this.hero,
     this.body,
     this.close = false,
@@ -72,6 +73,9 @@ class StepScaffold extends StatelessWidget {
 
   /// Opt out when content already owns its reveal, such as a live QR surface.
   final bool animateContent;
+
+  /// Disable when the heading stays in place while its contents update.
+  final bool animateHeading;
 
   /// Optional mark above the title (result badge, illustration).
   final Widget? hero;
@@ -136,6 +140,7 @@ class StepScaffold extends StatelessWidget {
       if (eyebrow != null)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -153,6 +158,7 @@ class StepScaffold extends StatelessWidget {
       if (title != null && !titleInBar)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Semantics(
               header: true,
@@ -173,6 +179,7 @@ class StepScaffold extends StatelessWidget {
       if (subtitle != null)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Padding(
               padding: const EdgeInsets.only(top: 10),
