@@ -497,6 +497,13 @@ dot (approximately 7-point diameter and 10-point advance), inside the same
 the displayed style for caret placement and horizontal scrolling. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
+The recovery-word variant paints the current lowercase ASCII prefix visibly,
+without an eye control or an accessible value. Bound that prefix to eight
+letters; Space or Next accepts an exact dictionary word or a unique completion,
+while ambiguous prefixes remain editable. Keep the same input connection when
+the public word ordinal changes. Previous removes the last accepted index.
+Only an explicit final Continue transfers the 24 indices; retiring the input
+clears and seals the field before any asynchronous work.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
