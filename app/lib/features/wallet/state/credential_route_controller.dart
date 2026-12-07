@@ -52,13 +52,17 @@ final class CredentialRouteController extends ChangeNotifier
   CredentialRoutePhase _phase = CredentialRoutePhase.absent;
   int _presentationGeneration = 0;
   int _concealmentGeneration = 0;
+  bool _checkingCover = false;
 
   /// Invalidates value-free submitted-count paint; it grants no input authority.
   int get concealmentGeneration => _concealmentGeneration;
   CredentialRoutePhase get phase => _phase;
   CredentialFormState? get frame => _frame;
-  bool get paintsCredential => _frame != null;
-  bool get hasOpaquePresentation => paintsCredential;
+  bool get showsCheckingCover =>
+      _checkingCover &&
+      (_phase == CredentialRoutePhase.checking || !_foreground);
+  bool get paintsCredential => _frame != null && !showsCheckingCover;
+  bool get hasOpaquePresentation => paintsCredential || showsCheckingCover;
   bool get inputEnabled =>
       !_disposed &&
       !_cleanupUncertain &&
@@ -82,6 +86,7 @@ final class CredentialRouteController extends ChangeNotifier
     }
     final run = _current = _CredentialRun(operation, _contextFor(flow));
     ++_presentationGeneration;
+    _checkingCover = false;
     _phase = CredentialRoutePhase.checking;
     _changed();
     unawaited(_observe(run, Future.sync(start), admission: true));
@@ -154,6 +159,7 @@ final class CredentialRouteController extends ChangeNotifier
       remainingMs: remaining,
       feedback: remaining > 0 ? CredentialFeedback.delayed : run.feedback,
     );
+    _checkingCover = false;
     _phase = CredentialRoutePhase.active;
     _changed();
   }
@@ -254,12 +260,14 @@ final class CredentialRouteController extends ChangeNotifier
             !run.revoked
         ? run.context.resultPresentation
         : null;
-    final retainedFrame = presentation == null ? null : _frame;
+    final retain = presentation != null && (_frame != null || _checkingCover);
+    final retainedFrame = retain ? _frame : null;
     _current = null;
     _frame = retainedFrame;
+    _checkingCover = retain && _checkingCover;
     _phase = _cleanupUncertain
         ? CredentialRoutePhase.faulted
-        : retainedFrame != null
+        : retain
         ? CredentialRoutePhase.checking
         : CredentialRoutePhase.absent;
     if (_cleanupUncertain) {
@@ -271,7 +279,7 @@ final class CredentialRouteController extends ChangeNotifier
       run.terminal.complete(result!);
     }
     _changed();
-    if (retainedFrame != null && presentation != null) {
+    if (retain) {
       final generation = ++_presentationGeneration;
       void release() {
         if (_disposed ||
@@ -281,6 +289,7 @@ final class CredentialRouteController extends ChangeNotifier
           return;
         }
         _frame = null;
+        _checkingCover = false;
         _phase = CredentialRoutePhase.absent;
         _changed();
       }
@@ -368,6 +377,7 @@ final class CredentialRouteController extends ChangeNotifier
     _clearInput();
     run.challenge?.token.dispose();
     _frame = null;
+    _checkingCover = false;
     _phase = _cleanupUncertain
         ? CredentialRoutePhase.faulted
         : CredentialRoutePhase.absent;
@@ -397,6 +407,7 @@ final class CredentialRouteController extends ChangeNotifier
     _foreground = active;
     if (!active) {
       ++_concealmentGeneration;
+      if (_phase == CredentialRoutePhase.checking) _checkingCover = true;
       _clearInput();
       if (_phase != CredentialRoutePhase.checking) _frame = null;
     } else if (_current case final run?
@@ -412,6 +423,7 @@ final class CredentialRouteController extends ChangeNotifier
     _cleanupUncertain = true;
     _phase = CredentialRoutePhase.faulted;
     _frame = null;
+    _checkingCover = false;
     final run = _current;
     scheduleMicrotask(() {
       if (run != null && _owns(run)) unawaited(_revoke(run));
@@ -448,6 +460,7 @@ final class CredentialRouteController extends ChangeNotifier
     if (run != null) unawaited(_revoke(run));
     _clearInput();
     _frame = null;
+    _checkingCover = false;
     _disposed = true;
     unawaited(_subscription.cancel());
     super.dispose();

@@ -37,8 +37,6 @@ flutter:
     - flutter_scene_generated/
     - shaders/APACHE-2.0.txt
     - assets/brand/vault_mark_metal.png
-    - ios/Runner/LiquidMetal/vault_mark_frame0_light.png
-    - ios/Runner/LiquidMetal/vault_mark_frame0_dark.png
     - assets/brand/knob_ring_metal.png
     - assets/brand/vizor_wallet_helmet.png
     - assets/brand/vizor_shield.png

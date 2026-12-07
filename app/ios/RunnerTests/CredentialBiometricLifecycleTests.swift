@@ -44,6 +44,14 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
   }
 
   func testSettingsAuthorizationSurvivesBiometricOwnedInactiveInterval() throws {
+    try checkSuccessfulAttemptSurvivesInactive(purpose: .authorize)
+  }
+
+  func testUnlockSurvivesBiometricOwnedInactiveInterval() throws {
+    try checkSuccessfulAttemptSurvivesInactive(purpose: .unlock)
+  }
+
+  private func checkSuccessfulAttemptSurvivesInactive(purpose: IOSWalletPINPurpose) throws {
     let workerStarted = expectation(description: "settings authorization worker started")
     let terminal = expectation(description: "settings authorization completed")
     let allowWorker = DispatchSemaphore(value: 0)
@@ -57,7 +65,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     try onMain {
       host = try CredentialBiometricWindowHost()
       flow = IOSWalletPINAttemptFlow(
-        purpose: .authorize,
+        purpose: purpose,
         worker: DispatchQueue(label: "credential-biometric.settings.inactive"),
         presenter: {
           controller = $0
@@ -82,7 +90,8 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     waitUntilReadyAndEnterPIN(controller, in: host)
 
     wait(for: [workerStarted], timeout: 1)
-    onMain {
+    try onMain {
+      if purpose == .unlock { try controller.beginBiometrics() }
       host.client.resignActive()
     }
     XCTAssertTrue(try XCTUnwrap(current.read())(),

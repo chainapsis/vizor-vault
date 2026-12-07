@@ -56,7 +56,7 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
     UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
   }
 
-  func testCoverUsesOnlyTheUnlockMarkWithoutChangingProtection() throws {
+  func testCoverKeepsTheCenteredAppTileWithoutChangingProtection() throws {
     try onMain {
       let rig = Rig(), window = window()
       rig.appearance.install(in: window, tag: tag)
@@ -64,16 +64,12 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
       let cover = try XCTUnwrap(window.viewWithTag(tag))
       cover.layoutIfNeeded()
       let mark = try XCTUnwrap(cover.subviews.first as? UIImageView)
-      let posters = try XCTUnwrap(mark.image?.imageAsset)
-      let light = posters.image(with: UITraitCollection(userInterfaceStyle: .light))
-      let dark = posters.image(with: UITraitCollection(userInterfaceStyle: .dark))
-      XCTAssertNotNil(light.cgImage)
-      XCTAssertNotNil(dark.cgImage)
-      XCTAssertFalse(light === dark)
+      XCTAssertNotNil(mark.image?.cgImage)
       XCTAssertEqual(cover.subviews.count, 1)
-      XCTAssertEqual(mark.frame.size, CGSize(width: 56, height: 56))
+      XCTAssertEqual(mark.frame.size, CGSize(width: 88, height: 88))
       XCTAssertEqual(mark.frame.midX, cover.bounds.midX, accuracy: 0.5)
-      XCTAssertEqual(mark.frame.minY, cover.safeAreaInsets.top + 68, accuracy: 0.5)
+      XCTAssertEqual(mark.frame.midY, cover.bounds.midY, accuracy: 0.5)
+      XCTAssertEqual(mark.layer.cornerRadius, 20)
       XCTAssertFalse(mark.isAccessibilityElement)
       XCTAssertTrue(cover.isOpaque)
       XCTAssertEqual(cover.alpha, 1)

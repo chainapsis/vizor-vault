@@ -84,24 +84,18 @@ class WalletEntryPublicScreen extends StatelessWidget {
                     )
                   : Scaffold(
                       backgroundColor: colors.canvas,
-                      body: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Positioned(
-                            top: MediaQuery.viewPaddingOf(context).top + 68,
-                            left: 0,
-                            right: 0,
-                            child: ExcludeSemantics(
-                              child: Center(
-                                child: Image.asset(
-                                  'ios/Runner/LiquidMetal/vault_mark_frame0_${colors.isDark ? 'dark' : 'light'}.png',
-                                  width: 56,
-                                  height: 56,
-                                ),
-                              ),
+                      resizeToAvoidBottomInset: false,
+                      body: Center(
+                        child: ExcludeSemantics(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: Image.asset(
+                              'assets/marks/vault-lock.webp',
+                              width: 88,
+                              height: 88,
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
             ),

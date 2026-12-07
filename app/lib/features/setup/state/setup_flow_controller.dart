@@ -20,6 +20,9 @@ final class SetupFlowController extends ChangeNotifier {
   bool get active => _terminal != null;
   Future<RecoveryOutcome>? get result => _terminal?.future;
   bool _nativeCovered = false;
+  bool _advancing = false;
+  SetupFlowPhase _wordPreparationPhase = SetupFlowPhase.backupIntroduction;
+  SetupFlowPhase get wordPreparationPhase => _wordPreparationPhase;
   bool get nativeCovered => active && _nativeCovered;
   bool _cancelRequested = false;
   bool _saveRequested = false;
@@ -35,9 +38,12 @@ final class SetupFlowController extends ChangeNotifier {
 
   bool get canContinue => canEdit;
   bool get canEdit =>
-      _publicFrame?.phase == SetupFlowPhase.lockChoice && !_cancelRequested;
+      !_advancing &&
+      _publicFrame?.phase == SetupFlowPhase.lockChoice &&
+      !_cancelRequested;
   bool get canGoBack =>
       !saving &&
+      !_advancing &&
       _publicFrame != null &&
       _publicFrame!.phase != SetupFlowPhase.saving &&
       !_cancelRequested;
@@ -63,6 +69,8 @@ final class SetupFlowController extends ChangeNotifier {
     _mode = mode;
     biometricReminder = false;
     _wordFailure = null;
+    _advancing = false;
+    _wordPreparationPhase = SetupFlowPhase.backupIntroduction;
     _owner = null;
     _publicFrame = null;
     _cancelRequested = false;
@@ -147,6 +155,10 @@ final class SetupFlowController extends ChangeNotifier {
     // Block user navigation from the Save tap, including the accepted-reply
     // handoff. Real lifecycle cancellation still joins the native operation.
     if (action == SetupBackupAction.save) _saveRequested = true;
+    if (action == SetupBackupAction.revealWords ||
+        action == SetupBackupAction.showWordsAgain) {
+      _wordPreparationPhase = frame.phase;
+    }
     await _continue(() => _client.continueBackup(frame, action));
   }
 
@@ -204,8 +216,9 @@ final class SetupFlowController extends ChangeNotifier {
   }
 
   Future<void> _continue(Future<SetupFlowSnapshot> Function() invoke) async {
+    if (_advancing) return;
     final terminal = _terminal;
-    _publicFrame = null;
+    _advancing = true;
     _nativeCovered = true;
     _notify();
     try {
@@ -219,6 +232,11 @@ final class SetupFlowController extends ChangeNotifier {
     } catch (error) {
       if (identical(_terminal, terminal) && !terminal!.isCompleted) {
         await _failAfterCleanup(error);
+      }
+    } finally {
+      if (identical(_terminal, terminal)) {
+        _advancing = false;
+        _notify();
       }
     }
   }

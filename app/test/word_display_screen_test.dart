@@ -8,6 +8,7 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
 import 'package:vizor_vault/features/recovery/state/word_display_controller.dart';
+import 'package:vizor_vault/features/setup/screens/setup_backup_screens.dart';
 
 import 'support/design_capture.dart';
 import 'support/word_display_actor.dart';
@@ -15,6 +16,94 @@ import 'support/word_display_actor.dart';
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  for (final cancelledBeforeDelivery in [false, true]) {
+    testWidgets(
+      'word preparation retains public introduction and retired paint contains only masks; cancelled=$cancelledBeforeDelivery',
+      (tester) async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        final semantics = tester.ensureSemantics();
+        final native = WordDisplayActor()
+          ..heldConsume = Completer<WordDisplayReply>();
+        final words = WordDisplayController(
+          native,
+          WordDisplayRequest.setup('b' * 64, 1, 3),
+          cancelNative: native.cancel,
+          isCurrent: () => true,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: WordDisplayScreen(
+              controller: words,
+              onClose: () => unawaited(words.close()),
+              onContinue: () {},
+              preparing: const SetupBackupIntroductionScreen(
+                onShowWords: null,
+                onBack: null,
+              ),
+            ),
+          ),
+        );
+        var ended = false;
+        final running = words.run();
+        unawaited(running.then((_) => ended = true));
+        addTearDown(() async {
+          words.dispose();
+          native.delivered?.dispose();
+          await native.dispose();
+        });
+        await tester.pumpAndSettle();
+        expect(find.byType(SetupBackupIntroductionScreen), findsOneWidget);
+        expect(find.bySemanticsLabel('Word 1'), findsNothing);
+        expect(words.hasPublished, isFalse);
+        final owner = native.delivered!;
+        if (cancelledBeforeDelivery) {
+          await words.close();
+          native.heldConsume!.complete(owner);
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          }
+          expect(ended, isTrue);
+          expect(owner.disposed, isTrue);
+          expect(words.hasPublished, isFalse);
+          expect(find.bySemanticsLabel('Word 1'), findsNothing);
+          expect(native.reads, hasLength(1));
+          semantics.dispose();
+          return;
+        }
+        native.heldConsume!.complete(owner);
+        await tester.pumpAndSettle();
+        expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
+        expect(find.bySemanticsLabel('Word 1'), findsOneWidget);
+        expect(words.hasPublished, isTrue);
+        words.beginContinuation();
+        expect(owner.disposed, isTrue);
+        await tester.pumpAndSettle();
+        expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
+        expect(find.bySemanticsLabel('Word 1'), findsNothing);
+        expect(find.text('Your secret passphrase'), findsOneWidget);
+        expect(
+          tester
+              .widget<VaultButton>(
+                find.widgetWithText(VaultButton, 'I wrote them down'),
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(find.byType(EditableText), findsNothing);
+        expect(native.reads, hasLength(1));
+        native.end(WordDisplayEnd.continued);
+        for (var i = 0; i < 4; i++) {
+          await tester.pump();
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        }
+        expect(ended, isTrue);
+        expect(tester.takeException(), isNull);
+        semantics.dispose();
+      },
+    );
+  }
   for (final size in [
     const Size(375, 812),
     const Size(320, 640),
