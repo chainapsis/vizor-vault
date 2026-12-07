@@ -58,7 +58,7 @@ class RecoveryPublicHandoffTest {
             activity.setContentView(root)
             overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.TEE, coordinator,
                 mode = mode,
-                publicPhase = { phase, _ ->
+                presentCredential = CredentialTestRenderer.forActivity(activity)::present, publicPhase = { phase, _ ->
                     cover?.close()
                     cover = SetupFrameCover(root) { overlay.detachForPublic() }
                     assertTrue(cover!!.secretChildDetached)

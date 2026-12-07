@@ -97,7 +97,6 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
             if (requestedCase == "all") {
                 coordinatorFreshRoot()
-                keypad()
             }
             val report =
                 JSONObject().put("schema", "vault.native.multi-wallet.phase3.v1").put("rows", rows)
@@ -416,24 +415,21 @@ class MultiWalletInstrumentation : Instrumentation() {
             continueSetupPreparation(create = true)
             enterSetAndConfirmPasscode(activity)
             awaitCondition("setup-duplicate-before-words") {
-                descendants(activity.window.decorView).filterIsInstance<TextView>()
-                    .any { it.isShown && it.text.toString() == activity.getString(R.string.native_wallet_different) }
+                CredentialUi(this).hasLabel("Another vault uses this PIN. Choose a different PIN.")
             }
             onMain {
                 check(descendants(activity.window.decorView).none {
                     it is NativeSecretWordCell || it.id == R.id.vault_native_recovery_show_words ||
                         it.id == R.id.vault_native_recovery_word_input
                 })
-                check(descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
-                    .single { it.isShown }.handleBack())
             }
+            CredentialUi(this).back()
             // The real setup cancellation drains its owner before Dart reopens entry.
             awaitCondition("setup-duplicate-cancelled-returned-to-entry") {
                 descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay && it.isShown } &&
-                    hasTitle(activity.getString(R.string.native_wallet_enter))
+                    CredentialUi(this).hasLabel("Vizor Vault")
             }
-            onMain { submitPasscode(descendants(activity.window.decorView)
-                .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }) }
+            submitPasscode()
             openedHome()
         }
         fun fillPublicRestore() {
@@ -478,21 +474,17 @@ class MultiWalletInstrumentation : Instrumentation() {
             SetupLockUi(this).select()
             awaitCondition(step) {
                 result?.exceptionOrNull()?.let { throw it }
-                hasTitle(activity.getString(R.string.native_wallet_set))
+                CredentialUi(this).hasLabel("Set a PIN")
             }
             when (stage) {
                 "set", "confirm" -> {
                     if (stage == "confirm") {
-                        onMain { submitPasscode(descendants(activity.window.decorView)
-                            .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }) }
+                        submitPasscode()
                         step = "$case-confirm-pad"
-                        awaitCondition(step) { hasTitle(activity.getString(R.string.native_wallet_confirm)) }
+                        awaitCondition(step) { CredentialUi(this).hasLabel("Confirm PIN") }
                     }
+                    CredentialUi(this).enterPinPrefix(intArrayOf(1))
                     onMain {
-                        val pad = descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
-                            .single { it.isShown }
-                        val digit = descendants(pad).filterIsInstance<Button>().single { it.text.toString() == "1" }
-                        check(digit.performClick())
                         check(descendants(activity.window.decorView).none {
                             it is NativeSecretWordCell || it.id == R.id.vault_native_recovery_show_words
                         })
@@ -550,7 +542,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY)
             onMain {
                 check(descendants(activity.window.decorView).none {
-                    it is NativeSecretWordCell || it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay
+                    it is NativeSecretWordCell || it is AndroidRecoveryOverlay
                 })
                 activity.clearGeneratedWords()
             }
@@ -605,19 +597,15 @@ class MultiWalletInstrumentation : Instrumentation() {
                 activity.clearGeneratedWords()
             } else if (coldPIN) {
                 step = "h1-cold-unlock"
-                awaitCondition(step) { descendants(activity.window.decorView)
-                    .filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } }
-                onMain { submitPasscode(descendants(activity.window.decorView)
-                    .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }) }
+                awaitCondition(step) { CredentialUi(this).isVisible() }
+                submitPasscode()
                 openedHome()
                 if (phase in setOf("remove", "remove-restored")) {
                     if (phase == "remove") checkDuplicateBeforeWords()
                     var removal: Result<Unit>? = null
                     onMain { activity.presentActualSystemRemoval { removal = it } }
-                    awaitCondition("h1-real-removal-pin") { descendants(activity.window.decorView)
-                        .filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } }
-                    onMain { submitPasscode(descendants(activity.window.decorView)
-                        .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }) }
+                    awaitCondition("h1-real-removal-pin") { CredentialUi(this).isVisible() }
+                    submitPasscode()
                     awaitCondition("h1-removal-complete") { removal != null && !activity.nativeVault.isBusy }
                     removal!!.getOrThrow()
                     check(NativeBridge.viewingStatus() != 0)
@@ -763,7 +751,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 awaitCondition("actual-keystore-create-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
                         descendants(activity.window.decorView).none {
-                            it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay
+                            it is AndroidRecoveryOverlay
                         }
                 }
                 checkNotNull(activity.recoveryResult).getOrThrow()
@@ -812,15 +800,11 @@ class MultiWalletInstrumentation : Instrumentation() {
                 awaitCondition("actual-keystore-unlock-keypad") {
                     var shown = false
                     runOnMainSync {
-                        shown = descendants(activity.window.decorView)
-                            .filterIsInstance<WalletPasscodeOverlay>().any { it.isShown }
+                        shown = CredentialUi(this).isVisible()
                     }
                     shown
                 }
-                runOnMainSync {
-                    submitPasscode(descendants(activity.window.decorView)
-                        .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown })
-                }
+                submitPasscode()
                 awaitCondition("actual-keystore-native-wallet-flow-opened") {
                     unlock != null
                 }
@@ -877,8 +861,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                         activity.nativeVault.finishRound("41".repeat(32), lease, round.requestRetire,
                             round.terminal, android.os.SystemClock.elapsedRealtime() + 120_000) { signing = it }
                     }
-                    awaitCondition("actual-keystore-signing-pin") { activity.testAuth.overlay?.isShown == true }
-                    runOnMainSync { submitPasscode(checkNotNull(activity.testAuth.overlay)) }
+                    awaitCondition("actual-keystore-signing-pin") { CredentialUi(this).isVisible() }
+                    submitPasscode()
                     awaitCondition("actual-keystore-signing-complete") { signing != null && !activity.nativeVault.isBusy }
                     response = signing!!.getOrThrow()
                     val rasters = NativeRoundFixture.captureFrames(checkNotNull(response), location)
@@ -948,10 +932,9 @@ class MultiWalletInstrumentation : Instrumentation() {
     }
 
     private fun enterSetAndConfirmPasscode(activity: E2EMainActivity) {
+        val ui = CredentialUi(this)
         val lock = SetupLockUi(this)
-        awaitCondition("setup-lock-or-native-credential") {
-            lock.isVisible() || descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown }
-        }
+        awaitCondition("setup-lock-or-flutter-credential") { lock.isVisible() || ui.isVisible() }
         if (lock.isVisible()) lock.select()
         runOnMainSync {
             check(descendants(activity.window.decorView).none {
@@ -959,21 +942,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                     it.id == R.id.vault_native_recovery_show_words
             })
         }
-        listOf(R.string.native_wallet_set, R.string.native_wallet_confirm).forEach { title ->
-            awaitCondition("actual-keystore-passcode-$title") {
-                descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
-                    .singleOrNull { it.isShown }?.let { overlay ->
-                        descendants(overlay).filterIsInstance<TextView>()
-                            .any { it.isShown && it.text.toString() == activity.getString(title) } &&
-                            descendants(overlay).filterIsInstance<Button>()
-                                .count { it.isShown && it.isEnabled && it.text.length == 1 && it.text[0].isDigit() } == 10
-                    } == true
-            }
-            runOnMainSync {
-                submitPasscode(descendants(activity.window.decorView)
-                    .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown })
-            }
-            waitForIdleSync()
+        for (title in listOf("Set a PIN", "Confirm PIN")) {
+            ui.awaitPrompt(title)
+            submitPasscode()
         }
     }
 
@@ -991,13 +962,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         return checkNotNull(result).getOrThrow()
     }
 
-    private fun submitPasscode(overlay: WalletPasscodeOverlay) {
-        val buttons = descendants(overlay).filterIsInstance<Button>()
-            .filter { it.isShown && it.isEnabled }
-        listOf(0, 1, 2, 3, 4, 5).forEach { digit ->
-            check(buttons.single { it.text.toString() == digit.toString() }.performClick())
-        }
-    }
+    private fun submitPasscode() = CredentialUi(this).enterPin(intArrayOf(0, 1, 2, 3, 4, 5))
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -1341,127 +1306,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                     operation.fill(0)
                 }
             }
-            record("production-selected-signing-keypad-retries-same-review-after-jni-mismatch-and-wait") {
-                val activity = startActivitySync(
-                    Intent(targetContext, E2EWalletPasscodeActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ) as E2EWalletPasscodeActivity
-                val operation = ByteArray(32) { 0x44 }
-                val finishBefore = selectedFinishDispatches
-                val prepared = store.prepareRoundSigning(operation, ByteArray(32) { 0x55 }) {}
-                val lifetime = AndroidVaultLifetime().also { it.resume() }
-                val ticket = lifetime.reserve()
-                val worker = Executors.newSingleThreadExecutor()
-                var terminal: Result<ByteArray?>? = null
-                val attemptsStarted = java.util.concurrent.atomic.AtomicInteger()
-                val attemptsFinished = java.util.concurrent.atomic.AtomicInteger()
-                lateinit var overlay: WalletPasscodeOverlay
-                try {
-                    runOnMainSync {
-                        overlay = WalletPasscodeOverlay(
-                            activity,
-                            WalletPasscodePurpose.REAUTHORIZE,
-                            { passcode, reply ->
-                                attemptsStarted.incrementAndGet()
-                                worker.execute {
-                                    val result = runCatching {
-                                        prepared.finishWithPasscode(passcode, lifetime, ticket)
-                                    }
-                                    attemptsFinished.incrementAndGet()
-                                    reply(result)
-                                }
-                            },
-                            { done -> done(Result.success(Unit)) },
-                            { terminal = it },
-                        )
-                        overlay.present(activity.findViewById(android.R.id.content))
-                    }
-
-                    // Observe one complete UI-thread update, never the middle
-                    // of a feedback text/key-enabled mutation from this worker.
-                    fun onUi(condition: () -> Boolean): Boolean {
-                        var value = false
-                        runOnMainSync { value = condition() }
-                        return value
-                    }
-
-                    fun submit(passcode: ByteArray) {
-                        runOnMainSync {
-                            val buttons = descendants(overlay).filterIsInstance<Button>()
-                                .filter { it.isShown }
-                            passcode.forEach { digit ->
-                                val button = buttons.single { it.text.toString() ==
-                                    (digit.toInt() - 48).toString() }
-                                check(button.isEnabled) { "attempt submitted before keypad became ready" }
-                                check(button.performClick())
-                            }
-                        }
-                    }
-
-                    var waitShown = false
-                    for (attempt in 1..6) {
-                        submit(first)
-                        awaitCondition("selected-signing-keypad-refusal-$attempt") {
-                            attemptsStarted.get() == attempt && attemptsFinished.get() == attempt &&
-                                onUi {
-                                    terminal == null && overlay.isShown &&
-                                        descendants(overlay).filterIsInstance<android.widget.TextView>()
-                                            .any { label ->
-                                                label.text == activity.getString(R.string.native_wallet_no_match) ||
-                                                    label.text.toString().startsWith("Try again in ")
-                                            }
-                                }
-                        }
-                        check(selectedFinishDispatches == finishBefore)
-                        waitShown = onUi {
-                            descendants(overlay).filterIsInstance<android.widget.TextView>()
-                                .any { label -> label.text.toString().startsWith("Try again in ") }
-                        }
-                        if (waitShown) break
-                    }
-
-                    check(waitShown) {
-                        "delay not shown: started=${attemptsStarted.get()}, finished=${attemptsFinished.get()}"
-                    }
-                    check(onUi { descendants(overlay).filterIsInstance<Button>()
-                        .filter { it.text.toString().singleOrNull()?.isDigit() == true }
-                        .none { it.isEnabled } }) { "delayed keypad still enabled" }
-                    check(selectedFinishDispatches == finishBefore)
-
-                    val waitDeadline = android.os.SystemClock.elapsedRealtime() + 70_000
-                    while (android.os.SystemClock.elapsedRealtime() < waitDeadline &&
-                        onUi { descendants(overlay).filterIsInstance<Button>()
-                            .filter { it.text.toString().singleOrNull()?.isDigit() == true }
-                            .none { it.isEnabled } }
-                    ) {
-                        waitForIdleSync()
-                        android.os.SystemClock.sleep(50)
-                    }
-                    check(onUi { descendants(overlay).filterIsInstance<Button>()
-                        .filter { it.text.toString().singleOrNull()?.isDigit() == true }
-                        .all { it.isEnabled } }) { "keypad did not recover after delay" }
-
-                    submit(changed)
-                    awaitCondition("selected-signing-keypad-correct-retry") {
-                        onUi { terminal?.isSuccess == true && !overlay.isShown }
-                    }
-                    terminal?.getOrNull()?.fill(0)
-                    check(selectedFinishDispatches == finishBefore + 1) { "correct retry dispatch count mismatch" }
-                    // Decay only this harness-owned mismatch history before the
-                    // following independent old/new passcode assertion.
-                    clockOffsetMs += 86_400_000L
-                } finally {
-                    worker.shutdownNow()
-                    lifetime.cancel(ticket)
-                    prepared.close()
-                    operation.fill(0)
-                    runOnMainSync {
-                        overlay.close()
-                        activity.finish()
-                    }
-                    waitForIdleSync()
-                }
-            }
             record("production-stale-presentation-session-is-rejected-by-actual-store-and-jni") {
                 val stale = WalletPresentation.selectionSessionBytes().also { it[0]++ }
                 try {
@@ -1722,7 +1566,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 awaitCondition("coordinator-first-wallet-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
                             descendants(activity.window.decorView).none {
-                                it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay
+                                it is AndroidRecoveryOverlay
                             }
                 }
                 checkNotNull(activity.recoveryResult).getOrThrow()
@@ -1791,7 +1635,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 check(activity.selectedPayloadReads.get() == selectedPayloadReadsBeforeInspect)
                 check(activity.testAuth.snapshot().toString() == authenticationBeforeInspect)
                 runOnMainSync {
-                    check(descendants(activity.window.decorView).none { it is WalletPasscodeOverlay })
+                    check(!CredentialUi(this).isVisible())
                 }
             } finally {
                 runOnMainSync { activity.finish() }
@@ -1869,102 +1713,4 @@ class MultiWalletInstrumentation : Instrumentation() {
             )
         } else emptyList()
 
-    private fun keypad() {
-        step = "native-keypad"
-        val activity = startActivitySync(
-            Intent(
-                targetContext,
-                E2EMainActivity::class.java
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        try {
-            for (compact in listOf(false, true)) for (dark in listOf(false, true)) {
-                (if (dark) SystemAppearance.DARK else SystemAppearance.LIGHT).apply(this, activity)
-                runOnMainSync {
-                    val configuration =
-                        android.content.res.Configuration(activity.resources.configuration)
-                    configuration.fontScale = if (compact) 2f else 1f
-                    @Suppress("DEPRECATION")
-                    activity.resources.updateConfiguration(
-                        configuration,
-                        activity.resources.displayMetrics
-                    )
-                    val parent = activity.findViewById<ViewGroup>(android.R.id.content)
-                    val density = activity.resources.displayMetrics.density
-                    val width = ((if (compact) 320 else 390) * density).toInt()
-
-                    val height = ((if (compact) 740 else 844) * density).toInt()
-                    val profile =
-                        "${if (compact) "320-200" else "390"}-${if (dark) "dark" else "light"}"
-
-                    fun capture(view: WalletPasscodeOverlay, name: String) {
-                        NativeEntryMotion.cancel(view)
-                        view.measure(
-                            View.MeasureSpec.makeMeasureSpec(
-                                width,
-                                View.MeasureSpec.EXACTLY
-                            ), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-                        )
-                        view.layout(0, 0, width, height)
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        view.draw(Canvas(bitmap))
-                        java.io.File(location, "$name-$profile.png")
-                            .outputStream().use {
-                                bitmap.compress(
-                                    Bitmap.CompressFormat.PNG,
-                                    100,
-                                    it
-                                )
-                            }
-                        bitmap.recycle()
-                    }
-
-                    fun screen(purpose: WalletPasscodePurpose) =
-                        WalletPasscodeOverlay(activity, purpose,
-                            { pin, done ->
-                                check(pin.size == 6)
-                                done(Result.success(ByteArray(0)))
-                            },
-                            { done -> done(Result.success(Unit)) }, {}, "Public fixture",
-                        ).also { it.present(parent) }
-
-                    val set = screen(WalletPasscodePurpose.SET)
-                    capture(set, "set")
-                    val buttons = descendants(set).filterIsInstance<Button>()
-                    for (digit in 1..6) buttons.single { it.text == digit.toString() }
-                        .performClick()
-                    capture(set, "confirm")
-                    set.close()
-                    val unlock = screen(WalletPasscodePurpose.UNLOCK)
-                    capture(unlock, "unlock")
-                    check(descendants(unlock).filterIsInstance<Button>().none {
-                        it.text == "Create or restore a wallet"
-                    })
-                    unlock.showFeedback(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
-                    capture(
-                        unlock,
-                        "no-match"
-                    )
-                    unlock.showFeedback(
-                        VaultFailure(
-                            VaultFailureCode.PASSCODE_DELAYED,
-                            waitMs = 30000
-                        )
-                    )
-                    capture(unlock, "wait")
-                    unlock.close()
-                    val remove = screen(WalletPasscodePurpose.DELETE)
-                    capture(
-                        remove,
-                        "delete"
-                    )
-                    remove.close()
-                    record("native-keypad-$profile") {}
-                }
-                waitForIdleSync()
-            }
-        } finally {
-            runOnMainSync { activity.finish() }
-        }
-    }
 }

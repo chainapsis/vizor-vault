@@ -64,7 +64,11 @@ internal interface WalletCredentialOverlay : AutoCloseable {
     val blocksUserBack: Boolean
     fun handleBack(): Boolean
     fun interrupt(failure: VaultFailure)
-    fun showUnlockBiometrics() = Unit
+}
+
+internal interface WalletCredentialPresentation : AutoCloseable {
+    fun concealForBiometrics(ready: (Boolean) -> Unit)
+    fun nativeHandoffCompleted()
 }
 
 internal data class WalletCredentialBinding(

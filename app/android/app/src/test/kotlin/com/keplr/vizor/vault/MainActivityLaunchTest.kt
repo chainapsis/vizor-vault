@@ -253,11 +253,20 @@ class MainActivityLaunchTest {
         }
     }
 
-    @Test fun persistentLifecycleLockFailureKeepsOpaqueCoverAndShowsExistingReopenGuidance() {
+    @Test @Config(shadows = [LockTestDictionaryBridge::class])
+    fun persistentLifecycleLockFailureNeedsOpaquePublicGuidanceAndItsAckCannotClearTheFault() {
         assertFalse(AndroidWalletLockAdmission.process.isDraining())
         AndroidViewingBootstrapState.ready()
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         activity.setContentView(android.widget.FrameLayout(activity))
+        val coordinator = AndroidVaultCoordinator({ error("Guidance cannot access protected storage") },
+            AndroidRustAdmission(), RoundScheduler(),
+            java.lang.reflect.Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("Guidance cannot open a native session")
+            } as VaultNativeSessions, { error("Guidance cannot acquire a custody owner") }, {},
+            nativeAccess = SyntheticVaultNative())
+        ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(coordinator))
+        val renderer = CredentialTestRenderer.forActivity(activity).apply { autoRender = false }
         activity.lifecycleWalletLock = { false }
         val clockReads = java.util.concurrent.atomic.AtomicInteger()
         activity.lifecycleWalletLockNow = {
@@ -292,10 +301,20 @@ class MainActivityLaunchTest {
                 } else emptyList()
             val failureChildren = descendants(checkNotNull(cover)).drop(1)
             assertEquals(1, failureChildren.size)
-            assertTrue(failureChildren.filterIsInstance<android.widget.TextView>().any {
-                it.text == "Close and reopen this app before another protected action."
-            })
-            assertTrue(failureChildren.none { it is android.widget.ImageView })
+            assertTrue(failureChildren.single() is android.widget.ImageView)
+            assertTrue(failureChildren.none { it is android.widget.TextView })
+
+            ReflectionHelpers.setField(activity, "isForeground", true)
+            renderer.autoRender = true
+            renderer.publicReady()
+            renderer.idle()
+            val guidance = renderer.calls.last { it.method == "walletEntryPresentation" }.arguments as Map<*, *>
+            assertEquals(2, guidance["version"])
+            assertEquals("lockFailure", guidance["surface"])
+            assertNull(cover.parent)
+            assertNull(ReflectionHelpers.getField<android.view.View?>(activity, "walletEntryPrivacyCover"))
+            assertTrue(AndroidWalletLockAdmission.process.isDraining())
+            assertEquals(VaultFailureCode.UNAVAILABLE, AndroidViewingBootstrapState.classify(nativeStatus = 1))
 
             activity.lifecycleWalletLock = { true }
             retry.invoke(activity)
@@ -304,7 +323,8 @@ class MainActivityLaunchTest {
                 activity,
                 "walletEntryLockFailureGuidance",
             ))
-            val retryChildren = descendants(checkNotNull(cover)).drop(1)
+            val retryCover = ReflectionHelpers.getField<android.view.View?>(activity, "walletEntryPrivacyCover")
+            val retryChildren = descendants(checkNotNull(retryCover)).drop(1)
             assertEquals(1, retryChildren.size)
             assertTrue(retryChildren.single() is android.widget.ImageView)
         } finally {

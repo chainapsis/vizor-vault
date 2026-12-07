@@ -487,20 +487,6 @@ internal object NativeEntryMotion {
         }
     }
 
-    /** The exact admitted entry plate replaces only its own underlying return cover. */
-    fun retireEntryReturnCover(cover: View?, plate: WalletEntryWaitingPlate): Boolean {
-        cover ?: return false
-        val parent = cover.parent as? ViewGroup ?: return false
-        if (returns[parent] !== cover || plate.parent !== parent || !plate.isAttachedToWindow ||
-            plate.visibility != View.VISIBLE || plate.alpha != 1f ||
-            parent.indexOfChild(plate) <= parent.indexOfChild(cover)) return false
-        returns.remove(parent)
-        cancelReturnFrame(cover)
-        cover.animate().cancel()
-        parent.removeView(cover)
-        return true
-    }
-
     fun revealFlutter(cover: View?) {
         cover ?: return
         val parent = cover.parent as? ViewGroup ?: return

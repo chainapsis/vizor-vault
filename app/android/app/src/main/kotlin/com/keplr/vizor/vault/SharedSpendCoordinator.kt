@@ -21,7 +21,7 @@ internal interface SharedSpendProtectedAccess {
         requestRetire: ByteArray,
         terminal: ByteArray,
         deadline: Long,
-        pinPayment: VerifiedRoundPinPayment? = null,
+        signingHeader: CredentialSigningHeader? = null,
         completion: (Result<ByteArray>) -> Unit,
     ) {
         completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))

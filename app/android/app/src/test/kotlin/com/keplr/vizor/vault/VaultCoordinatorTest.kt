@@ -82,16 +82,21 @@ private class TestWalletPasscodePresenter : WalletPasscodePresenter {
 
     override fun present(
         authorizationDetail: WalletPinAuthorizationDetail,
+        presentationOwner: WalletPasscodePresentationOwner,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
-    ): AutoCloseable {
+    ): WalletCredentialPresentation {
         this.attempt = attempt
         this.completed = completed
         presentations += authorizationDetail
         if (authorizationDetail == WalletPinAuthorizationDetail.Account && automaticAccount) submit()
-        return AutoCloseable {
-            this.attempt = null
-            this.completed = null
+        return object : WalletCredentialPresentation {
+            override fun close() {
+                this@TestWalletPasscodePresenter.attempt = null
+                this@TestWalletPasscodePresenter.completed = null
+            }
+            override fun concealForBiometrics(ready: (Boolean) -> Unit) = ready(true)
+            override fun nativeHandoffCompleted() = Unit
         }
     }
 
@@ -602,7 +607,7 @@ class VaultCoordinatorTest {
         }
 
         assertTrue(f.coordinator.walletAction(3, "PublicFixture1!".encodeToByteArray(),
-            biometricPresented = { fail("Non-unlock operations cannot change unlock presentation") }) {
+            biometricPresented = { ready -> ready(true) }) {
             f.results.add(it)
         })
         f.scheduler.drain()
@@ -616,10 +621,11 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, f.failure())
     }
 
-    @Test fun unlockBiometricPresentationObserverCannotAuthorizeOrPreventCommit() {
+    @Test fun unlockBiometricsWaitForExactHiddenProofBeforeTheExistingNativeProviderAndCommit() {
         val f = fixture()
         var presented = 0
         var commits = 0
+        var hiddenReady: ((Boolean) -> Unit)? = null
         f.walletCredentialAction = object : VaultCredentialAction {
             override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
             override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
@@ -636,12 +642,14 @@ class VaultCoordinatorTest {
             override fun close() = Unit
         }
         assertTrue(f.coordinator.walletAction(1, "PublicFixture1!".encodeToByteArray(),
-            biometricPresented = { presented++; error("Public fixture observer failure") }) { f.results.add(it) })
+            biometricPresented = { ready -> presented++; hiddenReady = ready }) { f.results.add(it) })
         f.scheduler.drain()
         assertEquals(1, presented)
         assertEquals(0, commits)
-        assertTrue(f.biometricPresenter.pending)
+        assertFalse(f.biometricPresenter.pending)
         assertTrue(f.results.isEmpty())
+        checkNotNull(hiddenReady).invoke(true)
+        assertTrue(f.biometricPresenter.pending)
         f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
         f.scheduler.drain()
         assertEquals(1, commits)

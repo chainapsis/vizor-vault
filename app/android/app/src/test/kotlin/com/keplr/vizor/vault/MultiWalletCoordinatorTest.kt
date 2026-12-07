@@ -103,12 +103,17 @@ class MultiWalletCoordinatorTest {
 
         override fun present(
             authorizationDetail: WalletPinAuthorizationDetail,
+            presentationOwner: WalletPasscodePresentationOwner,
             attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
             completed: (Result<ByteArray?>) -> Unit,
-        ): AutoCloseable {
+        ): WalletCredentialPresentation {
             this.attempt = attempt
             this.completed = completed
-            return AutoCloseable { closes++ }
+            return object : WalletCredentialPresentation {
+                override fun close() { closes++ }
+                override fun concealForBiometrics(ready: (Boolean) -> Unit) = ready(true)
+                override fun nativeHandoffCompleted() = Unit
+            }
         }
 
         fun submit(passcode: ByteArray = byteArrayOf(49, 50, 51, 52, 53, 54)) {

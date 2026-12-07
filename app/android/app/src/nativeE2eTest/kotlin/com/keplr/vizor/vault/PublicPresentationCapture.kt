@@ -47,9 +47,8 @@ internal class PublicPresentationCapture(
             activity.nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE ||
             AppAppearance.isDark(activity) != profile.endsWith("dark") ||
             window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != false) return null
-        if (descendants(window.decorView).any { it is WalletCredentialOverlay || it is NativeSecretWordCell ||
-                it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay ||
-                it is WalletEntryWaitingPlate }) return null
+        if (CredentialUi(actor).isVisible() || descendants(window.decorView).any { it is WalletCredentialOverlay || it is NativeSecretWordCell ||
+                it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay }) return null
         val ticket = gate.observationTicket() ?: return null
         if (!gate.isObservationCurrent(ticket)) return null
         // Existing opaque selection-session identity only; never copied into images, metrics or logs.

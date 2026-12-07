@@ -68,7 +68,7 @@ class CreationModeInstrumentation : Instrumentation() {
             waitForIdleSync()
             await {
                 owned.hasWindowFocus() ||
-                    (phase == "relaunch" && owned.testAuth.overlay?.isShown == true)
+                    (phase == "relaunch" && CredentialUi(this).isVisible())
             }
 
             when (phase) {
@@ -180,7 +180,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runRelaunch(owned: E2EMainActivity) {
         stage = "relaunch cold entry"
-        await { descendants(owned.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+        await { CredentialUi(this).isVisible() }
         check(NativeBridge.viewingStatus() != 0)
         enterPIN(owned)
         stage = "relaunch locked home"
@@ -342,7 +342,7 @@ class CreationModeInstrumentation : Instrumentation() {
             owned.pairingContextExport = null
         }
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        await { owned.testAuth.overlay?.isShown == true }
+        await { CredentialUi(this).isVisible() }
         check(owned.pairingContextExport == null)
         val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
         val selectedReadsBefore = owned.selectedPayloadReads.get()
@@ -544,36 +544,15 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun enterPIN(owned: E2EMainActivity, setup: Boolean = false) {
-        val window = owned.window.decorView
-        val setupLock = SetupLockUi(this)
-        await { setupLock.isVisible() || descendants(window).any { it.isShown && it is WalletPasscodeOverlay } }
-        if (setupLock.isVisible()) setupLock.select()
+        val ui = CredentialUi(this)
+        val lock = SetupLockUi(this)
+        await { lock.isVisible() || ui.isVisible() }
+        if (lock.isVisible()) lock.select()
         for (title in if (setup) listOf("Set a PIN", "Confirm PIN") else listOf<String?>(null)) {
-            await { descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>().any { overlay ->
-                overlay.isShown && (title == null || descendants(overlay).filterIsInstance<TextView>().any {
-                    it.isShown && it.text.toString() == title
-                })
-            } }
-            if (title != null) {
-                val label = "Step 2 of 3: Lock"
-                mainNow {
-                    val pad = descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
-                        .single { it.isShown }
-                    check(pad.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
-                        .contentDescription == label)
-                }
-                val step = if (title == "Set a PIN") "set-pin" else "confirm-pin"
-                captureSetupSurface(owned, "$phase-$step")
-            }
-            mainNow {
-                val overlay = descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }
-                for (digit in 1..6) check(descendants(overlay).filterIsInstance<Button>().single {
-                    it.isShown && it.isEnabled && it.text.toString() == digit.toString()
-                }.performClick())
-            }
-            waitForIdleSync()
+            if (title != null) ui.awaitPrompt(title)
+            ui.enterPin()
         }
-        await { descendants(owned.window.decorView).none { it is WalletPasscodeOverlay && it.isShown } }
+        await { !ui.isVisible() }
     }
 
     private fun awaitNativeText(owned: E2EMainActivity, id: Int, expectedText: String) {
@@ -601,7 +580,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun currentNativeOverlayOrNull(owned: E2EMainActivity): View? {
         val matches = descendants(owned.window.decorView).filter {
-            it.isShown && (it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay ||
+            it.isShown && (it is AndroidRecoveryOverlay ||
                 it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay)
         }.toList()
         check(matches.size <= 1) { "Multiple visible native overlays: ${matches.size}" }
