@@ -33,9 +33,15 @@ def extract(data: bytes, package: str, parent: Path) -> None:
             parts = member.name.split("/")
             if parts[0] != package or ".." in parts or ".git" in parts:
                 raise SystemExit(f"{package}: unexpected tarball member {member.name!r}")
-            if not (member.isfile() or member.isdir()):
+            if member.isdir():
+                continue
+            if not member.isfile():
                 raise SystemExit(f"{package}: special tarball member {member.name!r}")
-        archive.extractall(parent, filter="data")
+            # Written by hand: Python 3.9 has no safe extraction filter.
+            path = parent.joinpath(*parts)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(archive.extractfile(member).read())
+            path.chmod(0o755 if member.mode & 0o111 else 0o644)
 
 
 def apply_patch(package: str, parent: Path) -> None:
