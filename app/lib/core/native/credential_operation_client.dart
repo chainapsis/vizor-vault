@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'credential_operation_contract.dart';
 import 'secret_payload.dart';
+import 'secret_channel_exchange.dart';
 import 'word_display_contract.dart';
 import 'quiz_display_contract.dart';
 
@@ -226,44 +227,13 @@ final class PlatformCredentialOperationClient
     ByteData owned,
     T Function(ByteData) decode, {
     bool wipeReply = false,
-  }) async {
-    ByteData? ownedReply;
-    try {
-      if (_disposed || owned.lengthInBytes > credentialEnvelopeLimit) {
-        throw const CredentialFailure(CredentialFailureCode.transport);
-      }
-      final reply = await _messenger.send(credentialChannelName, owned);
-      // Error-envelope provider strings/details must never be decoded.
-      if (_disposed ||
-          reply == null ||
-          reply.lengthInBytes < 2 ||
-          reply.lengthInBytes > credentialEnvelopeLimit ||
-          reply.getUint8(0) != 0) {
-        throw const CredentialFailure(CredentialFailureCode.transport);
-      }
-      if (wipeReply) {
-        // Engine replies are borrowed and may be immutable. Only this bounded
-        // copy is ours to wipe; the engine allocation has no erasure guarantee.
-        ownedReply = ByteData.sublistView(
-          Uint8List.fromList(
-            reply.buffer.asUint8List(reply.offsetInBytes, reply.lengthInBytes),
-          ),
-        );
-      }
-      return decode(ownedReply ?? reply);
-    } catch (_) {
-      throw const CredentialFailure(CredentialFailureCode.transport);
-    } finally {
-      if (ownedReply != null) {
-        ownedReply.buffer
-            .asUint8List(ownedReply.offsetInBytes, ownedReply.lengthInBytes)
-            .fillRange(0, ownedReply.lengthInBytes, 0);
-      }
-      owned.buffer
-          .asUint8List(owned.offsetInBytes, owned.lengthInBytes)
-          .fillRange(0, owned.lengthInBytes, 0);
-    }
-  }
+  }) => exchangeSecretChannel(
+    _messenger,
+    owned,
+    decode,
+    wipeReply: wipeReply,
+    disposed: () => _disposed,
+  );
 
   Future<ByteData?> _receive(ByteData? message) async {
     if (!_disposed &&

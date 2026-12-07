@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,15 +9,66 @@ import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'pressable.dart';
 
+bool _validExtraWord(String value) {
+  if (value.length > 1024) return false;
+  for (var i = 0; i < value.length; i++) {
+    final unit = value.codeUnitAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (++i == value.length) return false;
+      final low = value.codeUnitAt(i);
+      if (low < 0xdc00 || low > 0xdfff) return false;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Current password input only: no restoration or editing history.
 /// The route owns this controller and disposes it when its native owner retires.
 class VaultPasswordController extends ChangeNotifier {
+  VaultPasswordController() : _extraWord = false;
+  VaultPasswordController.extraWord() : _extraWord = true;
+  final bool _extraWord;
   TextEditingValue _value = TextEditingValue.empty;
   bool _disposed = false;
   bool _sealed = false;
 
   int get length => _value.text.length;
   bool get isEmpty => length == 0;
+  bool get isComposing =>
+      _value.composing.isValid && !_value.composing.isCollapsed;
+  bool get extraWordWithinLimit =>
+      _value.text.runes.fold<int>(
+        0,
+        (count, rune) =>
+            count +
+            (rune <= 0x7f
+                ? 1
+                : rune <= 0x7ff
+                ? 2
+                : rune <= 0xffff
+                ? 3
+                : 4),
+      ) <=
+      256;
+  bool get hasSpaceWarning {
+    var first = true, previousSpace = false;
+    for (final rune in _value.text.runes) {
+      final space =
+          rune == 0x20 ||
+          rune == 0xa0 ||
+          rune == 0x1680 ||
+          (rune >= 0x2000 && rune <= 0x200a) ||
+          rune == 0x202f ||
+          rune == 0x205f ||
+          rune == 0x3000;
+      if (space && (first || previousSpace)) return true;
+      first = false;
+      previousSpace = space;
+    }
+    return previousSpace;
+  }
 
   /// Nonempty equality for live guidance, never native credential validation.
   bool matches(VaultPasswordController other) =>
@@ -50,6 +103,18 @@ class VaultPasswordController extends ChangeNotifier {
 
   /// Transfers one bounded submission. The receiver must wipe the byte buffer.
   Uint8List takeBytes() {
+    if (_disposed ||
+        _sealed ||
+        isComposing ||
+        (_extraWord && !extraWordWithinLimit)) {
+      throw StateError('Secret input is not submittable');
+    }
+    if (_extraWord) {
+      final bytes = utf8.encode(_value.text);
+      _sealed = true;
+      clear();
+      return bytes;
+    }
     final bytes = Uint8List(length);
     for (var i = 0; i < bytes.length; i++) {
       bytes[i] = _value.text.codeUnitAt(i);
@@ -263,8 +328,10 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!_enabled || !(_connection?.attached ?? false)) return;
     // Bound entry before retaining it. Native validates the complete credential,
     // including minimum length and character classes, without normalization.
-    if (value.text.length > 64 ||
-        value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
+    if (widget.controller._extraWord
+        ? !_validExtraWord(value.text)
+        : value.text.length > 64 ||
+              value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
       _connection?.setEditingState(widget.controller._value);
       return;
     }
@@ -278,7 +345,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
             value.text.length,
           ),
         ),
-        composing: TextRange.empty,
+        composing: widget.controller._extraWord
+            ? value.composing
+            : TextRange.empty,
       ),
     );
     if (changed) widget.onChanged?.call();

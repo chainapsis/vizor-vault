@@ -4,10 +4,9 @@ import 'credential_operation_contract.dart';
 
 /// Takes ownership of mutable input, exposing it only for one synchronous encode.
 /// Clearing this allocation does not erase prior Dart/engine/codec copies.
-final class SecretPayload {
+final class SecretPayload extends _OwnedSecretPair {
   SecretPayload._(this.method, Uint8List primary, Uint8List? confirmation)
-    : _primary = primary,
-      _confirmation = confirmation {
+    : super(primary, confirmation) {
     final valid = method == CredentialMethod.pin
         ? primary.length == 6 &&
               primary.every((v) => v >= 0x30 && v <= 0x39) &&
@@ -26,16 +25,30 @@ final class SecretPayload {
       SecretPayload._(CredentialMethod.password, owned, confirmation);
 
   final CredentialMethod method;
+}
+
+/// Bounded raw UTF-8 for Rust's existing extra-word normalization and matching.
+/// This is never a password credential or an authorization capability.
+final class ExtraWordPayload extends _OwnedSecretPair {
+  ExtraWordPayload(Uint8List owned, Uint8List confirmation)
+    : super(owned, confirmation) {
+    if (owned.isEmpty ||
+        owned.length > 256 ||
+        confirmation.isEmpty ||
+        confirmation.length > 256) {
+      dispose();
+      throw const CredentialFailure(CredentialFailureCode.invalidPayload);
+    }
+  }
+}
+
+abstract base class _OwnedSecretPair {
+  _OwnedSecretPair(this._primary, this._confirmation);
   Uint8List? _primary;
   Uint8List? _confirmation;
   bool _consumed = false;
   bool get isDisposed => _primary == null;
   bool get hasConfirmation => _confirmation != null;
-
-  static bool _password(Uint8List value) =>
-      value.length >= 8 &&
-      value.length <= 64 &&
-      value.every((v) => v >= 0x21 && v <= 0x7e);
 
   /// The encoder must finish all reads before returning and retain no input view.
   ByteData encodeOnce(
@@ -64,3 +77,8 @@ final class SecretPayload {
   @override
   String toString() => 'SecretPayload';
 }
+
+bool _password(Uint8List value) =>
+    value.length >= 8 &&
+    value.length <= 64 &&
+    value.every((v) => v >= 0x21 && v <= 0x7e);
