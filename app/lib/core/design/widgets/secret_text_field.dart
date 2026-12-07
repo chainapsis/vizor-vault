@@ -403,7 +403,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     );
     final focused = _enabled && _focusNode.hasFocus;
     final display = _revealed ? widget.controller._value.text : '•' * length;
-    final style = context.type.body.copyWith(color: c.ink);
+    final bodyStyle = context.type.body.copyWith(color: c.ink);
+    // SF's body bullet is much smaller than UIKit's secure-entry dot. Match
+    // its approximately 7pt circle / 10pt advance within the same 24pt line.
+    // The same measured style drives painting, caret placement and scrolling.
+    final style = !_revealed && Theme.of(context).platform == TargetPlatform.iOS
+        ? bodyStyle.copyWith(fontSize: 34, height: 24 / 34, letterSpacing: -6)
+        : bodyStyle;
     final painter = TextPainter(
       text: TextSpan(text: display, style: style),
       textDirection: TextDirection.ltr,

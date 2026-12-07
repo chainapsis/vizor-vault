@@ -435,14 +435,19 @@ retain the shared raised shadow in light mode. Fit PIN keys to both the availabl
 width and the remaining height after the rendered heading and method action,
 within 44–76 points. Ordinary 375×812 PIN entry has no vertical overflow;
 shorter windows and enlarged text keep scrolling with full-size guidance and
-at least 44-point targets. `VaultSecretTextField` uses a
+at least 44-point targets. PIN layout uses the full safe-area viewport from its
+first frame while a previous password keyboard closes; its keys do not resize
+or move with that keyboard inset. `VaultSecretTextField` uses a
 bounded password input client, obscured by default, with its persistent public
 label above the input inside the raised card and a trailing eye/eye-off reveal
 button. Use row-radius geometry, the footnote label and body input roles, and a
 48-point reveal target with a 22-point glyph. At ordinary text scale the card
 keeps its 76-point minimum while the keyboard moves; outer padding remains
 16/10/8/7 and input vertical padding remains 4. Enlarged text can grow beyond
-that minimum. Only focus
+that minimum. Masked iOS input uses SF bullets sized to the native secure-entry
+dot (approximately 7-point diameter and 10-point advance), inside the same
+24-point input line. Revealed input and Android retain the body role. Measure
+the displayed style for caret placement and horizontal scrolling. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
@@ -452,7 +457,9 @@ body scrolling, spacing and dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
 Keep the password card and prompt mark at their resting size; scroll the hero
 above the clipped body when space is needed. Reserve full feedback space in
-both normal and failed states. Retarget interruption/reversal from current
+both normal and failed single-field states. Paired password-setting forms omit
+empty feedback; a failure retains the full guidance and scrolls as needed.
+Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
 has zero docked inset; Android receives geometry without an iOS check control.
@@ -464,6 +471,11 @@ error message and danger styling; retry dots use normal ink. Focus, reveal,
 selection-only updates and rejected or blocked edits leave feedback visible.
 A new native rejection restores feedback on a fresh empty form. Dismissing
 presentation feedback never changes the native attempt budget or delay gate.
+Switching the unlock method clears input-error presentation across subsequent
+switches and resume; a fresh native rejection supplies new feedback. A native
+delay still blocks entry and method switching until its original wait expires.
+Keep the method-switch action centered with symmetric clearance for the iOS
+keyboard-dismiss control, and keep the unlock button centered at full dock width.
 The PIN delete control has no raised circle. On iOS, use the exported default-
 weight `delete.backward.fill` at its natural 35⅔×29⅓-point extent (28-point
 symbol configuration), with platform button press feedback. Android retains

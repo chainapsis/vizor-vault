@@ -512,7 +512,10 @@ void main() {
             } else {
               expect(
                 tester.getRect(title).top,
-                closeTo(restingTitleTop - 8 * t, .01),
+                inInclusiveRange(restingTitleTop - 16, restingTitleTop - 8 * t),
+                reason:
+                    'Paired forms can spend the remaining heading inset '
+                    'to preserve the field and rule spacing above the IME.',
               );
             }
             expect(tester.takeException(), isNull);
