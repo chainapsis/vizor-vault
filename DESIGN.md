@@ -453,6 +453,9 @@ masks in the same option geometry, without word labels or option action ids.
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.
+Keep Settings navigation chrome fully opaque on entry and return, including
+About and update pages. Reveal Settings content only on its first entry;
+returning from a pushed page or switching back does not replay that Reveal.
 Stagger separate header, body and action regions when the screen uses them.
 Keep the setup canvas opaque and the progress value continuous within the
 same setup. Reduce Motion removes travel and stagger, allowing a short fade
@@ -461,7 +464,7 @@ or an immediate change.
 Keep Home still and fully opaque when Scan opens and closes. Fade the scrim and
 card together using ease-in-out on entry and Flutter easeOut on remaining
 progress during return. Rebuilding the shell after concealment must not replay
-a Home fade; actual Home/Settings section switches retain their entrance.
+a Home fade; actual Home section switches retain their entrance.
 Request and address scanner chrome share one 800 ms entry clock: brackets settle from
 1.15 scale over 80–576 ms, the prompt fades and rises 6 points over 260–640 ms,
 and safety/Cancel fades and rises 12 points over 320–720 ms. Looking brackets

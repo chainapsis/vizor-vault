@@ -39,7 +39,7 @@ void main() {
     },
   );
   testWidgets(
-    'untouched adding Welcome Back returns to native entry after Lock',
+    'untouched addition explanation Back returns to Settings without Lock',
     (tester) async {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
@@ -58,11 +58,12 @@ void main() {
       rig.vault.onEntry = () async => const VaultEntryCancelled();
       await tester.tap(back);
       await tester.pumpAndSettle();
-      expect(rig.app.walletEntryState, WalletEntryState.closed);
-      expect(rig.app.hasLockedVault, isFalse);
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.vault.walletLocks, 1);
-      expect(rig.vault.authenticatedInspections, 2);
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.section, AppSection.settings);
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.vault.authenticatedInspections, 1);
     },
   );
   testWidgets('wallet status screens have only approved copy and actions', (

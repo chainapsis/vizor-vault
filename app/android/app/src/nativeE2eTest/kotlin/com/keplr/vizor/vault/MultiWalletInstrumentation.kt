@@ -385,12 +385,14 @@ class MultiWalletInstrumentation : Instrumentation() {
             openedHome()
             check(flutterNode("vault.screen.account_export") == null)
         }
-        fun continueSetupPreparation(create: Boolean) {
+        fun continueSetupPreparation(create: Boolean, additionalVault: Boolean = false) {
             val entry = if (create) "vault.setup.create" else "vault.setup.restore"
-            awaitCondition("h1-how-continue") {
-                flutterNode("vault.setup.how_continue") != null
+            if (!additionalVault) {
+                awaitCondition("h1-how-continue") {
+                    flutterNode("vault.setup.how_continue") != null
+                }
+                clickFlutter("vault.setup.how_continue")
             }
-            clickFlutter("vault.setup.how_continue")
             awaitCondition("h1-prepare-check-protection") {
                 flutterNode("vault.setup.check_protection") != null
             }
@@ -415,8 +417,12 @@ class MultiWalletInstrumentation : Instrumentation() {
             // Settings owns the real Dart addition route and its single native transfer.
             clickFlutter("vault.settings.entry")
             clickFlutter("vault.settings.add_wallet", scrollToReveal = true)
+            awaitCondition("addition-introduction") {
+                flutterNode("vault.setup.how_continue") != null
+            }
+            clickFlutter("vault.setup.how_continue")
             clickFlutter("vault.setup.create")
-            continueSetupPreparation(create = true)
+            continueSetupPreparation(create = true, additionalVault = true)
             enterSetAndConfirmPasscode(activity)
             awaitCondition("setup-duplicate-before-words") {
                 CredentialUi(this).hasLabel("Another vault uses this PIN. Choose a different PIN.")
@@ -428,10 +434,14 @@ class MultiWalletInstrumentation : Instrumentation() {
                 })
             }
             CredentialUi(this).back()
-            // The real setup cancellation drains its owner before Dart reopens entry.
-            awaitCondition("setup-duplicate-cancelled-returned-to-entry") {
+            // Cancellation revokes the claimed owner and leaves a public Welcome.
+            awaitCondition("setup-duplicate-cancelled-returned-to-welcome") {
                 descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay && it.isShown } &&
-                    CredentialUi(this).hasLabel("Vizor Vault")
+                    flutterNode("vault.screen.welcome") != null
+            }
+            clickFlutter("vault.action.back")
+            awaitCondition("setup-cancelled-explicit-back-to-entry") {
+                CredentialUi(this).hasLabel("Vizor Vault")
             }
             submitPasscode()
             openedHome()
