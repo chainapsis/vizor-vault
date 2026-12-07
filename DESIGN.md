@@ -452,7 +452,11 @@ has zero docked inset; Android receives geometry without an iOS check control.
 Ordinary focus loss retains the chosen reveal state; submission, route exit,
 input retirement, lock and lifecycle interruption still clear and hide it.
 PIN feedback never fills an empty dot: retry dots reflect only newly entered
-digits, including while the error message remains visible.
+digits. The first accepted PIN or password edit dismisses the form's previous
+error message and danger styling; retry dots use normal ink. Focus, reveal,
+selection-only updates and rejected or blocked edits leave feedback visible.
+A new native rejection restores feedback on a fresh empty form. Dismissing
+presentation feedback never changes the native attempt budget or delay gate.
 The PIN delete control has no raised circle. On iOS, use the exported default-
 weight `delete.backward.fill` at its natural 35⅔×29⅓-point extent (28-point
 symbol configuration), with platform button press feedback. Android retains

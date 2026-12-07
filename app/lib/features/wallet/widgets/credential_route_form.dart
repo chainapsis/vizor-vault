@@ -58,6 +58,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   bool _retired = false;
   bool _focused = false;
   bool _feedbackAnimated = false;
+  bool _feedbackDismissed = false;
   bool _revealScheduled = false;
   double _passwordRevealTail = 0;
   final _shake = GlobalKey<ShakerState>();
@@ -68,6 +69,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   bool get _enabled => !_retired && widget.controller.inputEnabled;
   bool get _checking =>
       widget.controller.phase == CredentialRoutePhase.checking;
+  CredentialFeedback get _visibleFeedback =>
+      _feedbackDismissed ? CredentialFeedback.none : frame.feedback;
 
   @override
   void initState() {
@@ -230,6 +233,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   void _digit(int digit) {
     if (!_enabled || _count == 6 || digit < 0 || digit > 9) return;
+    _feedbackDismissed = true;
     _pin![_count++] = 0x30 + digit;
     if (_count == 6) {
       final owned = _pin!;
@@ -241,7 +245,14 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   void _delete() {
     if (!_enabled || _count == 0) return;
-    setState(() => _pin![--_count] = 0);
+    setState(() {
+      _feedbackDismissed = true;
+      _pin![--_count] = 0;
+    });
+  }
+
+  void _passwordChanged() {
+    if (_enabled) setState(() => _feedbackDismissed = true);
   }
 
   bool _passwordReady(VaultPasswordController input) {
@@ -323,7 +334,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   String? get _feedback {
     final password = frame.method == CredentialMethod.password;
-    return switch (frame.feedback) {
+    return switch (_visibleFeedback) {
       CredentialFeedback.none => null,
       CredentialFeedback.biometricCancelled =>
         'Authentication was cancelled. Try again.',
@@ -646,7 +657,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                                     child: VaultPinDots(
                                       length: _count,
                                       error:
-                                          frame.feedback !=
+                                          _visibleFeedback !=
                                           CredentialFeedback.none,
                                     ),
                                   ),
@@ -687,11 +698,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   Widget build(BuildContext context) {
     if (_enabled &&
         !_feedbackAnimated &&
-        frame.feedback != CredentialFeedback.none &&
-        frame.feedback != CredentialFeedback.delayed) {
+        _visibleFeedback != CredentialFeedback.none &&
+        _visibleFeedback != CredentialFeedback.delayed) {
       _feedbackAnimated = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !MediaQuery.disableAnimationsOf(context)) {
+        if (mounted &&
+            _visibleFeedback != CredentialFeedback.none &&
+            !MediaQuery.disableAnimationsOf(context)) {
           _shake.currentState?.shake();
         }
       });
@@ -748,9 +761,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     final pin = frame.method == CredentialMethod.pin;
     final confirmationError =
         frame.combinedPassword &&
-        frame.feedback == CredentialFeedback.confirmationMismatch;
+        _visibleFeedback == CredentialFeedback.confirmationMismatch;
     final passwordError =
-        !confirmationError && frame.feedback != CredentialFeedback.none;
+        !confirmationError && _visibleFeedback != CredentialFeedback.none;
     final progress = pin ? 0.0 : KeyboardInsetScope.progressOf(context);
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
@@ -807,7 +820,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                                   textInputAction: frame.combinedPassword
                                       ? TextInputAction.next
                                       : TextInputAction.done,
-                                  onChanged: () => setState(() {}),
+                                  onChanged: _passwordChanged,
                                   onSubmitted: frame.combinedPassword
                                       ? () {
                                           if (_enabled) {
@@ -834,7 +847,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                                     enabled: _enabled,
                                     error: confirmationError,
                                     focusNode: _confirmationFocus,
-                                    onChanged: () => setState(() {}),
+                                    onChanged: _passwordChanged,
                                     onSubmitted: _submitPassword,
                                   ),
                                 ),
