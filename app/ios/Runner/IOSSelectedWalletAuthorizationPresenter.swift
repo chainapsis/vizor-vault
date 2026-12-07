@@ -14,6 +14,11 @@ protocol IOSSelectedWalletAuthorizationHost: AnyObject {
   func selectedAuthorizationPresentationSource() -> UIViewController?
   func selectedAuthorizationPhrasePresenter() -> IOSPhraseViewController?
   func selectedAuthorizationDidCancelPhrase(from presenter: UIViewController)
+  func selectedAuthorizationPresentCredential(_ prompt: IOSCredentialPrompt,
+    flow: IOSCredentialFlow, from presenter: UIViewController,
+    signing: [String: Any]?, current: @escaping () -> Bool) throws
+  func awaitCredentialBiometrics(deadline: TimeInterval,
+    current: @escaping () -> Bool) throws
 }
 
 /// Owns the one native PIN/password presentation that can produce a selected-
@@ -169,19 +174,13 @@ final class IOSSelectedWalletAuthorizationPresenter {
       }
       return true
     }
-    let detail: String
-    if request.isPhrase {
-      detail = host.selectedAuthorizationPhrasePresenter()?.pinWalletName(for: selectedSession)
-        .map(IOSNativeCopy.walletPINNamedPhraseDetail) ?? IOSNativeCopy.walletPINPhraseDetail
-    } else if case .protectedRead(let read) = request {
-      detail = read.displayDetail ?? IOSNativeCopy.walletPINSignDetail
-    } else {
-      detail = IOSNativeCopy.walletPINAccountDetail
-    }
+    let signing: [String: Any]?
+    if case .protectedRead(let read) = request, !request.isPhrase {
+      signing = read.displayDetail ?? ["kind": "request"]
+    } else { signing = nil }
     let cleanup = GrantCleanup()
     let next = IOSWalletPINAttemptFlow(
       purpose: .authorize,
-      authorizationDetail: detail,
       credentialMethod: credentialMethod,
       worker: worker,
       presenter: { controller in
@@ -190,7 +189,9 @@ final class IOSSelectedWalletAuthorizationPresenter {
               !presenter.isBeingDismissed else {
           throw IOSVaultFailure.inactive
         }
-        presenter.present(controller, animated: false)
+        try host.selectedAuthorizationPresentCredential(controller,
+          flow: request.isPhrase ? .phrase : request.isReveal ? .account : .signing,
+          from: presenter, signing: signing, current: current)
       },
       attempt: { [store] pin, attemptCurrent in
         let result: IOSWalletAttemptResult
@@ -198,11 +199,19 @@ final class IOSSelectedWalletAuthorizationPresenter {
           result = try store.verifyAccountReveal(
             pin: pin, lease: request.material, selectedSession: selectedSession,
             policy: policy, deadline: deadline,
+            willPromptBiometrics: { _ in
+              try host.awaitCredentialBiometrics(deadline: deadline,
+                current: { current() && attemptCurrent() })
+            },
             current: { current() && attemptCurrent() })
         } else {
           result = try store.reauthorizeSelected(
             pin: pin, intent: request.material, selectedSession: selectedSession,
             policy: policy, deadline: deadline,
+            willPromptBiometrics: { _ in
+              try host.awaitCredentialBiometrics(deadline: deadline,
+                current: { current() && attemptCurrent() })
+            },
             current: { current() && attemptCurrent() })
         }
         return cleanup.retainGrant(from: result)

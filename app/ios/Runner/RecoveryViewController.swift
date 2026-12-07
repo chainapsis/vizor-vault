@@ -2,7 +2,7 @@ import CoreText
 import UIKit
 
 enum IOSVaultIcon: String, CaseIterable {
-  case back, check, close, eye, shield, warning
+  case back, check, close, shield, warning
   case chevronRight = "chevron_right"
 
   var image: UIImage {
@@ -65,7 +65,7 @@ final class IOSRecoveryAdmission {
 /// Native secret UI. Word input stays in this controller and is never sent to
 /// Flutter. State restoration, correction, smart punctuation and third-party
 /// keyboards are disabled. Screen capture prevention is not promised.
-final class IOSRecoveryViewController: UIViewController {
+final class IOSRecoveryViewController: UIViewController, IOSCredentialNativeParent {
   enum CaptureState { case safe, captured, unknown }
   private let mode: IOSRecoverySession.Mode
   private let idle: IOSIdlePreferenceController
@@ -77,6 +77,8 @@ final class IOSRecoveryViewController: UIViewController {
   private var session: IOSRecoverySession?
   private var submission: IOSRecoverySubmission?
   private var closed = false
+  private var credentialOverlaySuspended = false
+  var credentialPublicHandoff: (() -> Bool)?
   private var setupWordsRevealed = false
   private var started = false
   private var setupReadyForRecovery = false
@@ -203,7 +205,7 @@ final class IOSRecoveryViewController: UIViewController {
     self.cleanupFailure = cleanupFailure
     self.completion = completion
     super.init(nibName: nil, bundle: nil)
-    modalPresentationStyle = .fullScreen
+    modalPresentationStyle = .overFullScreen
     isModalInPresentation = true
     restorationIdentifier = nil
   }
@@ -306,8 +308,11 @@ final class IOSRecoveryViewController: UIViewController {
       setupChoiceSuspended = false
       view.accessibilityElementsHidden = false
       disappearanceStarted = false; disappeared = false
-      do { try committer.resumeSetupCredential() }
-      catch { finish(.failure((error as? IOSVaultFailure) ?? .native)) }
+      afterCredentialPresentationCompletes { [weak self] in
+        guard let self else { return }
+        do { try self.committer.resumeSetupCredential() }
+        catch { self.finish(.failure((error as? IOSVaultFailure) ?? .native)) }
+      }
       return
     }
     guard !started else { return }
@@ -320,14 +325,36 @@ final class IOSRecoveryViewController: UIViewController {
     guard captureState() == .safe else { finish(.failure(captureFailure)); return }
     guard UIApplication.shared.applicationState == .active else { finish(.failure(.inactive)); return }
     started = true
-    committer.beginSetup { [weak self] result in
-      guard let self, !self.closed else { return }
-      switch result {
-      case .success:
-        self.setupReadyForRecovery = true
-        self.resumeSetupWhenForeground()
-      case .failure(let failure): self.finish(.failure(failure))
+    afterCredentialPresentationCompletes { [weak self] in
+      guard let self else { return }
+      self.committer.beginSetup { [weak self] result in
+        guard let self, !self.closed else { return }
+        switch result {
+        case .success:
+          self.setupReadyForRecovery = true
+          self.resumeSetupWhenForeground()
+        case .failure(let failure): self.finish(.failure(failure))
+        }
       }
+    }
+  }
+
+  /// UIKit still marks a controller as being presented inside viewDidAppear.
+  /// Keep its shield/owner intact until that exact transition completes; the
+  /// shared input surface requires a stable native hierarchy before admission.
+  private func afterCredentialPresentationCompletes(_ action: @escaping () -> Void) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.closed else { return }
+      let complete = { [weak self] in
+        guard let self, !self.closed else { return }
+        guard self.credentialSuccessorIsCurrent, !self.isBeingPresented,
+              !self.isBeingDismissed, self.captureState() == .safe,
+              self.foregroundIsActive else { self.finish(.failure(.inactive)); return }
+        action()
+      }
+      if self.isBeingPresented, let transition = self.transitionCoordinator {
+        transition.animate(alongsideTransition: nil) { _ in complete() }
+      } else { complete() }
     }
   }
 
@@ -341,6 +368,7 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func resumeSetupWhenForeground() {
     guard setupReadyForRecovery, !closed else { return }
+    guard !credentialOverlaySuspended || mode == .create else { shield.isHidden = false; return }
     guard let window = attachedWindow, let scene = attachedScene,
           window === view.window, scene === view.window?.windowScene else {
       finish(.failure(.unavailable)); return
@@ -353,6 +381,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func showRecoveryAfterPIN() {
+    if credentialOverlaySuspended && mode != .create { setupReadyForRecovery = true; return }
     guard displayIsSafe() else { finish(.failure(captureFailure)); return }
     do {
       try IOSRecoveryStyle.registerFonts()
@@ -371,6 +400,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func revealRecoveryContent(continuingPublicBackup: Bool = false) {
+    guard !credentialOverlaySuspended else { shield.isHidden = false; return }
     do {
       view.accessibilityElementsHidden = false
       idle.beginSecret(owner: secretWakeOwner)
@@ -420,6 +450,40 @@ final class IOSRecoveryViewController: UIViewController {
   private var closeFailure: IOSVaultFailure {
     session?.phase == .confirmationExhausted ? .backupExhausted : .cancelled
   }
+
+  var credentialSuccessorIsCurrent: Bool {
+    !closed && started && attachedWindow === viewIfLoaded?.window &&
+      attachedScene === viewIfLoaded?.window?.windowScene
+  }
+
+  func suspendForCredential() throws {
+    precondition(Thread.isMainThread)
+    guard credentialSuccessorIsCurrent, !credentialOverlaySuspended else { throw IOSVaultFailure.inactive }
+    credentialOverlaySuspended = true
+    view.endEditing(true)
+    shield.isHidden = false
+    view.accessibilityElementsHidden = true
+    entryAppearance.conceal()
+  }
+
+  func prepareCredentialSuccessor() -> Bool {
+    precondition(Thread.isMainThread)
+    guard credentialOverlaySuspended, credentialSuccessorIsCurrent else { return false }
+    shield.isHidden = false
+    view.accessibilityElementsHidden = true
+    view.layoutIfNeeded()
+    return shield.superview === view && shield.frame.contains(view.bounds) && !view.bounds.isEmpty
+  }
+
+  func resumeAfterCredential() {
+    precondition(Thread.isMainThread)
+    guard credentialOverlaySuspended else { return }
+    credentialOverlaySuspended = false
+    if setupReadyForRecovery { resumeSetupWhenForeground() }
+    else if session != nil && !closed && !setupChoiceSuspended && !publicBackupSuspended && displayIsSafe() {
+      revealRecoveryContent()
+    }
+  }
   func close() { precondition(Thread.isMainThread); finish(.failure(closeFailure)) }
   func interrupt() { precondition(Thread.isMainThread); interruptSetup() }
 
@@ -427,6 +491,10 @@ final class IOSRecoveryViewController: UIViewController {
   /// Admission, checked setup state and the committer remain owned natively.
   func returnToSetupChoice(completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
+    if credentialOverlaySuspended {
+      guard credentialPublicHandoff?() == true else { finish(.failure(.unavailable)); return }
+      credentialOverlaySuspended = false; credentialPublicHandoff = nil
+    }
     guard !closed, started, session == nil, !setupChoiceHandoff,
           let presenter = presentingViewController, displayIsSafe(), foregroundIsActive,
           let cover = IOSNativeReturnMotion.install(over: self) else {
@@ -453,18 +521,23 @@ final class IOSRecoveryViewController: UIViewController {
     }
   }
 
-  func acknowledgeSetupChoiceFrame() -> Bool {
+  func acknowledgeSetupChoiceFrame(retireCredentialCover: ((UIView) -> Bool)? = nil) -> Bool {
     precondition(Thread.isMainThread)
     guard !closed, !setupChoiceHandoff, presentingViewController == nil,
           viewIfLoaded?.window == nil, !started || setupChoiceSuspended || publicBackupSuspended else { return false }
     if let initialSetupCover {
-      guard initialSetupCover.acknowledge() else { return false }
+      guard initialSetupCover.acknowledge(retireCredentialCover: retireCredentialCover) else { return false }
       self.initialSetupCover = nil
       return true
     }
     guard started else { return false }
-    guard let cover = returnCover, cover.window === attachedWindow,
-          cover.superview === attachedWindow, !cover.isHidden, cover.alpha == 1 else { return false }
+    guard let window = attachedWindow, let cover = returnCover, cover.window === window,
+          cover.superview === window, !cover.isHidden, cover.isOpaque, cover.alpha == 1,
+          !window.bounds.isEmpty,
+          cover.convert(cover.bounds, to: window).contains(window.bounds) else { return false }
+    if window.subviews.last !== cover {
+      guard retireCredentialCover?(cover) == true, window.subviews.last === cover else { return false }
+    }
     returnCover = nil
     IOSNativeReturnMotion.revealFlutter(behind: cover)
     return true
@@ -512,6 +585,10 @@ final class IOSRecoveryViewController: UIViewController {
   /// Retain the draft/proof/root while removing only the exact secret child.
   /// No word-bearing retry or restore form is eligible for this public handoff.
   private func handoffBackup(_ phase: IOSSetupBackupPhase) {
+    if credentialOverlaySuspended {
+      guard credentialPublicHandoff?() == true else { finish(.failure(.unavailable)); return }
+      credentialOverlaySuspended = false; credentialPublicHandoff = nil
+    }
     guard mode == .create, !closed, let session, let publicSetupTransition,
           let source = publicSetupPresenter, !setupChoiceHandoff else { return }
     let valid: Bool
@@ -2707,14 +2784,18 @@ final class IOSSetupFrameCover {
     self.cover = cover; previouslyHidden = view.accessibilityElementsHidden
   }
 
-  func acknowledge() -> Bool {
+  func acknowledge(retireCredentialCover: ((UIView) -> Bool)? = nil) -> Bool {
     precondition(Thread.isMainThread)
     guard !released, let presenter, let sourceView, let window, let scene,
           presenter.viewIfLoaded === sourceView, sourceView.window === window,
           window.windowScene === scene, presenter.presentedViewController == nil,
           !presenter.isBeingPresented, !presenter.isBeingDismissed,
-          cover.superview === window, cover.window === window, window.subviews.last === cover,
-          !cover.isHidden, cover.isOpaque, cover.alpha == 1 else { return false }
+          cover.superview === window, cover.window === window,
+          !cover.isHidden, cover.isOpaque, cover.alpha == 1,
+          !window.bounds.isEmpty, cover.convert(cover.bounds, to: window).contains(window.bounds) else { return false }
+    if window.subviews.last !== cover {
+      guard retireCredentialCover?(cover) == true, window.subviews.last === cover else { return false }
+    }
     released = true
     sourceView.accessibilityElementsHidden = previouslyHidden
     IOSNativeReturnMotion.revealFlutter(behind: cover)
@@ -2743,6 +2824,7 @@ enum IOSNativeReturnMotion {
     let cover = UIView(frame: .zero)
     cover.translatesAutoresizingMaskIntoConstraints = false
     cover.backgroundColor = IOSRecoveryStyle.ground
+    cover.isOpaque = true
     cover.isUserInteractionEnabled = true
     cover.accessibilityElementsHidden = true
     window.addSubview(cover)

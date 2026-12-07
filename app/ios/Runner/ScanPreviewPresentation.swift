@@ -166,42 +166,27 @@ final class IOSPrivacyCoverAppearance {
     animator.startAnimation()
   }
 
-  func setWalletLockFailureGuidance(_ visible: Bool, in window: UIWindow, tag: Int) {
+  /// An exact native opaque successor already covers this same window. Retire
+  /// only our directly adjacent cover, including its pending fade generation.
+  /// Unknown intervening/top layers and unsafe callers cannot remove anything.
+  func retireUnderOpaqueSuccessor(in window: UIWindow, tag: Int, successor: UIView,
+    foregroundActive: Bool, captureSafe: Bool, cleanupRequiresCover: Bool) -> Bool {
     precondition(Thread.isMainThread)
-    guard let cover = window.viewWithTag(tag), cover.superview === window else { return }
-    let guidanceTag = 0x4C4F434B
-    if !visible {
-      cover.viewWithTag(guidanceTag)?.removeFromSuperview()
-      cover.subviews.compactMap { $0 as? UIImageView }.forEach { $0.isHidden = false }
-      cover.accessibilityElementsHidden = true
-      cover.accessibilityViewIsModal = false
-      return
-    }
+    guard foregroundActive, captureSafe, !cleanupRequiresCover,
+          successor.superview === window, !successor.isHidden, successor.isOpaque,
+          successor.alpha == 1, !window.bounds.isEmpty,
+          successor.convert(successor.bounds, to: window).contains(window.bounds) else { return false }
+    guard let cover = window.viewWithTag(tag) else { return window.subviews.last === successor }
+    guard cover !== successor, cover.superview === window, window.subviews.last === cover,
+          let index = window.subviews.firstIndex(where: { $0 === successor }),
+          index + 1 < window.subviews.count, window.subviews[index + 1] === cover else { return false }
     cancelRemoval(in: window)
-    restoreOpaque(cover, in: window)
-    cover.subviews.compactMap { $0 as? UIImageView }.forEach { $0.isHidden = true }
-    cover.accessibilityElementsHidden = false
-    cover.accessibilityViewIsModal = true
-    guard cover.viewWithTag(guidanceTag) == nil else { return }
-    let guidance = UILabel()
-    guidance.tag = guidanceTag
-    guidance.text = IOSNativeCopy.walletLockUnconfirmed
-    guidance.font = UIFontMetrics(forTextStyle: .body).scaledFont(
-      for: .systemFont(ofSize: 16))
-    guidance.adjustsFontForContentSizeCategory = true
-    guidance.textColor = IOSRecoveryStyle.heading
-    guidance.textAlignment = .center
-    guidance.numberOfLines = 0
-    guidance.isAccessibilityElement = true
-    guidance.accessibilityIdentifier = "vault.native.wallet.lock_failure"
-    guidance.translatesAutoresizingMaskIntoConstraints = false
-    cover.addSubview(guidance)
-    NSLayoutConstraint.activate([
-      guidance.leadingAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.leadingAnchor, constant: 32),
-      guidance.trailingAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.trailingAnchor, constant: -32),
-      guidance.centerYAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.centerYAnchor),
-    ])
+    guard window.viewWithTag(tag) === cover, cover.superview === window else { return false }
+    cover.removeFromSuperview()
+    return window.subviews.last === successor
   }
+
+
 
   private func cancelRemoval(in window: UIWindow) {
     guard let removal = removals.removeValue(forKey: ObjectIdentifier(window)) else { return }
@@ -251,14 +236,19 @@ final class IOSScanPreviewHost: UIView {
     IOSPrivacyCoverAppearance.makeCover(frame: frame)
   }
 
-  static func setWalletLockFailureGuidance(_ visible: Bool, in window: UIWindow) {
-    privacyCoverAppearance.setWalletLockFailureGuidance(visible, in: window, tag: privacyCoverTag)
-  }
+
 
   static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,
                                        cleanupRequiresCover: Bool) {
     privacyCoverAppearance.removeIfSafe(in: window, tag: privacyCoverTag,
       foregroundActive: window.windowScene?.activationState == .foregroundActive,
+      captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover)
+  }
+
+  static func retirePrivacyCover(in window: UIWindow, under successor: UIView,
+                                captureSafe: Bool, cleanupRequiresCover: Bool) -> Bool {
+    privacyCoverAppearance.retireUnderOpaqueSuccessor(in: window, tag: privacyCoverTag,
+      successor: successor, foregroundActive: window.windowScene?.activationState == .foregroundActive,
       captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover)
   }
 }

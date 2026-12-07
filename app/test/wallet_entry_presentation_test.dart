@@ -9,9 +9,11 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
 import 'package:vizor_vault/core/native/secret_route_client.dart';
 import 'package:vizor_vault/core/native/secret_route_contract.dart';
@@ -91,6 +93,50 @@ class _Names implements AccountDisplayNameClient {
   Future<void> save(AccountDisplayName value) async {}
   @override
   Future<void> clear() async {}
+}
+
+String _nextSelection({int steps = 1}) {
+  final current = WalletSelectionController.latest ?? '0000000000000000';
+  final value =
+      BigInt.parse(
+        [for (var i = 7; i >= 0; i--) current.substring(i * 2, i * 2 + 2)]
+            .join(),
+        radix: 16,
+      ) +
+      BigInt.from(steps);
+  final hex = value.toRadixString(16).padLeft(16, '0');
+  return [for (var i = 7; i >= 0; i--) hex.substring(i * 2, i * 2 + 2)].join();
+}
+
+class _SummaryReads {
+  _SummaryReads(
+    this.session, {
+    this.failCapture = false,
+    this.failSummary = false,
+  });
+  final String session;
+  final bool failCapture, failSummary;
+  int captures = 0;
+  int summaries = 0;
+
+  void install() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(PlatformCapabilityClient.channel, (
+          call,
+        ) async {
+          if (call.method == 'walletSelectionSession') {
+            captures++;
+            if (failCapture) throw PlatformException(code: 'vault_inactive');
+            return {'version': 1, 'session': session};
+          }
+          if (call.method == 'selectedWalletSummary') {
+            summaries++;
+            if (failSummary) throw PlatformException(code: 'vault_inactive');
+            return {'version': 2, 'number': 2, 'count': 3};
+          }
+          return null;
+        });
+  }
 }
 
 class _Rig {
@@ -995,14 +1041,241 @@ void main() {
     );
   }
 
-  for (final terminalFirst in [true, false]) {
+  for (final failure in ['capture', 'summary']) {
+    test('PIN change refresh failure stays completed: $failure', () async {
+      final r = rig();
+      await r.app.refreshInventory();
+      r.app.selectSection(AppSection.settings);
+      final reads = _SummaryReads(
+        _nextSelection(),
+        failCapture: failure == 'capture',
+        failSummary: failure == 'summary',
+      )..install();
+      final terminal = Completer<PasscodeChangeOutcome>();
+      r.vault.onChangePasscode = (_) => terminal.future;
+      final change = r.app.changeVaultCredential();
+      bind(r, 'change', purpose: 'current');
+      final waiting = r.entries.emit(200, surface: WalletEntrySurface.waiting);
+      terminal.complete(PasscodeChangeOutcome.changed);
+      await change;
+      expect(reads.captures, 0);
+      expect(r.app.canRetireCredentialWaiting, isTrue);
+      r.app.acknowledgeCredentialSuccessor(waiting.frame);
+      await _flush();
+      await _flush();
+      expect(reads.captures, 1);
+      expect(r.app.pendingPublicWalletEntryFrame, isNull);
+      expect(r.app.walletSecurityMessage, AppMessage.vaultCredentialChanged);
+      expect(r.app.stage, AppStage.shell);
+      expect(r.app.busy, isFalse);
+      r.app.acknowledgeCredentialSuccessor(waiting.frame);
+      await _flush();
+      expect(reads.captures, 1);
+    });
+  }
+
+  for (final leaveSection in [false, true]) {
+    test(
+      'PIN change missing ACK refreshes on next entry: leaveSection=$leaveSection',
+      () async {
+        final r = rig();
+        await r.app.refreshInventory();
+        r.app.selectSection(AppSection.settings);
+        final reads = _SummaryReads(_nextSelection())..install();
+        final terminal = Completer<PasscodeChangeOutcome>();
+        r.vault.onChangePasscode = (_) => terminal.future;
+        final change = r.app.changeVaultCredential();
+        bind(r, 'change', purpose: 'current');
+        final waiting = r.entries.emit(
+          200,
+          surface: WalletEntrySurface.waiting,
+        );
+        terminal.complete(PasscodeChangeOutcome.changed);
+        await change;
+        expect(reads.captures, 0);
+        expect(r.app.canRetireCredentialWaiting, isTrue);
+        if (leaveSection) {
+          r.app.selectSection(AppSection.home);
+          expect(r.app.canRetireCredentialWaiting, isFalse);
+          r.app.acknowledgeCredentialSuccessor(waiting.frame);
+        }
+        expect(reads.captures, 0);
+        expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+        await r.app.lockWallet();
+        await _flush();
+        await _flush();
+        expect(r.vault.walletLocks, 1);
+        expect(r.app.hasViewingContext, isTrue);
+        expect(r.app.pendingPublicWalletEntryFrame, isNull);
+        expect(reads.captures, 1);
+        expect(reads.summaries, 1);
+        expect(r.app.selectedWalletNumber, 2);
+        expect(r.app.savedWalletCount, 3);
+      },
+    );
+  }
+
+  test('PIN change successor rejects a foreign selection before ACK', () async {
+    final r = rig();
+    await r.app.refreshInventory();
+    r.app.selectSection(AppSection.settings);
+    WalletSelectionController.observe(_nextSelection());
+    final reads = _SummaryReads(_nextSelection())..install();
+    final terminal = Completer<PasscodeChangeOutcome>();
+    r.vault.onChangePasscode = (_) => terminal.future;
+    final change = r.app.changeVaultCredential();
+    bind(r, 'change', purpose: 'current');
+    final waiting = r.entries.emit(200, surface: WalletEntrySurface.waiting);
+    terminal.complete(PasscodeChangeOutcome.changed);
+    await change;
+    expect(r.app.canRetireCredentialWaiting, isTrue);
+    WalletSelectionController.observe(_nextSelection(steps: 2));
+    expect(r.app.canRetireCredentialWaiting, isFalse);
+    r.app.acknowledgeCredentialSuccessor(waiting.frame);
+    await _flush();
+    expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+    expect(reads.captures, 0);
+  });
+
+  test('PIN change late result cannot revive a retired wallet', () async {
+    final r = rig();
+    await r.app.refreshInventory();
+    r.app.selectSection(AppSection.settings);
+    final reads = _SummaryReads(_nextSelection())..install();
+    final terminal = Completer<PasscodeChangeOutcome>();
+    r.vault.onChangePasscode = (_) => terminal.future;
+    final change = r.app.changeVaultCredential();
+    bind(r, 'change', purpose: 'current');
+    final waiting = r.entries.emit(200, surface: WalletEntrySurface.waiting);
+    final epoch = r.app.walletPresentationEpoch;
+    r.selections.retire(1);
+    terminal.complete(PasscodeChangeOutcome.changed);
+    await change;
+    expect(r.app.walletPresentationEpoch, greaterThan(epoch));
+    expect(r.app.hasViewingContext, isFalse);
+    expect(r.app.walletSecurityMessage, isNull);
+    expect(r.app.canRetireCredentialWaiting, isFalse);
+    r.app.acknowledgeCredentialSuccessor(waiting.frame);
+    expect(r.app.pendingPublicWalletEntryFrame, isNull);
+    expect(reads.captures, 0);
+  });
+
+  for (final sample in [
+    (
+      name: 'cancelled control',
+      outcome: PasscodeChangeOutcome.cancelled,
+      advance: false,
+    ),
+    (
+      name: 'unchanged selection control',
+      outcome: PasscodeChangeOutcome.changed,
+      advance: false,
+    ),
+    (
+      name: 'committed selection advances',
+      outcome: PasscodeChangeOutcome.changed,
+      advance: true,
+    ),
+  ].indexed) {
+    test('PIN change waiting: ${sample.$2.name}', () async {
+      final r = rig();
+      await r.app.refreshInventory();
+      r.app.selectSection(AppSection.settings);
+      expect(r.app.canManageWalletSecurity, isTrue);
+      final before = _nextSelection();
+      WalletSelectionController.observe(before);
+      final after = sample.$2.advance ? _nextSelection() : before;
+      final capture = Completer<Object?>();
+      var captureCalls = 0;
+      var summaryCalls = 0;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(PlatformCapabilityClient.channel, (
+        call,
+      ) async {
+        if (call.method == 'walletSelectionSession') {
+          captureCalls++;
+          return capture.future;
+        }
+        if (call.method == 'selectedWalletSummary') {
+          summaryCalls++;
+          return {'version': 2, 'number': 1, 'count': 1};
+        }
+        return null;
+      });
+      final terminal = Completer<PasscodeChangeOutcome>();
+      r.vault.onChangePasscode = (_) => terminal.future;
+      final change = r.app.changeVaultCredential();
+      bind(r, 'change', purpose: 'current');
+      final waiting = r.entries.emit(200, surface: WalletEntrySurface.waiting);
+      expect(r.app.canRetireCredentialWaiting, isFalse);
+      terminal.complete(sample.$2.outcome);
+      await change;
+      // The terminal callback arrived and all shell/busy gates pass.
+      expect(r.app.stage, AppStage.shell);
+      expect(r.app.hasLockedVault, isTrue);
+      expect(r.app.hasViewingContext, isTrue);
+      expect(r.app.busy, isFalse);
+      expect(r.app.inventoryBusy, isFalse);
+      expect(r.app.canRetireCredentialWaiting, isTrue);
+      expect(WalletSelectionController.latest, before);
+      expect(captureCalls, 0);
+      capture.complete({'version': 1, 'session': after});
+      await _flush();
+      await _flush();
+      expect(captureCalls, 0);
+      expect(r.app.stage, AppStage.shell);
+      expect(r.app.busy, isFalse);
+      expect(r.app.hasViewingContext, isTrue);
+      expect(r.app.canRetireCredentialWaiting, isTrue);
+      for (var frame = 0; frame < 5; frame++) {
+        await _flush();
+        expect(r.app.canRetireCredentialWaiting, isTrue);
+      }
+      r.app.acknowledgeCredentialSuccessor(waiting.frame);
+      await _flush();
+      await _flush();
+      expect(
+        captureCalls,
+        sample.$2.outcome == PasscodeChangeOutcome.changed ? 1 : 0,
+      );
+      expect(summaryCalls, captureCalls);
+      expect(WalletSelectionController.latest, after);
+      expect(r.app.pendingPublicWalletEntryFrame, isNull);
+    });
+  }
+
+  for (final sample in [
+    (terminalFirst: true, selectionAdvances: false),
+    (terminalFirst: false, selectionAdvances: false),
+    (terminalFirst: true, selectionAdvances: true),
+    (terminalFirst: false, selectionAdvances: true),
+  ].indexed) {
+    final terminalFirst = sample.$2.terminalFirst;
+    final selectionAdvances = sample.$2.selectionAdvances;
     testWidgets(
-      'Settings waiting needs terminal result and secret release, terminalFirst=$terminalFirst',
+      'PIN change presenter: terminalFirst=$terminalFirst selectionAdvances=$selectionAdvances',
       (tester) async {
         final r = rig();
         await r.app.refreshInventory();
         r.app.selectSection(AppSection.settings);
         expect(r.app.canManageWalletSecurity, isTrue);
+        final before = _nextSelection();
+        WalletSelectionController.observe(before);
+        final after = _nextSelection();
+        final capture = Completer<Object?>();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(PlatformCapabilityClient.channel, (
+              call,
+            ) async {
+              if (call.method == 'walletSelectionSession') {
+                return capture.future;
+              }
+              if (call.method == 'selectedWalletSummary') {
+                return {'version': 2, 'number': 1, 'count': 1};
+              }
+              return null;
+            });
         const codec = StandardMethodCodec();
         final messenger = tester.binding.defaultBinaryMessenger;
         messenger.setMockMessageHandler(
@@ -1011,7 +1284,15 @@ void main() {
         );
         final client = PlatformSecretRouteClient();
         final credentials = CredentialRouteController(client);
+        void forwardCredential() {
+          final frame = credentials.frame;
+          if (frame != null) r.app.bindCredentialPresentation(frame);
+          r.app.credentialPresentationChanged();
+        }
+
+        credentials.addListener(forwardCredential);
         addTearDown(() {
+          credentials.removeListener(forwardCredential);
           credentials.dispose();
           client.dispose();
           messenger.setMockMessageHandler(secretRouteChannelName, null);
@@ -1082,8 +1363,13 @@ void main() {
         expect(waiting.surface, WalletEntrySurface.waiting);
         expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
         if (terminalFirst) {
-          terminal.complete(PasscodeChangeOutcome.cancelled);
+          terminal.complete(
+            selectionAdvances
+                ? PasscodeChangeOutcome.changed
+                : PasscodeChangeOutcome.cancelled,
+          );
           await tester.runAsync(() => change);
+          capture.complete({'version': 1, 'session': after});
           await _paint(tester);
           expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
         }
@@ -1096,11 +1382,20 @@ void main() {
         expect((await released as Map)['rendered'], isTrue);
         if (!terminalFirst) {
           expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
-          terminal.complete(PasscodeChangeOutcome.cancelled);
+          terminal.complete(
+            selectionAdvances
+                ? PasscodeChangeOutcome.changed
+                : PasscodeChangeOutcome.cancelled,
+          );
           await tester.runAsync(() => change);
+          capture.complete({'version': 1, 'session': after});
         }
         await _paint(tester);
         await _paint(tester);
+        expect(credentials.phase, CredentialRoutePhase.absent);
+        expect(r.app.busy, isFalse);
+        expect(r.app.inventoryBusy, isFalse);
+        expect(r.app.hasViewingContext, isTrue);
         expect(find.byType(WalletEntryPublicScreen), findsNothing);
         expect(r.app.pendingPublicWalletEntryFrame, isNull);
         expect(r.app.section, AppSection.settings);

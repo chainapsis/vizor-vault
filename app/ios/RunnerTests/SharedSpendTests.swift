@@ -341,38 +341,22 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32),roundIndex:0)))
   }
 
-  func testPINPaymentDetailUsesTheNativeRecipientAndExcludesLinkedOutputs() throws {
+  func testCredentialSummaryUsesTheVerifiedBoundTotalAndNotRecipientArithmetic() throws {
     let fixture = rustSchemaTwoRoundFixture()
     var review = fixture.review
     var content = try XCTUnwrap(review["content"] as? [String: Any])
-    var members = try XCTUnwrap(content["members"] as? [[String: Any]])
-    var facts = try XCTUnwrap(members[0]["review"] as? [String: Any])
-    var outputs = try XCTUnwrap(facts["outputs"] as? [[String: Any]])
-    let index = try XCTUnwrap(outputs.firstIndex { $0["role"] as? String == "external_payment" })
-    let payment = outputs[index]
-    let address = try XCTUnwrap(payment["address"] as? String)
-    let short = address.count <= 14 ? address : String(address.prefix(7)) + "…" + String(address.suffix(7))
-    let unit = facts["network"] as? String == "testnet" ? "TAZ" : "ZEC"
-    XCTAssertEqual(parseRustSchemaTwoRound(review, binding: fixture.binding)?.pinSigningDetail,
-      "To sign 0.0001 \(unit) to \(short).")
+    let parsed = try XCTUnwrap(parseRustSchemaTwoRound(review, binding: fixture.binding))
+    XCTAssertEqual(parsed.pinSigningDetail?["kind"] as? String, "amount")
+    XCTAssertEqual(parsed.pinSigningDetail?["display"] as? String, "0.0003 ZEC")
+    XCTAssertEqual(Set(parsed.pinSigningDetail?.keys.map { $0 } ?? []), ["kind", "display"])
 
-    var second = payment
-    second["action_index"] = 55
-    second["amount_zat"] = 125_000_000
-    second["address"] = "u1qz7f3publicfixturekc2m9p8"
-    outputs.append(second)
-    facts["outputs"] = outputs
-    members[0]["review"] = facts
-    content["members"] = members
+    // A fee-only internal movement is an ordinary request, without an invented
+    // recipient-derived amount. The immutable Rust aggregate remains authority.
+    content["total_leaving_zat"] = content["fee_zat"]
     review["content"] = content
-    XCTAssertNil(try XCTUnwrap(parseRustSchemaTwoRound(review, binding: fixture.binding)).pinSigningDetail)
-    content["verified_intermediates"] = [[
-      "parent_ordinal": members[0]["global_ordinal"]!, "pool": payment["pool"]!,
-      "action_index": payment["action_index"]!, "value_zat": payment["amount_zat"]!,
-    ]]
-    review["content"] = content
-    XCTAssertEqual(parseRustSchemaTwoRound(review, binding: fixture.binding)?.pinSigningDetail,
-      "To sign 1.25 \(unit) to u1qz7f3…kc2m9p8.")
+    let internalMove = try XCTUnwrap(parseRustSchemaTwoRound(review, binding: fixture.binding))
+    XCTAssertEqual(internalMove.pinSigningDetail?["kind"] as? String, "request")
+    XCTAssertEqual(Set(internalMove.pinSigningDetail?.keys.map { $0 } ?? []), ["kind"])
   }
 
   func testSigningRoundRustSchemaTwoFixtureAndDerivedResponseBounds() {

@@ -33,6 +33,12 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   });
   await verifyNativeSignerNetwork();
   binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+  // Host widget tests have no UIKit keyboard toolbar. Focus-specific tests
+  // replace this no-op bridge and assert the actual public control messages.
+  binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    const MethodChannel('com.keplr.vizor.vault/keyboard_toolbar'),
+    (_) async => null,
+  );
   // flutter_tester has no Android system font catalog. Load the SDK's
   // Roboto faces for host geometry checks of the platform type roles.
   final artifacts = File(Platform.resolvedExecutable).parent.parent.parent;

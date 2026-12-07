@@ -158,9 +158,9 @@ final class IOSSigningRoundLeaseOwner {
   private let lock = NSLock()
   private var token: VaultNativeToken
   private var closed = false
-  let pinDisplayDetail: String?
+  let pinDisplayDetail: [String: Any]?
 
-  init(taking token: inout VaultNativeToken, pinDisplayDetail: String? = nil) {
+  init(taking token: inout VaultNativeToken, pinDisplayDetail: [String: Any]? = nil) {
     self.pinDisplayDetail = pinDisplayDetail
     self.token = token
     withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) }
@@ -351,54 +351,29 @@ final class IOSSigningRoundReview {
 
   deinit { close() }
 
-  /// Presentation only. The amount and address come from the bound Rust review,
-  /// excluding outputs consumed by another member of the same round.
-  var pinSigningDetail: String? {
+  /// The same bound total used by the preceding Rust review. Native formats
+  /// it once; Dart receives no recipient, fee or amount arithmetic.
+  var pinSigningDetail: [String: Any]? {
+    if review["purpose"] as? String == "voting_delegation" { return ["kind": "vote"] }
     guard review["purpose"] as? String == "payment",
           let content = review["content"] as? [String: Any],
-          let members = content["members"] as? [[String: Any]],
-          let intermediates = content["verified_intermediates"] as? [[String: Any]]
-    else { return nil }
-    var recipient: (address: String, amount: Int, network: String)?
-    for member in members {
-      guard let ordinal = Self.uint(member["global_ordinal"]),
-            let facts = member["review"] as? [String: Any],
-            let network = facts["network"] as? String,
-            ["mainnet", "testnet"].contains(network),
-            let outputs = facts["outputs"] as? [[String: Any]]
-      else { return nil }
-      for output in outputs {
-        guard output["role"] as? String == "external_payment" ||
-          output["role"] as? String == "owned_external_payment" else { continue }
-        guard let pool = output["pool"] as? String,
-              let index = Self.uint(output["action_index"]) else { return nil }
-        if intermediates.contains(where: {
-          Self.uint($0["parent_ordinal"]) == ordinal &&
-            $0["pool"] as? String == pool && Self.uint($0["action_index"]) == index
-        }) { continue }
-        guard let address = output["address"] as? String, (1...512).contains(address.utf8.count),
-              address.utf8.allSatisfy({ (0x21...0x7e).contains($0) }),
-              let amount = Self.uint(output["amount_zat"], maximum: 2_100_000_000_000_000)
-        else { return nil }
-        if let existing = recipient {
-          guard existing.address == address, existing.network == network,
-                amount <= 2_100_000_000_000_000 - existing.amount else { return nil }
-          recipient = (address, existing.amount + amount, network)
-        } else {
-          recipient = (address, amount, network)
-        }
-      }
-    }
-    guard let recipient else { return nil }
-    let fraction = String(format: "%08d", recipient.amount % 100_000_000)
+          let total = Self.uint(content["total_leaving_zat"], maximum: 2_100_000_000_000_000),
+          let fee = Self.uint(content["fee_zat"], maximum: 2_100_000_000_000_000),
+          total >= fee else { return nil }
+    if total == fee { return ["kind": "request"] }
+    let fraction = String(format: "%08d", total % 100_000_000)
       .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
-    let whole = String(recipient.amount / 100_000_000)
+    let whole = String(total / 100_000_000)
     let amount = fraction.isEmpty ? whole : whole + "." + fraction
-    let unit = recipient.network == "mainnet" ? "ZEC" : "TAZ"
-    let address = recipient.address
-    let short = address.count <= 14 ? address
-      : String(address.prefix(7)) + "…" + String(address.suffix(7))
-    return IOSNativeCopy.walletPINSignPaymentDetail(amount: amount + " " + unit, address: short)
+    let unit: String
+    switch IOSVaultNetwork.selected.label {
+    case "mainnet": unit = "ZEC"
+    #if DEBUG && VAULT_APP_E2E
+    case "testnet": unit = "TAZ"
+    #endif
+    default: return nil
+    }
+    return ["kind": "amount", "display": amount + " " + unit]
   }
 
   var bindingHex: String { IOSSharedSpendBytes.hex(binding) }
@@ -714,7 +689,7 @@ final class IOSSigningRoundCoordinator {
   typealias DrainIntake = (VaultNativeToken, TimeInterval, @escaping (UInt32) -> Void) -> Void
   typealias Review = (VaultNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
                       @escaping (Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
-  typealias Finish = (VaultNativeToken, [UInt8], String?, TimeInterval, IOSVaultStorageGate.Owner,
+  typealias Finish = (VaultNativeToken, [UInt8], [String: Any]?, TimeInterval, IOSVaultStorageGate.Owner,
                       IOSPhraseDiagnosticTrace,
                       @escaping (Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
   typealias Redisplay = (VaultRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,

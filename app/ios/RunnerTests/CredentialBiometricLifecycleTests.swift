@@ -22,34 +22,12 @@ private final class CredentialBiometricLockedBox<Value> {
 }
 
 private final class CredentialBiometricWindowHost {
-  let presenter = UIViewController()
-  let window: UIWindow
-  private weak var previous: UIWindow?
-
-  init() throws {
-    precondition(Thread.isMainThread)
-    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive })
-    previous = scene.windows.first { $0.isKeyWindow }
-    window = UIWindow(windowScene: scene)
-    window.rootViewController = presenter
-    presenter.loadViewIfNeeded()
-    window.makeKeyAndVisible()
+  let client = CredentialProtocolTestClient()
+  init() throws {}
+  func present(_ prompt: IOSCredentialPrompt, flow: IOSCredentialFlow = .signingPolicy) throws {
+    try client.present(prompt, flow: flow)
   }
-
-  func present(_ controller: UIViewController) {
-    precondition(Thread.isMainThread)
-    presenter.present(controller, animated: false)
-  }
-
-  func close() {
-    precondition(Thread.isMainThread)
-    presenter.dismiss(animated: false)
-    window.isHidden = true
-    window.rootViewController = nil
-    previous?.makeKeyAndVisible()
-  }
+  func close() { client.close() }
 }
 
 final class CredentialBiometricLifecycleTests: XCTestCase {
@@ -72,7 +50,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     let current = CredentialBiometricLockedBox<(() -> Bool)?>(nil)
     let outcome = CredentialBiometricLockedBox<Result<IOSWalletAttemptResult, IOSVaultFailure>?>(nil)
     let cleanupCount = CredentialBiometricLockedBox(0)
-    var controller: IOSWalletPINViewController!
+    var controller: IOSCredentialPrompt!
     var flow: IOSWalletPINAttemptFlow!
     var host: CredentialBiometricWindowHost!
 
@@ -83,7 +61,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
         worker: DispatchQueue(label: "credential-biometric.settings.inactive"),
         presenter: {
           controller = $0
-          host.present($0)
+          try host.present($0)
         },
         attempt: { _, attemptCurrent in
           current.update { $0 = attemptCurrent }
@@ -105,8 +83,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
 
     wait(for: [workerStarted], timeout: 1)
     onMain {
-      controller.testDisplayRefusal = { .inactive }
-      controller.testCaptureTraitChanged()
+      host.client.resignActive()
     }
     XCTAssertTrue(try XCTUnwrap(current.read())(),
       "The accepted credential check must remain current during its OS biometric prompt")
@@ -137,7 +114,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     let releaseCount = CredentialBiometricLockedBox(0)
     let outcome = CredentialBiometricLockedBox<Result<Void, IOSVaultFailure>?>(nil)
     let authorization = Data(repeating: 0x62, count: 32)
-    var controller: IOSWalletPINViewController!
+    var controller: IOSCredentialPrompt!
     var flow: IOSWalletPasscodeChangeFlow!
     var host: CredentialBiometricWindowHost!
 
@@ -147,10 +124,10 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
         worker: DispatchQueue(label: "credential-biometric.change.inactive"),
         presenter: {
           controller = $0
-          controller.testPhaseChanged = { purpose, _ in
-            if purpose == .set { setPresented.fulfill() }
+          host.client.onFrame = { frame in
+            if frame["purpose"] as? String == "set" { setPresented.fulfill() }
           }
-          host.present($0)
+          try host.present($0, flow: .change)
         },
         oldAttempt: { _, _, attemptCurrent in
           current.update { $0 = attemptCurrent }
@@ -178,14 +155,14 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
 
     wait(for: [workerStarted], timeout: 1)
     onMain {
-      controller.testDisplayRefusal = { .inactive }
-      controller.testCaptureTraitChanged()
+      host.client.resignActive()
     }
     XCTAssertTrue(try XCTUnwrap(current.read())(),
       "The old-credential biometric check must remain current during transient inactivity")
     XCTAssertNil(outcome.read())
 
     allowWorker.signal()
+    onMain { host.client.resume() }
     wait(for: [setPresented], timeout: 2)
     onMain { flow.cancel() }
     wait(for: [terminal], timeout: 2)
@@ -234,7 +211,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     let completionCount = CredentialBiometricLockedBox(0)
     let cancellationCount = CredentialBiometricLockedBox(0)
     let cleanupCount = CredentialBiometricLockedBox(0)
-    var controller: IOSWalletPINViewController!
+    var controller: IOSCredentialPrompt!
     var flow: IOSWalletPINAttemptFlow!
     var host: CredentialBiometricWindowHost!
 
@@ -245,7 +222,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
         worker: DispatchQueue(label: "credential-biometric.cancelled-terminal"),
         presenter: {
           controller = $0
-          host.present($0)
+          try host.present($0)
         },
         attempt: { _, attemptCurrent in
           current.update { $0 = attemptCurrent }
@@ -304,7 +281,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     let current = CredentialBiometricLockedBox<(() -> Bool)?>(nil)
     let outcome = CredentialBiometricLockedBox<Result<IOSWalletAttemptResult, IOSVaultFailure>?>(nil)
     let cleanupCount = CredentialBiometricLockedBox(0)
-    var controller: IOSWalletPINViewController!
+    var controller: IOSCredentialPrompt!
     var flow: IOSWalletPINAttemptFlow!
     var host: CredentialBiometricWindowHost!
 
@@ -315,7 +292,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
         worker: DispatchQueue(label: "credential-biometric.settings.revoke"),
         presenter: {
           controller = $0
-          host.present($0)
+          try host.present($0)
         },
         attempt: { _, attemptCurrent in
           current.update { $0 = attemptCurrent }
@@ -336,7 +313,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     waitUntilReadyAndEnterPIN(controller, in: host)
 
     wait(for: [workerStarted], timeout: 1)
-    onMain { interrupt(controller, with: interruption) }
+    onMain { interrupt(host, with: interruption) }
     XCTAssertFalse(try XCTUnwrap(current.read())(),
       "Capture and background must revoke the accepted credential check")
     XCTAssertNil(outcome.read(), "Revocation must wait for accepted worker cleanup")
@@ -357,7 +334,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     let setTransitions = CredentialBiometricLockedBox(0)
     let releaseCount = CredentialBiometricLockedBox(0)
     let authorization = Data(repeating: 0x84, count: 32)
-    var controller: IOSWalletPINViewController!
+    var controller: IOSCredentialPrompt!
     var flow: IOSWalletPasscodeChangeFlow!
     var host: CredentialBiometricWindowHost!
 
@@ -367,10 +344,10 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
         worker: DispatchQueue(label: "credential-biometric.change.revoke"),
         presenter: {
           controller = $0
-          controller.testPhaseChanged = { purpose, _ in
-            if purpose == .set { setTransitions.update { $0 += 1 } }
+          host.client.onFrame = { frame in
+            if frame["purpose"] as? String == "set" { setTransitions.update { $0 += 1 } }
           }
-          host.present($0)
+          try host.present($0, flow: .change)
         },
         oldAttempt: { _, _, attemptCurrent in
           current.update { $0 = attemptCurrent }
@@ -397,7 +374,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     waitUntilReadyAndEnterPIN(controller, in: host)
 
     wait(for: [workerStarted], timeout: 1)
-    onMain { interrupt(controller, with: interruption) }
+    onMain { interrupt(host, with: interruption) }
     XCTAssertFalse(try XCTUnwrap(current.read())(),
       "Capture and background must revoke the accepted old-credential check")
     XCTAssertNil(outcome.read(), "Revocation must wait for accepted worker cleanup")
@@ -413,55 +390,24 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
   }
 
   private func interrupt(
-    _ controller: IOSWalletPINViewController,
-    with interruption: Interruption
+    _ host: CredentialBiometricWindowHost, with interruption: Interruption
   ) {
     precondition(Thread.isMainThread)
-    switch interruption {
-    case .capture:
-      controller.testDisplayRefusal = { .screenCaptureActive }
-      controller.testCaptureTraitChanged()
-    case .background:
-      NotificationCenter.default.post(
-        name: UIApplication.didEnterBackgroundNotification, object: nil)
-    }
-  }
-
-  private func enterPIN(in controller: IOSWalletPINViewController) {
-    precondition(Thread.isMainThread)
-    let buttons = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-    for digit in ["1", "2", "3", "4", "5", "6"] {
-      let button = buttons.first { $0.title(for: .normal) == digit }
-      XCTAssertNotNil(button)
-      XCTAssertEqual(button?.isEnabled, true)
-      button?.sendActions(for: .touchUpInside)
-    }
+    host.client.revoke(interruption == .capture ? .screenCaptureActive : .cancelled,
+      reason: interruption == .capture ? "capture" : "background")
   }
 
   private func waitUntilReadyAndEnterPIN(
-    _ controller: IOSWalletPINViewController,
-    in host: CredentialBiometricWindowHost
+    _ controller: IOSCredentialPrompt, in host: CredentialBiometricWindowHost
   ) {
     let ready = expectation(for: NSPredicate { _, _ in
-      self.onMain {
-        let digit = NativeRecoveryTestUI.descendants(controller.view)
-          .compactMap { $0 as? UIButton }
-          .first { $0.title(for: .normal) == "1" }
-        return host.presenter.presentedViewController === controller &&
-          controller.view.window === host.window &&
-          controller.view.window?.windowScene === host.window.windowScene &&
-          controller.view.window?.windowScene?.activationState == .foregroundActive &&
-          !controller.testShieldVisible && digit?.isEnabled == true
-      }
-    }, evaluatedWith: controller)
-    wait(for: [ready], timeout: 8)
+      self.onMain { host.client.active }
+    }, evaluatedWith: nil)
+    wait(for: [ready], timeout: 2)
     onMain {
-      XCTAssertTrue(host.presenter.presentedViewController === controller)
-      XCTAssertTrue(controller.view.window === host.window)
-      XCTAssertTrue(controller.view.window?.windowScene === host.window.windowScene)
-      XCTAssertEqual(controller.view.window?.windowScene?.activationState, .foregroundActive)
-      XCTAssertFalse(controller.testShieldVisible)
-      enterPIN(in: controller)
+      XCTAssertTrue(host.client.prompt === controller)
+      XCTAssertTrue(host.client.active)
+      XCTAssertEqual(host.client.submit([0x31, 0x32, 0x33, 0x34, 0x35, 0x36]), .accepted)
     }
   }
 

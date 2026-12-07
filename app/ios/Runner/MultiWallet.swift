@@ -992,6 +992,30 @@ final class IOSWalletPIN {
 
   init(method: IOSWalletCredentialMethod = .pin) { self.method = method }
 
+  /// Adopts a complete bounded channel submission without constructing a String
+  /// or retaining a codec view. Only this native owner reaches the worker.
+  static func adoptingASCII(
+    _ input: UnsafeBufferPointer<UInt8>, method: IOSWalletCredentialMethod
+  ) -> IOSWalletPIN? {
+    switch method {
+    case .pin:
+      guard input.count == pinCount, input.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
+    case .password:
+      guard (passwordMinimum...passwordMaximum).contains(input.count),
+            input.allSatisfy({ (0x21...0x7e).contains($0) }),
+            input.contains(where: { (0x41...0x5a).contains($0) || (0x61...0x7a).contains($0) }),
+            input.contains(where: { (0x30...0x39).contains($0) }),
+            input.contains(where: {
+              !((0x30...0x39).contains($0) || (0x41...0x5a).contains($0) || (0x61...0x7a).contains($0))
+            }) else { return nil }
+    }
+    guard let source = input.baseAddress else { return nil }
+    let owned = IOSWalletPIN(method: method)
+    owned.bytes.pointer.update(from: source, count: input.count)
+    owned.length = input.count
+    return owned
+  }
+
   func append(_ digit: UInt8) -> Bool {
     guard method == .pin, length < Self.pinCount, digit < 10 else { return false }
     bytes.pointer[length] = 48 + digit
@@ -1532,6 +1556,7 @@ final class IOSMultiWalletStore {
     selectedSession: IOSWalletSelectionSession,
     policy: IOSSigningAuthorizationPolicy,
     deadline: TimeInterval,
+    willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)? = nil,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard intent.count == 33, (1...4).contains(intent[0]),
@@ -1545,7 +1570,7 @@ final class IOSMultiWalletStore {
         policy == .credentialThenBiometrics,
       rejectRetiredEnrollment: intent[0] != IOSSelectedReauthorizationPurpose.phrase.rawValue &&
         policy == .credentialThenBiometrics,
-      verificationOnly: false, current: current)
+      verificationOnly: false, willPromptBiometrics: willPromptBiometrics, current: current)
   }
 
   /// Verifies only the existing account-export lease. It returns no read grant.
@@ -1555,6 +1580,7 @@ final class IOSMultiWalletStore {
     selectedSession: IOSWalletSelectionSession,
     policy: IOSSigningAuthorizationPolicy,
     deadline: TimeInterval,
+    willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)? = nil,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard lease.count == 32, lease.contains(where: { $0 != 0 }) else {
@@ -1565,7 +1591,7 @@ final class IOSMultiWalletStore {
       selectedSession: selectedSession, deadline: deadline,
       requiresBiometrics: policy == .credentialThenBiometrics,
       rejectRetiredEnrollment: policy == .credentialThenBiometrics,
-      verificationOnly: true, current: current)
+      verificationOnly: true, willPromptBiometrics: willPromptBiometrics, current: current)
   }
 
   private func authorizeSelectedCredential(
@@ -1577,6 +1603,7 @@ final class IOSMultiWalletStore {
     requiresBiometrics: Bool,
     rejectRetiredEnrollment: Bool,
     verificationOnly: Bool,
+    willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)?,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard pin.isComplete, current(), monotonicNow() < deadline,
@@ -1661,7 +1688,7 @@ final class IOSMultiWalletStore {
               throw IOSVaultFailure.unavailable
             }
             biometricEnrollmentRetired = try authenticateBiometricEnrollment(
-              identity!, selectedCurrent, nil)
+              identity!, selectedCurrent, willPromptBiometrics)
             if rejectRetiredEnrollment {
               if biometricEnrollmentRetired { throw IOSVaultBiometrics.policyChangedFailure() }
               guard try signingPolicyReader(expectedIdentity) == .credentialThenBiometrics else {

@@ -4,6 +4,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var qrCameraRegistration: IOSQrCameraRegistration?
+  private var keyboardToolbarHandler: VaultKeyboardToolbarHandler?
 
   override func application(
     _ application: UIApplication,
@@ -20,6 +21,10 @@ import UIKit
     let registrar = engineBridge.applicationRegistrar
     let messenger = registrar.messenger()
     let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "VaultNativeRecovery")
+    keyboardToolbarHandler = VaultKeyboardToolbarHandler(
+      messenger: messenger, hostViewProvider: { [weak presentationRegistrar] in
+        VaultKeyboardToolbarHandler.flutterHostView(presentationRegistrar?.viewController)
+      })
     NativeBridge.shared.configure(messenger: messenger, presenter: { [weak presentationRegistrar] in
       presentationRegistrar?.viewController
     })
