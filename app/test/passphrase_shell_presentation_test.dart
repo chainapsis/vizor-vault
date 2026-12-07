@@ -12,6 +12,8 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/screens/account_avatar_picker.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
@@ -125,6 +127,42 @@ void main() {
     }
   });
 
+  testWidgets('closing retains inert hidden Settings until base adoption', (
+    tester,
+  ) async {
+    await tester.runAsync(app.openPassphraseWallet);
+    await host(tester);
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pumpAndSettle();
+    final closed = Completer<void>();
+    final observed = Completer<WalletContextKind>();
+    passphrase.onClose = () => closed.future;
+    passphrase.onContext = () => observed.future;
+    final closing = app.closePassphraseWallet();
+    await tester.pump();
+    expect(app.hasViewingContext, isFalse);
+    expect(find.text('Hidden vault'), findsOneWidget);
+    expect(find.text('Close hidden vault'), findsOneWidget);
+    expect(find.byType(WalletEntryPublicScreen), findsNothing);
+    expect(find.text('Daily spending'), findsNothing);
+    closed.complete();
+    await tester.pump();
+    expect(find.text('Hidden vault'), findsOneWidget);
+    expect(app.busy, isTrue);
+    passphrase.selected = WalletContextKind.base;
+    observed.complete(WalletContextKind.base);
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await closing;
+    await tester.pumpAndSettle();
+    expect(find.text('Hidden vault'), findsNothing);
+    expect(find.text('Daily spending'), findsOneWidget);
+    expect(app.busy, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('compact hidden wallet header remains clear of the dial', (
     tester,
   ) async {
@@ -139,6 +177,32 @@ void main() {
       vaultControl(VaultSemanticIds.actionScanRequest),
     );
     expect(dial.top, greaterThanOrEqualTo(badge.bottom + 12));
+  });
+
+  testWidgets('late base status cannot replace expired close presentation', (
+    tester,
+  ) async {
+    await tester.runAsync(app.openPassphraseWallet);
+    await host(tester);
+    final status = Completer<WalletContextKind>();
+    passphrase.onContext = () => status.future;
+    final closing = app.closePassphraseWallet();
+    await tester.pump();
+    expect(app.hasViewingContext, isFalse);
+    await tester.pump(const Duration(seconds: 15));
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.hasViewingContext, isFalse);
+    expect(app.canManageWallet, isFalse);
+    status.complete(WalletContextKind.base);
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    await closing;
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.hasViewingContext, isFalse);
+    expect(app.closingPassphrasePresentation, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   for (final scale in [1.0, 2.0]) {

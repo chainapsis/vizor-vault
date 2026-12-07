@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
+import '../features/wallet/screens/pending_unlock_screen.dart';
 import 'privacy_cover_controller.dart';
 
 /// A single matching opaque app frame can acknowledge OS privacy protection.
@@ -12,12 +13,14 @@ class AppPrivacyHost extends StatefulWidget {
     required this.child,
     this.retrying = false,
     this.retryFailed = false,
+    this.preparingExplicitLock = false,
     this.onRetry,
   });
   final PrivacyCoverController privacy;
   final bool lockFailure;
   final bool retrying;
   final bool retryFailed;
+  final bool preparingExplicitLock;
   final VoidCallback? onRetry;
   final Widget child;
   @override
@@ -61,7 +64,9 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
               child: ExcludeFocus(excluding: covered, child: widget.child),
             ),
           ),
-          if (covered)
+          if (covered && !failure && widget.preparingExplicitLock)
+            const PendingUnlockScreen()
+          else if (covered)
             WalletEntryPublicScreen(
               state: failure
                   ? WalletEntryPublicState.lockFailure

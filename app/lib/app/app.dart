@@ -245,10 +245,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       themeMode: ThemeMode.system,
       scrollBehavior: const VaultScrollBehavior(),
       builder: (context, child) => ListenableBuilder(
-        listenable: _appController,
+        listenable: Listenable.merge([_appController, _credentials]),
         builder: (context, _) => AppPrivacyHost(
           privacy: _privacy,
           lockFailure: _appController.privacyLockFailure,
+          preparingExplicitLock:
+              _appController.preparingExplicitLock &&
+              !_credentials.hasOpaquePresentation,
           retrying: _appController.failureRetryChecking,
           retryFailed: _appController.failureRetryFailed,
           onRetry: _appController.canRetryFailure
