@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -35,6 +36,12 @@ void main() {
         'status Home keeps connection state after choice $ignored $brightness',
         (tester) async {
           var warnings = 0;
+          configureCaptureViewport(tester, (
+            name: 'mini-${brightness.name}',
+            size: const Size(375, 812),
+            textScale: 1.0,
+            brightness: brightness,
+          ), safeArea: true);
           await tester.pumpWidget(
             MaterialApp(
               theme: buildAppTheme(brightness),
@@ -58,10 +65,30 @@ void main() {
           );
           final warning = vaultControl(VaultSemanticIds.homeConnectionWarning);
           if (ignored) {
+            const copy = 'Online · Ignored until you lock';
             expect(warning, findsNothing);
             expect(
               find.textContaining(ScreenCopy.connectedUntilVaultLocks),
               findsOneWidget,
+            );
+            final paragraph = tester.renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.textContaining(copy),
+                matching: find.byType(RichText),
+              ),
+            );
+            // Skip the decorative dot's inline placeholder.
+            expect(
+              paragraph
+                  .getBoxesForSelection(
+                    const TextSelection(
+                      baseOffset: 1,
+                      extentOffset: copy.length + 1,
+                    ),
+                  )
+                  .map((box) => box.top)
+                  .toSet(),
+              hasLength(1),
             );
           } else {
             expect(warning.hitTestable(), findsOneWidget);

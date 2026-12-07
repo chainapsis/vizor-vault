@@ -40,8 +40,9 @@ abstract final class ScreenCopy {
       'Location Services: system location settings.';
   static const networkConnection = 'Network connection';
   static const connectedToNetwork = 'Connected to a network';
-  static const connectedUntilVaultLocks =
-      'Connected to a network · Until Vizor Vault locks';
+  static const online = 'Online';
+  static const ignoredUntilYouLock = 'Ignored until you lock';
+  static const connectedUntilVaultLocks = '$online · $ignoredUntilYouLock';
   static const openLocationSettings = 'Open location settings';
   static const locationSettingsAdvice =
       'Location Services is in Settings › Privacy & Security.';
