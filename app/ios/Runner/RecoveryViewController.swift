@@ -14,11 +14,6 @@ enum IOSVaultIcon: String, CaseIterable {
 }
 
 enum IOSNativeAccessibilityID {
-  static let passphraseScreen = "vault.native.passphrase.screen"
-  static let passphraseInput = "vault.native.passphrase.input"
-  static let passphraseConfirmation = "vault.native.passphrase.confirmation"
-  static let passphraseOpen = "vault.native.passphrase.open"
-  static let passphraseCancel = "vault.native.passphrase.cancel"
   static let recoveryScreen = "vault.native.recovery.screen"
   static let recoveryWordInput = "vault.native.recovery.word_input"
   static let recoveryConfirm = "vault.native.recovery.confirm"

@@ -127,8 +127,16 @@ class VaultPasswordController extends ChangeNotifier {
 
   void clear() {
     if (_disposed) return;
+    final changed = _value != TextEditingValue.empty;
     _value = TextEditingValue.empty;
-    notifyListeners();
+    if (changed || _sealed) notifyListeners();
+  }
+
+  /// Clear and seal before an owner exits; attached input clients close too.
+  void retire() {
+    if (_disposed || _sealed) return;
+    _sealed = true;
+    clear();
   }
 
   void _replace(TextEditingValue value) {
@@ -456,7 +464,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     WidgetsBinding.instance.removeObserver(this);
     _closeInput();
     widget.controller.removeListener(_inputChanged);
-    widget.controller.clear();
+    if (!widget.controller.isEmpty) widget.controller.clear();
     _focusNode.removeListener(_focusChanged);
     _ownedFocusNode.dispose();
     _scroll.dispose();

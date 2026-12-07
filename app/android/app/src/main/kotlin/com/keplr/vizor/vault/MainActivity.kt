@@ -475,7 +475,7 @@ open class MainActivity : FlutterActivity() {
         interruptSetupFlow()
         recoveryOverlay?.interrupt()
         wordDisplay?.interrupt()
-        passphraseOverlay?.close()
+        extraWordInput?.close()
         if (qrPreferenceRequestId != null) {
             qrPreferenceEpoch += 1
             qrAutoClose.cancelAll()
@@ -721,7 +721,67 @@ open class MainActivity : FlutterActivity() {
     private var vaultInspectEpoch=0L
     private var wordDisplay: WordDisplayOwner? = null
     private var phraseAuthorizationReady: (() -> Unit)? = null
-    private var passphraseOverlay: AndroidPassphraseOverlay? = null
+    private var extraWordInput: ExtraWordInputOwner? = null
+
+    private fun receiveExtraWordInput(method: String, arguments: Any?, reply: (Map<String, Any?>) -> Unit) {
+        val fields = arguments as? Map<*, *>
+        val id = fields?.get("id") as? String ?: "0".repeat(64)
+        val keys = if (method == "extraWord.submit") setOf("version", "id", "token", "primary", "confirmation")
+            else setOf("version", "id")
+        fun fail(code: VaultFailureCode) = reply(ExtraWordInputOwner.failure(id, VaultFailure(code)))
+        if (fields == null || fields.keys != keys || fields["version"] != 1 || !CredentialOperationProtocol.operation(id)) {
+            fail(VaultFailureCode.STORAGE); return
+        }
+        if (method == "extraWord.begin") {
+            when {
+                !isForeground || !screenIsInteractive() -> { fail(VaultFailureCode.INACTIVE); return }
+                appPrivacyCover.held -> { fail(VaultFailureCode.UNAVAILABLE); return }
+                custodyFault -> { fail(VaultFailureCode.STORAGE); return }
+                custodyBusy || extraWordInput?.hasWork == true -> { fail(VaultFailureCode.BUSY); return }
+            }
+            val scope = try { reserveScope(ScopeKind.PASSPHRASE, id) }
+                catch (error: Exception) { reply(ExtraWordInputOwner.failure(id, error)); return }
+            var reported = false
+            val owner = ExtraWordInputOwner(id, nativeVault, { isForeground && screenIsInteractive() }) { outcome ->
+                if (!reported) {
+                    reported = true
+                    finishScope(scope, verifiedCustodyCleanup(outcome, nativeVault.hasCleanupFault)) {
+                        appPrivacyCover.reconsiderSafety()
+                    }
+                }
+            }
+            extraWordInput = owner
+            scope.committed = true
+            try { owner.begin(reply) }
+            catch (error: Exception) {
+                owner.close { reply(ExtraWordInputOwner.failure(id, error)) }
+            }
+            return
+        }
+        val owner = extraWordInput?.takeIf { it.id == id }
+        if (owner == null) {
+            if (method == "extraWord.cancel" && !custodyFault)
+                reply(mapOf("version" to 1, "id" to id, "status" to "absent"))
+            else fail(VaultFailureCode.CANCELLED)
+            return
+        }
+        when (method) {
+            "extraWord.submit" -> {
+                if (appPrivacyCover.held) {
+                    owner.close { fail(VaultFailureCode.INACTIVE) }
+                } else owner.submit(fields, reply)
+            }
+            "extraWord.await" -> owner.awaitOpened(reply)
+            "extraWord.cancel" -> {
+                if (custodyFault) { fail(VaultFailureCode.STORAGE); return }
+                owner.close { outcome ->
+                    if (outcome.isFailure) fail(VaultFailureCode.STORAGE)
+                    else reply(mapOf("version" to 1, "id" to id, "status" to "closed"))
+                }
+            }
+            else -> fail(VaultFailureCode.STORAGE)
+        }
+    }
     private var phraseStarting = false
     private var phraseFault = false
     private var recoveryStarting = false
@@ -738,7 +798,7 @@ open class MainActivity : FlutterActivity() {
     private var addressPrivacyId: String? = null
     private var unifiedPrivacyId: String? = null
     private val custodyFault get() = currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
-    private val custodyUnavailable get() = walletFlow != null || biometricConfiguration != null || walletLockDraining.get() || AndroidWalletLockAdmission.process.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOverlay != null || phraseStarting || wordDisplay?.isTerminal == false || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
+    private val custodyUnavailable get() = walletFlow != null || biometricConfiguration != null || walletLockDraining.get() || AndroidWalletLockAdmission.process.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOverlay != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
     private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || sharedSpends.hasOwner || sharedSpends.hasCleanupFault ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || unifiedScans.hasOwner || unifiedPrivacyId != null
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
@@ -1894,46 +1954,6 @@ open class MainActivity : FlutterActivity() {
         else -> WordDisplayEnd.INTERRUPTED
     }
 
-    internal fun presentPassphrase(id: String, completion: (Result<Unit>) -> Unit) {
-        when {
-            !isForeground -> { completion(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))); return }
-            custodyFault -> { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
-            custodyBusy -> { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        }
-        val scope = try { reserveScope(ScopeKind.PASSPHRASE, id) }
-            catch (error: Exception) { completion(Result.failure(error)); return }
-        var overlay: AndroidPassphraseOverlay? = null
-        var reported = false
-        fun report(result: Result<Unit>) {
-            if (reported) return
-            reported = true
-            finishScope(scope, verifiedCustodyCleanup(result, nativeVault.hasCleanupFault)) {
-                appPrivacyCover.reconsiderSafety()
-                completion(result)
-            }
-        }
-        try {
-            scope.committed = true
-            val created = AndroidPassphraseOverlay(this, id, nativeVault, { isForeground }) { result ->
-                if (passphraseOverlay === overlay) passphraseOverlay = null
-                report(result)
-            }
-            overlay = created
-            passphraseOverlay = created
-            created.present(findViewById(android.R.id.content))
-            if (created.privacyReady) {
-                appPrivacyCover.ensureProtected()
-                appPrivacyCover.reconsiderSafety()
-            }
-        } catch (error: Exception) {
-            passphraseOverlay = null
-            overlay?.close { cleanup ->
-                report(if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE))
-                else Result.failure(VaultFailure(AndroidVaultStore.failureCode(error))))
-            } ?: report(Result.failure(VaultFailure(AndroidVaultStore.failureCode(error))))
-        }
-    }
-
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         AppAppearance.applyWindowBackground(this)
@@ -1975,7 +1995,6 @@ open class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (dismissImeForSystemBack()) return
-        passphraseOverlay?.let { it.close(); return }
         if (setupFlow?.isSaving == true) return
         if (recoveryOverlay?.handleBack() != true) super.onBackPressed()
     }
@@ -2013,10 +2032,8 @@ open class MainActivity : FlutterActivity() {
     private var credentialOperationChannel: CredentialOperationChannel? = null
     private val appPrivacyCover by lazy {
         AppPrivacyCover(this, { isForeground && screenIsInteractive() }, {
-            setupFlow?.quizProtected != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true && listOf(recoveryOverlay?.let { !it.isShown || it.privacyReady },
-                passphraseOverlay?.let { !it.isShown || it.privacyReady }).none { it == false }
-        }, { recoveryOverlay?.takeIf { it.privacyReady }
-            ?: passphraseOverlay?.takeIf { it.privacyReady } },
+            setupFlow?.quizProtected != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true && (recoveryOverlay?.let { !it.isShown || it.privacyReady } != false)
+        }, { recoveryOverlay?.takeIf { it.privacyReady } },
             {
                 if (setupFlow?.quizProtected == true) interruptSetupFlow()
                 wordDisplay?.takeIf { it.borrowed }?.interrupt()
@@ -2049,7 +2066,9 @@ open class MainActivity : FlutterActivity() {
         )
         credentialOperations = registry
         operationTransport = CredentialOperationChannel(flutterEngine.dartExecutor.binaryMessenger, registry,
+            secretInput = { method, fields, reply -> receiveExtraWordInput(method, fields, reply) },
             wordInterrupted = {
+                extraWordInput?.close()
                 wordDisplay?.takeIf { !it.isTerminal }?.let {
                     appPrivacyCover.protectForOsTransition()
                     it.interrupt()
@@ -2351,44 +2370,6 @@ open class MainActivity : FlutterActivity() {
                             else result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
                         }
                     }
-                    "launchPassphraseWallet" -> {
-                        val arguments = call.arguments as? Map<*, *>
-                        val id = arguments?.get("id") as? String
-                        val valid = arguments != null && arguments.size == 2 && arguments["version"] == 1 &&
-                            id != null && id.matches(Regex("^[0-9a-f]{64}$"))
-                        if (!valid) result.error("invalid_argument", "Invalid hidden vault request.", null)
-                        else presentPassphrase(checkNotNull(id)) { outcome ->
-                            val failure = outcome.exceptionOrNull() as? VaultFailure
-                            when {
-                                outcome.isSuccess -> result.success(mapOf(
-                                    "version" to 1, "id" to id, "status" to "opened",
-                                ))
-                                failure?.code == VaultFailureCode.CANCELLED -> result.success(mapOf(
-                                    "version" to 1, "id" to id, "status" to "cancelled",
-                                ))
-                                else -> result.error(
-                                    vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                                    "Hidden vault did not open.",
-                                    null,
-                                )
-                            }
-                        }
-                    }
-                    "cancelPassphraseWallet" -> {
-                        val arguments = call.arguments as? Map<*, *>
-                        val id = arguments?.get("id") as? String
-                        val valid = arguments != null && arguments.size == 2 && arguments["version"] == 1 &&
-                            id != null && id.matches(Regex("^[0-9a-f]{64}$"))
-                        val overlay = passphraseOverlay
-                        if (!valid) result.error("invalid_argument", "Invalid hidden vault cancellation.", null)
-                        else if (overlay == null || overlay.id != id) result.success(mapOf(
-                            "version" to 1, "id" to id, "status" to "absent",
-                        ))
-                        else overlay.close { cleanup ->
-                            if (cleanup.isFailure) result.error("vault_storage", "Hidden vault closure was not confirmed.", null)
-                            else result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
-                        }
-                    }
                     "passphraseWalletStatus" -> handlePassphraseWalletStatus(call.arguments, result)
                     "closePassphraseWallet" -> {
                         val arguments = call.arguments as? Map<*, *>
@@ -2426,7 +2407,7 @@ open class MainActivity : FlutterActivity() {
                                     }
                                 }
                             }
-                            val overlay = passphraseOverlay
+                            val overlay = extraWordInput?.takeIf { it.hasWork }
                             if (overlay != null && overlay.id == id) overlay.close { cleanup ->
                                 if (cleanup.isFailure) result.error(
                                     "vault_storage", "Hidden vault closure was not confirmed.", null,
@@ -2878,7 +2859,7 @@ open class MainActivity : FlutterActivity() {
         val retainedParent = walletFlow?.hasRetainedCredentialCheckpoint == true ||
             setupFlow?.isTerminal == false && nativeScope === setupScope && setupScope?.owner?.isCurrent == true
         if (!stopped && !custodyFault && (credentialOperations?.hasPrivateWork == true || retainedParent) && screenIsInteractive() &&
-            recoveryOverlay?.isShown != true && wordDisplay?.borrowed != true && setupFlow?.quizProtected != true && passphraseOverlay?.isShown != true) {
+            recoveryOverlay?.isShown != true && wordDisplay?.borrowed != true && setupFlow?.quizProtected != true && extraWordInput?.hasWork != true) {
             isForeground = false
             frozenPreview.clearAll()
             qrPresentation.revokeAll()
@@ -2895,7 +2876,7 @@ open class MainActivity : FlutterActivity() {
             walletFlow?.close()
         }
         qrPresentation.revokeAll()
-        val ownedReview = sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || wordDisplay?.isTerminal == false || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
+        val ownedReview = sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
         interruptScanOwners()
         accountDisplayId?.let { id ->
             coverAccountDisplay()
@@ -2904,7 +2885,7 @@ open class MainActivity : FlutterActivity() {
         interruptSetupFlow()
         recoveryOverlay?.interrupt()
         wordDisplay?.interrupt()
-        passphraseOverlay?.close()
+        extraWordInput?.close()
         if (!preserveNativeVault) {
             if (stopped) nativeVault.stop() else nativeVault.pause()
         }
@@ -2960,7 +2941,7 @@ open class MainActivity : FlutterActivity() {
         recoveryOverlay?.interrupt()
         if (!isChangingConfigurations) pendingSetupInterruption = null
         wordDisplay?.interrupt()
-        passphraseOverlay?.close()
+        extraWordInput?.close()
         interruptScanOwners()
         nativeVault.stop()
         cameraPermission.destroy()
@@ -3017,7 +2998,7 @@ open class MainActivity : FlutterActivity() {
                     enabled == null || revision == null || revision < 0 || !isForeground ||
                     (qrPreferenceRequestId != null && qrPreferenceRequestId != id) ||
                     cameraAdmissions.hasOwner || nativeVault.isBusy || recoveryOverlay != null ||
-                    wordDisplay?.isTerminal == false || passphraseOverlay != null || accountDisplayId != null ||
+                    wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountDisplayId != null ||
                     sharedDisplayId != null) {
                     result.error("qr_preference_unavailable", "The QR setting is unavailable now.", null)
                 } else {

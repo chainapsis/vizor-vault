@@ -20,6 +20,7 @@ final class IOSCredentialWirePacket {
   private var cursor = 0
   private let length: Int
   private var finished = false
+  private var inputMaximum = IOSWalletPIN.passwordMaximum
 
   init?(_ data: Data?) {
     guard let data, !data.isEmpty, data.count <= Self.maximumBytes else { return nil }
@@ -42,8 +43,9 @@ final class IOSCredentialWirePacket {
   }
 
   func methodCall() -> (String, [String: Value])? {
-    guard let methodValue = read(), let method = string(methodValue, maximum: 32),
-          case .map(let arguments)? = read(), cursor == length else { return nil }
+    guard let methodValue = read(), let method = string(methodValue, maximum: 32) else { return nil }
+    inputMaximum = method == "extraWord.submit" ? 256 : IOSWalletPIN.passwordMaximum
+    guard case .map(let arguments)? = read(), cursor == length else { return nil }
     return (method, arguments)
   }
 
@@ -99,7 +101,7 @@ final class IOSCredentialWirePacket {
       return .integer(Int64(bitPattern: value))
     case 7, 8:
       guard let count = size(), count <= length - cursor,
-            tag != 8 || count <= IOSWalletPIN.passwordMaximum else { return nil }
+            tag != 8 || count <= inputMaximum else { return nil }
       let range = cursor..<(cursor + count)
       cursor += count
       return tag == 7 ? .utf8(range) : .bytes(range)

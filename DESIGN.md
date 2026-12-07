@@ -477,7 +477,9 @@ The 24-word display may render in Flutter only under the
 [recovery-word display contract](docs/SECURITY.md#flutter-recovery-word-display),
 with position-only semantics. The backup quiz uses the same display-word
 exception and its platform-specific accessibility rules. Keep recovery-word
-entry and extra-word screens native. Privacy cover/capture handling,
+entry native. Extra-word entry uses the
+[bounded Flutter input contract](docs/SECURITY.md#flutter-extra-word-entry).
+Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 
 The shared PIN/password components render through the global credential route;
@@ -577,8 +579,8 @@ credentials under the existing attempt policy.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
-cleanup remain the route owner's responsibility. Recovery and extra-word UI
-remain native.
+cleanup remain the route owner's responsibility. Recovery input remains native;
+extra-word input reuses the value-excluded field with Unicode/raw-byte bounds.
 
 On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
 for focused Flutter password or editable text input with a positive keyboard
@@ -593,8 +595,7 @@ offscreen native controls have no accessible proxy. It requests Flutter unfocus 
 without submission, validation or reading input. Hide on native keyboard hide
 and inactivity. The toolbar preserves the content's viewport, keyboard inset
 and action widths; screen layout owns scrolling and bottom action placement.
-PIN's own keypad and native word/extra-word
-screens are excluded.
+PIN's own keypad and remaining native word screens are excluded.
 
 Credential automation roles are static public semantics identifiers. PIN keys
 use `vault.credential.pin.key.0` through `.9`, and Delete uses
@@ -743,15 +744,18 @@ replace Continue with **Start over**, which clears the native word buffer and
 returns to word 1. Restoring does not collect a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
-**extra word**. Its native entry has two obscured fields and a leading cancel
+**extra word**. Its Flutter entry has two obscured fields and a leading Back
 action. Fold the typo warning into the introduction instead of a separate
 dashed notice. Open becomes available after both fields contain input. Keep
 the exact-match, composition, required-input, invalid-input, resource-limit
 and extra-space feedback. After accepted input, retain the entry page with
 an indeterminate spinner inside the disabled Open button and disabled fields.
-The native Cancel action keeps its existing cancellation and drain owner;
-there is no separate finishing page or completed-open claim.
-Reveal native content over an opaque cover with a 200 ms, 24-point rise.
+Back keeps the existing native cancellation and drain owner; it is fenced while
+checking. Retire entered values immediately and retain empty disabled field
+shapes until the selected hidden context is adopted. Use the ordinary
+`VaultPageTransition`; keep the app Navigator mounted and add no native modal,
+finishing page or completed-open claim.
+Remaining native content reveals over an opaque cover with a 200 ms, 24-point rise.
 Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.

@@ -18,6 +18,7 @@ internal class CredentialOperationChannel(
     private val messenger: BinaryMessenger,
     private val endpoint: CredentialOperationEndpoint,
     private val wordInterrupted: () -> Unit = {},
+    private val secretInput: ((String, Any?, (Map<String, Any?>) -> Unit) -> Unit)? = null,
     private val wordDisplay: ((String, WordDisplayRequest, (WordDisplayReply) -> Unit) -> Unit)? = null,
 ) : AutoCloseable {
     private val codec = StandardMethodCodec.INSTANCE
@@ -30,7 +31,10 @@ internal class CredentialOperationChannel(
             var decoded: Any? = null
             try {
                 // Bounds, flat shape, duplicate keys and declared lengths precede codec allocation.
-                if (closed || !CredentialCodecBounds.methodCall(message)) response.send(null)
+                val method = CredentialCodecBounds.methodName(message)
+                val maxKeys = when (method) { "recoveryInput.submit" -> 7; "extraWord.submit" -> 5; else -> 6 }
+                val maxInputBytes = if (method == "extraWord.submit") 256 else 64
+                if (closed || !CredentialCodecBounds.methodCall(message, maxKeys, maxInputBytes)) response.send(null)
                 else {
                     val call = codec.decodeMethodCall(message!!.asReadOnlyBuffer())
                     decoded = call.arguments
@@ -42,6 +46,9 @@ internal class CredentialOperationChannel(
                             else response.sendWords(WordDisplayReply.Failed(identity, WordDisplayFailure.INVALID_REQUEST))
                         } else if (wordDisplay == null) response.send(null)
                         else wordDisplay.invoke(call.method, request, response::sendWords)
+                    } else if (call.method.startsWith("recoveryInput.") || call.method.startsWith("extraWord.")) {
+                        if (secretInput == null) response.send(null)
+                        else secretInput.invoke(call.method, decoded, response::sendInput)
                     } else {
                         val command = CredentialOperationProtocol.parse(call.method, decoded)
                         if (command == null) response.send(null)
@@ -59,6 +66,29 @@ internal class CredentialOperationChannel(
 
     private inner class PendingReply(private val binary: BinaryMessenger.BinaryReply) {
         private val sent = AtomicBoolean(false)
+        /** The purpose owner adopts input synchronously; this reply owns its byte arrays. */
+        fun sendInput(fields: Map<String, Any?>) {
+            var encoded: ByteBuffer? = null
+            var attempted = false
+            try {
+                if (!sent.compareAndSet(false, true)) return
+                pending.remove(this)
+                encoded = codec.encodeSuccessEnvelope(if (closed) null else fields)
+                check(encoded.position() <= CredentialOperationProtocol.maxEnvelopeBytes)
+                attempted = true
+                binary.reply(encoded)
+            } catch (_: Exception) {
+                failTransport()
+                if (!attempted) {
+                    encoded?.let(::eraseEncoded)
+                    encoded = codec.encodeSuccessEnvelope(null)
+                    runCatching { binary.reply(encoded) }
+                }
+            } finally {
+                CredentialOperationProtocol.erase(fields)
+                encoded?.let(::eraseEncoded)
+            }
+        }
         fun sendWords(reply: WordDisplayReply) {
             var packet: ByteBuffer? = null
             var attempted = false

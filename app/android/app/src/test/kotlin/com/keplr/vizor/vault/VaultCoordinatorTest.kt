@@ -190,6 +190,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     var passphraseStatusThrows = false
     var passphraseStatusQueries = 0
     val passphraseInputs = mutableListOf<Pair<ByteArray, ByteArray>>()
+    val passphraseBorrows = mutableListOf<ByteBuffer>()
     override fun beginPassphrase(): ByteArray {
         passphraseBegins++
         return passphraseToken.copyOf()
@@ -202,6 +203,8 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         confirmationLength: Int,
     ): Int {
         assertArrayEquals(passphraseToken, token)
+        passphraseBorrows.add(first.duplicate())
+        passphraseBorrows.add(confirmation.duplicate())
         val firstCopy = ByteArray(firstLength).also { first.duplicate().get(it) }
         val confirmationCopy = ByteArray(confirmationLength).also { confirmation.duplicate().get(it) }
         passphraseInputs.add(firstCopy to confirmationCopy)
@@ -322,6 +325,56 @@ private class SyntheticVaultSessions : VaultNativeSessions {
 }
 
 class VaultCoordinatorTest {
+    @Test fun extraWordFlutterOwnerConsumesCapabilitiesAndWipesDirectBorrowsOnRetry() {
+        val f = fixture(); f.existingVault()
+        f.sessions.passphraseSubmitStatus = 16
+        val id = "ab".repeat(32)
+        var terminal: Result<Unit>? = null
+        val owner = ExtraWordInputOwner(id, f.coordinator, { true }) { terminal = it }
+        var admitted: Map<String, Any?>? = null
+        owner.begin { admitted = it }
+        val firstToken = (admitted!!["token"] as ByteArray)
+        var retry: Map<String, Any?>? = null
+        val primary = " public café ".encodeToByteArray()
+        val confirmation = "public".encodeToByteArray()
+        val fields = mapOf("token" to firstToken, "primary" to primary, "confirmation" to confirmation)
+        owner.submit(fields) { retry = it }
+        assertEquals("mismatch", retry!!["feedback"])
+        assertTrue(f.sessions.passphraseBorrows.all { it.isZeroedDirectBuffer() })
+        assertArrayEquals(primary, f.sessions.passphraseInputs.single().first)
+        assertArrayEquals(confirmation, f.sessions.passphraseInputs.single().second)
+        var replay: Map<String, Any?>? = null
+        owner.submit(fields) { replay = it }
+        assertEquals("failed", replay!!["status"])
+        assertEquals(1, f.sessions.passphraseInputs.size)
+        assertFalse(firstToken.contentEquals(retry!!["token"] as ByteArray))
+        firstToken.fill(0); (retry!!["token"] as ByteArray).fill(0)
+        primary.fill(0); confirmation.fill(0)
+        owner.close(); f.scheduler.drain()
+        assertEquals(VaultFailureCode.CANCELLED, (terminal!!.exceptionOrNull() as VaultFailure).code)
+        assertFalse(owner.hasWork)
+        assertEquals(1, f.sessions.passphraseCancels)
+    }
+
+    @Test fun extraWordFlutterOwnerRejectsOversizeBeforeRustAndRetainsTerminalForAwait() {
+        val f = fixture(); f.existingVault()
+        val id = "bc".repeat(32)
+        val owner = ExtraWordInputOwner(id, f.coordinator, { true }) {}
+        var admitted: Map<String, Any?>? = null
+        owner.begin { admitted = it }
+        val capability = admitted!!["token"] as ByteArray
+        var rejected: Map<String, Any?>? = null
+        owner.submit(mapOf("token" to capability, "primary" to ByteArray(257), "confirmation" to ByteArray(1))) { rejected = it }
+        f.scheduler.drain()
+        assertEquals("failed", rejected!!["status"])
+        assertTrue(f.sessions.passphraseInputs.isEmpty())
+        assertEquals(1, f.sessions.passphraseCancels)
+        var terminal: Map<String, Any?>? = null
+        owner.awaitOpened { terminal = it }
+        assertEquals("cancelled", terminal!!["status"])
+        capability.fill(0)
+    }
+
     @Test fun typedLocalRefusalsRetainTheirCauseAcrossNativePackets() {
         val cases = mapOf(
             1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
@@ -768,7 +821,6 @@ class VaultCoordinatorTest {
             val f = fixture()
             f.existingVault()
             val id = "bc".repeat(32)
-            assertTrue(hasPassphraseSpaceWarning(value))
             assertTrue(f.coordinator.beginPassphrase(id) {})
             val expected = value.encodeToByteArray()
             val first = ByteBuffer.allocateDirect(expected.size).put(expected).apply { flip() }

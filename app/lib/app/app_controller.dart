@@ -35,6 +35,7 @@ import '../features/settings/native/auto_lock_client.dart';
 import '../core/qr/qr_lifetime.dart';
 import '../features/recovery/native/phrase_view_client.dart';
 import '../features/wallet/native/passphrase_client.dart';
+import '../features/wallet/state/extra_word_route_controller.dart';
 import '../features/setup/native/recovery_client.dart';
 import '../features/setup/state/setup_flow_controller.dart';
 import '../features/wallet/native/retirement_client.dart';
@@ -427,7 +428,6 @@ class AppController extends ChangeNotifier {
        _phrase =
            phraseService ??
            PlatformPhraseViewClient(credentialOperations: credentialOperations),
-       _passphrase = passphraseService ?? PlatformPassphraseClient(),
        _retirement =
            retirementService ??
            PlatformRetirementClient(credentialOperations: credentialOperations),
@@ -451,6 +451,8 @@ class AppController extends ChangeNotifier {
          waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
        ),
        _state = AppState(initialStage) {
+    _passphrase = passphraseService ?? PlatformPassphraseClient(extraWords);
+    extraWords.addListener(_extraWordChanged);
     unified = UnifiedScanController(
       unifiedScanService ?? PlatformUnifiedScanClient(),
       prepareSelection: _prepareUnifiedSelection,
@@ -731,7 +733,16 @@ class AppController extends ChangeNotifier {
   bool get setupFlowCanGoBack => _active && setupFlow.canGoBack;
 
   final PhraseViewClient _phrase;
-  final PassphraseClient _passphrase;
+  late final PassphraseClient _passphrase;
+  final extraWords = ExtraWordRouteController();
+  void _extraWordChanged() {
+    if (extraWords.cleanupUncertain) {
+      _setupCleanupFault = true;
+      _blockAfterCleanup();
+    }
+    notifyListeners();
+  }
+
   WalletContextKind _walletContext = WalletContextKind.unavailable;
   WalletContextKind? _homePresentationContext;
   AccountDisplayName? _homePresentationName;
@@ -1029,6 +1040,7 @@ class AppController extends ChangeNotifier {
       _privateOwner.owns(lease) && !_backgroundRetiredOwners.contains(lease);
 
   void _retirePrivateContextForBackground() {
+    if (extraWords.presented) unawaited(extraWords.cancelAndRelease());
     _retainHomePresentationForForegroundRefresh(endsPassphraseContext: true);
     ++_walletContextEpoch;
     _walletContext = WalletContextKind.unavailable;
@@ -1402,6 +1414,7 @@ class AppController extends ChangeNotifier {
   bool get hasViewingContext => _walletContext != WalletContextKind.unavailable;
   bool get canManagePassphraseWallet =>
       !busy &&
+      !extraWords.cleanupUncertain &&
       hasLockedVault &&
       stage == AppStage.shell &&
       !addresses.hasOwner &&
@@ -3058,6 +3071,7 @@ class AppController extends ChangeNotifier {
     );
     _dispatch(AppEvent.storageFault);
     ++_completedInventorySerial;
+    extraWords.release();
     notifyListeners();
   }
 
@@ -3109,6 +3123,12 @@ class AppController extends ChangeNotifier {
         );
         readReturn = result.protectedReadReturn;
         opened = result.valueOrThrow == PassphraseOutcome.opened;
+        if (!_disposed && epoch == _passphraseEpoch) {
+          presentationDeadline = Timer(
+            const Duration(seconds: 15),
+            () => _expirePassphrasePresentation(epoch, lease),
+          );
+        }
       }
       if (_disposed ||
           epoch != _passphraseEpoch ||
@@ -3123,6 +3143,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (selected == WalletContextKind.unavailable ||
+          (!close && opened && selected != WalletContextKind.passphrase) ||
           (!close && !opened && selected != WalletContextKind.base) ||
           (close && selected != WalletContextKind.base)) {
         throw const NativeFailure('invalid_passphrase_result');
@@ -3189,9 +3210,18 @@ class AppController extends ChangeNotifier {
           _blockAfterCleanup();
           if (stage == AppStage.shell &&
               (readReturn.requiresObservation || close)) {
+            // Known terminal close failures still reconcile the selected
+            // context. Bound that public paint too, without timing native close.
+            if (close || extraWords.presented) {
+              presentationDeadline ??= Timer(
+                const Duration(seconds: 15),
+                () => _expirePassphrasePresentation(epoch, lease),
+              );
+            }
             await _requestInventory(_InventoryReason.protectedReadReturn);
           }
           _closingPassphrasePresentation = false;
+          extraWords.release();
           if (!_disposed) notifyListeners();
         }
       }
@@ -5205,9 +5235,11 @@ class AppController extends ChangeNotifier {
     ++_walletContextEpoch;
     final passphraseId = _passphraseId;
     _passphraseId = null;
-    if (passphraseId != null) {
+    if (passphraseId != null && !extraWords.presented) {
       unawaited(_passphrase.cancel(passphraseId).catchError((_) {}));
     }
+    extraWords.removeListener(_extraWordChanged);
+    extraWords.dispose();
     unawaited(_walletSelectionSubscription?.cancel());
     ++_navigationEpoch;
     ++_inventoryEpoch;

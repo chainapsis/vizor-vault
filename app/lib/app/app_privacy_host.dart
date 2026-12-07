@@ -4,6 +4,21 @@ import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/pending_unlock_screen.dart';
 import 'privacy_cover_controller.dart';
 
+/// Private input joins the existing global cover without a new rendering ACK.
+class AppPrivacyScope extends InheritedWidget {
+  const AppPrivacyScope({
+    super.key,
+    required this.privacy,
+    required super.child,
+  });
+  final PrivacyCoverController privacy;
+  static PrivacyCoverController? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppPrivacyScope>()?.privacy;
+  @override
+  bool updateShouldNotify(AppPrivacyScope oldWidget) =>
+      privacy != oldWidget.privacy;
+}
+
 /// A single matching opaque app frame can acknowledge OS privacy protection.
 class AppPrivacyHost extends StatefulWidget {
   const AppPrivacyHost({
@@ -61,7 +76,10 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
             excluding: covered,
             child: IgnorePointer(
               ignoring: covered,
-              child: ExcludeFocus(excluding: covered, child: widget.child),
+              child: ExcludeFocus(
+                excluding: covered,
+                child: AppPrivacyScope(privacy: privacy, child: widget.child),
+              ),
             ),
           ),
           if (covered && !failure && widget.preparingExplicitLock)

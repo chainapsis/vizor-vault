@@ -128,12 +128,13 @@ An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
 Roots, seeds, slot keys, entropy, derived keys, dictionary indices,
-passphrases/extra words, read grants and native setup tokens never cross Dart.
+read grants and native setup tokens never cross Dart. Extra-word input has the
+bounded transient exception below and is never returned from native code.
 Recovery words cross Dart only as individual display words under the
 recovery-word display and backup quiz exception below, and Dart never assembles
 a phrase string. Kotlin/Swift passes their secret bytes or opaque native
 sessions directly across the JNI/C ABI to Rust. PIN/app-password input and the
-recovery-word display/backup quiz have the limited Flutter exceptions below;
+recovery-word display/backup quiz and extra-word entry have the limited Flutter exceptions below;
 other Dart traffic remains opaque public handles, fixed statuses, non-secret
 review data and selected-vault display metadata.
 Entry and inventory responses expose no slot count, vault names, IDs or
@@ -275,12 +276,44 @@ autofill, learning and clipboard paths. Use the assigned physical iOS VoiceOver
 procedure and sanitized RAM-only observations, retaining no word image/audio/
 tree. Host tests do not establish this gate. No heap/owner-zero study is required.
 
-Recovery-word entry and passphrase/extra-word screens remain native. A
+Recovery-word entry remains native in this slice. A
 same-condition accessibility comparison showed visible Flutter entry
 fields publishing typed text to accessibility-tool services where the native
 screens published none, and hiding the field from semantics removed its edit
 role. Moving an entry screen needs a Flutter input that exposes no typed value
 while staying editable.
+
+### Flutter extra-word entry
+
+Flutter owns the hidden-vault entry page and its two transient, obscured fields.
+Use the value-excluded `VaultSecretTextField` input client. Its static purpose
+button activates editing; it deliberately exposes no native editable-text proxy
+or entered value. This changes the screen-reader field role and requires actual
+usability verification. It has no `EditableText`, undo history, restoration, autofill, clipboard actions,
+suggestions, personalized learning or handwriting. Input stays raw: do not trim,
+case-fold or normalize in Dart. Bound each field to 1024 well-formed UTF-16 units
+before retaining a platform edit and 256 raw UTF-8 bytes for submission. Active
+composition blocks submission. Rust retains NFKD comparison, its 1024-byte
+normalized bound, hidden-context selection, authentication and the shared
+attempt policy. Flutter cannot establish that an extra word is correct.
+
+Begin only after the existing global privacy cover is released. Bind each
+submission to the current native-issued 32-byte one-use capability and existing
+operation ID. Encode the pair once through the bounded secret channel. Clear
+and seal both editors synchronously before async work; wipe owned source,
+packet and native direct buffers on every exit. Keep only a disabled, value-free
+field shape until native completion and selected-context adoption. A retry uses
+fresh editors and a fresh capability. Privacy interruption, cancellation, Lock
+and disposal retire the editors/capability and request existing verified native
+cleanup. Ambiguous cleanup blocks further input and wallet actions.
+
+Dart strings, engine/IME copies and codec internals cannot be reliably erased.
+This migration accepts that additional transient exposure; zeroization claims
+apply only to explicitly owned mutable buffers. Accessibility value exclusion,
+keyboard configuration and global capture protection require actual platform
+verification. Host widget tests alone do not establish OS/IME/service behavior,
+screen-reader usability or physical-device custody acceptance. Public-fixture
+input is kept outside recordings and retained accessibility observations.
 
 ## Authorization and shared attempt budget
 

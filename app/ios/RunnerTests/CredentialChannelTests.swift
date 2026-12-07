@@ -7,6 +7,23 @@ import UIKit
 final class CredentialChannelTests: XCTestCase {
   private let codec = FlutterStandardMethodCodec.sharedInstance()
 
+  func testExtraWordSubmitAloneAdmits256ByteInputBeforeOwnerValidation() throws {
+    for (method, count, accepted) in [("extraWord.submit", 256, true),
+                                     ("extraWord.submit", 257, false),
+                                     ("extraWord.begin", 65, false),
+                                     ("verify", 65, false)] {
+      let packet = try XCTUnwrap(IOSCredentialWirePacket(codec.encode(
+        FlutterMethodCall(methodName: method, arguments: ["version": 1,
+          "id": String(repeating: "a", count: 64),
+          "token": FlutterStandardTypedData(bytes: Data(repeating: 1, count: 32)),
+          "primary": FlutterStandardTypedData(bytes: Data(repeating: 65, count: count)),
+          "confirmation": FlutterStandardTypedData(bytes: Data(repeating: 66, count: count))]))))
+      defer { packet.finish() }
+      XCTAssertEqual(packet.methodCall() != nil, accepted)
+    }
+    XCTAssertEqual(IOSCredentialWirePacket.maximumBytes, 4096)
+  }
+
   func testStandardCodecIntegersAreUnalignedAndBooleansAreNotIntegers() throws {
     let fields: [String: Any] = ["version": 1, "coverEpoch": Int64.max, "selectionEpoch": 2, "state": "locked"]
     let packet = try XCTUnwrap(IOSCredentialWirePacket(codec.encode(FlutterMethodCall(methodName: "privacyReady", arguments: fields))))

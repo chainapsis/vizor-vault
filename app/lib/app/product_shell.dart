@@ -30,6 +30,7 @@ import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/pending_unlock_screen.dart';
+import '../features/wallet/screens/extra_word_screen.dart';
 import '../features/address_check/screens/address_screen.dart';
 import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
@@ -289,6 +290,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _performBack() async {
+    if (controller.extraWords.presented) {
+      await controller.extraWords.cancel();
+      return;
+    }
     if (_closingScan || _closingResponse) return;
     if (controller.stage == AppStage.retirement && controller.retirementBusy) {
       return;
@@ -492,6 +497,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Object get _pageIdentity {
+    if (controller.extraWords.presented) return 'extra-word';
     if (controller.waitingForReceiveAddress) return AppStage.shell;
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
@@ -527,7 +533,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         AppStage.storageBlocked,
       }.contains(controller.stage);
 
-  bool get _allowsIosEdgeBack => controller.setupFlow.publicFrame != null
+  bool get _allowsIosEdgeBack => controller.extraWords.presented
+      ? controller.extraWords.inputEnabled
+      : controller.setupFlow.publicFrame != null
       ? controller.setupFlowCanGoBack &&
             controller.setupFlow.publicFrame!.phase !=
                 SetupFlowPhase.backupExhausted
@@ -798,22 +806,26 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
-              controller.stage == AppStage.phraseView ||
-              controller.setupFlow.active ||
-              (controller.stage == AppStage.shell && _entrySerial != 0) ||
-              _pageIdentity == 'shared-scan' ||
-              _pageIdentity == 'response-exit' ||
-              (controller.stage == AppStage.requestReview &&
-                  (controller.requests.phase == RequestPhase.permission ||
-                      isScanPermissionNotice(
-                        controller.requests.message?.code,
-                      ))),
+              !controller.extraWords.presented &&
+              (controller.stage == AppStage.phraseView ||
+                  controller.setupFlow.active ||
+                  (controller.stage == AppStage.shell && _entrySerial != 0) ||
+                  _pageIdentity == 'shared-scan' ||
+                  _pageIdentity == 'response-exit' ||
+                  (controller.stage == AppStage.requestReview &&
+                      (controller.requests.phase == RequestPhase.permission ||
+                          isScanPermissionNotice(
+                            controller.requests.message?.code,
+                          )))),
           animate:
               _ordinaryPage &&
               _entrySerial == 0 &&
               !(controller.stage == AppStage.requestReview &&
                   controller.requests.phase == RequestPhase.responded),
           child: switch (controller.stage) {
+            _ when controller.extraWords.presented => ExtraWordScreen(
+              controller: controller.extraWords,
+            ),
             _ when controller.setupFlow.publicFrame != null =>
               _setupPublicFrame(controller.setupFlow.publicFrame!),
             _ when controller.recoveryPresentationCovered => _setupGround(),

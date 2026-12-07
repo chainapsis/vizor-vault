@@ -2741,7 +2741,7 @@ final class MultiWalletTests: XCTestCase {
           // setup_backup_result_layout_test.dart on both platform themes.
           for (copy, size) in [
             (IOSNativeCopy.phraseTitle, 24.0),
-            (IOSNativeCopy.passphraseTitle, 28.0),
+            ("Open hidden vault", 28.0),
           ] {
             let label = IOSNativeTitleLabel(size: size)
             label.text = copy
