@@ -116,6 +116,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   void _retire() {
     if (_retired) return;
     _retired = true;
+    _count = 0;
     final pin = _pin;
     _pin = null;
     var uncertain = false;

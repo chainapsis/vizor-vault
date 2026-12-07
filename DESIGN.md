@@ -380,17 +380,25 @@ Cold entry keeps the platform launch ground until its native or public
 successor is available. Native unlock completion retains callback-free public
 chrome after private input and authentication ownership are gone: disabled PIN
 dots/keypad or an empty password card with activity inside its disabled primary
-button. An admitted biometric step shows the existing opaque privacy cover with
-its large centered logo under the real OS prompt and retains that cover through
+button. The opaque privacy cover contains only the shared frame-zero vault
+mark, 56 points square and horizontally centered 68 points below the safe-area
+top, matching the unlock heading. Keep its existing installation and release
+conditions, with no status text or spinner. An admitted biometric step shows
+that cover under the real OS prompt and retains it through
 success and vault loading. Do not show a separate biometric page or return to
 credential entry between success and Home. Cancellation or temporary biometric
 failure returns to normal credential entry after native cleanup. Reveal Home or
-the public failure only after its matching rendered frame and existing native
-readiness proof. Public replicas never retain editors, secret buffers, keyboard
+the public failure only after the matching destination data and existing native
+proof are adopted; add no per-route paint acknowledgment. Public replicas never retain editors, secret buffers, keyboard
 or authentication callbacks. Do not insert an Opening your wallet page. First My address
 entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
+
+After native unlock succeeds, retain the cleared input presentation for at most
+15 seconds while adopting destination data. Expiry uses the existing failure
+and Retry surface and rejects late adoption. This local presentation limit
+neither times input nor changes the native authentication deadline.
 
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.

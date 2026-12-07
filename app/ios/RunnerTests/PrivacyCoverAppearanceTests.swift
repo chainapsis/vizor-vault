@@ -56,6 +56,30 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
     UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
   }
 
+  func testCoverUsesOnlyTheUnlockMarkWithoutChangingProtection() throws {
+    try onMain {
+      let rig = Rig(), window = window()
+      rig.appearance.install(in: window, tag: tag)
+      window.layoutIfNeeded()
+      let cover = try XCTUnwrap(window.viewWithTag(tag))
+      cover.layoutIfNeeded()
+      let mark = try XCTUnwrap(cover.subviews.first as? IOSVaultLiquidMetalMarkView)
+      XCTAssertEqual(cover.subviews.count, 1)
+      XCTAssertEqual(mark.frame.size, CGSize(width: 56, height: 56))
+      XCTAssertEqual(mark.frame.midX, cover.bounds.midX, accuracy: 0.5)
+      XCTAssertEqual(mark.frame.minY, cover.safeAreaInsets.top + 68, accuracy: 0.5)
+      XCTAssertFalse(mark.isAccessibilityElement)
+      XCTAssertTrue(cover.isOpaque)
+      XCTAssertEqual(cover.alpha, 1)
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: false,
+        captureSafe: true, cleanupRequiresCover: false)
+      XCTAssertTrue(window.viewWithTag(tag) === cover)
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+        captureSafe: false, cleanupRequiresCover: false)
+      XCTAssertTrue(window.viewWithTag(tag) === cover)
+    }
+  }
+
   func testOpaqueSuccessorRetiresTheAdjacentCoverAndCancelsItsExactFadeGeneration() throws {
     try onMain {
       for fading in [false, true] {

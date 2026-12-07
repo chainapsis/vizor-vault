@@ -266,4 +266,65 @@ void main() {
     expect(controller.frame, isNull);
     expect(native.comparisons, 0);
   });
+  test('cleared terminal paint survives privacy clearing without reviving input or removing a successor', () async {
+    controller.dispose();
+    final presentation = Completer<void>();
+    controller = CredentialRouteController(
+      native,
+      contextFor: (flow) =>
+          CredentialContext(flow, resultPresentation: presentation.future),
+    );
+    native.terminal = const CredentialResult(
+      CredentialOutcome.completed,
+      '0100000000000000',
+      false,
+      null,
+    );
+    final first = controller.run(
+      id(12),
+      CredentialFlow.unlock,
+      () async => native.need(id(12)),
+    );
+    await flush();
+    var cleared = 0;
+    controller.registerInputRetirement(
+      controller.frame!.identity,
+      () => cleared++,
+    );
+    await controller.submit(pin());
+    await first;
+    final paint = controller.frame;
+    expect(paint, isNotNull);
+    expect(cleared, 1);
+    expect(controller.inputEnabled, isFalse);
+    controller.setForeground(false);
+    controller.clearForPrivacy();
+    controller.setForeground(true);
+    expect(controller.frame, same(paint));
+    expect(controller.inputEnabled, isFalse);
+    expect(cleared, 1);
+    expect(native.revokes, 0);
+    final next = controller.run(
+      id(13),
+      CredentialFlow.unlock,
+      () async => native.need(id(13)),
+    );
+    await flush();
+    final successor = controller.frame;
+    expect(successor, isNot(same(paint)));
+    presentation.complete();
+    await flush();
+    expect(controller.frame, same(successor));
+    expect(controller.inputEnabled, isTrue);
+    native.terminal = const CredentialResult(
+      CredentialOutcome.cancelled,
+      null,
+      false,
+      null,
+    );
+    await controller.perform(CredentialAction.cancel);
+    await next;
+    expect(native.comparisons, 1);
+    expect(native.readyCalls, isEmpty);
+  });
 }

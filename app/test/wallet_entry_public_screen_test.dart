@@ -7,7 +7,6 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 
 import 'support/design_capture.dart';
@@ -83,12 +82,9 @@ void main() {
               await tester.pumpAndSettle();
               final screen = find.byType(WalletEntryPublicScreen);
               final waiting = state == WalletEntryPublicState.waiting;
-              final status = find.text(
-                waiting
-                    ? ScreenCopy.finishingOnThisPhone
-                    : ScreenCopy.retryCloseCheck,
-              );
-              expect(status, findsOneWidget);
+              final status = find.text(ScreenCopy.retryCloseCheck);
+              expect(status, waiting ? findsNothing : findsOneWidget);
+              expect(find.text(ScreenCopy.finishingOnThisPhone), findsNothing);
               expect(find.byType(TextField), findsNothing);
               expect(find.byType(EditableText), findsNothing);
               expect(
@@ -118,48 +114,28 @@ void main() {
               );
               expect(ids, findsOneWidget);
               if (waiting) {
-                expect(find.text(ScreenCopy.productName), findsOneWidget);
+                expect(find.byType(Text), findsNothing);
+                final mark = find.byType(Image);
+                expect(tester.getSize(mark), const Size(56, 56));
                 expect(
-                  tester.getSize(find.byType(VaultLogoMetal)),
-                  const Size(56, 56),
+                  tester.getRect(mark).top,
+                  closeTo(
+                    MediaQuery.viewPaddingOf(tester.element(screen)).top + 68,
+                    .01,
+                  ),
                 );
                 expect(
-                  tester.getRect(find.text(ScreenCopy.productName)).top -
-                      tester.getRect(find.byType(VaultLogoMetal)).bottom,
-                  closeTo(28, .01),
+                  tester.getRect(mark).center.dx,
+                  closeTo(view.size.width / 2, .01),
+                );
+                expect(
+                  (tester.widget<Image>(mark).image as AssetImage).assetName,
+                  'ios/Runner/LiquidMetal/vault_mark_frame0_${brightness == Brightness.dark ? 'dark' : 'light'}.png',
                 );
               } else {
-                expect(find.byType(VaultLogoMetal), findsNothing);
-                expect(find.text(ScreenCopy.productName), findsNothing);
-              }
-              await tester.ensureVisible(status);
-              await tester.pumpAndSettle();
-              if (waiting) {
-                final scroll = tester
-                    .state<ScrollableState>(find.byType(Scrollable))
-                    .position;
-                if (tester.getSize(status).height >
-                    view.size.height -
-                        tester.view.padding.top -
-                        tester.view.padding.bottom -
-                        48) {
-                  expect(scroll.maxScrollExtent, greaterThan(0));
-                  await tester.drag(
-                    find.byType(SingleChildScrollView),
-                    const Offset(0, -1600),
-                  );
-                  await tester.pumpAndSettle();
-                  expect(scroll.pixels, closeTo(scroll.maxScrollExtent, .01));
-                  expect(
-                    tester.getRect(status).bottom,
-                    lessThanOrEqualTo(
-                      view.size.height - tester.view.padding.bottom - 24,
-                    ),
-                  );
-                } else {
-                  expect(status.hitTestable(), findsOneWidget);
-                }
-                expect(tester.getRect(status).width, lessThanOrEqualTo(520));
+                expect(find.byType(Image), findsNothing);
+                await tester.ensureVisible(status);
+                await tester.pumpAndSettle();
               }
               expect(tester.takeException(), isNull);
               if (size.$2 == 1 ||
@@ -262,7 +238,7 @@ void main() {
       expect(find.text(ScreenCopy.finishingOnThisPhone), findsNothing);
       expect(find.text(ScreenCopy.productName), findsNothing);
       expect(find.text(ScreenCopy.retryCloseCheck), findsOneWidget);
-      expect(find.byType(VaultLogoMetal), findsNothing);
+      expect(find.byType(Image), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

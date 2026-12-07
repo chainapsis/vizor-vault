@@ -50,6 +50,7 @@ final class CredentialRouteController extends ChangeNotifier
   bool _foreground, _disposed = false, _cleanupUncertain = false;
   Duration _challengedAt = Duration.zero;
   CredentialRoutePhase _phase = CredentialRoutePhase.absent;
+  int _presentationGeneration = 0;
   CredentialRoutePhase get phase => _phase;
   CredentialFormState? get frame => _frame;
   bool get paintsCredential => _frame != null;
@@ -76,6 +77,7 @@ final class CredentialRouteController extends ChangeNotifier
       return Future.error(const CredentialFailure(CredentialFailureCode.busy));
     }
     final run = _current = _CredentialRun(operation, _contextFor(flow));
+    ++_presentationGeneration;
     _phase = CredentialRoutePhase.checking;
     _changed();
     unawaited(_observe(run, Future.sync(start), admission: true));
@@ -241,10 +243,20 @@ final class CredentialRouteController extends ChangeNotifier
         failure = const CredentialFailure(CredentialFailureCode.invalidRequest);
       }
     }
+    final presentation =
+        failure == null &&
+            result?.outcome == CredentialOutcome.completed &&
+            !_cleanupUncertain &&
+            !run.revoked
+        ? run.context.resultPresentation
+        : null;
+    final retainedFrame = presentation == null ? null : _frame;
     _current = null;
-    _frame = null;
+    _frame = retainedFrame;
     _phase = _cleanupUncertain
         ? CredentialRoutePhase.faulted
+        : retainedFrame != null
+        ? CredentialRoutePhase.checking
         : CredentialRoutePhase.absent;
     if (_cleanupUncertain) {
       failure = const CredentialFailure(CredentialFailureCode.cleanupUncertain);
@@ -255,6 +267,26 @@ final class CredentialRouteController extends ChangeNotifier
       run.terminal.complete(result!);
     }
     _changed();
+    if (retainedFrame != null && presentation != null) {
+      final generation = ++_presentationGeneration;
+      void release() {
+        if (_disposed ||
+            generation != _presentationGeneration ||
+            _current != null ||
+            !identical(_frame, retainedFrame)) {
+          return;
+        }
+        _frame = null;
+        _phase = CredentialRoutePhase.absent;
+        _changed();
+      }
+
+      // The purpose owns success and failure publication. This future carries
+      // no credential, token, selected-session proof or rendered-frame ACK.
+      unawaited(
+        presentation.then((_) => release(), onError: (_, _) => release()),
+      );
+    }
   }
 
   Future<void> submit(SecretPayload payload) async {
@@ -361,7 +393,7 @@ final class CredentialRouteController extends ChangeNotifier
     _foreground = active;
     if (!active) {
       _clearInput();
-      _frame = null;
+      if (_phase != CredentialRoutePhase.checking) _frame = null;
     } else if (_current case final run?
         when !run.revoked &&
             _phase != CredentialRoutePhase.checking &&
@@ -386,7 +418,7 @@ final class CredentialRouteController extends ChangeNotifier
     if (!_clearInput()) {
       throw const CredentialFailure(CredentialFailureCode.cleanupUncertain);
     }
-    _frame = null;
+    if (_phase != CredentialRoutePhase.checking) _frame = null;
     _changed();
   }
 

@@ -91,23 +91,18 @@ final class IOSPrivacyCoverAppearance {
   }
 
   private static func installMark(in cover: UIView) {
-    // This bundled public mark contains no captured or private content.
-    if let frameworks = Bundle.main.privateFrameworksURL,
-         let mark = UIImage(contentsOfFile: frameworks.appendingPathComponent(
-          "App.framework/flutter_assets/assets/marks/vault-lock.webp").path) {
-        let markView = UIImageView(image: mark)
-        markView.contentMode = .scaleAspectFit
-        markView.layer.cornerRadius = 20; markView.clipsToBounds = true
-        markView.translatesAutoresizingMaskIntoConstraints = false
-        markView.isAccessibilityElement = false
-        cover.addSubview(markView)
-        NSLayoutConstraint.activate([
-          markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
-          markView.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
-          markView.widthAnchor.constraint(equalToConstant: 88),
-          markView.heightAnchor.constraint(equalToConstant: 88),
-        ])
-    }
+    // Freeze the shared public material at its poster; never capture app content.
+    let markView = IOSVaultLiquidMetalMarkView(symbol: .vault)
+    markView.isPrivacyCovered = true
+    markView.translatesAutoresizingMaskIntoConstraints = false
+    markView.isAccessibilityElement = false
+    cover.addSubview(markView)
+    NSLayoutConstraint.activate([
+      markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+      markView.topAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.topAnchor, constant: 68),
+      markView.widthAnchor.constraint(equalToConstant: 56),
+      markView.heightAnchor.constraint(equalToConstant: 56),
+    ])
   }
 
   func removeIfSafe(

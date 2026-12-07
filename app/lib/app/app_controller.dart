@@ -193,8 +193,16 @@ enum _InventoryReason {
 typedef _InventoryRequest = ({_InventoryReason reason, bool authenticate});
 
 final class _InventoryFlight {
-  const _InventoryFlight(this.request);
+  _InventoryFlight(this.request);
   final _InventoryRequest request;
+  final presentation = Completer<void>();
+  Timer? presentationDeadline;
+
+  void presented() {
+    presentationDeadline?.cancel();
+    presentationDeadline = null;
+    if (!presentation.isCompleted) presentation.complete();
+  }
 }
 
 final class _WalletLockObservation {
@@ -737,6 +745,7 @@ class AppController extends ChangeNotifier {
     final route = _state.stamp;
     final walletEpoch = _walletEntryEpoch;
     final inventoryEpoch = _inventoryEpoch;
+    final entry = flow == CredentialFlow.unlock ? _inventoryFlight : null;
     final lease = _privateOwner.current;
     final selection = WalletSelectionController.latest;
     final number = selectedWalletNumber;
@@ -759,6 +768,7 @@ class AppController extends ChangeNotifier {
               number,
             ),
       signing: flow == CredentialFlow.signing ? header : null,
+      resultPresentation: entry?.presentation.future,
       accept: (result) {
         if (_disposed ||
             route != _state.stamp ||
@@ -779,10 +789,41 @@ class AppController extends ChangeNotifier {
           if (result.biometricEnrollmentRetired) {
             walletSecurityMessage = AppMessage.biometricPolicyChangedBiometrics;
           }
+          if (entry != null && identical(_inventoryFlight, entry)) {
+            // Input and native checking retain their existing native lifetime.
+            // Bound only the cleared public paint after a successful result.
+            entry.presentationDeadline ??= Timer(
+              const Duration(seconds: 15),
+              () => _expireEntryPresentation(entry),
+            );
+          }
         }
         return true;
       },
     );
+  }
+
+  void _expireEntryPresentation(_InventoryFlight entry) {
+    if (_disposed || !identical(_inventoryFlight, entry)) {
+      entry.presented();
+      return;
+    }
+    ++_inventoryEpoch;
+    _inventoryFlight = null;
+    _pendingInventory = null;
+    _inventoryAuthenticationEpoch = null;
+    inventoryBusy = false;
+    _inventoryRequiresAuthentication = true;
+    _walletEntryState = WalletEntryState.closed;
+    ++_walletContextEpoch;
+    _walletContext = WalletContextKind.unavailable;
+    _entryInspectionFailure = _EntryInspectionFailure.fromNative(
+      const NativeFailure('vault_expired'),
+    );
+    _dispatch(AppEvent.storageFault);
+    ++_completedInventorySerial;
+    notifyListeners();
+    entry.presented();
   }
 
   int _privacySelectionEpoch = 0;
@@ -2394,6 +2435,7 @@ class AppController extends ChangeNotifier {
       outcome = await _readInventory(authenticate: request.authenticate);
     } finally {
       if (identical(_inventoryFlight, flight)) _inventoryFlight = null;
+      flight.presented();
     }
     if (outcome == _InventoryReadOutcome.deferred) {
       _pendingInventory ??= (reason: request.reason, authenticate: false);
@@ -5012,6 +5054,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _inventoryFlight?.presented();
     _walletLockObservation?.settle(false);
     _settingsPresentation = null;
     _settingsNavigation = null;

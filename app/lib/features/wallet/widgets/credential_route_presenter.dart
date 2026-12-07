@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state/credential_route_controller.dart';
 import 'credential_route_form.dart';
 
-/// Local credential form above the Navigator; terminal results remove it directly.
+/// Local credential form above the Navigator, retained cleared until adoption.
 class CredentialRoutePresenter extends StatelessWidget {
   const CredentialRoutePresenter({
     super.key,

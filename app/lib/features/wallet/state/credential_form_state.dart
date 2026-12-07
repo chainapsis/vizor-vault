@@ -36,11 +36,21 @@ final class CredentialSigningHeader {
 }
 
 final class CredentialContext {
-  const CredentialContext(this.flow, {this.vault, this.signing, this.accept});
+  const CredentialContext(
+    this.flow, {
+    this.vault,
+    this.signing,
+    this.accept,
+    this.resultPresentation,
+  });
   final CredentialFlow flow;
   final CredentialVaultLabel? vault;
   final CredentialSigningHeader? signing;
   final bool Function(CredentialResult)? accept;
+
+  /// Settles after the caller adopts the result or its existing failure page.
+  /// This retains cleared paint only; it grants no native or input authority.
+  final Future<void>? resultPresentation;
 }
 
 /// An empty local form instance. Identity has no native authority or revision.

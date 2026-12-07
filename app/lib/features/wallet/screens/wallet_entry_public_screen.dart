@@ -3,8 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
-import '../../../core/design/widgets/balanced_text.dart';
-import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
@@ -33,7 +31,6 @@ class WalletEntryPublicScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final waiting = state == WalletEntryPublicState.waiting;
     final colors = context.colors;
-    final type = context.type;
     return PopScope<void>(
       canPop: false,
       child: BlockSemantics(
@@ -87,61 +84,24 @@ class WalletEntryPublicScreen extends StatelessWidget {
                     )
                   : Scaffold(
                       backgroundColor: colors.canvas,
-                      body: SafeArea(
-                        child: LayoutBuilder(
-                          builder: (context, bounds) => SingleChildScrollView(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minHeight: bounds.maxHeight,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 24,
-                                  vertical: 24,
-                                ),
-                                child: Center(
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 520,
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const ExcludeSemantics(
-                                          child: VaultLogoMetal(
-                                            size: VaultLogoMetal.promptSize,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 28),
-                                        Semantics(
-                                          header: true,
-                                          child: BalancedText(
-                                            ScreenCopy.productName,
-                                            textAlign: TextAlign.center,
-                                            style: type.title.copyWith(
-                                              color: colors.ink,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 10),
-                                        Semantics(
-                                          liveRegion: true,
-                                          child: BalancedText(
-                                            ScreenCopy.finishingOnThisPhone,
-                                            textAlign: TextAlign.center,
-                                            style: type.body.copyWith(
-                                              color: colors.inkSecondary,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                      body: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Positioned(
+                            top: MediaQuery.viewPaddingOf(context).top + 68,
+                            left: 0,
+                            right: 0,
+                            child: ExcludeSemantics(
+                              child: Center(
+                                child: Image.asset(
+                                  'ios/Runner/LiquidMetal/vault_mark_frame0_${colors.isDark ? 'dark' : 'light'}.png',
+                                  width: 56,
+                                  height: 56,
                                 ),
                               ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
             ),

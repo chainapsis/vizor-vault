@@ -473,42 +473,33 @@ internal fun nativeVizorPrivacyCover(context: Context): FrameLayout =
 
 /** Attach only after the opaque cover is installed; the mark is public and never captures content. */
 internal fun addNativeVizorCoverMark(cover: FrameLayout) {
-    val size = (88 * cover.resources.displayMetrics.density).toInt()
+    val density = cover.resources.displayMetrics.density
+    val size = (56 * density).toInt()
     cover.addView(object : ImageView(cover.context) {
-        private val tileClip = Path()
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            super.onSizeChanged(w, h, oldw, oldh)
-            val radius = 20 * resources.displayMetrics.density
-            tileClip.reset()
-            tileClip.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, Path.Direction.CW)
-            // The adaptive foreground places a 72dp brand tile in its 108dp viewport.
-            val image = drawable ?: return
-            val scale = w / (image.intrinsicWidth * (72f / 108f))
-            imageMatrix = android.graphics.Matrix().apply {
-                setScale(scale, scale)
-                postTranslate((w - image.intrinsicWidth * scale) / 2, (h - image.intrinsicHeight * scale) / 2)
+        init { refreshMark() }
+        private fun refreshMark() {
+            val theme = if (AppAppearance.isDark(context)) "dark" else "light"
+            context.assets.open("flutter_assets/ios/Runner/LiquidMetal/vault_mark_frame0_$theme.png").use {
+                setImageBitmap(android.graphics.BitmapFactory.decodeStream(it))
             }
         }
-        override fun onDraw(canvas: android.graphics.Canvas) {
-            val saved = canvas.save()
-            // Keep the public tile identical in hardware and native View.draw captures.
-            canvas.clipPath(tileClip)
-            canvas.drawColor(context.getColor(R.color.vault_launcher_background))
-            super.onDraw(canvas)
-            canvas.restoreToCount(saved)
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+            super.onConfigurationChanged(newConfig)
+            refreshMark()
         }
     }.apply {
         isSaveEnabled = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setImageResource(R.drawable.vault_launcher_mark)
-        scaleType = ImageView.ScaleType.MATRIX
-        clipToOutline = true
-        outlineProvider = object : android.view.ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: android.graphics.Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, 20 * view.resources.displayMetrics.density)
-            }
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setOnApplyWindowInsetsListener { view, insets ->
+            (view.layoutParams as FrameLayout.LayoutParams).topMargin =
+                insets.getInsets(android.view.WindowInsets.Type.statusBars()).top + (68 * density).toInt()
+            view.requestLayout()
+            insets
         }
-    }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+    }, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+        topMargin = (68 * density).toInt()
+    })
 }
 
 

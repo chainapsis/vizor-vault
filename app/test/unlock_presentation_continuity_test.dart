@@ -1,0 +1,200 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
+
+import 'support/credential_operation_actor.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/retirement_fakes.dart';
+import 'support/account_name_fakes.dart';
+
+Future<void> _paint(WidgetTester tester) async {
+  await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  await tester.pump();
+}
+
+void main() {
+  for (final method in CredentialMethod.values) {
+    for (final outcome in ['ready', 'failure', 'expired', 'contextExpired']) {
+      testWidgets('${method.name} retains cleared paint until $outcome', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(375, 812);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final native = CredentialOperationActor()
+          ..terminal = const CredentialResult(
+            CredentialOutcome.completed,
+            '0100000000000000',
+            false,
+            null,
+          );
+        late AppController app;
+        final credentials = CredentialRouteController(
+          native,
+          contextFor: (flow) => app.credentialContext(flow),
+        );
+        final adoption = Completer<VaultEntryResult>();
+        final context = Completer<WalletContextKind>();
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        );
+        vault.onEntry = () async {
+          await credentials.run(
+            '1'.padLeft(64, '0'),
+            CredentialFlow.unlock,
+            () async => native.need('1'.padLeft(64, '0'), method: method),
+          );
+          return adoption.future;
+        };
+        final signer = VaultController(CustodyObservationNative());
+        app = AppController(
+          signer,
+          vaultService: vault,
+          credentialOperations: credentials,
+          passphraseService: PassphraseFake()..onContext = () => context.future,
+          accountDisplayNameStore: EditorStore(),
+          networkService: RemovalNetworkService(),
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          credentials.dispose();
+          app.dispose();
+          signer.dispose();
+          if (!adoption.isCompleted) {
+            adoption.complete(const VaultEntryCancelled());
+          }
+          if (!context.isCompleted) context.complete(WalletContextKind.base);
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await native.dispose();
+        });
+        final inventory = app.refreshInventory();
+        await _paint(tester);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (_, child) => CredentialRoutePresenter(
+              credentials: credentials,
+              child: child!,
+            ),
+            home: ProductShell(controller: app),
+          ),
+        );
+        await _paint(tester);
+        final original = tester.element(find.byType(CredentialRouteForm));
+        final payload = method == CredentialMethod.pin
+            ? SecretPayload.pin(Uint8List.fromList([49, 50, 51, 52, 53, 54]))
+            : SecretPayload.password(
+                Uint8List.fromList('PublicFixture1!'.codeUnits),
+              );
+        // Input may remain untimed. Only successful-result presentation gets
+        // the local bound; neither input nor native checking gets a new timer.
+        if (outcome == 'expired') {
+          await tester.pump(const Duration(minutes: 3));
+          expect(credentials.inputEnabled, isTrue);
+        }
+        await credentials.submit(payload);
+        for (var frame = 0; frame < 4; frame++) {
+          await _paint(tester);
+          expect(
+            find.byType(CredentialRouteForm),
+            findsOneWidget,
+            reason: 'native terminal must not uncover loading frame $frame',
+          );
+          expect(
+            tester.element(find.byType(CredentialRouteForm)),
+            same(original),
+          );
+          expect(credentials.inputEnabled, isFalse);
+          expect(payload.isDisposed, isTrue);
+          expect(native.comparisons, 1);
+        }
+        if (outcome == 'failure') {
+          adoption.completeError(const NativeFailure('vault_expired'));
+          await inventory;
+          await _paint(tester);
+          expect(find.byType(CredentialRouteForm), findsNothing);
+          expect(find.byType(StorageScreen), findsOneWidget);
+          expect(find.byType(HomeContent), findsNothing);
+          expect(native.comparisons, 1);
+          expect(native.readyCalls, isEmpty);
+          return;
+        }
+        if (outcome == 'expired') {
+          await tester.pump(const Duration(seconds: 14));
+          expect(find.byType(CredentialRouteForm), findsOneWidget);
+          await tester.pump(const Duration(seconds: 1));
+          await _paint(tester);
+          expect(find.byType(CredentialRouteForm), findsNothing);
+          expect(find.byType(StorageScreen), findsOneWidget);
+          expect(find.byType(HomeContent), findsNothing);
+          // A result that arrives after expiry cannot adopt Home or spend a
+          // second credential capability automatically.
+          adoption.complete(VaultEntryOpened(await vault.inventory()));
+          context.complete(WalletContextKind.base);
+          await inventory;
+          for (var frame = 0; frame < 4; frame++) {
+            await _paint(tester);
+            expect(find.byType(HomeContent), findsNothing);
+          }
+          expect(native.comparisons, 1);
+          expect(native.readyCalls, isEmpty);
+          return;
+        }
+        adoption.complete(VaultEntryOpened(await vault.inventory()));
+        for (var frame = 0; frame < 4; frame++) {
+          await _paint(tester);
+          expect(find.byType(CredentialRouteForm), findsOneWidget);
+          expect(credentials.inputEnabled, isFalse);
+        }
+        if (outcome == 'contextExpired') {
+          await tester.pump(const Duration(seconds: 15));
+          await _paint(tester);
+          expect(find.byType(CredentialRouteForm), findsNothing);
+          expect(find.byType(StorageScreen), findsOneWidget);
+          expect(find.byType(HomeContent), findsNothing);
+          context.complete(WalletContextKind.base);
+          await inventory;
+          for (var frame = 0; frame < 4; frame++) {
+            await _paint(tester);
+            expect(find.byType(HomeContent), findsNothing);
+            expect(app.hasViewingContext, isFalse);
+          }
+          expect(native.comparisons, 1);
+          expect(native.readyCalls, isEmpty);
+          return;
+        }
+        context.complete(WalletContextKind.base);
+        await inventory;
+        for (var frame = 0; frame < 4; frame++) {
+          await _paint(tester);
+          expect(find.byType(CredentialRouteForm), findsNothing);
+          expect(find.byType(HomeContent), findsOneWidget);
+          expect(find.byType(StorageScreen), findsNothing);
+          expect(tester.takeException(), isNull);
+        }
+        expect(native.readyCalls, isEmpty);
+      });
+    }
+  }
+}
