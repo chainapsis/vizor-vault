@@ -136,6 +136,7 @@ void main() {
             await rig.app.refreshInventory();
             if (addition) {
               await rig.app.addWallet();
+              rig.app.continueAdditionIntroduction();
               rig.vault.onBeginAddition = () => transfer.future;
             } else {
               await rig.app.begin();

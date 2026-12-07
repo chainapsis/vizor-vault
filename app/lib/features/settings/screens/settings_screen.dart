@@ -247,14 +247,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   List<Widget> _entryContent(List<Widget> children) => [
-    Reveal(
-      enabled: _revealFirstEntry,
-      offset: 0,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
-    ),
+    for (final child in children)
+      Reveal(enabled: _revealFirstEntry, offset: 0, child: child),
   ];
 
   @override

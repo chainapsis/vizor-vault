@@ -212,9 +212,12 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
         color: _reveal
             ? Theme.of(context).scaffoldBackgroundColor
             : Colors.transparent,
-        child: widget.fadePage
-            ? Reveal(enabled: _reveal, offset: 0, child: widget.child)
-            : widget.child,
+        // A fade policy change must not remount an otherwise retained page.
+        child: Reveal(
+          enabled: widget.fadePage && _reveal,
+          offset: 0,
+          child: widget.child,
+        ),
       ),
     ),
   );
