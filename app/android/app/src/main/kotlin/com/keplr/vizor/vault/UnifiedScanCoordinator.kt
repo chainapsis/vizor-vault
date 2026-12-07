@@ -62,6 +62,7 @@ internal class AndroidUnifiedScanCoordinator(
         var lastGuidance: Pair<String, String?>? = null
         var transferRunning = false
         var selection: String? = null
+        var selectedRequestReady = false
         var selectedHandle: String? = null
         var cleanupRunning = false
         var cleanup: Result<Unit>? = null
@@ -233,6 +234,7 @@ internal class AndroidUnifiedScanCoordinator(
                     ).use { round ->
                         if (round.scan.contentEquals(active.token)) fail(VaultFailureCode.STORAGE)
                         active.selection = selection; ready = round.ready
+                        active.selectedRequestReady = ready
                         selectedLifetime = round.lifetime
                         progress = mapOf("uniqueFragments" to round.unique, "expectedFragments" to round.expected)
                         try { target.round(active.key.id, round, capture, active.phase == Phase.TRANSFERRING && foreground()).getOrThrow() }
@@ -295,7 +297,9 @@ internal class AndroidUnifiedScanCoordinator(
         if (current.phase != Phase.HANDOFF || command.selection != kind || command.selectedHandle != handle ||
             !target.current(current.key.id, kind, handle) || !capture.acknowledgeSelection(capture.source, handle, kind)) fail(VaultFailureCode.CANCELLED)
         current.timer?.close(); current.token.fill(0)
-        if (kind == "address") endKeepAwake(current.key.id)
+        // A partial request transfers the same grant to its selected scanner.
+        // Ready requests and addresses have already left the scan surface.
+        if (kind == "address" || current.selectedRequestReady) endKeepAwake(current.key.id)
         operation = null
         current.key.base() + mapOf("status" to "adopted")
     }

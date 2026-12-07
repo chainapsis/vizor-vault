@@ -28,6 +28,9 @@ class UnifiedScanCoordinatorTest {
         val registrationElapsed: Long = 0) {
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
         val scheduler = UnifiedScheduler()
+        var awake = false
+        val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, scheduler)
+        val keepAwake = AndroidRequestKeepAwakeController(idle)
         val gate = AndroidVaultStorageGate(); var root = gate.reserveOwner()
         val cameras = CameraAdmissionRegistry()
         val events = mutableListOf<Map<String, Any?>>()
@@ -134,7 +137,8 @@ class UnifiedScanCoordinatorTest {
             { id, handle, generation -> capture?.takeIf { it.source.id == id && it.source.handle == handle && it.source.generation == generation } },
             { record, binding -> cameras.transferConsumer(record.source.admission, binding.handle) != null && record.rebindSelectedConsumer(binding) },
             { record -> if (cameras.recordFor(record.source.admission) === record) cameras.complete(record.source.admission) else !cameras.hasOwner },
-            { if (registrations == 0) alias else "4".repeat(64) })
+            { if (registrations == 0) alias else "4".repeat(64) },
+            beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) })
         fun start(purpose: UnifiedScanPurpose = UnifiedScanPurpose.ANY) = coordinator.start(id, purpose).getOrThrow()
         fun command(method: String = "adoptUnifiedScan") = UnifiedScanCommand(method, id, physical?.handle ?: alias, registrations.toLong())
         fun frame(text: String = "ur:test-request/public") = coordinator.frame(physical!!, text.encodeToByteArray())
@@ -148,6 +152,28 @@ class UnifiedScanCoordinatorTest {
         fun ack(selection: String = "request") = coordinator.selection(command("acknowledgeUnifiedScanSelection").copy(selection = selection, selectedHandle = selectedAlias))
         fun cancel(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.cancel(command("cancelUnifiedScan"), done)
         fun hidden(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.cancelledHidden(command("acknowledgeUnifiedScanCancelledHidden"), done)
+    }
+
+    @Test fun scannerStaysAwakeBeforeClassificationBeyondTwoMinutesAndReleasesOnCancel() {
+        val f = Fixture()
+        f.scheduler.advance(121_000)
+        f.start()
+        f.scheduler.advance(121_000)
+        assertTrue(f.awake)
+        f.cancel {}
+        assertFalse(f.awake)
+        f.stopped()
+        f.hidden {}
+    }
+
+    @Test fun scannerBackgroundReleasesWakeGrantBeforeCaptureDrain() {
+        val f = Fixture()
+        f.start(); f.scheduler.advance(121_000)
+        assertTrue(f.awake)
+        f.foreground = false
+        f.coordinator.interrupt()
+        assertFalse(f.awake)
+        f.stopped(); f.hidden {}
     }
 
     @Test fun startReplyMatchesStrictDartSessionEnvelopeAfterPlatformCodecDelivery() {
@@ -255,7 +281,9 @@ class UnifiedScanCoordinatorTest {
         f.stopped()
         assertEquals("scanReady", reply!!.getOrThrow()["requestState"])
         assertEquals(1, f.stoppedSelected); assertEquals(1, f.registrations)
+        assertTrue(f.awake)
         assertTrue(f.ack().isSuccess)
+        assertFalse(f.awake)
         assertNull(f.capture!!.admit(ScanCaptureDebt.WORKER, 2))
         assertTrue(f.root.isCurrent); assertEquals(0, f.releasedViews)
     }

@@ -108,6 +108,13 @@ by a timed parent. Setup, recovery/passphrase input and cleanup budgets follow
 the [security contract](SECURITY.md#optional-qr-auto-close-boundary). Review and
 QR display retain no seed or spending key.
 
+Request scanning, response QR and account QR keep the screen awake for their
+visible presentation ownership, independently of user input or elapsed idle
+time. Scan adoption transfers that grant only to a still-scanning request;
+rendered-hidden review handoff releases it. Dismissal, Lock and background
+release the exact presentation grants. This does not renew the captured QR
+auto-close lifetime or the protected approval-to-signing action deadline.
+
 ## Plain receive-address scan
 
 Bind the native preview purpose separately from UR accumulation. Recognition

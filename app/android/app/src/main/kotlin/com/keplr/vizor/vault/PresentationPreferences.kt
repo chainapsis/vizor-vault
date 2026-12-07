@@ -484,17 +484,7 @@ internal interface QrPresentationEffects {
     fun end(snapshot: Snapshot)
 }
 
-internal fun notePresentationActivity(arguments: Any?, foreground: Boolean,
-    idle: AndroidIdlePreferenceController, result: io.flutter.plugin.common.MethodChannel.Result) {
-    when {
-        !PresentationRequest.read(arguments) -> result.error("invalid_argument", "Invalid presentation activity.", null)
-        else -> {
-            if (foreground) idle.noteUserActivity()
-            result.success(mapOf("version" to 1, "status" to "noted"))
-        }
-    }
-}
-
+/** Keeps the window awake until the last visible presentation owner leaves. */
 internal class AndroidIdlePreferenceController(
     private val read: () -> Boolean,
     private val write: (Boolean) -> Unit,
@@ -503,93 +493,43 @@ internal class AndroidIdlePreferenceController(
     private var prior: Boolean? = null
     private val owners = mutableSetOf<String>()
     private val secretOwners = mutableSetOf<Any>()
-    private var lastActivity = scheduler.now()
-    private var timer: AutoCloseable? = null
-    private var timerGeneration = 0L
-    private var granted = false
-
-    @Synchronized fun noteUserActivity() {
-        scheduler.requireMain()
-        lastActivity = scheduler.now()
-        cancelTimer()
-        if (owners.isNotEmpty()) grantIfCurrent()
-    }
 
     @Synchronized fun begin(owner: String): Boolean {
         scheduler.requireMain()
-        if (owner in owners) return true
-        owners += owner
-        cancelTimer()
-        grantIfCurrent()
+        if (owners.add(owner)) ensureGrant()
         return true
     }
 
     @Synchronized fun beginSecret(owner: Any) {
         scheduler.requireMain()
-        secretOwners += owner
-        ensureGrant()
+        if (secretOwners.add(owner)) ensureGrant()
     }
 
     @Synchronized fun endSecret(owner: Any): Boolean {
         scheduler.requireMain()
         if (!secretOwners.remove(owner)) return false
-        if (secretOwners.isEmpty()) {
-            cancelTimer()
-            if (owners.isEmpty()) restorePrior() else grantIfCurrent()
-        }
+        restoreIfUnowned()
         return true
     }
 
     @Synchronized fun end(owner: String): Boolean {
         scheduler.requireMain()
         if (!owners.remove(owner)) return false
-        if (owners.isEmpty()) {
-            cancelTimer()
-            restorePrior()
-        }
+        restoreIfUnowned()
         return true
     }
 
-    private fun grantIfCurrent() {
-        val remaining = IDLE_GRANT_MS - (scheduler.now() - lastActivity).coerceAtLeast(0)
-        if (remaining <= 0) { restorePrior(); return }
-        ensureGrant()
-        val generation = ++timerGeneration
-        timer = scheduler.timeout(remaining) {
-            synchronized(this) {
-                scheduler.requireMain()
-                if (generation != timerGeneration || owners.isEmpty()) return@synchronized
-                timer = null
-                if (scheduler.now() - lastActivity < IDLE_GRANT_MS) grantIfCurrent()
-                else {
-                    ++timerGeneration
-                    restorePrior()
-                }
-            }
-        }
-    }
-
     private fun ensureGrant() {
-        if (!granted) prior = read()
+        if (prior == null) prior = read()
         if (!read()) write(true)
-        granted = true
     }
 
-    private fun restorePrior() {
-        if (secretOwners.isNotEmpty()) { ensureGrant(); return }
+    private fun restoreIfUnowned() {
+        if (owners.isNotEmpty() || secretOwners.isNotEmpty()) return
         val captured = prior
         prior = null
-        granted = false
         captured?.let { if (read() != it) write(it) }
     }
-
-    private fun cancelTimer() {
-        ++timerGeneration
-        timer?.close()
-        timer = null
-    }
-
-    private companion object { const val IDLE_GRANT_MS = 120_000L }
 }
 
 internal class AndroidRequestKeepAwakeController(private val idle: AndroidIdlePreferenceController) {
