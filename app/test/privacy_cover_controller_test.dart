@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 
 import 'support/credential_operation_actor.dart';
 
@@ -130,4 +131,41 @@ void main() {
       semantics.dispose();
     },
   );
+  for (final state in [
+    PrivacyState.lockUnconfirmed,
+    PrivacyState.unavailable,
+  ]) {
+    testWidgets('privacy host distinguishes pending Lock from $state', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      native.onReady = (_) async => const PrivacyUnsafe();
+      native.covers.add(PrivacyCover(2, 1, state));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: AppPrivacyHost(
+            privacy: privacy,
+            child: const Scaffold(body: Text('Private route')),
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      final screen = tester.widget<WalletEntryPublicScreen>(
+        find.byType(WalletEntryPublicScreen),
+      );
+      expect(
+        screen.state,
+        state == PrivacyState.lockUnconfirmed
+            ? WalletEntryPublicState.waiting
+            : WalletEntryPublicState.lockFailure,
+      );
+      expect(privacy.covered, isTrue);
+      expect(find.bySemanticsLabel('Private route'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      semantics.dispose();
+    });
+  }
 }

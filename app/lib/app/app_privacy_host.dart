@@ -52,9 +52,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
           ),
           if (privacy.covered)
             WalletEntryPublicScreen(
-              state:
-                  tuple?.state == PrivacyState.lockUnconfirmed ||
-                      tuple?.state == PrivacyState.unavailable
+              state: tuple?.state == PrivacyState.unavailable
                   ? WalletEntryPublicState.lockFailure
                   : WalletEntryPublicState.waiting,
             ),
