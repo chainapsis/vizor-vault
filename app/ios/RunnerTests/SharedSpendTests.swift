@@ -1,5 +1,6 @@
 import XCTest
 import CryptoKit
+import UIKit
 @testable import Runner
 
 final class SharedSpendTests: XCTestCase {
@@ -1624,6 +1625,93 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(retriedResponse?["phase"] as? String, "response")
       XCTAssertEqual(terminalCount, 0)
       }
+    }
+  }
+
+  func testExplicitSigningCredentialRevokeWaitsForDrainAndRetriesTheSameReview() {
+    checkSigningCredentialRevoke("explicit")
+  }
+
+  func testExpiredSigningCredentialRevokeRetiresWithoutReviewRetry() {
+    checkSigningCredentialRevoke("expired")
+  }
+
+  func testCapturedSigningCredentialRevokeDrainsThenRetiresWithoutRetry() {
+    checkSigningCredentialRevoke("capture")
+  }
+
+  private func checkSigningCredentialRevoke(_ exit: String) {
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      let previous = scene.windows.first { $0.isKeyWindow }
+      let host = UIViewController(), window = UIWindow(windowScene: scene)
+      window.rootViewController = host; window.makeKeyAndVisible()
+      defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+      let id = String(repeating: "a", count: 64)
+      var alias = 0, nativeTerminations = 0, finishAttempts = 0
+      var now: TimeInterval = 100
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
+      var reviewCompletion: ((Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+      var drain: (() -> Void)?
+      var deadlines: [TimeInterval] = []
+      weak var nativeBridge: NativeBridge?
+      let gate = IOSVaultStorageGate(), owner = try! gate.reserveOwner()
+      let rounds = IOSSigningRoundCoordinator(
+        now: { now }, foreground: { true }, acknowledge: { _, done in acknowledgement = done },
+        review: { _, _, _, done in reviewCompletion = done },
+        finish: { _, _, _, deadline, _, _, done in
+          finishAttempts += 1; deadlines.append(deadline)
+          let prompt = IOSCredentialPrompt(purpose: .authorize) { result in
+            if case .failure(let failure) = result { drain = { done(.failure(failure)) } }
+            else { if case .success(let input) = result { input.erase() }; XCTFail("No credential is submitted") }
+          }
+          try! nativeBridge!.requestCredential(prompt, from: host, current: { true })
+        }, redisplay: { _, _, _, _, done in done(.failure(.unavailable)) },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
+        concealRequest: { _ in 0 }, terminalCancel: { _ in nativeTerminations += 1; return 0 },
+        clearCamera: { _ in }, makeAlias: { alias += 1; return String(repeating: String(alias), count: 64) }, event: { _ in })
+      let bridge = VaultTests.signingBridgeFixture(rounds)
+      nativeBridge = bridge
+      let peer = NativeBridgeTestMessenger()
+      peer.configure(bridge, presenter: host); bridge.didBecomeActive()
+      let scan = try! rounds.adopt(id: id, begin: roundScan(30), storageOwner: owner).get()
+      _ = rounds.acceptFrame(roundScan(30, state: 3, unique: 1, expected: 1), handle: scan.handle)
+      XCTAssertTrue(rounds.cameraStopped(handle: scan.handle, result: roundHidden(31), completeCamera: { true }))
+      var reviewed: [String: Any]?
+      rounds.acknowledgeHidden(id: id, handle: scan.handle) { reviewed = try? $0.get() }
+      acknowledgement?(roundReviewed(32))
+      reviewCompletion?(.success((roundReview(operationId: String(repeating: "ab", count: 32), roundIndex: 0), roundLifetime(now: now))))
+      let request: [String: Any] = ["version": 1, "id": id,
+        "reviewId": reviewed!["reviewId"]!, "binding": reviewed!["binding"]!]
+      var cancelled: Any?
+      peer.call("finishSharedSpend", arguments: request) { cancelled = $0 }
+      XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "authorize")
+      if exit == "expired" { now = 200 }
+      if exit == "capture" { bridge.revokePrivatePresentation() }
+      else { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
+      XCTAssertNil(cancelled, "Revocation must wait for accepted native work")
+      XCTAssertEqual(nativeTerminations, 0, "The authorizing parent must survive until its callback")
+      XCTAssertNotNil(drain)
+      drain?(); drain = nil
+      XCTAssertNotNil(cancelled, "The purpose callback must settle the credential operation")
+      XCTAssertNil(bridge.testCredentialPrompt)
+      let retryable = exit == "explicit"
+      XCTAssertEqual(nativeTerminations, retryable ? 0 : 1)
+      if retryable {
+        XCTAssertEqual((cancelled as? [String: Any])?["status"] as? String, "cancelled")
+        peer.call("finishSharedSpend", arguments: request) { _ in }
+        XCTAssertEqual(finishAttempts, 2)
+        XCTAssertEqual(deadlines, [136, 136], "Back cannot renew the original review deadline")
+        XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "authorize")
+        bridge.revokePrivatePresentation(); drain?(); drain = nil
+      } else {
+        var refused: Any?
+        peer.call("finishSharedSpend", arguments: request) { refused = $0 }
+        XCTAssertNotNil(refused)
+        XCTAssertEqual(finishAttempts, 1, "A terminal parent cannot authorize again")
+      }
+      XCTAssertEqual(nativeTerminations, 1)
     }
   }
 

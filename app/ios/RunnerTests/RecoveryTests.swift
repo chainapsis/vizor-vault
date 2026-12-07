@@ -373,7 +373,6 @@ final class NativeRecoveryTestUI {
       beforePresent: beforePresent, shown: shown)
   }
   func hide() {
-    controller.finishSetupFrameCover()
     controller.close(); window.isHidden = true; previousKeyWindow?.makeKey()
   }
   func click(_ label: String) throws {
@@ -386,7 +385,6 @@ final class NativeRecoveryTestUI {
     button.sendActions(for: .touchUpInside)
   }
   private func resumePublicBackup(_ action: IOSSetupBackupAction) throws {
-    guard controller.acknowledgeSetupChoiceFrame() else { throw IOSVaultFailure.unavailable }
     try controller.continuePublicBackup(action)
     if action == .save { return }
     publicBackupPhase = nil
@@ -663,20 +661,15 @@ final class RecoveryTests: XCTestCase {
     XCTAssertNil(ui.presenter.presentedViewController, file: file, line: line)
     XCTAssertNil(ui.controller.presentingViewController, file: file, line: line)
     XCTAssertNil(ui.controller.viewIfLoaded?.window, file: file, line: line)
-    XCTAssertTrue(ui.presenter.view.accessibilityElementsHidden, file: file, line: line)
+    XCTAssertFalse(ui.presenter.view.accessibilityElementsHidden, file: file, line: line)
     XCTAssertTrue(ui.controller.view.accessibilityElementsHidden, file: file, line: line)
     XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.presenter.view)
       .contains { $0 is IOSSecretWordCell }, file: file, line: line)
     XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.controller.view)
       .contains { $0 is IOSSecretWordCell }, file: file, line: line)
-    let covers = NativeRecoveryTestUI.descendants(ui.window).filter {
-      $0.accessibilityIdentifier == "vault.native.setup_frame_cover" && !$0.isHidden && $0.alpha == 1
-    }
-    XCTAssertEqual(covers.count, 1, file: file, line: line)
-    XCTAssertTrue(ui.window.subviews.last === covers.first, file: file, line: line)
-    XCTAssertEqual(covers.first?.isOpaque, true, file: file, line: line)
-    XCTAssertEqual(covers.first?.isHidden, false, file: file, line: line)
-    XCTAssertEqual(covers.first?.alpha, 1, file: file, line: line)
+    XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.window).contains {
+      $0.accessibilityIdentifier == "vault.native.setup_frame_cover"
+    }, file: file, line: line)
   }
 
   private func setupFlowRequest(_ command: String, id: String,
@@ -986,7 +979,6 @@ final class RecoveryTests: XCTestCase {
           if exhausted {
             // The real public owner closes this detached controller. Exercise
             // that native retirement without a fake result or UIKit sheet.
-            if !closeWithButton { ui.controller.finishSetupFrameCover() }
             ui.controller.close()
           } else if closeWithButton {
             let close = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
@@ -2364,7 +2356,7 @@ final class RecoveryTests: XCTestCase {
                                       .alreadyExists, .missing, .corrupt, .storage, .native] {
         let owner = IOSSetupFlowOwner(id: String(repeating: "a", count: 64), generation: 1, mode: .restore,
           capability: IOSVaultBiometrics.setupCapability(), start: { _, _, _ in },
-          continueBackup: { _ in XCTFail() }, cancel: {}, releaseFrameCover: { true })
+          continueBackup: { _ in XCTFail() }, cancel: {})
         owner.settle(.failure(failure))
         XCTAssertEqual(owner.snapshot["phase"] as? String, "failed")
         XCTAssertNotNil(owner.snapshot["code"])
@@ -2698,7 +2690,6 @@ final class RecoveryTests: XCTestCase {
     controller = IOSRecoveryViewController(testMode: .create, native: native,
       committer: committer, capture: { .safe }) { result in
         self.assertFailure(result, .cancelled)
-        controller.finishSetupFrameCover()
         done.fulfill()
       }
     let introduction = expectation(description: "Public backup introduction")
@@ -2719,7 +2710,6 @@ final class RecoveryTests: XCTestCase {
     }
     defer {
       onMain {
-        controller.finishSetupFrameCover()
         controller.close()
         ui.window.isHidden = true
       }
@@ -2728,14 +2718,10 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       assertPublicBackupDetached(ui)
       XCTAssertEqual(native.creates, 1)
-      XCTAssertThrowsError(try controller.continuePublicBackup(.revealWords)) {
-        XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
-      }
     }
 
     let revealed = expectation(description: "Native recovery words reattached")
     try onMain {
-      XCTAssertTrue(controller.acknowledgeSetupChoiceFrame())
       XCTAssertFalse(ui.presenter.view.accessibilityElementsHidden)
       try controller.continuePublicBackup(.revealWords)
       ui.presenter.present(controller, animated: false) { revealed.fulfill() }
@@ -2764,14 +2750,10 @@ final class RecoveryTests: XCTestCase {
       assertPublicBackupDetached(ui)
       XCTAssertEqual(native.creates, 1)
       XCTAssertEqual(native.confirmationChecks, 3)
-      XCTAssertThrowsError(try controller.continuePublicBackup(.showWordsAgain)) {
-        XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
-      }
     }
 
     let shownAgain = expectation(description: "Same draft words reattached")
     try onMain {
-      XCTAssertTrue(controller.acknowledgeSetupChoiceFrame())
       try controller.continuePublicBackup(.showWordsAgain)
       ui.presenter.present(controller, animated: false) { shownAgain.fulfill() }
     }
@@ -2806,7 +2788,7 @@ final class RecoveryTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
-  func testAcceptedCreateSaveSurvivesRealPublicFrameDeadlineUntilExactCleanup() throws {
+  func testAcceptedCreateSaveRetainsOwnershipUntilExactNativeCleanup() throws {
     try checkAcceptedCreateSavePresentation(losesSource: false)
   }
 
@@ -2826,7 +2808,6 @@ final class RecoveryTests: XCTestCase {
     var completionCallbacks = 0
     var phaseReady: XCTestExpectation?
     var nativeShown: XCTestExpectation?
-    var releaseControllerCover = false
     var ui: NativeRecoveryTestUI!
     var owner: IOSSetupFlowOwner!
     var controller: IOSRecoveryViewController!
@@ -2834,7 +2815,6 @@ final class RecoveryTests: XCTestCase {
       committer: committer, capture: { .safe }) { result in
         if case .failure(.storage) = result { root.block() }
         use.close(); root.close()
-        controller.finishSetupFrameCover()
         owner.settle(result)
         terminal.fulfill()
       }
@@ -2849,13 +2829,9 @@ final class RecoveryTests: XCTestCase {
           let shown = try XCTUnwrap(nativeShown)
           ui.presenter.present(controller, animated: false) { shown.fulfill() }
         }
-      }, cancel: { controller.close() }, releaseFrameCover: {
-        !releaseControllerCover || controller.acknowledgeSetupChoiceFrame()
-      })
+      }, cancel: { controller.close() })
     _ = try onMain {
-      try owner.acknowledge(setupFlowRequest("acknowledgeSetupFrame", id: id, revision: 1))
       try owner.proceed(setupFlowRequest("continueSetupFlow", id: id, revision: 1)) { _ in }
-      releaseControllerCover = true
     }
     let introduction = expectation(description: "Owner received backup introduction")
     phaseReady = introduction
@@ -2875,7 +2851,6 @@ final class RecoveryTests: XCTestCase {
     defer {
       use.close(); root.close()
       onMain {
-        controller.finishSetupFrameCover()
         controller.close()
         ui.window.isHidden = true
       }
@@ -2890,8 +2865,6 @@ final class RecoveryTests: XCTestCase {
     let revealed = expectation(description: "Owner reattached native words")
     nativeShown = revealed
     try onMain {
-      _ = try owner.acknowledge(
-        setupFlowRequest("acknowledgeSetupFrame", id: id, revision: 3))
       try owner.proceed(setupFlowRequest("continueSetupFlow", id: id,
         revision: 3, action: .revealWords)) { snapshot in
           XCTAssertEqual(snapshot["phase"] as? String, "backupConfirmed")
@@ -2916,10 +2889,8 @@ final class RecoveryTests: XCTestCase {
     let saving = losesSource ? nil : expectation(description: "Owner received accepted saving frame")
     phaseReady = saving
     try onMain {
-      _ = try owner.acknowledge(
-        setupFlowRequest("acknowledgeSetupFrame", id: id, revision: 5))
       XCTAssertEqual(committer.cancels, 0,
-        "Acknowledging the public frame must not cancel native ownership")
+        "Returning the public checkpoint must retain native ownership")
       try owner.proceed(setupFlowRequest("continueSetupFlow", id: id,
         revision: 5, action: .save)) { snapshot in
           XCTAssertEqual(snapshot["phase"] as? String, losesSource ? "completed" : "saving")
@@ -2968,22 +2939,13 @@ final class RecoveryTests: XCTestCase {
           exactCompletion.fulfill()
         }
     }
-    let realDeadline = expectation(description: "Real ten second public frame budget elapsed")
-    DispatchQueue.main.asyncAfter(deadline: .now() + IOSSetupFlowOwner.frameBudget + 0.3) {
-      realDeadline.fulfill()
-    }
-    wait(for: [realDeadline], timeout: IOSSetupFlowOwner.frameBudget + 2)
     try onMain {
       XCTAssertEqual(owner.snapshot["phase"] as? String, "saving")
       XCTAssertEqual(completionCallbacks, 0)
       XCTAssertEqual(committer.cancels, 0,
-        "Losing the saving frame acknowledgement cannot cancel accepted work")
+        "Accepted native work remains pending until its actual terminal callback")
       XCTAssertTrue(root.isCurrent)
       assertPublicBackupDetached(ui)
-      XCTAssertThrowsError(try owner.acknowledge(
-        setupFlowRequest("acknowledgeSetupFrame", id: id, revision: 6))) {
-          XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
-        }
       XCTAssertThrowsError(try gate.reserveOwner()) {
         XCTAssertEqual($0 as? IOSVaultFailure, .busy)
       }
@@ -3880,8 +3842,6 @@ final class RecoveryTests: XCTestCase {
           guard valid else {
             controller.close(); XCTFail("Public restore fixture did not match \(name); no screenshot retained"); return false
           }
-          let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
-          attachment.name = "native-restore-\(profile)-\(name).png"; attachment.lifetime = .keepAlways; add(attachment)
           var scroll: UIScrollView?
           if enteredPreview {
             var ancestor = cells.first?.superview
@@ -3893,6 +3853,9 @@ final class RecoveryTests: XCTestCase {
             scroll = views.compactMap { $0 as? UIScrollView }.first
           }
           let surfaceScroll = try XCTUnwrap(scroll)
+          #if VAULT_NATIVE_POLISH_CAPTURE
+          let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
+          attachment.name = "native-restore-\(profile)-\(name).png"; attachment.lifetime = .keepAlways; add(attachment)
           let data = try JSONSerialization.data(withJSONObject: [
             "schema": "vault.native-word-grid-design.v1", "syntheticOnly": true,
             "surface": name, "surfaceRole": enteredPreview ? "read-only-entered-preview" : finalWord == nil ? "entry" : "completed-last-word",
@@ -3904,6 +3867,9 @@ final class RecoveryTests: XCTestCase {
           ], options: [.sortedKeys])
           let metrics = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
           metrics.name = "native-restore-\(profile)-\(name).json"; metrics.lifetime = .keepAlways; add(metrics)
+          #else
+          XCTAssertGreaterThan(surfaceScroll.bounds.height, 0)
+          #endif
           return true
         }
         guard try capture("empty", enteredCount: 0, prefix: "") else { return }

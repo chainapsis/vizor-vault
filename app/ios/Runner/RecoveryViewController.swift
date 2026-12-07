@@ -86,7 +86,6 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
   private var disappeared = false
   private var dismissalScheduled = false
   private var returnCover: UIView?
-  private var initialSetupCover: IOSSetupFrameCover?
   private weak var publicSetupPresenter: UIViewController?
   private var publicSetupTransition: ((IOSSetupBackupPhase, Bool) -> Void)?
   private var publicSaveAccepted: (() -> Void)?
@@ -486,6 +485,9 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
   }
   func close() { precondition(Thread.isMainThread); finish(.failure(closeFailure)) }
   func interrupt() { precondition(Thread.isMainThread); interruptSetup() }
+  func returnCredentialChildToChoice() -> Bool { committer.returnToSetupChoice() }
+  func rewindCredentialConfirmation() -> Bool { committer.rewindCredentialConfirmation() }
+  func resumeCredentialAdvance() throws { try committer.resumeSetupCredential() }
 
   /// Credential Set Back erases its child, then detaches only this presentation.
   /// Admission, checked setup state and the committer remain owned natively.
@@ -496,14 +498,12 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
       credentialOverlaySuspended = false; credentialPublicHandoff = nil
     }
     guard !closed, started, session == nil, !setupChoiceHandoff,
-          let presenter = presentingViewController, displayIsSafe(), foregroundIsActive,
-          let cover = IOSNativeReturnMotion.install(over: self) else {
+          let presenter = presentingViewController, displayIsSafe(), foregroundIsActive else {
       finish(.failure(.unavailable)); return
     }
     shield.isHidden = false
     view.accessibilityElementsHidden = true
     entryAppearance.conceal()
-    returnCover = cover
     setupChoiceSuspended = true
     setupChoiceHandoff = true
     presenter.dismiss(animated: false) {
@@ -514,38 +514,11 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
         return
       }
       guard !self.closed, self.presentingViewController == nil, self.view.window == nil,
-            cover.window === self.attachedWindow else {
+            presenter.viewIfLoaded?.window === self.attachedWindow else {
         self.finish(.failure(.unavailable)); return
       }
       completion()
     }
-  }
-
-  func acknowledgeSetupChoiceFrame(retireCredentialCover: ((UIView) -> Bool)? = nil) -> Bool {
-    precondition(Thread.isMainThread)
-    guard !closed, !setupChoiceHandoff, presentingViewController == nil,
-          viewIfLoaded?.window == nil, !started || setupChoiceSuspended || publicBackupSuspended else { return false }
-    if let initialSetupCover {
-      guard initialSetupCover.acknowledge(retireCredentialCover: retireCredentialCover) else { return false }
-      self.initialSetupCover = nil
-      return true
-    }
-    guard started else { return false }
-    guard let window = attachedWindow, let cover = returnCover, cover.window === window,
-          cover.superview === window, !cover.isHidden, cover.isOpaque, cover.alpha == 1,
-          !window.bounds.isEmpty,
-          cover.convert(cover.bounds, to: window).contains(window.bounds) else { return false }
-    if window.subviews.last !== cover {
-      guard retireCredentialCover?(cover) == true, window.subviews.last === cover else { return false }
-    }
-    returnCover = nil
-    IOSNativeReturnMotion.revealFlutter(behind: cover)
-    return true
-  }
-
-  func retainInitialSetupCover(_ cover: IOSSetupFrameCover) {
-    precondition(Thread.isMainThread && !started && initialSetupCover == nil && !isViewLoaded)
-    initialSetupCover = cover
   }
 
   func configurePublicBackup(from presenter: UIViewController,
@@ -557,14 +530,10 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     publicSetupTransition = transition
   }
 
-  func finishSetupFrameCover() {
-    initialSetupCover?.finish(); initialSetupCover = nil
-  }
-
   func continuePublicBackup(_ action: IOSSetupBackupAction) throws {
     precondition(Thread.isMainThread)
     guard mode == .create, !closed, publicBackupSuspended, !setupChoiceHandoff,
-          initialSetupCover == nil, let session, publicSetupTransition != nil,
+          let session, publicSetupTransition != nil,
           presentingViewController == nil, viewIfLoaded?.window == nil else { throw IOSVaultFailure.invalidInput }
     switch action {
     case .revealWords:
@@ -601,14 +570,10 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     guard valid else { finish(.failure(.native)); return }
     let detached = presentingViewController == nil && viewIfLoaded?.window == nil
     guard (detached && publicBackupSuspended) || (presentingViewController === source && displayIsSafe()),
-          presentedViewController == nil,
-          let cover = IOSSetupFrameCover.install(over: source, detaching: detached ? nil : self) else {
-      // A failed visual handoff cannot revoke an already accepted save. Keep
-      // its pending command until the actual worker and cleanup settle.
-      if phase == .saving { return }
-      finish(.failure(.unavailable)); return
+          presentedViewController == nil else {
+      if phase != .saving { finish(.failure(.unavailable)) }
+      return
     }
-    initialSetupCover = cover
     shield.isHidden = false
     view.accessibilityElementsHidden = true
     view.endEditing(true)
@@ -2745,71 +2710,6 @@ final class IOSNativeEntryAppearance: NSObject {
       $0.transform = .identity
     }
     content.removeAll()
-  }
-}
-
-/// Keep each public setup frame covered and its source accessibility excluded
-/// until the exact rendered frame or the admitted owner's terminal cleanup.
-final class IOSSetupFrameCover {
-  private weak var presenter: UIViewController?
-  private weak var sourceView: UIView?
-  private weak var window: UIWindow?
-  private weak var scene: UIWindowScene?
-  private let previouslyHidden: Bool
-  private let cover: UIView
-  private var released = false
-
-  static func install(over presenter: UIViewController,
-                      detaching child: UIViewController? = nil) -> IOSSetupFrameCover? {
-    precondition(Thread.isMainThread)
-    guard let view = presenter.viewIfLoaded,
-          (child == nil && presenter.presentedViewController == nil)
-            || (child != nil && presenter.presentedViewController === child && child?.presentedViewController == nil),
-          let window = child?.viewIfLoaded?.window ?? view.window,
-          let scene = window.windowScene,
-          !presenter.isBeingPresented, !presenter.isBeingDismissed,
-          let cover = IOSNativeReturnMotion.install(over: child ?? presenter) else { return nil }
-    cover.isOpaque = true
-    cover.accessibilityIdentifier = "vault.native.setup_frame_cover"
-    let owner = IOSSetupFrameCover(presenter: presenter, view: view,
-      window: window, scene: scene, cover: cover)
-    view.accessibilityElementsHidden = true
-    view.endEditing(true)
-    return owner
-  }
-
-  private init(presenter: UIViewController, view: UIView, window: UIWindow,
-               scene: UIWindowScene, cover: UIView) {
-    self.presenter = presenter; sourceView = view; self.window = window; self.scene = scene
-    self.cover = cover; previouslyHidden = view.accessibilityElementsHidden
-  }
-
-  func acknowledge(retireCredentialCover: ((UIView) -> Bool)? = nil) -> Bool {
-    precondition(Thread.isMainThread)
-    guard !released, let presenter, let sourceView, let window, let scene,
-          presenter.viewIfLoaded === sourceView, sourceView.window === window,
-          window.windowScene === scene, presenter.presentedViewController == nil,
-          !presenter.isBeingPresented, !presenter.isBeingDismissed,
-          cover.superview === window, cover.window === window,
-          !cover.isHidden, cover.isOpaque, cover.alpha == 1,
-          !window.bounds.isEmpty, cover.convert(cover.bounds, to: window).contains(window.bounds) else { return false }
-    if window.subviews.last !== cover {
-      guard retireCredentialCover?(cover) == true, window.subviews.last === cover else { return false }
-    }
-    released = true
-    sourceView.accessibilityElementsHidden = previouslyHidden
-    IOSNativeReturnMotion.revealFlutter(behind: cover)
-    return true
-  }
-
-  /// The caller has drained the exact admitted root before publishing a terminal
-  /// receipt. Remove only this cover, even if it was displaced to another window.
-  func finish() {
-    precondition(Thread.isMainThread)
-    cover.removeFromSuperview()
-    guard !released else { return }
-    released = true
-    sourceView?.accessibilityElementsHidden = previouslyHidden
   }
 }
 

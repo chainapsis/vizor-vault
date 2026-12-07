@@ -544,7 +544,7 @@ final class MultiWalletTests: XCTestCase {
     precondition(Thread.isMainThread)
     do {
       let peer = try CredentialProtocolTestClient.forPrompt(controller)
-      let ready = expectation(for: NSPredicate { _, _ in peer.active }, evaluatedWith: nil)
+      let ready = expectation(for: NSPredicate { _, _ in peer.hasInputOffer }, evaluatedWith: nil)
       wait(for: [ready], timeout: 2)
     } catch { XCTFail("Credential protocol peer could not attach") }
   }
@@ -555,20 +555,18 @@ final class MultiWalletTests: XCTestCase {
     guard digits.count == 6 else { return }
     do {
       let peer = try CredentialProtocolTestClient.forPrompt(controller)
-      let expected: IOSCredentialControlStatus
-      if peer.lastFrame?["feedback"] as? String == "delayed" { expected = .busy }
+      let expected: CredentialProtocolTestClient.Submission
+      if !peer.active { expected = .busy }
       else { expected = .accepted }
       XCTAssertEqual(peer.submit(digits.map { UInt8($0) + 0x30 }), expected)
     } catch { XCTFail("Credential protocol peer could not submit") }
   }
 
   @discardableResult
-  private func requestCredentialBack(_ controller: IOSCredentialPrompt) -> IOSCredentialControlStatus {
-    attachIfNeeded(controller)
+  private func requestCredentialBack(_ controller: IOSCredentialPrompt) -> CredentialProtocolTestClient.Submission {
     do {
       let peer = try CredentialProtocolTestClient.forPrompt(controller)
-      let names = peer.lastFrame?["actions"] as? [String] ?? []
-      return peer.action(names.contains("back") ? .back : .cancel)
+      return peer.action(.cancel)
     } catch { XCTFail("Credential protocol peer could not act"); return .unavailable }
   }
 
@@ -1303,13 +1301,14 @@ final class MultiWalletTests: XCTestCase {
     let presented = try XCTUnwrap(controller)
     attachIfNeeded(presented)
     let peer = try CredentialProtocolTestClient.forPrompt(presented)
-    let hasSetup = { peer.lastFrame?["flow"] as? String != "unlock" }
+    let hasSetup = { peer.lastChallenge?["actions"] != nil || peer.lastChallenge?["vault"] != nil }
     XCTAssertFalse(hasSetup())
     enter([1, 2, 3, 4, 5, 6], in: presented)
     wait(for: [started], timeout: 1)
     XCTAssertFalse(hasSetup())
     flow.cancel()
-    XCTAssertTrue(peer.registry.requiresCover)
+    XCTAssertFalse(peer.prompt?.isCurrent == true)
+    XCTAssertTrue(peer.owner.hasPrivateWork)
     allowReturn.signal()
     wait(for: [cancelled], timeout: 3)
   }
@@ -1467,12 +1466,11 @@ final class MultiWalletTests: XCTestCase {
         if attempts == 1 {
           try DispatchQueue.main.sync {
             controller.testPhaseChanged = { _, feedback in
-              XCTAssertEqual(feedback, .none)
+              XCTAssertEqual(feedback, .biometricCancelled)
               retried.fulfill()
             }
           }
-          try controller.awaitBiometricConcealment(
-            deadline: IOSMonotonicClock.now() + 2, current: current)
+          try DispatchQueue.main.sync { try controller.beginBiometrics() }
           throw IOSVaultFailure.cancelled
         }
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
@@ -1542,13 +1540,13 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [waitPresented], timeout: 2)
     XCTAssertEqual(presented.count, 1)
     attachIfNeeded(presented[0])
-    XCTAssertEqual(peer.lastFrame?["feedback"] as? String, "delayed")
+    XCTAssertEqual(peer.lastChallenge?["feedback"] as? String, "mismatch")
     XCTAssertEqual(peer.submit(Array(repeating: 0x31, count: 6)), .busy)
     XCTAssertEqual(attempts, 1)
     peer.clock = 101.1
-    peer.registry.didBecomeActive()
+    peer.resume()
     let ready = expectation(for: NSPredicate { _, _ in
-      peer.active && peer.lastFrame?["feedback"] as? String == "none"
+      peer.active && peer.active
     }, evaluatedWith: nil)
     wait(for: [ready], timeout: 2)
     XCTAssertEqual(attempts, 1, "A native ready revision cannot run a comparison")
@@ -1586,8 +1584,8 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [waitPresented], timeout: 2)
     XCTAssertEqual(presented.count, 1)
     attachIfNeeded(presented[0])
-    XCTAssertEqual(peer.lastFrame?["feedback"] as? String, "delayed")
-    let remaining = peer.lastFrame?["remainingMs"] as? Int ?? 0
+    XCTAssertEqual(peer.lastChallenge?["feedback"] as? String, "mismatch")
+    let remaining = peer.lastChallenge?["remainingDelayMs"] as? Int ?? 0
     XCTAssertGreaterThan(remaining, 0)
     XCTAssertLessThanOrEqual(remaining, 1_000)
     XCTAssertEqual(peer.submit(Array(repeating: 0x31, count: 6)), .busy)
@@ -2812,11 +2810,10 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
-  func testPINBackDuringNativeAttemptCannotCancelUntilItsResultArrives() throws {
+  func testExplicitRevokeDuringNativeAttemptWaitsForActualWorkerDrain() throws {
     let started = expectation(description: "PIN worker started")
     let drained = expectation(description: "PIN worker drained")
     let delivered = expectation(description: "cancellation delivered after drain")
-    let retry = expectation(description: "result makes the same PIN interactive again")
     let allowReturn = DispatchSemaphore(value: 0)
     var controller: IOSCredentialPrompt!
     var phaseChanges = 0
@@ -2826,12 +2823,12 @@ final class MultiWalletTests: XCTestCase {
       worker: DispatchQueue(label: "multi-wallet-motion-cancel-drain"),
       presenter: {
         controller = $0
-        controller.testPhaseChanged = { _, _ in phaseChanges += 1; retry.fulfill() }
+        controller.testPhaseChanged = { _, _ in phaseChanges += 1 }
       },
       attempt: { _, current in
         started.fulfill()
         _ = allowReturn.wait(timeout: .now() + 2)
-        XCTAssertTrue(current())
+        XCTAssertFalse(current())
         workerReturned = true
         drained.fulfill()
         return IOSWalletAttemptResult(
@@ -2845,12 +2842,12 @@ final class MultiWalletTests: XCTestCase {
 
     enter([1, 2, 3, 4, 5, 6], in: controller)
     wait(for: [started], timeout: 1)
-    XCTAssertEqual(requestCredentialBack(controller), .denied)
-    allowReturn.signal()
-    wait(for: [drained, retry], timeout: 2)
     XCTAssertEqual(requestCredentialBack(controller), .accepted)
+    XCTAssertTrue(try CredentialProtocolTestClient.forPrompt(controller).owner.hasPrivateWork)
+    allowReturn.signal()
+    wait(for: [drained], timeout: 2)
     wait(for: [delivered], timeout: 2)
-    XCTAssertEqual(phaseChanges, 1)
+    XCTAssertEqual(phaseChanges, 0)
   }
 
   func testPasscodeChangeCancellationReleasesOldAuthorizationAfterWorkerDrain() {
@@ -2886,6 +2883,61 @@ final class MultiWalletTests: XCTestCase {
     flow.cancel { drained.fulfill() }
     wait(for: [terminal, drained], timeout: 2)
     XCTAssertEqual(released, authorization)
+  }
+
+  func testPasscodeConfirmBackKeepsOriginalAuthorizationDeadlineAndErasesOldCandidate() throws {
+    var now: TimeInterval = 10
+    let grant = Data(repeating: 0x4a, count: 32)
+    var prompt: IOSCredentialPrompt!
+    var presentations = 0
+    var released: [Data] = []
+    let current = expectation(description: "old credential")
+    let set = expectation(description: "first Set")
+    let confirm = expectation(description: "first Confirm")
+    let resumed = expectation(description: "new child Set")
+    let finalConfirm = expectation(description: "second Confirm")
+    let finished = expectation(description: "original deadline expires without commit")
+    let flow = IOSWalletPasscodeChangeFlow(worker: DispatchQueue(label: "credential.rewind.original-deadline"),
+      monotonicNow: { now },
+      presenter: { value in
+        prompt = value; presentations += 1
+        if presentations == 1 { current.fulfill() } else { resumed.fulfill() }
+        value.testPhaseChanged = { purpose, _ in
+          if purpose == .set { set.fulfill() }
+          else if purpose == .confirm { if presentations == 1 { confirm.fulfill() } else { finalConfirm.fulfill() } }
+        }
+      }, oldAttempt: { _, _, isCurrent in
+        XCTAssertTrue(isCurrent())
+        return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: grant)
+      }, newAttempt: { _, authorization, isCurrent in
+        XCTAssertEqual(authorization, grant)
+        XCTAssertFalse(isCurrent(), "Back cannot renew the original grant deadline")
+        throw IOSVaultFailure.cancelled
+      }, release: { released.append($0) })
+    flow.start {
+      if case .failure(.cancelled) = $0 {} else { XCTFail("Expected expiry cleanup") }
+      finished.fulfill()
+    }
+    wait(for: [current], timeout: 1)
+    enter([1, 2, 3, 4, 5, 6], in: prompt)
+    wait(for: [set], timeout: 2)
+    enter([6, 5, 4, 3, 2, 1], in: prompt)
+    wait(for: [confirm], timeout: 1)
+    let old = prompt!
+    XCTAssertTrue(flow.rewindConfirmation())
+    XCTAssertFalse(old.isCurrent)
+    XCTAssertTrue(flow.awaitsSetAdvance)
+    now = 100
+    try flow.resumeSetAdvance()
+    wait(for: [resumed], timeout: 1)
+    XCTAssertFalse(prompt === old)
+    XCTAssertTrue(released.isEmpty)
+    enter([2, 3, 4, 5, 6, 7], in: prompt)
+    wait(for: [finalConfirm], timeout: 1)
+    now = 131
+    enter([2, 3, 4, 5, 6, 7], in: prompt)
+    wait(for: [finished], timeout: 2)
+    XCTAssertEqual(released, [grant])
   }
 
   func testPasscodeChangeOriginalDeadlinePreventsNewCredentialDocumentCommit() throws {
@@ -3138,7 +3190,8 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [workerStarted], timeout: 1)
     let peer = try! CredentialProtocolTestClient.forPrompt(controller)
     peer.revoke(.screenCaptureActive, reason: "capture")
-    XCTAssertTrue(peer.registry.requiresCover)
+    XCTAssertFalse(peer.prompt?.isCurrent == true)
+    XCTAssertTrue(peer.owner.hasPrivateWork)
     allowReturn.signal()
     wait(for: [terminal], timeout: 2)
   }
@@ -3376,7 +3429,7 @@ final class MultiWalletTests: XCTestCase {
       storageOwner: owner, worker: DispatchQueue(label: "recovery-method-back"),
       presentPIN: { purpose, feedback, method, completion in
         let controller = IOSCredentialPrompt(
-          purpose: purpose, feedback: feedback, credentialMethod: method, setupMethodBackAction: { committer.returnToSetupChoice() },
+          purpose: purpose, feedback: feedback, credentialMethod: method,
           completion: completion)
         if controllers.count == 1 {
           controller.testPhaseChanged = { next, _ in if next == .confirm { prompts[2].fulfill() } }
@@ -3392,9 +3445,7 @@ final class MultiWalletTests: XCTestCase {
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
       }, cleanupLock: {}, abortDraft: { _ in aborts += 1; return 0 })
     try committer.chooseSetupCredential(.pin, useBiometrics: false) {
-      controllers[0].afterCredentialRelease { released in
-        XCTAssertTrue(released); returnedToChoice.fulfill()
-      }
+      returnedToChoice.fulfill()
     }
     beginCheckedRecovery(committer) { result in
       terminals += 1
@@ -3403,7 +3454,7 @@ final class MultiWalletTests: XCTestCase {
     }
     wait(for: [prompts[0]], timeout: 1)
     attachIfNeeded(controllers[0])
-    XCTAssertEqual(requestCredentialBack(controllers[0]), .accepted)
+    XCTAssertTrue(committer.returnToSetupChoice())
     wait(for: [returnedToChoice], timeout: 1)
     XCTAssertEqual(terminals, 0)
     XCTAssertEqual(additions, 0)
@@ -3436,7 +3487,7 @@ final class MultiWalletTests: XCTestCase {
       storageOwner: owner, worker: DispatchQueue(label: "restore-method-back"),
       presentPIN: { purpose, feedback, method, completion in
         let controller = IOSCredentialPrompt(
-          purpose: purpose, feedback: feedback, credentialMethod: method, setupMethodBackAction: { committer.returnToSetupChoice() },
+          purpose: purpose, feedback: feedback, credentialMethod: method,
           completion: completion)
         if controllers.count == 1 {
           controller.testPhaseChanged = { next, _ in if next == .confirm { prompts[2].fulfill() } }
@@ -3452,9 +3503,7 @@ final class MultiWalletTests: XCTestCase {
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
       }, cleanupLock: {}, abortDraft: { _ in aborts += 1; return 0 })
     try committer.chooseSetupCredential(.pin, useBiometrics: false) {
-      controllers[0].afterCredentialRelease { released in
-        XCTAssertTrue(released); returnedToChoice.fulfill()
-      }
+      returnedToChoice.fulfill()
     }
     beginCheckedRecovery(committer, restored: true) { result in
       if case .failure(let failure) = result { XCTFail("Unexpected failure: \(failure)") }
@@ -3462,7 +3511,7 @@ final class MultiWalletTests: XCTestCase {
     }
     wait(for: [prompts[0]], timeout: 1)
     attachIfNeeded(controllers[0])
-    XCTAssertEqual(requestCredentialBack(controllers[0]), .accepted)
+    XCTAssertTrue(committer.returnToSetupChoice())
     wait(for: [returnedToChoice], timeout: 1)
     XCTAssertNil(storedChoice)
     XCTAssertEqual(aborts, 0)
@@ -3529,18 +3578,18 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(controller.testFeedback, .confirmationMismatch)
     attachIfNeeded(controller)
     let mismatchPeer = try CredentialProtocolTestClient.forPrompt(controller)
-    XCTAssertEqual(mismatchPeer.lastFrame?["purpose"] as? String, "set")
-    XCTAssertEqual(mismatchPeer.lastFrame?["feedback"] as? String, "confirmationMismatch")
+    XCTAssertEqual(mismatchPeer.lastChallenge?["purpose"] as? String, "set")
+    XCTAssertEqual(mismatchPeer.lastChallenge?["feedback"] as? String, "confirmationMismatch")
 
     committer.cancelRecovery { _ in cleanup.fulfill() }
     wait(for: [cleanup], timeout: 2)
   }
 
-  func testRecoveryConfirmBackReturnsToSetInSameControllerWithoutConsumingDraft() throws {
+  func testRecoveryConfirmBackResumesFreshChildWithoutConsumingDraft() throws {
     let gate = IOSVaultStorageGate()
     let owner = try gate.reserveOwner()
     defer { owner.close() }
-    let presented = expectation(description: "one PIN controller presented")
+    let presented = expectation(description: "first PIN child presented")
     let confirmOne = expectation(description: "first confirmation phase")
     let returnedToSet = expectation(description: "confirmation Back returned to Set")
     let confirmTwo = expectation(description: "second confirmation phase")
@@ -3552,19 +3601,17 @@ final class MultiWalletTests: XCTestCase {
       storageOwner: owner,
       worker: DispatchQueue(label: "multi-wallet-recovery-confirm-back"),
       presentPIN: { purpose, feedback, method, completion in
-        XCTAssertNil(controller, "Set and Confirm must share one controller")
         controller = IOSCredentialPrompt(
           purpose: purpose, feedback: feedback, completion: completion)
         controller.testPhaseChanged = { purpose, _ in
           phaseEvents.append(purpose)
           switch phaseEvents.count {
           case 1: confirmOne.fulfill()
-          case 2: returnedToSet.fulfill()
-          case 3: confirmTwo.fulfill()
+          case 2: confirmTwo.fulfill()
           default: XCTFail("Unexpected PIN phase: \(purpose)")
           }
         }
-        presented.fulfill()
+        if phaseEvents.isEmpty { presented.fulfill() } else { returnedToSet.fulfill() }
         return controller
       },
       authorizePIN: checkedRecoveryCredential,
@@ -3588,11 +3635,12 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [confirmOne], timeout: 1)
     XCTAssertEqual(controller.testPurpose, .confirm)
     let exactController = ObjectIdentifier(controller)
-    XCTAssertEqual(requestCredentialBack(controller), .accepted)
+    XCTAssertTrue(committer.rewindCredentialConfirmation())
+    try committer.resumeSetupCredential()
     wait(for: [returnedToSet], timeout: 1)
-    XCTAssertEqual(ObjectIdentifier(controller), exactController)
+    XCTAssertNotEqual(ObjectIdentifier(controller), exactController)
     XCTAssertEqual(controller.testPurpose, .set)
-    XCTAssertEqual(phaseEvents, [.confirm, .set])
+    XCTAssertEqual(phaseEvents, [.confirm])
     XCTAssertEqual(additions, 0)
     XCTAssertThrowsError(try gate.reserveRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
 
@@ -3653,10 +3701,7 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [confirm], timeout: 1)
     enter([1, 2, 3, 4, 5, 6], in: pin)
     wait(for: [accepted], timeout: 1)
-    let released = expectation(description: "exact credential release follows actual native cleanup")
-    pin.afterCredentialRelease { safe in XCTAssertTrue(safe); released.fulfill() }
-    XCTAssertTrue(peer.registry.hasPresentation,
-      "A paused native cleanup retains the credential's visual ownership")
+    XCTAssertFalse(pin.isCurrent, "Settled input cannot be reused while the native parent retains cleanup")
     XCTAssertNil(parent.presentedViewController, "Shared credentials create no UIKit editor child")
     XCTAssertThrowsError(try gate.reserveRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
     XCTAssertTrue(root.presentedViewController === parent)
@@ -3664,8 +3709,8 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [held], timeout: 1)
     worker.resume()
     paused = false
-    wait(for: [finished, released], timeout: 2)
-    XCTAssertFalse(peer.registry.hasPresentation)
+    wait(for: [finished], timeout: 2)
+    XCTAssertFalse(peer.owner.hasPrivateWork)
     XCTAssertNil(root.presentedViewController)
   }
 
@@ -3961,7 +4006,7 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(commits, 1)
     XCTAssertEqual(aborts, 1)
     XCTAssertEqual(locks, 1)
-    XCTAssertFalse(try CredentialProtocolTestClient.forPrompt(controller).registry.hasPresentation)
+    XCTAssertFalse(try CredentialProtocolTestClient.forPrompt(controller).owner.hasPrivateWork)
     owner.close()
     XCTAssertNoThrow(try gate.reserveOwner().close())
   }

@@ -114,7 +114,7 @@ private final class BiometricSettingsHarness {
         if let failure = self?.releaseFailure { throw failure }
       }, presentCredential: { [weak self] prompt, _ in
         guard let self else { throw IOSVaultFailure.cancelled }
-        try self.credentials.present(prompt, flow: .biometricRemoval)
+        try self.credentials.present(prompt)
       }, fallbackAttempt: { [weak self] pin, current in
         guard let self else { throw IOSVaultFailure.storage }
         self.fallbackCalls += 1

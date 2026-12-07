@@ -204,7 +204,6 @@ final class IOSBiometricSettingsOperation {
   private let releaseAuthorization: (Data) throws -> Void
   private var expiration: DispatchWorkItem?
   private var activationObservers: [NSObjectProtocol] = []
-  private weak var departingCredential: IOSCredentialPrompt?
   private let presentCredential: ((IOSCredentialPrompt, @escaping () -> Bool) throws -> Void)?
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private weak var presenter: UIViewController?
@@ -227,7 +226,6 @@ final class IOSBiometricSettingsOperation {
        foregroundAdmission: @escaping () -> Bool,
        signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)? = nil,
        authorization: Data?, releaseAuthorization: @escaping (Data) throws -> Void,
-       departingCredential: IOSCredentialPrompt? = nil,
        presentCredential: ((IOSCredentialPrompt, @escaping () -> Bool) throws -> Void)? = nil,
        fallbackAttempt: IOSWalletPINAttemptFlow.Attempt? = nil) {
     self.owner = owner; self.use = use; self.identity = identity
@@ -235,7 +233,6 @@ final class IOSBiometricSettingsOperation {
     self.presenter = presenter
     let presentationWindow = presenter.viewIfLoaded?.window
     window = presentationWindow; scene = presentationWindow?.windowScene
-    self.departingCredential = departingCredential
     self.presentCredential = presentCredential
     self.worker = worker; self.provider = provider
     self.selectionIsCurrent = selectionIsCurrent
@@ -278,11 +275,6 @@ final class IOSBiometricSettingsOperation {
       activationObservers.append(NotificationCenter.default.addObserver(
         forName: name, object: nil, queue: .main
       ) { [weak self] _ in self?.resume() })
-    }
-    departingCredential?.afterCredentialRelease { [weak self] released in
-      guard let self else { return }
-      guard released else { self.revoke(); return }
-      self.departingCredential = nil; self.resume()
     }
     let expiration = DispatchWorkItem { [weak self] in self?.revoke() }
     self.expiration = expiration
@@ -354,7 +346,6 @@ final class IOSBiometricSettingsOperation {
       revoke(); return
     }
     guard foreground else { return }
-    guard departingCredential == nil else { return }
     if let presented = presenter?.presentedViewController {
       revoke(); return
     }
@@ -470,12 +461,6 @@ final class IOSBiometricSettingsOperation {
         guard let self, let presenter, self.isCurrent, self.foreground,
               self.captureState == .safe, presenter.presentedViewController == nil else {
           throw IOSVaultFailure.cancelled
-        }
-        self.departingCredential = controller
-        controller.afterCredentialRelease { [weak self] released in
-          guard let self else { return }
-          guard released else { self.revoke(); return }
-          self.departingCredential = nil; self.resume()
         }
         guard let presentCredential = self.presentCredential else { throw IOSVaultFailure.inactive }
         try presentCredential(controller, { [weak self] in self?.isCurrent == true })

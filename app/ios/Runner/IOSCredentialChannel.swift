@@ -126,66 +126,11 @@ final class IOSCredentialWirePacket {
   }
 }
 
-struct IOSCredentialRouteIdentity: Equatable {
-  let id: Int64
-  let generation: Int64
-  let revision: Int64
-
-  init?(fields: [String: IOSCredentialWirePacket.Value]) {
-    guard case .integer(1)? = fields["version"],
-          case .integer(let id)? = fields["id"], id > 0,
-          case .integer(let generation)? = fields["generation"], generation > 0,
-          case .integer(let revision)? = fields["revision"], revision > 0 else { return nil }
-    self.id = id; self.generation = generation; self.revision = revision
-  }
-
-  init(id: Int64, generation: Int64, revision: Int64) {
-    precondition(id > 0 && generation > 0 && revision > 0)
-    self.id = id; self.generation = generation; self.revision = revision
-  }
-
-  var fields: [String: Any] {
-    ["version": 1, "id": id, "generation": generation, "revision": revision]
-  }
-
-  func renderedReply(_ data: Data?, surface: String) -> Bool {
-    renderedResponse(data, surface: surface) == true
-  }
-
-  func renderedResponse(_ data: Data?, surface: String) -> Bool? {
-    guard let packet = IOSCredentialWirePacket(data), let map = packet.successMap(),
-          Set(map.keys) == ["version", "id", "generation", "revision", "surface", "rendered"],
-          IOSCredentialRouteIdentity(fields: map) == self,
-          packet.string(map["surface"], maximum: 8) == surface,
-          case .boolean(let rendered)? = map["rendered"] else { return nil }
-    return rendered
-  }
-
-  func activationReply(_ data: Data?) -> Bool {
-    activationResponse(data) == true
-  }
-
-  func activationResponse(_ data: Data?) -> Bool? {
-    guard let packet = IOSCredentialWirePacket(data), let map = packet.successMap(),
-          Set(map.keys) == ["version", "id", "generation", "revision", "accepted"],
-          IOSCredentialRouteIdentity(fields: map) == self,
-          case .boolean(let accepted)? = map["accepted"] else { return nil }
-    return accepted
-  }
-}
-
-enum IOSCredentialControlStatus: UInt8 {
-  case accepted = 0, invalidRequest, staleRoute, denied, unavailable
-  case cleanupUncertain, busy, inactive, expired
-
-  var reply: Data { Data([0, 8, 2, 1, rawValue]) }
-}
-
 /// Raw binary registration applies the envelope cap before any codec parsing.
 /// The caller adopts input synchronously; no packet/view escapes the callback.
 final class IOSCredentialChannel {
   static let name = "com.keplr.vizor.vault/secret"
-  typealias Handler = (String, [String: IOSCredentialWirePacket.Value], IOSCredentialWirePacket) -> IOSCredentialControlStatus
+  typealias Handler = (String, [String: IOSCredentialWirePacket.Value], IOSCredentialWirePacket, @escaping (Any?) -> Void) -> Void
   private let messenger: FlutterBinaryMessenger
   private let handler: Handler
   private let didDetach: () -> Void
@@ -196,18 +141,30 @@ final class IOSCredentialChannel {
        didDetach: @escaping () -> Void) {
     self.messenger = messenger; self.handler = handler; self.didDetach = didDetach
     connection = messenger.setMessageHandlerOnChannel(Self.name, binaryMessageHandler: { [weak self] data, reply in
-      guard let self else { reply(IOSCredentialControlStatus.unavailable.reply); return }
+      let invalid = IOSCredentialOperationOwner.failure(String(repeating: "0", count: 64), "invalidRequest")
+      let codec = FlutterStandardMethodCodec.sharedInstance()
+      guard let self else { reply(codec.encodeSuccessEnvelope(invalid)); return }
       precondition(Thread.isMainThread)
       guard let packet = IOSCredentialWirePacket(data) else {
-        reply(IOSCredentialControlStatus.invalidRequest.reply); return
+        reply(codec.encodeSuccessEnvelope(invalid)); return
       }
       defer { packet.finish() }
       guard let (method, fields) = packet.methodCall() else {
-        reply(IOSCredentialControlStatus.invalidRequest.reply); return
+        reply(codec.encodeSuccessEnvelope(invalid)); return
       }
-      let status = self.handler(method, fields, packet)
-      packet.finish()
-      reply(status.reply)
+      var replied = false
+      self.handler(method, fields, packet) { value in
+        precondition(Thread.isMainThread)
+        guard !replied else { return }
+        replied = true
+        let encoded = codec.encodeSuccessEnvelope(value)
+        guard encoded.count <= IOSCredentialWirePacket.maximumBytes else {
+          reply(codec.encodeSuccessEnvelope(IOSCredentialOperationOwner.failure(
+            String(repeating: "0", count: 64), "unavailable"))); return
+        }
+        reply(encoded)
+      }
+
     })
   }
 

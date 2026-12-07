@@ -19,7 +19,6 @@ final class IOSCredentialNativeSurface {
   private weak var container: UIView?
   private weak var parentView: UIView?
   private let rootIsCurrent: () -> Bool
-  private let cover: () -> Void
   private var suspended = false
   private var restored = false
   private var parentInteraction = false
@@ -27,7 +26,7 @@ final class IOSCredentialNativeSurface {
   private var containerAccessibility = false
 
   init(root: UIViewController, parent: UIViewController,
-       rootIsCurrent: @escaping () -> Bool, cover: @escaping () -> Void) throws {
+       rootIsCurrent: @escaping () -> Bool) throws {
     precondition(Thread.isMainThread)
     guard parent is IOSCredentialNativeParent,
           let rootView = root.viewIfLoaded, let parentView = parent.viewIfLoaded,
@@ -44,7 +43,7 @@ final class IOSCredentialNativeSurface {
     }
     self.root = root; self.parent = parent; self.window = window; self.scene = scene
     self.container = container; self.parentView = parentView
-    self.rootIsCurrent = rootIsCurrent; self.cover = cover
+    self.rootIsCurrent = rootIsCurrent
   }
 
   private var sameHierarchy: Bool {
@@ -63,7 +62,6 @@ final class IOSCredentialNativeSurface {
 
   func suspend() throws {
     precondition(Thread.isMainThread)
-    cover()
     guard !suspended, sameHierarchy, let parent = parent as? IOSCredentialNativeParent,
           parent.credentialSuccessorIsCurrent, let parentView, let container else {
       throw IOSVaultFailure.inactive
@@ -83,13 +81,9 @@ final class IOSCredentialNativeSurface {
     suspended = true
   }
 
-  /// The native shield is the opaque successor; private content stays fenced
-  /// until the inert Flutter barrier has acknowledged release.
+  /// Restore only the local native word shield before returning its input.
   func restoreOpaqueSuccessor() -> Bool {
     precondition(Thread.isMainThread)
-    cover()
-    // A release NACK retries the same handoff. Revalidate its exact opaque
-    // successor while input and accessibility remain fenced until release.
     guard suspended, sameHierarchy,
           let parent = parent as? IOSCredentialNativeParent,
           parent.credentialSuccessorIsCurrent,
@@ -108,7 +102,7 @@ final class IOSCredentialNativeSurface {
 
   func completeRelease() {
     precondition(Thread.isMainThread)
-    guard suspended, restored, sameHierarchy,
+    guard suspended, restoreOpaqueSuccessor(), sameHierarchy,
           let parent = parent as? IOSCredentialNativeParent,
           parent.credentialSuccessorIsCurrent, let parentView, let container else { return }
     container.accessibilityElementsHidden = containerAccessibility
@@ -123,7 +117,6 @@ final class IOSCredentialNativeSurface {
   /// same controller is not left hidden/disabled on its next presentation.
   func retireForPublicSuccessor() -> Bool {
     precondition(Thread.isMainThread)
-    cover()
     guard suspended, sameHierarchy, let parentView, let container,
           let parent = parent as? IOSCredentialNativeParent,
           parent.prepareCredentialSuccessor() else { return false }
@@ -135,17 +128,4 @@ final class IOSCredentialNativeSurface {
     return true
   }
 
-  /// Engine retirement permanently excludes this exact native private view.
-  /// It may be detached, so absence from a window is not used as destruction
-  /// proof and no container belonging to a successor is modified.
-  func concealRetiredEngine() -> Bool {
-    precondition(Thread.isMainThread)
-    cover()
-    guard let parentView, parent?.viewIfLoaded === parentView else { return false }
-    parentView.endEditing(true)
-    parentView.isHidden = true
-    parentView.isUserInteractionEnabled = false
-    parentView.accessibilityElementsHidden = true
-    return parentView.isHidden && !parentView.isUserInteractionEnabled && parentView.accessibilityElementsHidden
-  }
 }

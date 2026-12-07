@@ -24,8 +24,8 @@ private final class CredentialBiometricLockedBox<Value> {
 private final class CredentialBiometricWindowHost {
   let client = CredentialProtocolTestClient()
   init() throws {}
-  func present(_ prompt: IOSCredentialPrompt, flow: IOSCredentialFlow = .signingPolicy) throws {
-    try client.present(prompt, flow: flow)
+  func present(_ prompt: IOSCredentialPrompt) throws {
+    try client.present(prompt)
   }
   func close() { client.close() }
 }
@@ -124,10 +124,10 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
         worker: DispatchQueue(label: "credential-biometric.change.inactive"),
         presenter: {
           controller = $0
-          host.client.onFrame = { frame in
+          host.client.onChallenge = { frame in
             if frame["purpose"] as? String == "set" { setPresented.fulfill() }
           }
-          try host.present($0, flow: .change)
+          try host.present($0)
         },
         oldAttempt: { _, _, attemptCurrent in
           current.update { $0 = attemptCurrent }
@@ -344,10 +344,10 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
         worker: DispatchQueue(label: "credential-biometric.change.revoke"),
         presenter: {
           controller = $0
-          host.client.onFrame = { frame in
+          host.client.onChallenge = { frame in
             if frame["purpose"] as? String == "set" { setTransitions.update { $0 += 1 } }
           }
-          try host.present($0, flow: .change)
+          try host.present($0)
         },
         oldAttempt: { _, _, attemptCurrent in
           current.update { $0 = attemptCurrent }
