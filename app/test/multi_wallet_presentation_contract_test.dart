@@ -7,6 +7,8 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/features/wallet/screens/multi_wallet_screen.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -75,11 +77,38 @@ void main() {
     expect(find.text('Vault removed'), findsOneWidget);
     expect(find.text('Close Vizor Vault and open it again.'), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
+    final removed = tester.widget<ResultScaffold>(find.byType(ResultScaffold));
+    expect(removed.actions, isEmpty);
+    expect(
+      tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
+      ResultTone.ok,
+    );
+    expect(
+      find.ancestor(
+        of: find.byType(ResultBadge),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Padding &&
+              widget.padding == const EdgeInsets.symmetric(horizontal: 24),
+        ),
+      ),
+      findsOneWidget,
+    );
     var closed = 0;
     await tester.pumpWidget(
-      MaterialApp(home: WalletFullScreen(onDone: () => closed++)),
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: WalletFullScreen(onDone: () => closed++),
+      ),
     );
     expect(find.text('Can’t add a vault'), findsOneWidget);
+    final capacity = tester.widget<ResultScaffold>(find.byType(ResultScaffold));
+    expect(capacity.actions, hasLength(1));
+    expect(
+      tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
+      ResultTone.warn,
+    );
+    expect(tester.getTopLeft(find.byWidget(capacity.actions.single)).dx, 24);
     expect(
       find.text('This phone holds up to 5 vaults. Remove one first.'),
       findsOneWidget,

@@ -17,6 +17,8 @@ import 'package:vizor_vault/features/recovery/screens/phrase_screen.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultPage;
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -69,6 +71,11 @@ void main() {
         );
         await tester.pumpAndSettle();
         final heading = find.text(ScreenCopy.recoveryWords);
+        expect(
+          tester.widget<VaultPage>(find.byType(VaultPage)).horizontalInset,
+          16,
+        );
+        expect(tester.widget<AppBar>(find.byType(AppBar)).leadingWidth, 68);
         final paragraph = tester.renderObject<RenderParagraph>(
           find.descendant(of: heading, matching: find.byType(RichText)),
         );

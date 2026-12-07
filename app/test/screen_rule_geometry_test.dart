@@ -15,6 +15,7 @@ import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultStatusBlock, VaultSurface;
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/features/settings/native/security_log_client.dart';
 import 'package:vizor_vault/features/settings/screens/offline_update_screen.dart';
 import 'package:vizor_vault/features/settings/screens/security_log_screen.dart';
@@ -344,6 +345,28 @@ void main() {
       expect(assuranceStyle.fontSize, 18);
       expect(assuranceStyle.height, 24 / 18);
       expect(assuranceStyle.fontWeight, FontWeight.w600);
+      expect(assuranceStyle.color, tester.element(assurance).colors.ok);
+      final shield = find.byIcon(VaultIcons.shield);
+      expect(tester.widget<Icon>(shield).size, 26);
+      final assuranceRow = find
+          .ancestor(of: shield, matching: find.byType(Row))
+          .first;
+      final button = find.byType(VaultButton);
+      expect(
+        tester.getTopLeft(button).dy - tester.getBottomLeft(assuranceRow).dy,
+        closeTo(40, .01),
+      );
+      final upperRoom = tester.getRect(
+        find
+            .ancestor(of: find.byKey(hero), matching: find.byType(Expanded))
+            .first,
+      );
+      final heroRect = tester.getRect(find.byKey(hero));
+      expect(heroRect.top - upperRoom.top, greaterThanOrEqualTo(24));
+      expect(
+        (heroRect.top + tester.getBottomLeft(detail).dy) / 2,
+        closeTo((upperRoom.top + 24 + upperRoom.bottom) / 2, .01),
+      );
     },
   );
 

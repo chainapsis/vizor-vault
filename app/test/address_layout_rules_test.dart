@@ -10,11 +10,13 @@ import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
+import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'support/address_layout_expectations.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
+import 'support/spend_review_fixtures.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -166,6 +168,71 @@ void main() {
                 address,
                 groups: reviewAddressGroups(value),
               );
+              expect(tester.takeException(), isNull);
+            } finally {
+              semantics.dispose();
+            }
+          },
+        );
+      }
+    }
+  }
+
+  for (final width in [272.0, 342.0]) {
+    for (final scale in [1.0, 2.0]) {
+      for (final direction in TextDirection.values) {
+        testWidgets(
+          'actual payment details retain ordinary address groups $width/$scale/$direction',
+          (tester) async {
+            final semantics = tester.ensureSemantics();
+            try {
+              final review = spendReviewFixture('ordinary');
+              await tester.pumpWidget(
+                MaterialApp(
+                  theme: buildAppTheme(Brightness.light),
+                  home: Directionality(
+                    textDirection: direction,
+                    child: MediaQuery(
+                      data: MediaQueryData(
+                        textScaler: TextScaler.linear(scale),
+                      ),
+                      child: Scaffold(
+                        body: Align(
+                          alignment: Alignment.topLeft,
+                          child: SizedBox(
+                            width: width,
+                            child: SingleChildScrollView(
+                              child: SpendReviewBody(review: review),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+              await tester.pumpAndSettle();
+              final outputAddresses = review.outputs
+                  .map((output) => output.address)
+                  .toSet();
+              final addresses = find.byWidgetPredicate(
+                (widget) =>
+                    widget is VaultChunkedValue &&
+                    outputAddresses.contains(widget.value),
+              );
+              expect(addresses, findsWidgets);
+              for (final element in addresses.evaluate().toList()) {
+                final finder = find.byWidget(element.widget);
+                final value = tester.widget<VaultChunkedValue>(finder).value;
+                await tester.ensureVisible(finder);
+                await tester.pumpAndSettle();
+                expectAddressLayout(
+                  tester,
+                  finder,
+                  groups: currentReviewAddressGroups(value),
+                  aligned: false,
+                );
+              }
               expect(tester.takeException(), isNull);
             } finally {
               semantics.dispose();

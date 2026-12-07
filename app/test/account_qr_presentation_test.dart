@@ -20,12 +20,17 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_presentation_surface.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/widgets/badge_note.dart';
+import 'package:vizor_vault/core/design/widgets/warn_mark.dart';
+import 'package:vizor_vault/core/design/widgets/dashed_outline.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show DetailRow;
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -442,7 +447,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     final plate = tester.getRect(find.byType(QrFramePlayer).last);
     final time = tester.getRect(find.byType(QrTimeLeftPill));
-    expect(time.top - plate.bottom, inInclusiveRange(8, 24));
+    final qrCard = tester.getRect(find.byType(QrPresentationSurface));
+    expect(time.top - qrCard.bottom, closeTo(8, .01));
+    expect(time.top, greaterThanOrEqualTo(plate.bottom));
     expect(
       time.bottom,
       lessThanOrEqualTo(
@@ -998,6 +1005,98 @@ void main() {
           final metadata = find.byKey(const ValueKey('account-share-metadata'));
           expect(controls, findsOneWidget);
           expect(metadata, findsOneWidget);
+          final heading = find.text(ScreenCopy.vaultQrCode);
+          expect(heading, findsOneWidget);
+          expect(
+            find.ancestor(of: heading, matching: find.byType(Scrollable)),
+            findsNothing,
+          );
+          final headingStyle = tester.widget<Text>(heading).style!;
+          expect(headingStyle.fontSize, 17);
+          expect(headingStyle.height, 22 / 17);
+          final player = tester.widget<QrFramePlayer>(
+            find.byType(QrFramePlayer).last,
+          );
+          expect(player.maxSide, 272);
+          expect(
+            tester.getSize(find.byKey(const ValueKey('qr-plate-square'))).width,
+            272,
+          );
+          final rows = find.descendant(
+            of: metadata,
+            matching: find.byType(DetailRow),
+          );
+          expect(rows, findsWidgets);
+          for (final row in rows.evaluate()) {
+            for (final text in tester.widgetList<Text>(
+              find.descendant(
+                of: find.byWidget(row.widget),
+                matching: find.byType(Text),
+              ),
+            )) {
+              expect(text.style!.fontSize, 17);
+              expect(text.style!.height, 24 / 17);
+            }
+          }
+          final warning = find.byWidgetPredicate(
+            (widget) =>
+                widget is BadgeNote &&
+                widget.text == ScreenCopy.accountQrAccessCaution,
+          );
+          final note = tester.widget<BadgeNote>(warning);
+          expect(note.mark, isA<WarnMark>());
+          expect(note.balanceText, isTrue);
+          expect(
+            tester.getTopLeft(warning).dy - tester.getBottomLeft(metadata).dy,
+            12,
+          );
+          final mark = find.descendant(
+            of: warning,
+            matching: find.byType(WarnMark),
+          );
+          expect(
+            find.descendant(
+              of: mark,
+              matching: find.byIcon(VaultIcons.warnFill),
+            ),
+            findsOneWidget,
+          );
+          final filledMark = tester.widget<Icon>(
+            find.descendant(
+              of: mark,
+              matching: find.byIcon(VaultIcons.warnFill),
+            ),
+          );
+          final markColors = Theme.of(tester.element(mark))
+              .extension<VaultTheme>()!
+              .colors;
+          expect(filledMark.color, markColors.warn);
+          final inkDisc = tester.widget<Container>(
+            find.descendant(of: mark, matching: find.byType(Container)),
+          );
+          expect(
+            (inkDisc.decoration! as BoxDecoration).color,
+            markColors.onWarn,
+          );
+          expect(
+            find.descendant(
+              of: warning,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is CustomPaint &&
+                    widget.painter is DashedOutlinePainter,
+              ),
+            ),
+            findsOneWidget,
+          );
+          final startLine = find.byKey(const ValueKey('account-wallet-start'));
+          expect(startLine, findsOneWidget);
+          for (final text in tester.widgetList<Text>(
+            find.descendant(of: startLine, matching: find.byType(Text)),
+          )) {
+            expect(text.style!.fontSize, 16);
+            expect(text.style!.height, 22 / 16);
+          }
           // The prototype separates its QR region from metadata by 20pt.
           // The native timed presentation retains its compact 12pt variant.
           expect(

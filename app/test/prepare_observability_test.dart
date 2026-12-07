@@ -14,6 +14,7 @@ import 'package:vizor_vault/features/connectivity/native/connection_state_client
 import 'package:vizor_vault/features/connectivity/presentation/device_check_projection.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+import 'package:vizor_vault/features/connectivity/widgets/device_check_groups.dart';
 import 'package:vizor_vault/features/settings/screens/settings_screen.dart';
 import 'package:vizor_vault/features/setup/native/screen_lock_advice_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
@@ -27,6 +28,64 @@ import 'support/vault_semantic_finders.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final setup in [false, true]) {
+      testWidgets(
+        'shared observed and personal headings on $platform setup=$setup',
+        (tester) async {
+          final observation = platform == TargetPlatform.iOS
+              ? const ConnectionObservation.networkPath(
+                  NetworkConnectionStatus.detected,
+                  {ConnectionInterface.wifi},
+                  ConnectionSetting.unknown,
+                )
+              : const ConnectionObservation(
+                  support: ConnectionSupport.observed,
+                  airplaneMode: ConnectionSetting.unknown,
+                  wifi: ConnectionSetting.on,
+                  bluetooth: ConnectionSetting.unknown,
+                  locationServices: ConnectionSetting.off,
+                  usbDebugging: UsbDebuggingSetting.unknown,
+                );
+          final checks = DeviceCheckProjection(
+            observation: observation,
+            support: observation.support,
+            setup: setup,
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light, platform: platform),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: DeviceCheckGroups(
+                    checks: checks,
+                    confirmed: (_) => false,
+                    onToggle: (_) {},
+                    setup: setup,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Vizor Vault checks'), findsOneWidget);
+          expect(find.text('You confirm'), findsOneWidget);
+          expect(find.text('Vault checked'), findsNothing);
+          expect(find.text('You check'), findsNothing);
+          expect(find.text('This phone now'), findsNothing);
+          expect(
+            tester.getBottomLeft(find.text('Vizor Vault checks')).dy,
+            lessThan(tester.getTopLeft(find.byType(StatusRow).first).dy),
+          );
+          expect(
+            tester.getBottomLeft(find.text('You confirm')).dy,
+            lessThan(tester.getTopLeft(find.byType(ConfirmRow).first).dy),
+          );
+        },
+      );
+    }
+  }
 
   test(
     'Android reports individual known switches with Airplane safety inverted',

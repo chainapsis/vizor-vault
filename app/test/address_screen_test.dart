@@ -16,6 +16,7 @@ import 'package:vizor_vault/features/address_check/state/address_controller.dart
 import 'package:vizor_vault/features/address_check/screens/address_screen.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -234,6 +235,11 @@ void main() {
               ? controllerMessageText(controller.message!)
               : ScreenCopy.scanAddressAgain;
           expect(find.text(body), findsOneWidget);
+          final result = tester.widget<ResultScaffold>(
+            find.byType(ResultScaffold),
+          );
+          final action = find.byWidget(result.actions.single);
+          expect(tester.getTopLeft(action).dx, 24);
           expect(
             tester.widget<Text>(find.text(body)).textAlign,
             TextAlign.center,
@@ -533,6 +539,21 @@ void main() {
           );
 
           final title = find.text(ScreenCopy.addressNotConfirmed);
+          final result = tester.widget<ResultScaffold>(
+            find.byType(ResultScaffold),
+          );
+          expect(
+            tester.getTopLeft(find.byWidget(result.actions.single)).dx,
+            24,
+          );
+          final address = find.byType(AddressBlock);
+          expect(
+            find.descendant(
+              of: address,
+              matching: find.byType(VaultChunkedValue),
+            ),
+            findsOneWidget,
+          );
           final titleParagraph = tester.renderObject<RenderParagraph>(
             find.descendant(of: title, matching: find.byType(RichText)),
           );
