@@ -92,6 +92,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   late final PrivacyCoverController _privacy;
   late final CredentialRouteController _credentials;
   int _presentationReadinessEpoch = 0;
+  Completer<void>? _explicitLockFrame;
   late final _connectionState = ConnectionStateController(
     widget.connectionStateService ?? const PlatformConnectionStateClient(),
   );
@@ -115,8 +116,26 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     unifiedScanService: widget.unifiedScanService,
     unifiedCameraService: widget.unifiedCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
+    prepareExplicitLock: _prepareExplicitLock,
     initialStage: AppStage.loading,
   );
+
+  Future<bool> _prepareExplicitLock() async {
+    final frame = Completer<void>();
+    _explicitLockFrame = frame;
+    try {
+      await frame.future.timeout(const Duration(milliseconds: 100));
+      return mounted &&
+          _appController.preparingExplicitLock &&
+          identical(_explicitLockFrame, frame);
+    } catch (_) {
+      return false;
+    } finally {
+      if (identical(_explicitLockFrame, frame)) {
+        _explicitLockFrame = null;
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -252,6 +271,11 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           preparingExplicitLock:
               _appController.preparingExplicitLock &&
               !_credentials.hasOpaquePresentation,
+          explicitLockFrameKey: ObjectKey(_explicitLockFrame),
+          onExplicitLockPresented: () {
+            final frame = _explicitLockFrame;
+            if (frame != null && !frame.isCompleted) frame.complete();
+          },
           retrying: _appController.failureRetryChecking,
           retryFailed: _appController.failureRetryFailed,
           onRetry: _appController.canRetryFailure

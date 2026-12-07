@@ -38,6 +38,14 @@ internal object VaultAccountName {
 internal object PresentationRequest {
     private val sessionPattern = Regex("^[0-9a-f]{16}$")
 
+    fun lockWallet(arguments: Any?): Boolean? {
+        if (read(arguments)) return false
+        val source = arguments as? Map<*, *> ?: return null
+        if (source.keys != setOf("version", "publicFramePainted") ||
+            !read(source - "publicFramePainted")) return null
+        return source["publicFramePainted"] as? Boolean
+    }
+
     fun read(arguments: Any?): Boolean {
         val source = arguments as? Map<*, *> ?: return false
         return source.keys == setOf("version") && source["version"] is Int && source["version"] == 1

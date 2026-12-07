@@ -16,6 +16,44 @@ import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 import 'support/credential_operation_actor.dart';
 
 void main() {
+  testWidgets(
+    'foreground PIN preparation hides underlying controls before native protection',
+    (tester) async {
+      final native = CredentialOperationActor();
+      final privacy = PrivacyCoverController(native, clearInput: () {});
+      const tuple = PrivacyCover(3, 2, PrivacyState.open);
+      native.covers.add(tuple);
+      await privacy.acknowledgeFrame(tuple);
+      expect(privacy.covered, isFalse);
+      final semantics = tester.ensureSemantics();
+      var taps = 0, painted = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: AppPrivacyHost(
+            privacy: privacy,
+            lockFailure: false,
+            preparingExplicitLock: true,
+            onExplicitLockPresented: () => painted++,
+            child: TextButton(
+              onPressed: () => taps++,
+              child: const Text('Private action'),
+            ),
+          ),
+        ),
+      );
+      expect(find.bySemanticsLabel('Private action'), findsNothing);
+      expect(painted, 0);
+      await tester.pump();
+      expect(painted, 1);
+      await tester.tapAt(tester.getCenter(find.text('Private action')));
+      expect(taps, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      semantics.dispose();
+      privacy.dispose();
+      await native.dispose();
+    },
+  );
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {
       testWidgets(

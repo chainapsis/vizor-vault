@@ -10,6 +10,14 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class PresentationPreferencesTest {
+    @Test fun lockPaintFlagIsOptionalPublicBooleanAndHasNoOtherFields() {
+        assertEquals(false, PresentationRequest.lockWallet(mapOf("version" to 1)))
+        for (painted in listOf(false, true))
+            assertEquals(painted, PresentationRequest.lockWallet(mapOf("version" to 1, "publicFramePainted" to painted)))
+        for (bad in listOf(mapOf("version" to true), mapOf("version" to 1, "publicFramePainted" to 1),
+            mapOf("version" to 1, "publicFramePainted" to true, "extra" to 0)))
+            assertNull(PresentationRequest.lockWallet(bad))
+    }
     @get:Rule val temporary = TemporaryFolder()
 
     @Test fun signingNetworkNeverCreatesAnotherCustodyContainer() {

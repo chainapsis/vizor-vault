@@ -10,8 +10,27 @@ import '../widgets/pin_entry_widgets.dart';
 
 /// Empty public paint while explicit Lock drains and native admits entry.
 /// No editor, secret buffer, focus or credential operation exists here.
-class PendingUnlockScreen extends StatelessWidget {
-  const PendingUnlockScreen({super.key});
+class PendingUnlockScreen extends StatefulWidget {
+  const PendingUnlockScreen({super.key, this.onPresented});
+
+  final VoidCallback? onPresented;
+
+  @override
+  State<PendingUnlockScreen> createState() => _PendingUnlockScreenState();
+}
+
+class _PendingUnlockScreenState extends State<PendingUnlockScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // One frame has painted this opaque, value-free surface before another
+    // frame boundary admits the optional foreground Lock optimization.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      WidgetsBinding.instance.scheduleFrame();
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) widget.onPresented?.call();
+    });
+  }
 
   @override
   Widget build(BuildContext context) => BlockSemantics(

@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppPrivacyCoverGateTest {
+    @Test fun lockBehindPublicPinUpdatesFactWithoutInstallingAnotherPlate() {
+        val f = Fixture(AppPrivacyState.OPEN)
+        f.ready()
+        val protections = f.protected
+        f.gate.observeLockSettlement()
+        assertEquals(AppPrivacyState.LOCKED, f.gate.current.state)
+        assertFalse(f.gate.held)
+        assertEquals(protections, f.protected)
+    }
+
+    @Test fun osProtectionAfterLockStartsStillRequiresItsOwnFreshFrame() {
+        val f = Fixture(AppPrivacyState.OPEN)
+        f.ready()
+        val previous = f.gate.current
+        f.gate.requireProtection()
+        f.gate.observeLockSettlement()
+        assertTrue(f.gate.held)
+        assertEquals(AppPrivacyState.LOCKED, f.gate.current.state)
+        assertEquals("stale", f.ready(previous))
+        assertEquals("unsafe", f.ready(safe = false))
+    }
     private class Fixture(state: AppPrivacyState = AppPrivacyState.LOCKED) {
         var cover = 1L
         var selection = 1L

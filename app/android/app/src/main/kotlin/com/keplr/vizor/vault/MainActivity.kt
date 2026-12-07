@@ -413,7 +413,7 @@ open class MainActivity : FlutterActivity() {
         }
     }
     /** Explicit Lock settles its request without publishing a self-retirement event. */
-    private fun lockWalletExplicitly(result: MethodChannel.Result) {
+    private fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) {
         val admission = AndroidWalletLockAdmission.process
         val ticket = admission.begin()
         if (ticket == null) {
@@ -421,8 +421,9 @@ open class MainActivity : FlutterActivity() {
             return
         }
         walletLockTicket = ticket
+        val skipPlate = publicFramePainted && isForeground && !appPrivacyCover.held
         walletLockDraining.set(true)
-        appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
+        if (!skipPlate) appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
         fun finished(clean: Boolean) {
             val accepted = admission.complete(ticket, clean)
             runOnUiThread {
@@ -432,7 +433,8 @@ open class MainActivity : FlutterActivity() {
                 } else if (clean) {
                     walletLockDraining.set(false)
                     AndroidViewingBootstrapState.removed()
-                    appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
+                    if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeLockSettlement()
+                    else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                     result.success(mapOf("version" to 1, "status" to "locked"))
                 } else {
                     walletLockDraining.set(true)
@@ -2547,11 +2549,12 @@ open class MainActivity : FlutterActivity() {
                         handleBeginWalletAddition(call.arguments, result)
                     }
                     "lockVaultWallet" -> {
-                        if (!PresentationRequest.read(call.arguments))
+                        val painted = PresentationRequest.lockWallet(call.arguments)
+                        if (painted == null)
                             result.error("invalid_argument", "Invalid wallet lock request.", null)
                         else if (!isForeground || custodyBusy || custodyFault)
                             result.error("vault_busy", "Wallet lock is unavailable now.", null)
-                        else lockWalletExplicitly(result)
+                        else lockWalletExplicitly(result, painted)
                     }
                     "launchVaultPasscodeChange" -> {
                         val id=VaultReviewScanRequest.parse(call.arguments)

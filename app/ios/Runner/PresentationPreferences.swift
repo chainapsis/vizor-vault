@@ -672,6 +672,13 @@ final class IOSOneTimeAddressVerificationSettings {
 }
 
 enum IOSPresentationRequest {
+  static func lockWallet(_ value: Any?) -> Bool? {
+    if read(value) { return false }
+    guard var source = value as? [String: Any], Set(source.keys) == ["version", "publicFramePainted"],
+          let painted = strictBoolean(source.removeValue(forKey: "publicFramePainted")), read(source) else { return nil }
+    return painted
+  }
+
   static func read(_ value: Any?) -> Bool {
     guard let source = value as? [String: Any], Set(source.keys) == ["version"],
           isVersionOne(source["version"]) else { return false }

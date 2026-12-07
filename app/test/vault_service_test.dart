@@ -354,6 +354,20 @@ void main() {
     }
   });
 
+  test(
+    'painted foreground Lock adds only its public boolean to the same command',
+    () async {
+      mockCredentialMethods(messenger, channel, (call) async {
+        expect(call.method, 'lockVaultWallet');
+        expect(call.arguments, {'version': 1, 'publicFramePainted': true});
+        return {'version': 1, 'status': 'locked'};
+      });
+      await PlatformVaultClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).lockWallet(publicFramePainted: true);
+    },
+  );
+
   test('unlock settings exposes only current credential metadata', () async {
     final reply = {
       'version': 1,

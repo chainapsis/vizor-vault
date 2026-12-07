@@ -403,6 +403,7 @@ class AppController extends ChangeNotifier {
     CameraPermissionClient? unifiedCameraService,
     WalletSelectionEventClient? walletSelectionEvents,
     Future<void> Function()? waitForHiddenFrame,
+    this.prepareExplicitLock,
     Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
   }) : securityLog = securityLogService ?? const PlatformSecurityLogClient(),
@@ -751,6 +752,7 @@ class AppController extends ChangeNotifier {
   final AccountClient _account;
   final SetupMetadataClient? _setupMetadata;
   final Future<void> Function() _waitForHiddenFrame;
+  final Future<bool> Function()? prepareExplicitLock;
   final Duration Function() _accountNow;
   static const _accountExpiredMessage = AppMessage.accountQrExpired;
   static const _setupCompletedMessage = AppMessage.setupCompleted;
@@ -2286,6 +2288,16 @@ class AppController extends ChangeNotifier {
     _dispatch(AppEvent.walletEntryClosed);
     final epoch = _walletEntryEpoch;
     notifyListeners();
+    // The frame optimization is optional and bounded from retirement, not
+    // from eventual native admission. Cleanup and OS protection never wait on it.
+    final painted = prepareExplicitLock != null
+        ? Future<bool>.sync(prepareExplicitLock!)
+              .timeout(
+                const Duration(milliseconds: 100),
+                onTimeout: () => false,
+              )
+              .catchError((Object _) => false)
+        : Future<bool>.value(false);
     var locked = false;
     try {
       // An explicit wallet switch terminally retires accepted round prefixes too.
@@ -2306,7 +2318,13 @@ class AppController extends ChangeNotifier {
       _walletLockInFlight = true;
       try {
         try {
-          await _vault.lockWallet();
+          final publicFramePainted = await painted;
+          await _vault.lockWallet(
+            publicFramePainted:
+                publicFramePainted &&
+                preparingExplicitLock &&
+                epoch == _walletEntryEpoch,
+          );
         } on NativeFailure catch (failure) {
           if (failure.code != 'vault_busy') rethrow;
           // Both native selection-drain paths have a 120-second budget. Busy
