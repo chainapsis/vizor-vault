@@ -134,7 +134,7 @@ void main() {
       expect(field.focusNode!.hasFocus, true);
       expect(tester.testTextInput.hasAnyClients, true);
     }
-    if (signing)
+    if (signing) {
       expect(
         tester
             .widget<CredentialSigningHeading>(
@@ -143,6 +143,7 @@ void main() {
             .error,
         false,
       );
+    }
     expect(tester.takeException(), isNull);
   }
 
