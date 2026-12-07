@@ -25,6 +25,7 @@ void main() {
                   listenable: draft,
                   builder: (_, _) => VaultSecretTextField(
                     label: 'Word ${draft.count + 1}',
+                    recoveryPosition: draft.count + 1,
                     semanticLabel: 'Recovery word input',
                     controller: draft.prefix,
                     enabled: true,
@@ -63,7 +64,7 @@ void main() {
           tester.testTextInput.enterText('abando ');
           await tester.pump();
           expect(draft.count, 1);
-          expect(find.text('Word 2'), findsOneWidget);
+          expect(find.text('2'), findsOneWidget);
           tester.testTextInput.enterText('ability');
           await tester.testTextInput.receiveAction(TextInputAction.next);
           await tester.pump();

@@ -57,7 +57,7 @@ class MainActivityQuizHandoffTest {
         }
         var cancellation: VaultFailureCode? = null
         val terminal = mutableListOf<Map<String, Any>>()
-        lateinit var overlay: AndroidRecoveryOverlay
+        lateinit var overlay: AndroidRecoveryOwner
         val parent = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, { cancellation = it }, backupAction = { overlay.continuePublicBackup(it) })
         val privacy: AppPrivacyCover
@@ -82,15 +82,15 @@ class MainActivityQuizHandoffTest {
             storage = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
             set("setupScope", scope)
             set("setupFlow", parent)
-            overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.TEE, checked.coordinator,
-                mode = AndroidRecoverySession.Mode.CREATE, publicPhase = { phase, later ->
+            overlay = AndroidRecoveryOwner(activity, { session }, AndroidVaultProfile.TEE, checked.coordinator,
+                mode = AndroidRecoverySession.Mode.CREATE, safe = { true }, publicPhase = { phase, later ->
                     assertTrue(overlay.detachForPublic())
                     parent.publishPublic(phase, later, if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
                         if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizTriesLeft else null) { snapshot ->
                         if (phase == SetupBackupPhase.WORDS_READY) install(snapshot)
                     }
                 }, completion = {})
-            set("recoveryOverlay", overlay)
+            set("recoveryOwner", overlay)
             parent.awaitTermination(SetupFlowRequest(id, parent.generation), terminal::add)
             parent.continueFlow(SetupFlowRequest(id, parent.generation, 1, method = WalletCredentialMethod.PIN)) {}
             checked.present(overlay, root)
@@ -127,7 +127,7 @@ class MainActivityQuizHandoffTest {
         fun settle() { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600)) }
         private fun install(snapshot: Map<String, Any>) {
             MainActivity::class.java.getDeclaredMethod("installSetupWordDisplay", Map::class.java, scope.javaClass,
-                AndroidRecoveryOverlay::class.java, SetupFlowOwner::class.java).apply { isAccessible = true }
+                AndroidRecoveryOwner::class.java, SetupFlowOwner::class.java).apply { isAccessible = true }
                 .invoke(activity, snapshot, scope, overlay, parent)
         }
         private fun decode(reply: WordDisplayReply): Map<*, *> {
@@ -145,7 +145,7 @@ class MainActivityQuizHandoffTest {
             checked.close()
             storage.close()
             set("nativeScope", null); set("setupScope", null); set("setupFlow", null)
-            set("recoveryOverlay", null); set("wordDisplay", null)
+            set("recoveryOwner", null); set("wordDisplay", null)
             assertTrue(fonts.delete())
         }
     }

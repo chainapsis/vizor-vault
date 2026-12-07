@@ -26,7 +26,7 @@ MINIMUM_SUITE_PASSES = {
     "CredentialBiometricLifecycleTests": 7,
     "CredentialChannelTests": 20,
     "HomePresentationEffectsTests": 3,
-    "MultiWalletTests": 120,
+    "MultiWalletTests": 119,
     "NativeWorkTests": 13,
     "OneTimeAddressVerificationPreferenceTests": 14,
     "PassphraseTests": 7,
@@ -35,7 +35,7 @@ MINIMUM_SUITE_PASSES = {
     "QrAutoClosePreferenceTransactionTests": 12,
     "QrCameraTeardownTests": 6,
     "QuizDisplayTests": 3,
-    "RecoveryTests": 77,
+    "RecoveryTests": 40,
     "RunnerTests": 29,
     "ScanPreviewPresentationTests": 14,
     "SecurityLogTests": 11,
@@ -45,7 +45,7 @@ MINIMUM_SUITE_PASSES = {
     "UnifiedScanTests": 39,
     "VaultKeyboardToolbarHandlerTests": 15,
     "VaultStorageGateTests": 13,
-    "VaultTests": 276,
+    "VaultTests": 275,
     "WordDisplayTests": 8,
 }
 
@@ -97,7 +97,6 @@ SELECTED_PIN_TESTS = [
     "VaultTests/testGlobalFaultGuidanceCanReleaseVisualCoverWithoutClearingNativeFence()",
     "VaultTests/testVaultInspectV2LocksStaleSelectionBeforeFreshUnlockRestoresViewing()",
     "AppPrivacyCoverTests/testFreshNativeFaultCannotBeReleasedByAnEarlierLockedReady()",
-    "MultiWalletTests/testOtherNativeSerifTitleRolesKeepTheirGlyphBounds()",
     "MultiWalletTests/testSelectedAuthorizationCloseBeforeSixDigitsConsumesNoAttemptOrSign()",
     "MultiWalletTests/testSelectedReauthorizationMatchingGrantIsScopedAndOneUse()",
     "MultiWalletTests/testSelectedReauthorizationOtherWalletPINMismatchChargesAttempt()",
@@ -423,35 +422,21 @@ SETUP_FLOW_TESTS = [
 ]
 
 RECOVERY_TESTS = [
-    "RecoveryTests/testAcceptedCreateSaveRetainsOwnershipUntilExactNativeCleanup()",
-    "RecoveryTests/testAcceptedCreateSaveSourceLossWaitsForActualTerminalWithoutCancellation()",
     "RecoveryTests/testAcceptedNativeCreateCompletionRetainsExactDraftUntilTerminalClose()",
     "RecoveryTests/testAcceptedNativeRestoreCompletionTransfersDraftAndRetainsWordsUntilTerminalClose()",
-    "RecoveryTests/testAcceptedPublicationCleanupFailureStillFaultsCancellation()",
-    "RecoveryTests/testAcceptedPublicationWinsCancellationOnlyAfterWorkerAndExactCleanup()",
-    "RecoveryTests/testAcceptedRestoreKeepsWordsCoveredAndCannotRenewItsDeadline()",
     "RecoveryTests/testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup()",
-    "RecoveryTests/testBackupFailureUIReissuesChoicesAndReshowsTheSameDraft()",
     "RecoveryTests/testBackupMismatchRetainsDraftAndOnlyAllNativeChoicesEnableOneSave()",
-    "RecoveryTests/testBackupStatusTitleFitsAgainstTheAvailableWidthAtLargeText()",
-    "RecoveryTests/testCancelledExternalDisappearanceKeepsSecretsHiddenAndCompletesOnce()",
-    "RecoveryTests/testCaptureDuringOwnedProtectionKeepsShieldThroughTerminalCleanup()",
-    "RecoveryTests/testCaptureStartingDuringInitialRenderNeverRevealsSecretControls()",
-    "RecoveryTests/testCompactNoticeBadgeDoesNotCoverTheWarningText()",
-    "RecoveryTests/testCompletedRestoreKeepsProgressAndReleasesWakeOnInterruption()",
     "RecoveryTests/testCreateInputHasNoElapsedTimeExpiry()",
-    "RecoveryTests/testCreatePublicBackupDetachesSecretsAcrossExhaustionAndFreshConfirmation()",
-    "RecoveryTests/testCreationShowsSaveOnlyAfterTwentyFourChoices()",
     "RecoveryTests/testDisabledConfirmBackupButtonUsesDedicatedSurfaceWithoutOpacityFade()",
-    "RecoveryTests/testEmptyRestoreScreenshotIsNotReportedAsExposureOrExplicitCancellation()",
     "RecoveryTests/testExhaustedQuizClosePreservesReplacementDraft()",
     "RecoveryTests/testExhaustedQuizShowsTheSameWordsBeforeASeparateAcknowledgment()",
-    "RecoveryTests/testExplicitNativeQuizKeepsApprovedProgressAndConfirmation()",
-    "RecoveryTests/testExplicitNativeQuizMovesFocusToPublicHeadingAndSuppressesLateFocus()",
     "RecoveryTests/testFailedWordReadRetiresTheExactCreatedDraft()",
+    "RecoveryTests/testFlutterRestoreChecksumFailureWipesNativeInputAndRequiresFreshCapability()",
+    "RecoveryTests/testFlutterRestoreDelaysSessionUntilExistingForegroundSafetyReturns()",
+    "RecoveryTests/testFlutterRestoreOwnerPublishesOnlyInputAndRetiresStaleCapabilities()",
+    "RecoveryTests/testFlutterRestoreScreenshotInterruptsWithGenericCauseAndReleasesWake()",
+    "RecoveryTests/testFlutterRestoreSubmitConsumesOnceAndCancellationWaitsForActualCleanup()",
     "RecoveryTests/testGeneratedDraftShowsOnlyBoundedIndividualWordsAndClosesOnce()",
-    "RecoveryTests/testInFlightSetupInterruptionDoesNotClaimThatAnAppDraftWasDiscarded()",
-    "RecoveryTests/testInitiallyCapturedOrUnknownUIHasNoDraftOrSecretControls()",
     "RecoveryTests/testInputPrefixIsBoundedAndDeletionClearsSelectedWords()",
     "RecoveryTests/testInvalidChecksumRetainsWordsUntilStartOver()",
     "RecoveryTests/testLateCloseWithoutCurrentAdmissionCannotResetAReplacementDraft()",
@@ -461,45 +446,22 @@ RECOVERY_TESTS = [
     "RecoveryTests/testNativeScrollEdgeDoesNotCoverFocusedInputOrMoveFocus()",
     "RecoveryTests/testNativeScrollEdgesArePassiveThemePaintWithoutContentCopies()",
     "RecoveryTests/testNativeScrollEdgesFollowOverflowAndKeyboardInsets()",
-    "RecoveryTests/testNativeStatusTitleCapsScaleWithoutChangingGeneralTitleOrBody()",
-    "RecoveryTests/testNativeTitleFitsWholeWordsAtLargeTextWithoutReducingBodyScale()",
     "RecoveryTests/testNativeVaultIconsLoadApprovedTemplateAssets()",
     "RecoveryTests/testOldEntryCanCreateAndCommitDraftAfterFormerInputDeadline()",
-    "RecoveryTests/testOldQuizOptionCannotAnswerTheNextWord()",
     "RecoveryTests/testOnlyYoungSerifMediumRegistersBundledFontWithLiningFigures()",
-    "RecoveryTests/testPublicNativeRecoveryDesignCaptures()",
-    "RecoveryTests/testPublicTitleUsesApprovedLineBoxesWithoutClippingGlyphs()",
     "RecoveryTests/testQuizFailureClosesExactDraftRatherThanEnablingSave()",
-    "RecoveryTests/testQuizFeedbackCannotReopenAfterClose()",
     "RecoveryTests/testQuizOptionsAreRetiredWhenClosing()",
     "RecoveryTests/testQuizOptionsPacketUsesTheExactPublishedNativeLayout()",
-    "RecoveryTests/testReadOnlyPhraseFitsOneUnbrokenWordAtNarrowWidth()",
     "RecoveryTests/testRecoveryButtonRecalculatesConfigurationTypographyAndHeightForDynamicType()",
     "RecoveryTests/testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion()",
     "RecoveryTests/testRecoveryLaunchStatusDoesNotConvertFaultsToCancellation()",
-    "RecoveryTests/testRecoverySetupSurvivesInactiveButRetiresOnActualBackground()",
-    "RecoveryTests/testRecoveryVoiceOverNoticeIsAssistiveOnlyAndOncePerSession()",
-    "RecoveryTests/testRecoveryWordLayoutKeepsOrdinaryTextCompact()",
-    "RecoveryTests/testRecoveryWordLayoutWrapsAtLargeTextWithoutShrinking()",
     "RecoveryTests/testRejectedNativeAdmissionRetainsExactDraftCleanupWithEditor()",
     "RecoveryTests/testRejectedSecondBeginPreservesTheExistingNativeDraft()",
-    "RecoveryTests/testRestoreKeepsNativeFinalWordAndBusyContinueWithPublicSetupBinding()",
     "RecoveryTests/testRestoreSkipsBackupChallengeAndRemainsUntimedUntilSubmit()",
-    "RecoveryTests/testRestoreSpringContinuesAndCloseClearsIndexView()",
-    "RecoveryTests/testRestoreUIUsesSecureSystemInputLocalCandidatesAndOneRestoreAction()",
-    "RecoveryTests/testRestoreUniquePrefixAndChecksumErrorStartsOver()",
-    "RecoveryTests/testRetryUsesBalancedPublicCopy()",
-    "RecoveryTests/testSecretWordHeaderWrapsLongTitleWithoutScalingOrClipping()",
     "RecoveryTests/testSeedPhraseContinueUsesExactHeldFillAndLegibleInkInBothAppearances()",
-    "RecoveryTests/testSensitiveAccessibilityFrozenWordCellPublishesItsIndividualValue()",
-    "RecoveryTests/testSetupCloseReportsExhaustionOnlyAfterThreeFailedChoices()",
-    "RecoveryTests/testSetupCompletionWaitsForForegroundBeforeCreatingRecovery()",
     "RecoveryTests/testSynchronousRejectedSubmissionCannotCancelAnotherCustodyOperation()",
     "RecoveryTests/testUnconfirmedAbortRequiresResetAndKeepsCleanupFailureTerminal()",
     "RecoveryTests/testUnconfirmedMalformedSuccessImmediatelyErasesAndPermanentlyClosesRestoreInput()",
-    "RecoveryTests/testVisibleRecoveryWordsActualBackgroundConcealsWordsAndInterruptsKnownDraft()",
-    "RecoveryTests/testVisibleRecoveryWordsScreenshotConcealsWordsReleasesWakeAndCleansExactDraft()",
-    "RecoveryTests/testVisibleSetupWakeReleasesAfterConcealmentAndPreservesTheInterruptionFact()",
 ]
 
 REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS))
@@ -547,7 +509,7 @@ def parse_arguments(arguments=None):
 
 CAPTURE_ONLY_TEST = "RecoveryTests/testBackupConfirmationFailureCatalog()"
 CAPTURE_ONLY_SKIP_REASON = "Test skipped - Excluded public native capture harness is not enabled"
-RECOVERY_DESIGN_TEST = "RecoveryTests/testPublicNativeRecoveryDesignCaptures()"
+RECOVERY_DESIGN_TEST = "RecoveryTests/testFlutterRestoreOwnerPublishesOnlyInputAndRetiresStaleCapabilities()"
 
 
 def verify_no_recovery_design_attachments(bundle: Path) -> int:
@@ -678,7 +640,7 @@ def main():
     }
     for destination, group, scope in (
         (reports[0], REQUIRED_TESTS, "complete native unit suite; current round, PIN, storage and cleanup contracts"),
-        (reports[1], RECOVERY_TESTS, "current native recovery controls and cancellation; actual-store whole-app restore is a separate kept lane"),
+        (reports[1], RECOVERY_TESTS, "native recovery ownership, one-use Flutter input and cancellation; actual-store whole-app restore is checked separately"),
         (reports[2], SCAN_TESTS, "neutral/selected round handoff, camera ownership, deadline and cleanup contracts"),
     ):
         destination.parent.mkdir(parents=True, exist_ok=True)

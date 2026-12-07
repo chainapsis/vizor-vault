@@ -127,12 +127,13 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-Roots, seeds, slot keys, entropy, derived keys, dictionary indices,
-passphrases/extra words, read grants and native setup tokens never cross Dart.
+Roots, seeds, slot keys, entropy, derived keys, passphrases/extra words,
+read grants and native setup tokens never cross Dart. Recovery input has the
+bounded one-way dictionary-index exception below.
 Recovery words cross Dart only as individual display words under the
 recovery-word display and backup quiz exception below, and Dart never assembles
 a phrase string. Kotlin/Swift passes their secret bytes or opaque native
-sessions directly across the JNI/C ABI to Rust. PIN/app-password input and the
+sessions directly across the JNI/C ABI to Rust. PIN/app-password input, recovery-word input and the
 recovery-word display/backup quiz have the limited Flutter exceptions below;
 other Dart traffic remains opaque public handles, fixed statuses, non-secret
 review data and selected-vault display metadata.
@@ -275,12 +276,52 @@ autofill, learning and clipboard paths. Use the assigned physical iOS VoiceOver
 procedure and sanitized RAM-only observations, retaining no word image/audio/
 tree. Host tests do not establish this gate. No heap/owner-zero study is required.
 
-Recovery-word entry and passphrase/extra-word screens remain native. A
-same-condition accessibility comparison showed visible Flutter entry
-fields publishing typed text to accessibility-tool services where the native
-screens published none, and hiding the field from semantics removed its edit
-role. Moving an entry screen needs a Flutter input that exposes no typed value
-while staying editable.
+### Flutter recovery-word entry
+
+Recovery entry, its suggestions and indexed View entered editing sheet use Flutter.
+This input exception is separate from native-to-Dart word display. The public
+English BIP39 dictionary is fixed to the existing Rust dependency's ordered
+2,048 words. The transient owner holds at most 24 mutable dictionary indices and
+one lowercase ASCII prefix of at most eight characters. Never assemble a phrase
+string, serialize the owner, restore it, or add clipboard/undo/edit-history paths.
+
+Use the existing value-free `VaultSecretTextField` purpose button with a visibly
+clear prefix and excluded accessibility value. Block paste, selection and text
+actions; keep correction, suggestions and personalized learning disabled. The
+suggestion buttons expose only their ordinal to accessibility, and entered-word
+cells expose only their position. Closing the sheet preserves an unfinished
+prefix; selecting a position erases that prefix and the selected word and tail,
+without prefilling an old word. The same-condition historical
+visible-Flutter-field experiment exposed typed text
+to Android accessibility-tool services. The purpose-button approach loses the
+native edit role; host semantics tests do not prove device/service behavior.
+The Android keyboard's microphone visibility must be checked with the actual
+provider because Flutter exposes no private IME option for the former native
+no-microphone hints. Do not claim dictation recording prevention on either OS.
+
+After the setup credential check, native publishes `restoreInput`. A fresh
+random input operation and 32-byte one-use capability bind the exact setup ID,
+generation and revision. `recoveryInput.submit` sends only 48 bytes of big-endian
+indices (each 0–2,047), once, through the existing 4 KiB secret channel. Native
+adopts synchronously before packet erasure and Rust checks the checksum and
+stores under the existing setup authorization, attempt budget and worker drain.
+Replies contain only fixed statuses and correlation metadata; no input returns
+from native. A checksum rejection consumes the capability and erases native
+indices; Start over creates an empty Dart owner and a fresh capability.
+
+Word 24 closes the keyboard on the same input page. Continue erases the Dart
+draft before awaiting native and keeps constant, inert page paint until the
+existing setup termination exchange settles. The existing app-wide privacy
+cover gates admission. New cover, inactivity, lock, cancellation, expiry or
+owner replacement retires input immediately and joins exact native cleanup.
+An iOS screenshot interrupts with generic wording: native cannot distinguish
+empty from partial Flutter input before submission. Do not add an input-progress
+RPC or per-route rendering acknowledgment to make that distinction.
+
+This explicitly accepts Dart/framework/IME memory residue that cannot be
+reliably zeroized. Erase every owned mutable index, token, submission and packet
+buffer on success, rejection and cancellation; reference retirement is not heap
+erasure. The extra-word entry exception is owned by its separate migration.
 
 ## Authorization and shared attempt budget
 

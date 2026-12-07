@@ -2671,7 +2671,7 @@ final class MultiWalletTests: XCTestCase {
     let attributed = try XCTUnwrap(label.attributedText)
     let storage = NSTextStorage(attributedString: attributed)
     let manager = NSLayoutManager()
-    let textWidth = (label as? IOSNativeTitleLabel)?.balancedTextRect(in: label.bounds).width ?? label.bounds.width
+    let textWidth = label.bounds.width
     let container = NSTextContainer(size: CGSize(width: textWidth, height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     container.lineBreakMode = .byWordWrapping
@@ -2724,49 +2724,6 @@ final class MultiWalletTests: XCTestCase {
     return lines
   }
 
-  func testOtherNativeSerifTitleRolesKeepTheirGlyphBounds() {
-    onMain {
-      do {
-        try IOSRecoveryStyle.registerFonts()
-        for (width, category) in [
-          (361.0, UIContentSizeCategory.large),
-          (343.0, UIContentSizeCategory.extraLarge),
-          (288.0, UIContentSizeCategory.accessibilityLarge),
-        ] {
-          let host = UIViewController()
-          if #available(iOS 17.0, *) {
-            host.traitOverrides.preferredContentSizeCategory = category
-          }
-          // Public backup result titles are Flutter-owned and covered by
-          // setup_backup_result_layout_test.dart on both platform themes.
-          for (copy, size) in [
-            (IOSNativeCopy.phraseTitle, 24.0),
-            (IOSNativeCopy.passphraseTitle, 28.0),
-          ] {
-            let label = IOSNativeTitleLabel(size: size)
-            label.text = copy
-            host.view.addSubview(label)
-            defer { label.removeFromSuperview() }
-            label.frame = CGRect(x: 0, y: 0, width: width, height: 300)
-            label.setNeedsLayout(); label.layoutIfNeeded()
-            label.frame.size.height = label.sizeThatFits(
-              CGSize(width: width, height: .greatestFiniteMagnitude)).height
-            label.layoutIfNeeded()
-            let expected = try unclippedTitleInk(in: label)
-            let painted = try renderedTitleInk(in: label)
-            XCTAssertFalse(expected.isEmpty, copy)
-            XCTAssertEqual(painted.count, expected.count, "\(copy) at \(width) pt")
-            for (visible, glyphs) in zip(painted, expected) {
-              XCTAssertEqual(visible.height, glyphs.height, accuracy: 1,
-                "\(copy) keeps the full glyph height at \(width) pt")
-            }
-          }
-        }
-      } catch {
-        XCTFail("Could not measure public native titles: \(error)")
-      }
-    }
-  }
 
   func testInitialCaptureRefusalNeverAttemptsWalletAndKeepsChannelCode() {
     let refused = expectation(description: "initial native capture refusal delivered once")

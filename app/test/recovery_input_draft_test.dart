@@ -7,6 +7,28 @@ import 'package:vizor_vault/features/setup/model/recovery_dictionary.dart';
 import 'package:vizor_vault/features/setup/state/recovery_input_draft.dart';
 
 void main() {
+  test('indexed editing clears prefix and every discarded index without refilling an old word', () {
+    final draft = RecoveryInputDraft();
+    addTearDown(draft.dispose);
+    for (var index = 0; index < 24; index++) {
+      draft.prefix.replaceRecoveryPrefix(recoveryDictionary[index]);
+      draft.acceptTypedWord();
+    }
+    draft.editFrom(12);
+    expect(draft.count, 12);
+    expect(draft.wordAt(11), recoveryDictionary[11]);
+    expect(draft.wordAt(12), isNull);
+    expect(draft.prefix.isEmpty, isTrue);
+    for (var index = 12; index < 24; index++) {
+      draft.prefix.replaceRecoveryPrefix(recoveryDictionary[0]);
+      draft.acceptTypedWord();
+    }
+    draft.takePayload().encodeOnce((bytes) {
+      expect(bytes.skip(24).every((value) => value == 0), isTrue);
+      return ByteData(0);
+    });
+  });
+
   test('public dictionary has the existing ordered 2048 bounded words', () {
     expect(recoveryDictionary, hasLength(2048));
     expect(recoveryDictionary.toSet(), hasLength(2048));

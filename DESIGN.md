@@ -733,15 +733,22 @@ failure and retry states without a separate full-page committing screen.
 again. Restore uses one numbered field with suggestions and a pinned
 continuation. Frame it as a 68-point front card over two 15-point peeks, with
 20-point corners and a fixed 3-point focus ring. Animate the public stack
-position with a critically damped 0.5-second spring; keep the native word owner
+position with a critically damped 0.5-second spring, retargeted from its current
+position and velocity; reduced motion settles immediately. Keep input retirement
 and mandatory concealment independent of that motion. Display only the typed
-prefix in the field. Previous uses the existing native previous-selection
-operation, and **View entered** opens the native indexed review sheet.
+prefix beside its public ordinal. Previous removes the last local index and
+clears the current prefix; **View entered** opens an indexed editing sheet
+without replacing the unfinished input client. Closing preserves its prefix;
+selecting an entered word clears the prefix and the selected word and tail,
+without prefilling an old word. Suggestions replace the disabled Continue dock;
+the input accepts a complete word through the keyboard's Next action or Space.
+Suggestion and entered-word accessibility labels expose only public ordinals.
 After word 24 the keyboard closes. Show **All 24 words entered.**
 on the same screen, with **Continue** to check the checksum and commit. If
 the checksum fails, show the invalid-phrase message in that status line and
-replace Continue with **Start over**, which clears the native word buffer and
-returns to word 1. Restoring does not collect a wallet start.
+replace Continue with **Start over**, which returns to word 1 under a fresh
+input capability after both drafts have been erased. Restoring does not collect
+a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its native entry has two obscured fields and a leading cancel

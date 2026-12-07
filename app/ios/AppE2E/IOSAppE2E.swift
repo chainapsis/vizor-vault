@@ -8,6 +8,12 @@ import LocalAuthentication
 import Security
 import UIKit
 
+private enum IOSRecoveryFixtureRole {
+  static let recoverySave = "vault.native.recovery.save"
+  static let recoveryBackupWritten = "vault.native.recovery.backup_written"
+  static let recoveryCancel = "vault.native.recovery.cancel"
+}
+
 // Excluded R3 harness: generated words never leave the app process. The runner
 // must verify its actual capture-disabled xctestrun before enabling this lane.
 private let iosR3RecoveryCallback: CFNotificationCallback = { _, _, name, _, _ in
@@ -136,7 +142,7 @@ private enum IOSR3RecoveryRelay {
     if !ready {
       let ticket = epoch
       awaitCondition(ticket: ticket, condition: {
-        hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
+        hasWords && control(IOSRecoveryFixtureRole.recoveryBackupWritten) != nil
       }) {
         guard UIApplication.shared.isIdleTimerDisabled else { contain("word-wake-missing"); return }
         ready = true
@@ -187,8 +193,8 @@ private enum IOSR3RecoveryRelay {
     guard value == prefix + "continue", ready, !started else { return }
     started = true
     if selected == "words-home" { signal("home-ready"); return }
-    let written = Step.button(IOSNativeAccessibilityID.recoveryBackupWritten)
-    let cancel = Step.button(IOSNativeAccessibilityID.recoveryCancel)
+    let written = Step.button(IOSRecoveryFixtureRole.recoveryBackupWritten)
+    let cancel = Step.button(IOSRecoveryFixtureRole.recoveryCancel)
     let wrong2 = Step.answer(wrong: true, status: 24, remaining: 2)
     let wrong1 = Step.answer(wrong: true, status: 24, remaining: 1)
     let exhausted = Step.answer(wrong: true, status: 25, remaining: 0)
@@ -199,7 +205,7 @@ private enum IOSR3RecoveryRelay {
     switch selected {
     case "mismatch-save":
       steps = [written, wrong2] + correct(2)
-        + [.button(IOSNativeAccessibilityID.recoverySave), .finish(saved: true)]
+        + [.button(IOSRecoveryFixtureRole.recoverySave), .finish(saved: true)]
     case "show-again":
       steps = [written, wrong2, wrong1, exhausted, written, .sameDraft, written] + correct(3)
         + [cancel, .finish(saved: false)]
@@ -220,7 +226,7 @@ private enum IOSR3RecoveryRelay {
     case .button(let id):
       awaitCondition(ticket: ticket, condition: { control(id) != nil }) {
         guard let button = control(id) as? UIButton else { contain("button-unavailable"); return }
-        if id == IOSNativeAccessibilityID.recoverySave { clear() }
+        if id == IOSRecoveryFixtureRole.recoverySave { clear() }
         button.sendActions(for: .touchUpInside)
         DispatchQueue.main.async { if ticket == epoch { advance() } }
       }
@@ -234,13 +240,17 @@ private enum IOSR3RecoveryRelay {
         guard let button = optionButton(), hasWords else { contain("quiz-option-unavailable"); return }
         let before = checks.count
         button.sendActions(for: .touchUpInside)
-        guard checks.count == before + 1, let actual = checks.last,
-              actual.0 == expectedStatus, actual.1 == remaining else { contain("rust-result-mismatch"); return }
-        DispatchQueue.main.async { if ticket == epoch { advance() } }
+        // Flutter semantics dispatch is asynchronous. Observe the real native
+        // result before driving the next step, rather than tapping twice.
+        awaitCondition(ticket: ticket, condition: { checks.count == before + 1 }) {
+          guard let actual = checks.last, actual.0 == expectedStatus,
+                actual.1 == remaining else { contain("rust-result-mismatch"); return }
+          advance()
+        }
       }
     case .sameDraft:
       awaitCondition(ticket: ticket, condition: {
-        creates == 1 && hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
+        creates == 1 && hasWords && control(IOSRecoveryFixtureRole.recoveryBackupWritten) != nil
       }) {
         record("same-draft-after-exhaustion", ["exhausted": checks.last?.0 == 25, "creates": creates])
         advance()
@@ -256,20 +266,43 @@ private enum IOSR3RecoveryRelay {
     return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
       .flatMap { $0.windows }.filter { !$0.isHidden }.compactMap { $0.rootViewController }.flatMap(descend)
   }
-  fileprivate static func recoveryController() -> IOSRecoveryViewController? {
-    controllers().compactMap { $0 as? IOSRecoveryViewController }.first
+  fileprivate static func recoveryController() -> IOSRecoveryOwner? {
+    NativeBridge.shared.testRecoveryOwner
   }
   fileprivate static func control(_ identifier: String) -> UIControl? {
     guard UIApplication.shared.applicationState == .active,
-          let owner = recoveryController(), owner.viewIfLoaded?.window != nil,
-          !owner.isBeingPresented, !owner.isBeingDismissed else { return nil }
-    func find(_ view: UIView) -> UIControl? {
-      guard !view.isHidden, view.alpha > 0 else { return nil }
-      if view.accessibilityIdentifier == identifier, let control = view as? UIControl, control.isEnabled { return control }
-      for child in view.subviews { if let value = find(child) { return value } }
+          recoveryController()?.isCurrent == true else { return nil }
+    let mapped: String
+    switch identifier {
+    case IOSRecoveryFixtureRole.recoveryBackupWritten: mapped = "vault.wordDisplay.continue"
+    case IOSRecoveryFixtureRole.recoverySave: mapped = "vault.setup.backup.save"
+    case IOSRecoveryFixtureRole.recoveryCancel: mapped = "vault.action.back"
+    default:
+      mapped = identifier.replacingOccurrences(of: "vault.native.recovery.quiz_option_",
+                                               with: "vault.quizDisplay.option.")
+    }
+    var visited = Set<ObjectIdentifier>()
+    func find(_ object: NSObject) -> NSObject? {
+      guard visited.insert(ObjectIdentifier(object)).inserted else { return nil }
+      if let view = object as? UIView, view.isHidden || view.alpha == 0 { return nil }
+      if (object as? UIAccessibilityIdentification)?.accessibilityIdentifier == mapped,
+         !object.accessibilityTraits.contains(.notEnabled) { return object }
+      let count = object.accessibilityElementCount()
+      if count > 0 && count < 4096 {
+        for index in 0..<count {
+          if let child = object.accessibilityElement(at: index) as? NSObject,
+             let found = find(child) { return found }
+        }
+      }
+      if let view = object as? UIView {
+        for child in view.subviews { if let found = find(child) { return found } }
+      }
       return nil
     }
-    return find(owner.view)
+    guard let node = controllers().compactMap({ $0.viewIfLoaded }).compactMap({ find($0) }).first else { return nil }
+    let proxy = UIButton(type: .custom)
+    proxy.addAction(UIAction { _ in _ = node.accessibilityActivate() }, for: .touchUpInside)
+    return proxy
   }
   private static func awaitCondition(ticket: Int, condition: @escaping () -> Bool,
                                      deadline: TimeInterval = ProcessInfo.processInfo.systemUptime + 10,
@@ -1949,7 +1982,7 @@ private final class IOSCreationModeRecoveryNative: IOSRecoveryNative {
         CFNotificationName(signal as CFString), nil, nil, true)
       return
     }
-    let id = start ? IOSNativeAccessibilityID.recoveryBackupWritten
+    let id = start ? IOSRecoveryFixtureRole.recoveryBackupWritten
       : correctOption.map { "vault.native.recovery.quiz_option_\($0 + 1)" }
     if let id, let button = IOSR3RecoveryRelay.control(id) as? UIButton {
       button.sendActions(for: .touchUpInside)
@@ -3805,7 +3838,6 @@ enum IOSAppE2E {
       "Retired flat actors are not current round acceptance evidence")
     precondition(IOSVaultNetwork.selected == .mainnet, "A cold process must start Mainnet")
     IOSPhraseLifecycleE2E.install()
-    IOSMaskedRecoveryE2E.install()
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
     IOSSystemKeychainE2E.validateLaunch()
@@ -5332,50 +5364,6 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   }
 }
 
-private enum IOSMaskedRecoveryE2E {
-  private static let request = "com.keplr.vizor.vault.masked-recovery-e2e.inspect"
-  private static var installed = false
-  static func install() {
-    guard IOSFlowMotionCaptureE2E.enabled, !installed else { return }
-    installed = true
-    CFNotificationCenterAddObserver(
-      CFNotificationCenterGetDarwinNotifyCenter(), nil,
-      { _, _, _, _, _ in DispatchQueue.main.async { IOSMaskedRecoveryE2E.inspect() } },
-      request as CFString, nil, .deliverImmediately)
-  }
-
-  private static func inspect() {
-    precondition(Thread.isMainThread)
-    func cells(in view: UIView) -> [IOSSecretWordCell] {
-      (view as? IOSSecretWordCell).map { [$0] } ?? view.subviews.flatMap { cells(in: $0) }
-    }
-    let visibleCells = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      .filter { $0.activationState == .foregroundActive }
-      .flatMap { $0.windows }.filter { !$0.isHidden }.flatMap { cells(in: $0) }
-    let covered = visibleCells.count == 24 && visibleCells.allSatisfy(fullyCovered)
-    CFNotificationCenterPostNotification(
-      CFNotificationCenterGetDarwinNotifyCenter(),
-      CFNotificationName((request + (covered ? ".passed" : ".failed")) as CFString),
-      nil, nil, true)
-  }
-
-  private static func fullyCovered(_ cell: IOSSecretWordCell) -> Bool {
-    var mirror: Mirror? = Mirror(reflecting: cell)
-    while let current = mirror, current.subjectType != IOSSecretWordCell.self {
-      mirror = current.superclassMirror
-    }
-    guard let state = mirror else { return false }
-    func field(_ name: String) -> Any? { state.children.first { $0.label == name }?.value }
-    guard let fraction = field("revealFraction") as? CGFloat,
-          let revealed = field("revealed") as? Bool,
-          let pending = field("revealOnAttach") as? Bool,
-          let clock = field("revealClock") else { return false }
-    let timer = Mirror(reflecting: clock)
-    return fraction == 0 && !revealed && !pending &&
-      timer.displayStyle == .optional && timer.children.isEmpty
-  }
-}
-
 private enum IOSPhraseLifecycleE2E {
   private static let prefix = "com.keplr.vizor.vault.phrase-lifecycle-e2e."
   private static let condition = NSCondition()
@@ -5559,17 +5547,7 @@ private final class IOSAppE2EAuthentication {
   }
 
   private func resolvePresenter(from source: UIViewController) -> UIViewController? {
-    var presenter = source
-    while let presented = presenter.presentedViewController {
-      switch presented {
-      case let recovery as IOSRecoveryViewController:
-        // Recovery remains the exact native owner across the shared editor.
-        presenter = recovery
-      default:
-        return nil
-      }
-    }
-    return presenter
+    source.presentedViewController == nil ? source : nil
   }
 
   func authorize() -> (OSStatus, Bool) {

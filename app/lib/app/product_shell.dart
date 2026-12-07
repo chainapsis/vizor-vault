@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/setup/screens/how_it_works_screen.dart';
 import '../features/setup/screens/setup_lock_screen.dart';
 import '../features/setup/screens/setup_backup_screens.dart';
+import '../features/setup/screens/recovery_input_screen.dart';
 import '../core/design/widgets/step_progress.dart';
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -617,6 +618,16 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               frame.biometricNotice == SetupBiometricNotice.later,
           onShowWords: action(SetupBackupAction.revealWords),
           onBack: back,
+        ),
+      ),
+      SetupFlowPhase.restoreInput => (
+        'vault.recovery.input.screen',
+        RecoveryInputScreen(
+          key: ValueKey((frame.id, frame.generation, frame.revision)),
+          flow: flow,
+          frame: frame,
+          onBack: back,
+          registerRetirement: _registerWordRetirement,
         ),
       ),
       SetupFlowPhase.backupExhausted => (

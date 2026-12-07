@@ -1,7 +1,7 @@
 import Foundation
 
 enum IOSSetupBackupPhase: String {
-  case backupIntroduction, backupExhausted, backupConfirmed, saving
+  case restoreInput, backupIntroduction, backupExhausted, backupConfirmed, saving
 }
 
 enum IOSSetupBackupAction: String {
@@ -93,7 +93,7 @@ final class IOSSetupFlowOwner {
   typealias Reply = (Snapshot) -> Void
   typealias Start = (IOSWalletCredentialMethod, Bool, @escaping () -> Void) throws -> Void
   private enum Phase: String {
-    case lockChoice, nativeFlow, backupIntroduction, wordsReady, quizReady, backupExhausted, backupConfirmed, saving
+    case lockChoice, nativeFlow, restoreInput, backupIntroduction, wordsReady, quizReady, backupExhausted, backupConfirmed, saving
     case completed, cancelled, cancelledAfterBackupExhaustion, failed
   }
   private enum NativeReturn { case credentials, words }
@@ -355,15 +355,16 @@ final class IOSSetupFlowOwner {
   /// The exact recovery child is already concealed and detached under ground.
   func presentBackup(_ next: IOSSetupBackupPhase, biometricNoticeLater: Bool = false) {
     precondition(Thread.isMainThread)
-    guard mode == .create, !isTerminal, !cancelling, pendingContinue != nil else { return }
+    guard (mode == .restore) == (next == .restoreInput), !isTerminal, !cancelling, pendingContinue != nil else { return }
     if next == .saving {
       guard phase == .backupConfirmed, acceptedCreateSave, backupActionInFlight else { return }
     } else {
       guard phase == .nativeFlow,
-            (next == .backupIntroduction && nativeReturn == .credentials)
-              || (next != .backupIntroduction && nativeReturn == .words) else { return }
+            ((next == .backupIntroduction || next == .restoreInput) && nativeReturn == .credentials)
+              || (next != .backupIntroduction && next != .restoreInput && nativeReturn == .words) else { return }
     }
     switch next {
+    case .restoreInput: phase = .restoreInput
     case .backupIntroduction: phase = .backupIntroduction
     case .backupExhausted: phase = .backupExhausted
     case .backupConfirmed: phase = .backupConfirmed

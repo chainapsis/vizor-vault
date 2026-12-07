@@ -54,9 +54,14 @@ final class RecoveryInputDraft extends ChangeNotifier {
     return true;
   }
 
-  bool chooseSuggestion(int slot) {
+  bool chooseSuggestion(int slot, {int? expectedIndex}) {
     final choices = suggestions;
-    if (_retired || slot < 0 || slot >= choices.length) return false;
+    if (_retired ||
+        slot < 0 ||
+        slot >= choices.length ||
+        (expectedIndex != null && choices[slot] != expectedIndex)) {
+      return false;
+    }
     _accept(choices[slot]);
     return true;
   }
@@ -65,6 +70,7 @@ final class RecoveryInputDraft extends ChangeNotifier {
     _changing = true;
     _indices[_count++] = index;
     _prefix.clear();
+    if (_count == 24) _prefix.retire();
     invalidPrefix = false;
     _changing = false;
     notifyListeners();
@@ -72,6 +78,11 @@ final class RecoveryInputDraft extends ChangeNotifier {
 
   void previous() {
     if (_retired || _count == 0) return;
+    editFrom(_count - 1);
+  }
+
+  void editFrom(int position) {
+    if (_retired || position < 0 || position >= _count) return;
     _changing = true;
     if (complete) {
       _prefix.removeListener(_prefixChanged);
@@ -81,7 +92,8 @@ final class RecoveryInputDraft extends ChangeNotifier {
     } else {
       _prefix.clear();
     }
-    _indices[--_count] = 0;
+    _indices.fillRange(position, _indices.length, 0);
+    _count = position;
     invalidPrefix = false;
     _changing = false;
     notifyListeners();

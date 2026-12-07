@@ -214,6 +214,7 @@ class VaultSecretTextField extends StatefulWidget {
     this.onChanged,
     this.onSubmitted,
     this.onEmptyBackspace,
+    this.recoveryPosition,
     this.textInputAction = TextInputAction.done,
   });
 
@@ -221,6 +222,7 @@ class VaultSecretTextField extends StatefulWidget {
   final VaultPasswordController controller;
   final bool enabled;
   final bool error;
+  final int? recoveryPosition;
 
   /// A static public control role, never an input or operation identity.
   final String? identifier;
@@ -550,7 +552,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     WidgetsBinding.instance.removeObserver(this);
     _closeInput();
     widget.controller.removeListener(_inputChanged);
-    widget.controller.clear();
+    // A retired, already-empty controller has notified its owner before the
+    // field leaves the tree. Do not notify that owner again during unmount.
+    if (!widget.controller.isEmpty) widget.controller.clear();
     _focusNode.removeListener(_focusChanged);
     _ownedFocusNode.dispose();
     _scroll.dispose();
@@ -567,8 +571,15 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     );
     final focused = _enabled && _focusNode.hasFocus;
     final visible = _revealed || widget.controller._recoveryWord;
-    final display = visible ? widget.controller._value.text : '•' * length;
-    final bodyStyle = context.type.body.copyWith(color: c.ink);
+    final recovery = widget.controller._recoveryWord;
+    final placeholder = recovery && length == 0;
+    final display = placeholder
+        ? 'word ${widget.recoveryPosition ?? 1}'
+        : visible
+        ? widget.controller._value.text
+        : '•' * length;
+    final bodyStyle = (recovery ? context.type.title2 : context.type.body)
+        .copyWith(color: placeholder ? c.inkTertiary : c.ink);
     // SF's body bullet is much smaller than UIKit's secure-entry dot. Match
     // its approximately 7pt circle / 10pt advance within the same 24pt line.
     // The same measured style drives painting, caret placement and scrolling.
@@ -593,15 +604,21 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       behavior: HitTestBehavior.opaque,
       child: Container(
         key: _editorKey,
-        constraints: const BoxConstraints(minHeight: 76),
-        padding: const EdgeInsets.fromLTRB(16, 10, 8, 7),
+        constraints: BoxConstraints(minHeight: recovery ? 68 : 76),
+        padding: recovery
+            ? const EdgeInsets.fromLTRB(20, 8, 18, 8)
+            : const EdgeInsets.fromLTRB(16, 10, 8, 7),
         decoration: ShapeDecoration(
           color: c.surface,
           shadows: VaultShadows.raised(c),
           shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(VaultRadius.row),
+            borderRadius: BorderRadius.circular(
+              recovery ? 20 : VaultRadius.row,
+            ),
             side: BorderSide(
-              color: widget.error
+              color: recovery
+                  ? Colors.transparent
+                  : widget.error
                   ? c.danger
                   : focused
                   ? c.ink
@@ -612,6 +629,24 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         ),
         child: Row(
           children: [
+            if (recovery) ...[
+              ExcludeSemantics(
+                child: SizedBox(
+                  width: 30,
+                  child: Text(
+                    '${widget.recoveryPosition ?? 1}',
+                    style: context.type.headline.copyWith(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      height: 22 / 18,
+                      color: c.inkTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
             Expanded(
               child: Semantics(
                 identifier: widget.identifier,
@@ -642,12 +677,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          widget.label,
-                          style: context.type.footnote.copyWith(
-                            color: c.inkSecondary,
+                        if (!recovery)
+                          Text(
+                            widget.label,
+                            style: context.type.footnote.copyWith(
+                              color: c.inkSecondary,
+                            ),
                           ),
-                        ),
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 4),
                           child: ClipRect(
