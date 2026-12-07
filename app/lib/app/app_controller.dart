@@ -197,6 +197,48 @@ final class _InventoryFlight {
   final _InventoryRequest request;
 }
 
+final class _WalletLockObservation {
+  _WalletLockObservation(this.afterCoverEpoch, {required bool alreadyPending}) {
+    if (alreadyPending) pending.complete();
+    _deadline = Timer(const Duration(seconds: 120), () => settle(false));
+  }
+
+  final int afterCoverEpoch;
+  final pending = Completer<void>();
+  final terminal = Completer<bool>();
+  late final Timer _deadline;
+
+  void observe(PrivacyCover cover) {
+    if (terminal.isCompleted || cover.coverEpoch <= afterCoverEpoch) return;
+    if (cover.state == PrivacyState.lockUnconfirmed && !pending.isCompleted) {
+      pending.complete();
+    }
+    if (cover.state == PrivacyState.locked) settle(true);
+    if (cover.state == PrivacyState.unavailable) settle(false);
+  }
+
+  Future<bool> wait() async {
+    if (!pending.isCompleted && !terminal.isCompleted) {
+      // Busy may come from another native owner. Allow a late pending fact,
+      // but do not give unrelated contention the selection-drain budget.
+      await Future.any<void>([
+        pending.future,
+        terminal.future.then<void>((_) {}),
+      ]).timeout(const Duration(seconds: 5), onTimeout: () {});
+    }
+    if (terminal.isCompleted) return terminal.future;
+    if (!pending.isCompleted) return false;
+    return terminal.future;
+  }
+
+  void settle(bool confirmed) {
+    if (!terminal.isCompleted) {
+      _deadline.cancel();
+      terminal.complete(confirmed);
+    }
+  }
+}
+
 final class _UnavailableAccountDisplayNameStore
     implements AccountDisplayNameClient {
   const _UnavailableAccountDisplayNameStore();
@@ -640,6 +682,8 @@ class AppController extends ChangeNotifier {
   int _capacityEpoch = 0;
   bool _restartAfterBackground = false;
   bool _walletLockInFlight = false;
+  _WalletLockObservation? _walletLockObservation;
+  PrivacyCover? _lastPrivacyCover;
   bool _walletLockFailed = false;
   bool _backgroundSelectionPending = false;
   bool get walletEntryBusy =>
@@ -757,6 +801,10 @@ class AppController extends ChangeNotifier {
 
   void onNativePrivacyCover(PrivacyCover cover) {
     if (_disposed || cover.selectionEpoch < _privacySelectionEpoch) return;
+    if (cover.coverEpoch >= (_lastPrivacyCover?.coverEpoch ?? 0)) {
+      _lastPrivacyCover = cover;
+    }
+    _walletLockObservation?.observe(cover);
     _privacyUnavailable = cover.state == PrivacyState.unavailable;
     if (cover.selectionEpoch > _privacySelectionEpoch) {
       final replace =
@@ -2060,6 +2108,7 @@ class AppController extends ChangeNotifier {
   /// Drops display caches and publication epochs, without editing stored metadata
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
+    _walletLockObservation?.settle(false);
     _privacyLockPending = false;
     _walletLockFailed = false;
     _settingsPresentation = null;
@@ -2127,11 +2176,29 @@ class AppController extends ChangeNotifier {
           unified.hasCleanupFault) {
         throw const NativeFailure('wallet_lock_unconfirmed');
       }
+      final observation = _WalletLockObservation(
+        _lastPrivacyCover?.coverEpoch ?? 0,
+        alreadyPending:
+            _lastPrivacyCover?.state == PrivacyState.lockUnconfirmed,
+      );
+      _walletLockObservation = observation;
       _walletLockInFlight = true;
       try {
-        await _vault.lockWallet();
+        try {
+          await _vault.lockWallet();
+        } on NativeFailure catch (failure) {
+          if (failure.code != 'vault_busy') rethrow;
+          // Both native selection-drain paths have a 120-second budget. Busy
+          // admits no new Lock: only a fresh native locked fact can settle it.
+          final confirmed = await observation.wait();
+          if (!confirmed || _walletLockFailed || _privacyUnavailable) rethrow;
+        }
       } finally {
         _walletLockInFlight = false;
+        if (identical(_walletLockObservation, observation)) {
+          _walletLockObservation = null;
+        }
+        observation.settle(false);
       }
       locked = true;
       if (_disposed || epoch != _walletEntryEpoch) return;
@@ -3471,6 +3538,7 @@ class AppController extends ChangeNotifier {
 
   void _retireWalletForBackground({bool selectionRetired = false}) {
     if (_disposed || _restartAfterBackground) return;
+    _walletLockObservation?.settle(false);
     if (setupFlow.active) unawaited(setupFlow.cancel());
     _retirementAttempt?.backgrounded = true;
     _retirePrivateContextForBackground();
@@ -4944,6 +5012,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _walletLockObservation?.settle(false);
     _settingsPresentation = null;
     _settingsNavigation = null;
     setupFlow.removeListener(_forwardSetupFlowChange);
