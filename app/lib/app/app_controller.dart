@@ -2180,7 +2180,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> lockWallet() => _lockAndEnterWallet();
+  Future<void> lockWallet() => _lockAndEnterWallet(publicAction: true);
   Future<void> addWallet() async {
     if (!canManageWallet) return;
     _consumeSetupCompletedMessage();
@@ -2275,7 +2275,7 @@ class AppController extends ChangeNotifier {
     section = AppSection.home;
   }
 
-  Future<void> _lockAndEnterWallet() async {
+  Future<void> _lockAndEnterWallet({bool publicAction = false}) async {
     if (!_walletLockPending && !canManageWallet) return;
     if (_disposed || !_active || walletEntryBusy || !_privateOwner.isIdle) {
       return;
@@ -2290,7 +2290,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     // The frame optimization is optional and bounded from retirement, not
     // from eventual native admission. Cleanup and OS protection never wait on it.
-    final painted = prepareExplicitLock != null
+    final painted = publicAction && prepareExplicitLock != null
         ? Future<bool>.sync(prepareExplicitLock!)
               .timeout(
                 const Duration(milliseconds: 100),
