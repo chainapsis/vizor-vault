@@ -267,9 +267,6 @@ class RecordingRecoveryService implements RecoveryClient {
   }
 
   @override
-  Future<void> acknowledgeFrame(SetupFlowSnapshot frame) async {}
-
-  @override
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner) async {
     if (_receipts[owner.generation] case final receipt?) return receipt;
     if (_pending[owner.generation] case final pending?) {

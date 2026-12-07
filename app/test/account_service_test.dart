@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'dart:convert';
@@ -19,7 +21,7 @@ void main() {
   const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test('bounded display owns mutable modules and close clears every frame', () {
     final display = AccountDisplay.fromNative(
@@ -107,7 +109,7 @@ void main() {
   test('reveal uses only exact version and opaque id, and requires matching response', () async {
     final id = List.filled(64, 'a').join();
     var wrongId = false;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       expect(call.method, 'revealAccount');
       expect(call.arguments, {'version': 1, 'id': id});
       return {
@@ -117,7 +119,9 @@ void main() {
         'display': Uint8List.fromList(utf8.encode(jsonEncode(fixture()))),
       };
     });
-    final service = PlatformAccountClient();
+    final service = PlatformAccountClient(
+      credentialOperations: const TerminalCredentialRunner(),
+    );
     final display = await service.reveal(id);
     display.close();
     wrongId = true;
@@ -159,25 +163,30 @@ void main() {
         'extra': true,
       },
     ]) {
-      messenger.setMockMethodCallHandler(channel, (_) async => value);
+      mockCredentialMethods(messenger, channel, (_) async => value);
       await expectLater(
-        PlatformAccountClient().reveal(id),
+        PlatformAccountClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).reveal(id),
         throwsA(isA<NativeFailure>()),
       );
     }
   });
 
   test('cancel requires exact terminal acknowledgement and bounds provider failures', () async {
-    final service = PlatformAccountClient();
+    final service = PlatformAccountClient(
+      credentialOperations: const TerminalCredentialRunner(),
+    );
     for (final status in ['closed', 'absent']) {
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         expect(call.method, 'cancelAccountReveal');
         expect(call.arguments, {'version': 1, 'id': 'opaque-test-id'});
         return {'version': 1, 'status': status};
       });
       await service.cancel('opaque-test-id');
     }
-    messenger.setMockMethodCallHandler(
+    mockCredentialMethods(
+      messenger,
       channel,
       (_) async => {'version': 1, 'status': 'pending'},
     );
@@ -187,7 +196,8 @@ void main() {
         isA<NativeFailure>().having((e) => e.code, 'code', 'account_cleanup'),
       ),
     );
-    messenger.setMockMethodCallHandler(
+    mockCredentialMethods(
+      messenger,
       channel,
       (_) async => throw PlatformException(code: 'provider-private-detail'),
     );

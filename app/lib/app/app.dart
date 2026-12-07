@@ -6,9 +6,10 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/copy/shell_copy.dart';
-import '../core/native/privacy_event_client.dart';
-import '../core/native/secret_route_client.dart';
-import '../core/native/secret_route_contract.dart';
+import '../core/native/credential_operation_client.dart';
+import 'privacy_cover_controller.dart';
+import 'app_privacy_host.dart';
+import '../core/native/credential_operation_contract.dart';
 import '../features/wallet/state/credential_route_controller.dart';
 import '../features/wallet/widgets/credential_route_presenter.dart';
 import '../features/account/native/account_client.dart';
@@ -55,6 +56,7 @@ class VaultApp extends StatefulWidget {
     this.unifiedScanService,
     this.unifiedCameraService,
     this.connectionStateService,
+    this.credentialClient,
   });
 
   final VaultController controller;
@@ -77,6 +79,7 @@ class VaultApp extends StatefulWidget {
   final UnifiedScanClient? unifiedScanService;
   final CameraPermissionClient? unifiedCameraService;
   final ConnectionStateClient? connectionStateService;
+  final CredentialOperationClient? credentialClient;
 
   @override
   State<VaultApp> createState() => _VaultAppState();
@@ -84,7 +87,8 @@ class VaultApp extends StatefulWidget {
 
 class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   bool _holdingInitialFrame = true;
-  late final PlatformSecretRouteClient _secretClient;
+  late final CredentialOperationClient _secretClient;
+  late final PrivacyCoverController _privacy;
   late final CredentialRouteController _credentials;
   int _presentationReadinessEpoch = 0;
   late final _connectionState = ConnectionStateController(
@@ -94,6 +98,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     widget.controller,
     connections: _connectionState,
     vaultService: widget.vaultService,
+    credentialOperations: _credentials,
     networkService: widget.networkService,
     recoveryService: widget.recoveryService,
     phraseService: widget.phraseService,
@@ -109,24 +114,27 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     unifiedScanService: widget.unifiedScanService,
     unifiedCameraService: widget.unifiedCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
-    credentialPresentationBlocked: () =>
-        _credentials.phase != CredentialRoutePhase.absent ||
-        (_appController.publicWalletEntrySurface != null &&
-            !_appController.canRetireCredentialWaiting),
-    credentialOwnerIsHidden: (owner) => _credentials.isHiddenOwner(owner),
     initialStage: AppStage.loading,
   );
 
   @override
   void initState() {
     super.initState();
-    _secretClient = PlatformSecretRouteClient();
+    _secretClient =
+        widget.credentialClient ?? PlatformCredentialOperationClient();
     _credentials = CredentialRouteController(
       _secretClient,
+      contextFor: (flow) => _appController.credentialContext(flow),
       initiallyActive:
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
     );
-    _credentials.addListener(_credentialPresentationChanged);
+    _credentials.addListener(_releaseInitialFrameWhenReady);
+    _privacy = PrivacyCoverController(
+      _secretClient,
+      clearInput: _credentials.clearForPrivacy,
+      released: _credentials.restoreAfterPrivacy,
+    );
+    _privacy.addListener(_privacyChanged);
     WidgetsBinding.instance.deferFirstFrame();
     _appController.addListener(_releaseInitialFrameWhenReady);
     if (kDebugMode) bindFixtureNetwork(_appController);
@@ -144,10 +152,9 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     });
   }
 
-  void _credentialPresentationChanged() {
-    final frame = _credentials.frame;
-    if (frame != null) _appController.bindCredentialPresentation(frame);
-    _appController.credentialPresentationChanged();
+  void _privacyChanged() {
+    final tuple = _privacy.current;
+    if (tuple != null) _appController.onNativePrivacyCover(tuple);
     _releaseInitialFrameWhenReady();
   }
 
@@ -169,23 +176,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     } catch (_) {
       // Native retains its cover; no credential frame has been admitted.
     }
-    if (!mounted ||
-        epoch != _presentationReadinessEpoch ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-      return;
-    }
-    try {
-      await PlatformPrivacyEventClient.instance
-          .attachPublicPresentationClient();
-    } catch (_) {
-      // Public rendering cannot authorize or release a native operation.
-    }
   }
 
   void _releaseInitialFrameWhenReady() {
     if (_holdingInitialFrame &&
         (_appController.initialPresentationReady ||
-            _credentials.hasOpaquePresentation)) {
+            _credentials.hasOpaquePresentation ||
+            _privacy.current != null)) {
       _holdingInitialFrame = false;
       WidgetsBinding.instance.allowFirstFrame();
     }
@@ -195,6 +192,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     ++_presentationReadinessEpoch;
     _credentials.setForeground(state == AppLifecycleState.resumed);
+    _privacy.setForeground(state == AppLifecycleState.resumed);
     _connectionState.onLifecycle(state);
     _appController.onLifecycle(state);
     if (state == AppLifecycleState.resumed) _schedulePresentationReadiness();
@@ -202,8 +200,8 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   @override
   Future<bool> didPopRoute() async {
-    if (!_credentials.hasOpaquePresentation &&
-        _appController.publicWalletEntrySurface == null) {
+    if (!_credentials.hasOpaquePresentation) {
+      if (_privacy.covered) return true;
       return false;
     }
     for (final action in [CredentialAction.back, CredentialAction.cancel]) {
@@ -218,9 +216,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   void dispose() {
     ++_presentationReadinessEpoch;
     _appController.removeListener(_releaseInitialFrameWhenReady);
-    _credentials.removeListener(_credentialPresentationChanged);
+    _credentials.removeListener(_releaseInitialFrameWhenReady);
+    _privacy.removeListener(_privacyChanged);
+    _privacy.dispose();
     _credentials.dispose();
-    unawaited(_detachPresentationClient());
+    if (widget.credentialClient == null) {
+      (_secretClient as PlatformCredentialOperationClient).dispose();
+    }
     if (_holdingInitialFrame) {
       _holdingInitialFrame = false;
       WidgetsBinding.instance.allowFirstFrame();
@@ -232,20 +234,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> _detachPresentationClient() async {
-    try {
-      final pending = _secretClient.detach();
-      // Drop the renderer registration now. The outgoing packet keeps its own
-      // continuation until the messenger borrow ends, independent of disposal.
-      _secretClient.dispose();
-      await pending;
-    } catch (_) {
-      // Disposal never claims that native work or an outstanding borrow ended.
-    } finally {
-      _secretClient.dispose();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -255,18 +243,19 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       darkTheme: buildAppTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       scrollBehavior: const VaultScrollBehavior(),
-      builder: (context, child) => VaultKeyboardToolbar(
-        child: CredentialRoutePresenter(
-          credentials: _credentials,
-          app: _appController,
-          child: child!,
+      builder: (context, child) => AppPrivacyHost(
+        privacy: _privacy,
+        child: VaultKeyboardToolbar(
+          child: CredentialRoutePresenter(
+            credentials: _credentials,
+            child: child!,
+          ),
         ),
       ),
       home: ProductShell(
         controller: _appController,
         connectionState: _connectionState,
         cameraBuilder: widget.cameraBuilder,
-        acknowledgeEntryFrames: false,
       ),
     );
   }

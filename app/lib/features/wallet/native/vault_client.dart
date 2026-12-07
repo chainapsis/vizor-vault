@@ -1,3 +1,7 @@
+import '../../../core/native/credential_operation_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/credential_operation_start.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_outcome.dart';
@@ -262,6 +266,8 @@ abstract interface class VaultClient {
 }
 
 class PlatformVaultClient implements VaultClient {
+  PlatformVaultClient({this.credentialOperations});
+  final CredentialOperationRunner? credentialOperations;
   static const _channel = PlatformCapabilityClient.channel;
 
   @override
@@ -290,10 +296,17 @@ class PlatformVaultClient implements VaultClient {
   @override
   Future<VaultEntryResult> inspect() async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>(
+      final receipt = await runCredentialOperation(
+        credentialOperations,
+        CredentialFlow.unlock,
         'vaultInspect',
         const {'version': 2},
       );
+      if (receipt.outcome == CredentialOutcome.cancelled &&
+          receipt.value == null) {
+        return const VaultEntryCancelled();
+      }
+      final result = credentialPurposeValue(receipt);
       if (result == null) {
         throw const NativeFailure('invalid_vault_entry_result');
       }
@@ -420,9 +433,17 @@ class PlatformVaultClient implements VaultClient {
   @override
   Future<void> configureBiometrics() async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>(
+      final receipt = await runCredentialOperation(
+        credentialOperations,
+        CredentialFlow.biometricRemoval,
         'configureVaultBiometrics',
+        const {'version': 1},
       );
+      if (receipt.outcome == CredentialOutcome.cancelled &&
+          receipt.value == null) {
+        return;
+      }
+      final result = credentialPurposeValue(receipt);
       if (result == null ||
           result.length != 2 ||
           result['version'] is! int ||
@@ -492,10 +513,17 @@ class PlatformVaultClient implements VaultClient {
     VaultSigningPolicy policy,
   ) async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>(
+      final receipt = await runCredentialOperation(
+        credentialOperations,
+        CredentialFlow.signingPolicy,
         'configureVaultSigningSettings',
         {'version': 1, 'policy': policy.name},
       );
+      if (receipt.outcome == CredentialOutcome.cancelled &&
+          receipt.value == null) {
+        return VaultSigningConfigurationOutcome.cancelled;
+      }
+      final result = credentialPurposeValue(receipt);
       if (result == null ||
           result.length != 2 ||
           result['version'] is! int ||
@@ -526,10 +554,38 @@ class PlatformVaultClient implements VaultClient {
       throw const NativeFailure('invalid_passcode_change_id');
     }
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>(method, {
-        'version': 1,
-        'id': id,
-      });
+      Map<String, dynamic>? result;
+      if (method == 'launchVaultPasscodeChange') {
+        while (true) {
+          final receipt = await runCredentialOperation(
+            credentialOperations,
+            CredentialFlow.change,
+            method,
+            {'version': 1, 'id': id},
+          );
+          if (receipt.outcome == CredentialOutcome.cancelled &&
+              receipt.value == null) {
+            return PasscodeChangeOutcome.cancelled;
+          }
+          result = credentialPurposeValue(receipt);
+          if (result != null && result['status'] == 'rewound') {
+            if (receipt.outcome != CredentialOutcome.cancelled ||
+                result.length != 3 ||
+                result['version'] is! int ||
+                result['version'] != 1 ||
+                result['id'] != id) {
+              throw const NativeFailure('invalid_passcode_change_result');
+            }
+            continue;
+          }
+          break;
+        }
+      } else {
+        result = await _channel.invokeMapMethod<String, dynamic>(method, {
+          'version': 1,
+          'id': id,
+        });
+      }
       if (result == null ||
           result.length != 3 ||
           !result.keys.every(const {'version', 'id', 'status'}.contains) ||

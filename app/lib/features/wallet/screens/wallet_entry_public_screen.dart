@@ -10,7 +10,7 @@ import '../../../core/design/widgets/vault_logo.dart';
 enum WalletEntryPublicState { waiting, lockFailure }
 
 /// Opaque public entry chrome, with no credential or native-operation owner.
-/// Native ticket admission, cover release and rendered-frame ACK belong to
+/// Native operation admission and the one global privacy handshake belong to
 /// the eventual caller; this widget issues no operation or acknowledgement.
 class WalletEntryPublicScreen extends StatelessWidget {
   const WalletEntryPublicScreen({super.key, required this.state});

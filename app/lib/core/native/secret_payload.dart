@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'secret_route_contract.dart';
+import 'credential_operation_contract.dart';
 
 /// Takes ownership of mutable input, exposing it only for one synchronous encode.
 /// Clearing this allocation does not erase prior Dart/engine/codec copies.
@@ -16,7 +16,7 @@ final class SecretPayload {
               (confirmation == null || _password(confirmation));
     if (!valid) {
       dispose();
-      throw const SecretRouteFailure(SecretRouteError.invalidPayload);
+      throw const CredentialFailure(CredentialFailureCode.invalidPayload);
     }
   }
 
@@ -42,7 +42,7 @@ final class SecretPayload {
     ByteData Function(Uint8List primary, Uint8List? confirmation) encode,
   ) {
     if (_consumed || _primary == null) {
-      throw const SecretRouteFailure(SecretRouteError.payloadConsumed);
+      throw const CredentialFailure(CredentialFailureCode.payloadConsumed);
     }
     _consumed = true;
     try {

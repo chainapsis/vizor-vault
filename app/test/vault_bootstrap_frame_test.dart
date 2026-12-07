@@ -1,7 +1,10 @@
+import 'support/credential_operation_actor.dart';
+
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+
 import 'dart:async';
 
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app.dart';
@@ -30,6 +33,11 @@ VaultInventory _inventory(VaultState state) => VaultInventory.fromNative({
 });
 
 void main() {
+  late CredentialOperationActor privacy;
+  setUp(() {
+    privacy = CredentialOperationActor();
+  });
+  tearDown(() => privacy.dispose());
   Future<VaultController> mount(
     WidgetTester tester,
     MemoryVaultService vault,
@@ -43,6 +51,7 @@ void main() {
     });
     await tester.pumpWidget(
       VaultApp(
+        credentialClient: privacy,
         controller: signer,
         vaultService: vault,
         passphraseService: PassphraseFake(),
@@ -64,6 +73,7 @@ void main() {
       expect(find.byType(WelcomeScreen), findsNothing);
       expect(find.text('Opening your wallet…'), findsNothing);
       observation.complete(_inventory(VaultState.empty));
+      privacy.covers.add(const PrivacyCover(1, 1, PrivacyState.empty));
       await _paint(tester);
       expect(RendererBinding.instance.sendFramesToEngine, isTrue);
       expect(find.byType(WelcomeScreen), findsOneWidget);
@@ -87,7 +97,7 @@ void main() {
   });
 
   testWidgets(
-    'native opaque admission permits drawing without admitting Home',
+    'global privacy tuple permits an opaque frame before native entry completes',
     (tester) async {
       final entry = Completer<VaultEntryResult>();
       final vault = MemoryVaultService(
@@ -97,42 +107,20 @@ void main() {
       await mount(tester, vault);
       expect(vault.authenticatedInspections, 1);
       expect(RendererBinding.instance.sendFramesToEngine, isFalse);
-      const codec = StandardMethodCodec();
-      final replies = <Object?>[];
-      unawaited(
-        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-          'com.keplr.vizor.vault/native',
-          codec.encodeMethodCall(
-            const MethodCall('walletEntryPresentation', {
-              'version': 2,
-              'epoch': 91,
-              'revision': 1,
-              'surface': 'home',
-            }),
-          ),
-          (value) =>
-              replies.add(value == null ? null : codec.decodeEnvelope(value)),
-        ),
-      );
+      privacy.onReady = (_) async => const PrivacyUnsafe();
+      privacy.covers.add(const PrivacyCover(1, 1, PrivacyState.locked));
       await _paint(tester);
       expect(RendererBinding.instance.sendFramesToEngine, isTrue);
       expect(find.byType(StorageScreen), findsOneWidget);
       expect(find.byType(HomeScreen), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(replies, isEmpty);
+      expect(privacy.readyCalls, isNotEmpty);
       entry.complete(VaultEntryOpened(_inventory(VaultState.locked)));
+      privacy.onReady = null;
+      privacy.covers.add(const PrivacyCover(1, 1, PrivacyState.open));
       await _paint(tester);
       await _paint(tester);
       expect(find.byType(HomeScreen), findsOneWidget);
-      expect(replies, [
-        {
-          'version': 2,
-          'epoch': 91,
-          'revision': 1,
-          'surface': 'home',
-          'rendered': true,
-        },
-      ]);
     },
   );
 }

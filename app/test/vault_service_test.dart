@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/custody_fault.dart';
@@ -9,7 +11,7 @@ void main() {
   const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   Matcher fails(String code) => throwsA(
     isA<NativeFailure>().having((failure) => failure.code, 'code', code),
@@ -33,12 +35,14 @@ void main() {
     'capacity query accepts only a confirmed boolean and no request data',
     () async {
       Object? reply = false;
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         expect(call.method, 'vaultCapacityReached');
         expect(call.arguments, isNull);
         return reply;
       });
-      final service = PlatformVaultClient();
+      final service = PlatformVaultClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      );
       expect(await service.capacityReached(), isFalse);
       reply = true;
       expect(await service.capacityReached(), isTrue);
@@ -55,7 +59,7 @@ void main() {
           fails('vault_inventory_unavailable'),
         );
       }
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         throw PlatformException(code: 'vault_inactive');
       });
       await expectLater(
@@ -72,12 +76,17 @@ void main() {
         'locked': WalletAdditionResult.locked,
         'full': WalletAdditionResult.full,
       }.entries) {
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           expect(call.method, 'beginWalletAddition');
           expect(call.arguments, {'version': 1});
           return {'version': 1, 'status': entry.key};
         });
-        expect(await PlatformVaultClient().beginWalletAddition(), entry.value);
+        expect(
+          await PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).beginWalletAddition(),
+          entry.value,
+        );
       }
       for (final invalid in [
         null,
@@ -86,9 +95,11 @@ void main() {
         {'version': 1, 'status': 'pending'},
         {'version': 1, 'status': 'locked', 'permit': 1},
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => invalid);
+        mockCredentialMethods(messenger, channel, (_) async => invalid);
         await expectLater(
-          PlatformVaultClient().beginWalletAddition(),
+          PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).beginWalletAddition(),
           fails('wallet_lock_unconfirmed'),
         );
       }
@@ -206,16 +217,21 @@ void main() {
   );
 
   test('platform inventory sends no data or key-access command', () async {
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       expect(call.method, 'vaultInventory');
       expect(call.arguments, isNull);
       return {'version': 1, 'state': 'empty', 'recoveryEligible': false};
     });
-    expect((await PlatformVaultClient().inventory()).state, VaultState.empty);
+    expect(
+      (await PlatformVaultClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).inventory()).state,
+      VaultState.empty,
+    );
   });
 
   test('deliberate entry uses its strict version-two channel method', () async {
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       expect(call.method, 'vaultInspect');
       expect(call.arguments, {'version': 2});
       return {
@@ -230,7 +246,10 @@ void main() {
       };
     });
     expect(
-      ((await PlatformVaultClient().inspect()) as VaultEntryOpened)
+      ((await PlatformVaultClient(
+                credentialOperations: const TerminalCredentialRunner(),
+              ).inspect())
+              as VaultEntryOpened)
           .inventory
           .state,
       VaultState.locked,
@@ -240,12 +259,19 @@ void main() {
   test(
     'entry variants admit only exact current, non-secret envelopes',
     () async {
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => {'version': 2, 'status': 'cancelled'},
       );
-      expect(await PlatformVaultClient().inspect(), isA<VaultEntryCancelled>());
-      messenger.setMockMethodCallHandler(
+      expect(
+        await PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inspect(),
+        isA<VaultEntryCancelled>(),
+      );
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => {
           'version': 2,
@@ -253,7 +279,12 @@ void main() {
           'inventory': inventoryFor(VaultState.unavailable),
         },
       );
-      expect(await PlatformVaultClient().inspect(), isA<VaultEntryObserved>());
+      expect(
+        await PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inspect(),
+        isA<VaultEntryObserved>(),
+      );
       for (final value in <Object?>[
         null,
         inventoryFor(VaultState.locked),
@@ -288,9 +319,11 @@ void main() {
           'inventory': inventoryFor(VaultState.locked),
         },
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => value);
+        mockCredentialMethods(messenger, channel, (_) async => value);
         await expectLater(
-          PlatformVaultClient().inspect(),
+          PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).inspect(),
           throwsA(isA<NativeFailure>()),
         );
       }
@@ -298,20 +331,24 @@ void main() {
   );
 
   test('pure Lock requires an exact ACK and never treats a lost reply as storage corruption', () async {
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       expect(call.method, 'lockVaultWallet');
       expect(call.arguments, {'version': 1});
       return {'version': 1, 'status': 'locked'};
     });
-    await PlatformVaultClient().lockWallet();
+    await PlatformVaultClient(
+      credentialOperations: const TerminalCredentialRunner(),
+    ).lockWallet();
     for (final reply in [
       null,
       {'version': 1, 'status': 'pending'},
       {'version': 1, 'status': 'locked', 'extra': true},
     ]) {
-      messenger.setMockMethodCallHandler(channel, (_) async => reply);
+      mockCredentialMethods(messenger, channel, (_) async => reply);
       await expectLater(
-        PlatformVaultClient().lockWallet(),
+        PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).lockWallet(),
         fails('wallet_lock_unconfirmed'),
       );
     }
@@ -325,12 +362,14 @@ void main() {
       'biometricEnabled': true,
       'biometricAvailable': false,
     };
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       expect(call.method, 'readVaultUnlockSettings');
       expect(call.arguments, isNull);
       return reply;
     });
-    final settings = await PlatformVaultClient().readUnlockSettings();
+    final settings = await PlatformVaultClient(
+      credentialOperations: const TerminalCredentialRunner(),
+    ).readUnlockSettings();
     expect(settings.credentialLabel, 'Password');
     expect(settings.biometricName, 'Touch ID');
     expect(settings.biometricEnabled, isTrue);
@@ -343,33 +382,39 @@ void main() {
       {...reply, 'biometricName': 'Unknown'},
       {...reply, 'biometricEnabled': 1},
     ]) {
-      messenger.setMockMethodCallHandler(channel, (_) async => invalid);
+      mockCredentialMethods(messenger, channel, (_) async => invalid);
       await expectLater(
-        PlatformVaultClient().readUnlockSettings(),
+        PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).readUnlockSettings(),
         fails('invalid_vault_unlock_settings'),
       );
     }
   });
 
   test(
-    'biometric configuration sends no data and requires a terminal result',
+    'biometric configuration sends its version and requires a terminal result',
     () async {
       for (final status in ['configured', 'cancelled']) {
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           expect(call.method, 'configureVaultBiometrics');
-          expect(call.arguments, isNull);
+          expect(call.arguments, {'version': 1});
           return {'version': 1, 'status': status};
         });
-        await PlatformVaultClient().configureBiometrics();
+        await PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).configureBiometrics();
       }
       for (final result in [
         null,
         {'version': 1, 'status': 'pending'},
         {'version': 1, 'status': 'configured', 'unexpected': true},
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => result);
+        mockCredentialMethods(messenger, channel, (_) async => result);
         await expectLater(
-          PlatformVaultClient().configureBiometrics(),
+          PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).configureBiometrics(),
           fails('invalid_biometric_configuration_result'),
         );
       }
@@ -421,9 +466,11 @@ void main() {
         null,
         {'version': 1, 'state': 'unknown', 'recoveryEligible': false},
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => reply);
+        mockCredentialMethods(messenger, channel, (_) async => reply);
         await expectLater(
-          PlatformVaultClient().inventory(),
+          PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).inventory(),
           fails('invalid_vault_inventory'),
         );
       }
@@ -440,14 +487,16 @@ void main() {
         'invalid_vault_inventory',
         'provider-private-code',
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async {
+        mockCredentialMethods(messenger, channel, (_) async {
           throw PlatformException(
             code: code,
             message: 'private provider context',
           );
         });
         await expectLater(
-          PlatformVaultClient().inventory(),
+          PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).inventory(),
           fails(
             code == 'provider-private-code'
                 ? 'vault_inventory_unavailable'
@@ -468,7 +517,8 @@ void main() {
         'body': 'provider-private body',
       },
     ]) {
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => throw PlatformException(
           code: 'provider-private-code',
@@ -477,7 +527,9 @@ void main() {
         ),
       );
       try {
-        await PlatformVaultClient().inventory();
+        await PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inventory();
         fail('inventory should fail');
       } on NativeFailure catch (failure) {
         expect(failure.code, 'vault_inventory_unavailable');
@@ -492,7 +544,7 @@ void main() {
   });
 
   test('platform inspection retains a fixed protected read reason', () async {
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       expect(call.method, 'vaultInspect');
       throw PlatformException(
         code: 'vault_storage',
@@ -506,7 +558,9 @@ void main() {
     });
 
     try {
-      await PlatformVaultClient().inspect();
+      await PlatformVaultClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).inspect();
       fail('inspection should fail');
     } on NativeFailure catch (failure) {
       expect(failure.code, 'vault_storage');
@@ -522,7 +576,7 @@ void main() {
         'vault_custody_missing': CustodyFaultKind.missing,
         'vault_custody_corrupt': CustodyFaultKind.corrupt,
       }.entries) {
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           expect(call.method, 'vaultInspect');
           throw PlatformException(
             code: entry.key,
@@ -537,7 +591,9 @@ void main() {
           );
         });
         try {
-          await PlatformVaultClient().inspect();
+          await PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).inspect();
           fail('inspection should fail');
         } on CustodyFault catch (failure) {
           expect(failure.kind, entry.value);
@@ -552,11 +608,13 @@ void main() {
   );
 
   test('platform inspection retains the fixed network mismatch code', () async {
-    messenger.setMockMethodCallHandler(channel, (_) async {
+    mockCredentialMethods(messenger, channel, (_) async {
       throw PlatformException(code: 'vault_network_mismatch');
     });
     await expectLater(
-      PlatformVaultClient().inspect(),
+      PlatformVaultClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).inspect(),
       fails('vault_network_mismatch'),
     );
   });
@@ -610,7 +668,7 @@ void main() {
     'rendered setup interruption acknowledgement uses the exact bounded map',
     () async {
       for (final status in ['acknowledged', 'absent']) {
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           expect(call.method, 'acknowledgeSetupInterruption');
           expect(call.arguments, {
             'version': 1,
@@ -618,7 +676,9 @@ void main() {
           });
           return {'version': 1, 'status': status};
         });
-        await PlatformVaultClient().acknowledgeSetupInterruption();
+        await PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).acknowledgeSetupInterruption();
       }
       for (final response in [
         null,
@@ -627,9 +687,11 @@ void main() {
         {'version': 1, 'status': 'unknown'},
         {'version': 1, 'status': 'acknowledged', 'extra': true},
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => response);
+        mockCredentialMethods(messenger, channel, (_) async => response);
         await expectLater(
-          PlatformVaultClient().acknowledgeSetupInterruption(),
+          PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).acknowledgeSetupInterruption(),
           fails('invalid_setup_interruption_ack'),
         );
       }

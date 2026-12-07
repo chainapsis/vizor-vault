@@ -30,24 +30,28 @@ void main() {
 
   tearDown(unbindFixtureNetwork);
 
-  test('Debug setup uses real preparation and leaves Lock choice and ACK to its actor', () async {
-    final rig = RetirementRig()..empty();
-    addTearDown(rig.dispose);
-    bindFixtureNetwork(rig.app);
-    final pending = request({'mode': 'create', 'profile': 'android-strongbox'});
-    await settle();
-    expect(rig.app.setupFlow.publicFrame, isNotNull);
-    expect(rig.app.selectedProfile, RecoveryProfile.androidStrongBox);
-    expect(rig.recovery.calls, isEmpty);
-    expect(rig.app.setupFlow.canContinue, isFalse);
-    final frame = rig.app.setupFlow.publicFrame!;
-    await rig.app.setupFlow.acknowledgeFrame(frame);
-    await rig.app.setupFlow.continueFlow();
-    expect(await pending, {'status': 'cancelled'});
-    expect(rig.recovery.calls, [
-      (RecoveryMode.create, RecoveryProfile.androidStrongBox),
-    ]);
-  });
+  test(
+    'Debug setup uses real preparation and leaves the Lock choice to its actor',
+    () async {
+      final rig = RetirementRig()..empty();
+      addTearDown(rig.dispose);
+      bindFixtureNetwork(rig.app);
+      final pending = request({
+        'mode': 'create',
+        'profile': 'android-strongbox',
+      });
+      await settle();
+      expect(rig.app.setupFlow.publicFrame, isNotNull);
+      expect(rig.app.selectedProfile, RecoveryProfile.androidStrongBox);
+      expect(rig.recovery.calls, isEmpty);
+      expect(rig.app.setupFlow.canContinue, isTrue);
+      await rig.app.setupFlow.continueFlow();
+      expect(await pending, {'status': 'cancelled'});
+      expect(rig.recovery.calls, [
+        (RecoveryMode.create, RecoveryProfile.androidStrongBox),
+      ]);
+    },
+  );
 
   test('Debug setup refuses extra fields, native tokens, unknown modes and iOS profiles', () async {
     final rig = RetirementRig()..empty();

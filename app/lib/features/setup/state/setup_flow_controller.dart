@@ -20,8 +20,6 @@ final class SetupFlowController extends ChangeNotifier {
   Future<RecoveryOutcome>? get result => _terminal?.future;
   bool _nativeCovered = false;
   bool get nativeCovered => active && _nativeCovered;
-  bool _acknowledged = false;
-  SetupFlowSnapshot? _acknowledgingFrame;
   bool _cancelRequested = false;
   bool _saveRequested = false;
   bool get saving => active && _saveRequested;
@@ -32,7 +30,7 @@ final class SetupFlowController extends ChangeNotifier {
   SetupCredentialMethod method = SetupCredentialMethod.pin;
   bool useBiometrics = false;
 
-  bool get canContinue => canEdit && _acknowledged;
+  bool get canContinue => canEdit;
   bool get canEdit =>
       _publicFrame?.phase == SetupFlowPhase.lockChoice && !_cancelRequested;
   bool get canGoBack =>
@@ -41,9 +39,7 @@ final class SetupFlowController extends ChangeNotifier {
       _publicFrame!.phase != SetupFlowPhase.saving &&
       !_cancelRequested;
   bool get canActOnBackup =>
-      canGoBack &&
-      _acknowledged &&
-      _publicFrame!.phase != SetupFlowPhase.lockChoice;
+      canGoBack && _publicFrame!.phase != SetupFlowPhase.lockChoice;
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -67,7 +63,6 @@ final class SetupFlowController extends ChangeNotifier {
     _cancelRequested = false;
     _saveRequested = false;
     _cancellation = null;
-    _acknowledgingFrame = null;
     _nativeCovered = true;
     _notify();
     try {
@@ -127,32 +122,6 @@ final class SetupFlowController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> acknowledgeFrame(SetupFlowSnapshot frame) async {
-    if (!identical(_publicFrame, frame) ||
-        _acknowledged ||
-        identical(_acknowledgingFrame, frame) ||
-        _cancelRequested) {
-      return;
-    }
-    _acknowledgingFrame = frame;
-    try {
-      await _client.acknowledgeFrame(frame);
-      if (identical(_publicFrame, frame) && !_cancelRequested) {
-        _acknowledged = true;
-        _notify();
-      }
-    } catch (error) {
-      // A saving ACK is presentation only. Its lost deadline cannot cancel or
-      // restart accepted persistence; the single waiter owns the true terminal.
-      if (identical(_publicFrame, frame) &&
-          frame.phase != SetupFlowPhase.saving) {
-        await _failAfterCleanup(error);
-      }
-    } finally {
-      if (identical(_acknowledgingFrame, frame)) _acknowledgingFrame = null;
-    }
-  }
-
   Future<void> continueFlow() async {
     if (!canContinue) return;
     final frame = _publicFrame!;
@@ -176,7 +145,6 @@ final class SetupFlowController extends ChangeNotifier {
     final terminal = _terminal;
     _publicFrame = null;
     _nativeCovered = true;
-    _acknowledged = false;
     _notify();
     try {
       final next = await invoke();
@@ -309,7 +277,6 @@ final class SetupFlowController extends ChangeNotifier {
       case SetupFlowPhase.lockChoice:
         _publicFrame = frame;
         _nativeCovered = false;
-        _acknowledged = false;
         method = frame.method!;
         useBiometrics = frame.useBiometrics!;
         _notify();
@@ -319,7 +286,6 @@ final class SetupFlowController extends ChangeNotifier {
       case SetupFlowPhase.saving:
         _publicFrame = frame;
         _nativeCovered = false;
-        _acknowledged = false;
         _notify();
         if (frame.phase == SetupFlowPhase.saving) {
           unawaited(_awaitCompletion(frame));

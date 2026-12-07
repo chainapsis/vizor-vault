@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,7 +47,7 @@ void main() {
         addTearDown(service.dispose);
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(_sharedChannel, (call) async {
+        mockCredentialMethods(messenger, _sharedChannel, (call) async {
           calls.add(call);
           final arguments = Map<String, dynamic>.from(call.arguments as Map);
           final id = arguments['id'] as String;
@@ -109,7 +111,7 @@ void main() {
           };
         });
         addTearDown(
-          () => messenger.setMockMethodCallHandler(_sharedChannel, null),
+          () => mockCredentialMethods(messenger, _sharedChannel, null),
         );
 
         final signer = VaultController(CustodyObservationNative());
@@ -291,13 +293,12 @@ void main() {
       addTearDown(service.dispose);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         _sharedChannel,
         (call) => _sharedReply(call, calls, service),
       );
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(_sharedChannel, null),
-      );
+      addTearDown(() => mockCredentialMethods(messenger, _sharedChannel, null));
 
       final signer = VaultController(CustodyObservationNative());
       final unified = RecordingUnifiedScanService();
@@ -305,6 +306,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         VaultApp(
+          credentialClient: appCredentialClient(),
           passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(
@@ -353,6 +355,7 @@ void main() {
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
+      await _pumpSharedRoute(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
@@ -390,6 +393,7 @@ void main() {
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
+      await _pumpSharedRoute(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(visibleQr, findsNothing);
       expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);

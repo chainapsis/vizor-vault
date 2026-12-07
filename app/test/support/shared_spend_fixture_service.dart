@@ -1,3 +1,5 @@
+import 'credential_terminal_fixture.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -22,7 +24,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     this.roundOwnerId,
     this.roundReviewBuilder,
     this.replayAfterFirstReview = false,
-  }) : _platform = PlatformSigningRoundClient(),
+  }) : _platform = PlatformSigningRoundClient(
+         credentialOperations: const TerminalCredentialRunner(),
+       ),
        _review =
            review ??
            jsonDecode(
@@ -371,7 +375,12 @@ final class RecordingSharedSpendService implements SigningRoundClient {
       },
       _ => throw StateError('Unexpected shared spend method ${call.method}'),
     };
-    return transformReply == null ? reply : transformReply!(call.method, reply);
+    final value = transformReply == null
+        ? reply
+        : transformReply!(call.method, reply);
+    return call.method == 'finishSharedSpend'
+        ? terminalCredentialReply(call, value)
+        : value;
   }
 
   Map<String, dynamic> _roundReview(String id) =>

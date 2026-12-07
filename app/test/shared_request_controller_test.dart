@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -69,9 +71,11 @@ final class _Rig {
     this.reviewDuringAck = false,
     this.onHiddenFrame,
   }) {
-    messenger.setMockMethodCallHandler(_channel, _handleCall);
+    mockCredentialMethods(messenger, _channel, _handleCall);
     controller = SharedRequestController(
-      PlatformSigningRoundClient(),
+      PlatformSigningRoundClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ),
       waitForHiddenFrame: () async {
         hiddenFrames++;
         await onHiddenFrame?.call(hiddenFrames);
@@ -229,7 +233,7 @@ final class _Rig {
     if (controller.hasOwner) await controller.close();
     controller.dispose();
     await flush();
-    messenger.setMockMethodCallHandler(_channel, null);
+    mockCredentialMethods(messenger, _channel, null);
   }
 }
 

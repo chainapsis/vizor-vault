@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -30,14 +32,14 @@ void main() {
   };
   Matcher fails(String code) =>
       throwsA(isA<NativeFailure>().having((v) => v.code, 'code', code));
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test(
     'begin sends only exact public correlation mode and measured profile',
     () async {
       for (final mode in RecoveryMode.values) {
         for (final profile in RecoveryProfile.values) {
-          messenger.setMockMethodCallHandler(channel, (call) async {
+          mockCredentialMethods(messenger, channel, (call) async {
             expect(call.method, 'beginSetupFlow');
             expect(call.arguments, {
               'version': 1,
@@ -47,7 +49,9 @@ void main() {
             });
             return lock();
           });
-          final frame = await PlatformRecoveryClient().begin(id, mode, profile);
+          final frame = await PlatformRecoveryClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).begin(id, mode, profile);
           expect(frame.phase, SetupFlowPhase.lockChoice);
           expect(frame.generation, 7);
         }
@@ -58,28 +62,23 @@ void main() {
   test(
     'five commands retain exact owner and frame revision without secret fields',
     () async {
-      final client = PlatformRecoveryClient();
-      messenger.setMockMethodCallHandler(channel, (_) async => lock());
+      final client = PlatformRecoveryClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      );
+      mockCredentialMethods(messenger, channel, (_) async => lock());
       final frame = await client.begin(
         id,
         RecoveryMode.create,
         RecoveryProfile.androidTee,
       );
       final commands = <String>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         commands.add(call.method);
-        final fields = Map<Object?, Object?>.from(call.arguments as Map);
+        final fields = Map<Object?, Object?>.from(call.arguments as Map)
+          ..remove('operation');
         expect(fields['id'], id);
         expect(fields['generation'], 7);
         switch (call.method) {
-          case 'acknowledgeSetupFrame':
-            expect(fields, {
-              'version': 1,
-              'id': id,
-              'generation': 7,
-              'revision': 1,
-            });
-            return {...fields, 'acknowledged': true};
           case 'continueSetupFlow':
             expect(fields, {
               'version': 1,
@@ -100,7 +99,6 @@ void main() {
             fail('Unexpected command');
         }
       });
-      await client.acknowledgeFrame(frame);
       expect(
         (await client.continueFlow(
           frame,
@@ -112,7 +110,6 @@ void main() {
       expect((await client.read(frame)).phase, SetupFlowPhase.nativeFlow);
       expect((await client.cancel(frame)).phase, SetupFlowPhase.completed);
       expect(commands, [
-        'acknowledgeSetupFrame',
         'continueSetupFlow',
         'readSetupFlow',
         'cancelSetupFlow',
@@ -142,13 +139,11 @@ void main() {
         },
         terminal('completed', revision: 1),
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => reply);
+        mockCredentialMethods(messenger, channel, (_) async => reply);
         await expectLater(
-          PlatformRecoveryClient().begin(
-            id,
-            RecoveryMode.create,
-            RecoveryProfile.iosKeychain,
-          ),
+          PlatformRecoveryClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).begin(id, RecoveryMode.create, RecoveryProfile.iosKeychain),
           fails('invalid_recovery_result'),
         );
       }
@@ -164,53 +159,11 @@ void main() {
       {...terminal('failed'), 'code': 'provider private text'},
       {...terminal('completed'), 'credential': 'synthetic-should-not-cross'},
     ]) {
-      messenger.setMockMethodCallHandler(channel, (_) async => reply);
+      mockCredentialMethods(messenger, channel, (_) async => reply);
       await expectLater(
-        PlatformRecoveryClient().continueFlow(
-          frame,
-          SetupCredentialMethod.pin,
-          false,
-        ),
-        fails('invalid_recovery_result'),
-      );
-    }
-  });
-
-  test('absent is observation only and exact ACK never accepts false or another frame', () async {
-    final client = PlatformRecoveryClient();
-    final frame = SetupFlowSnapshot.parse(lock(), id);
-    messenger.setMockMethodCallHandler(
-      channel,
-      (_) async => {'version': 1, 'id': id, 'generation': 7, 'phase': 'absent'},
-    );
-    expect((await client.read(frame)).phase, SetupFlowPhase.absent);
-    for (final ack in <Object?>[
-      null,
-      {
-        'version': 1,
-        'id': id,
-        'generation': 7,
-        'revision': 1,
-        'acknowledged': false,
-      },
-      {
-        'version': 1,
-        'id': id,
-        'generation': 7,
-        'revision': 3,
-        'acknowledged': true,
-      },
-      {
-        'version': 1,
-        'id': id,
-        'generation': 7.0,
-        'revision': 1,
-        'acknowledged': true,
-      },
-    ]) {
-      messenger.setMockMethodCallHandler(channel, (_) async => ack);
-      await expectLater(
-        client.acknowledgeFrame(frame),
+        PlatformRecoveryClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).continueFlow(frame, SetupCredentialMethod.pin, false),
         fails('invalid_recovery_result'),
       );
     }
@@ -222,7 +175,8 @@ void main() {
       'vault_recovery_interrupted',
       'private-provider-code',
     ]) {
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => throw PlatformException(
           code: code,
@@ -231,11 +185,9 @@ void main() {
         ),
       );
       await expectLater(
-        PlatformRecoveryClient().begin(
-          id,
-          RecoveryMode.restore,
-          RecoveryProfile.iosKeychain,
-        ),
+        PlatformRecoveryClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).begin(id, RecoveryMode.restore, RecoveryProfile.iosKeychain),
         fails(code == 'private-provider-code' ? 'recovery_unavailable' : code),
       );
     }

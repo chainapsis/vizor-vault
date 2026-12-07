@@ -1,3 +1,7 @@
+import '../../../core/native/credential_operation_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/credential_operation_start.dart';
+
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -191,7 +195,9 @@ abstract interface class ReceiveAddressAccountClient implements AccountClient {
 class PlatformAccountClient implements ReceiveAddressAccountClient {
   static const _channel = PlatformCapabilityClient.channel;
   final PlatformPrivacyEventClient _privacy;
-  PlatformAccountClient() : _privacy = PlatformPrivacyEventClient.instance;
+  final CredentialOperationRunner? credentialOperations;
+  PlatformAccountClient({this.credentialOperations})
+    : _privacy = PlatformPrivacyEventClient.instance;
   @override
   Stream<String> get privacyRevocations =>
       _privacy.forOperation(PrivateOperation.account);
@@ -209,10 +215,20 @@ class PlatformAccountClient implements ReceiveAddressAccountClient {
     required bool receiveAddress,
   }) async {
     try {
-      final value = await _channel.invokeMapMethod<String, dynamic>(
+      final receipt = await runCredentialOperation(
+        credentialOperations,
+        CredentialFlow.account,
         receiveAddress ? 'revealReceiveAddress' : 'revealAccount',
         {'version': 1, 'id': id},
       );
+      final value = receipt.value != null
+          ? credentialPurposeValue(receipt)
+          : receipt.outcome == CredentialOutcome.completed
+          ? await _channel.invokeMapMethod<String, dynamic>(
+              'readAccountReveal',
+              {'version': 1, 'id': id},
+            )
+          : throw const NativeFailure('vault_cancelled');
       return AccountDisplay.fromReply(
         value,
         id: id,

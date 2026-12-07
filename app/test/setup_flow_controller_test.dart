@@ -12,7 +12,6 @@ final class ControlledSetupClient implements RecoveryClient {
   int cancellations = 0;
   int terminationWaits = 0;
   final terminations = <int, Completer<SetupFlowSnapshot>>{};
-  final acks = <SetupFlowSnapshot>[];
   Completer<SetupFlowSnapshot>? beginReply, continueReply, cancelReply;
   SetupFlowSnapshot? owner;
   @override
@@ -49,10 +48,6 @@ final class ControlledSetupClient implements RecoveryClient {
             ? SetupBiometricAvailability.available
             : null,
       );
-  @override
-  Future<void> acknowledgeFrame(SetupFlowSnapshot frame) async {
-    acks.add(frame);
-  }
 
   @override
   Future<SetupFlowSnapshot> continueFlow(
@@ -120,7 +115,6 @@ void main() {
         ),
       );
       await nextMicrotasks();
-      await flow.acknowledgeFrame(flow.publicFrame!);
       final owner = native.owner!;
       final terminal = SetupFlowSnapshot(
         id: owner.id,
@@ -181,37 +175,25 @@ void main() {
     },
   );
 
-  test(
-    'retained public owner enables Continue only after exact rendered ACK',
-    () async {
-      final native = ControlledSetupClient();
-      final flow = SetupFlowController(native);
-      addTearDown(flow.dispose);
-      final running = flow.run(
-        RecoveryMode.create,
-        RecoveryProfile.iosKeychain,
-      );
-      await nextMicrotasks();
-      expect(flow.active, isTrue);
-      expect(flow.nativeCovered, isFalse);
-      await flow.continueFlow();
-      expect(native.continues, 0);
-      final frame = flow.publicFrame!;
-      await flow.acknowledgeFrame(frame);
-      await flow.acknowledgeFrame(frame);
-      expect(native.acks, [frame]);
-      expect(flow.canContinue, isTrue);
-      flow.selectMethod(SetupCredentialMethod.password);
-      flow.selectBiometrics(true);
-      await flow.continueFlow();
-      expect(await running, RecoveryOutcome.completed);
-      expect(native.continues, 1);
-      expect(flow.active, isFalse);
-    },
-  );
+  test('retained native owner enables the local public Continue without a visual ACK', () async {
+    final native = ControlledSetupClient();
+    final flow = SetupFlowController(native);
+    addTearDown(flow.dispose);
+    final running = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
+    await nextMicrotasks();
+    expect(flow.active, isTrue);
+    expect(flow.nativeCovered, isFalse);
+    expect(flow.canContinue, isTrue);
+    flow.selectMethod(SetupCredentialMethod.password);
+    flow.selectBiometrics(true);
+    await flow.continueFlow();
+    expect(await running, RecoveryOutcome.completed);
+    expect(native.continues, 1);
+    expect(flow.active, isFalse);
+  });
 
   test(
-    'iOS Set Back retains owner and requires the new public frame ACK',
+    'Set Back retains the parent and immediately enables its new local form',
     () async {
       final native = ControlledSetupClient()..continueReply = Completer();
       final flow = SetupFlowController(native);
@@ -221,8 +203,6 @@ void main() {
         RecoveryProfile.iosKeychain,
       );
       await nextMicrotasks();
-      final first = flow.publicFrame!;
-      await flow.acknowledgeFrame(first);
       final continuing = flow.continueFlow();
       expect(flow.nativeCovered, isTrue);
       expect(flow.publicFrame, isNull);
@@ -232,10 +212,6 @@ void main() {
       expect(flow.publicFrame, same(returned));
       expect(flow.method, SetupCredentialMethod.password);
       expect(flow.useBiometrics, isTrue);
-      expect(flow.canContinue, isFalse);
-      await flow.acknowledgeFrame(first);
-      expect(flow.canContinue, isFalse);
-      await flow.acknowledgeFrame(returned);
       expect(flow.canContinue, isTrue);
       await flow.cancel();
       expect(await running, RecoveryOutcome.cancelled);
@@ -250,12 +226,9 @@ void main() {
       addTearDown(flow.dispose);
       final running = flow.run(RecoveryMode.create, RecoveryProfile.androidTee);
       await nextMicrotasks();
-      final frame = flow.publicFrame!;
       final cancel = flow.cancel();
       expect(flow.publicFrame, isNull);
       expect(flow.nativeCovered, isTrue);
-      await flow.acknowledgeFrame(frame);
-      expect(native.acks, isEmpty);
       await flow.continueFlow();
       expect(native.continues, 0);
       expect(flow.active, isTrue);
@@ -274,7 +247,6 @@ void main() {
     addTearDown(flow.dispose);
     final firstRun = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
     await nextMicrotasks();
-    await flow.acknowledgeFrame(flow.publicFrame!);
     final oldContinue = flow.continueFlow();
     final oldCompleted = native.receipt(SetupFlowPhase.completed);
     native.cancelReply = Completer()..complete(oldCompleted);

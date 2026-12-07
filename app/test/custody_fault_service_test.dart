@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
@@ -13,7 +15,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final id = 'ab' * 32, handle = 'cd' * 32;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test(
     'address custody errors retain only admitted typed diagnostics',
@@ -34,7 +36,7 @@ void main() {
         },
         null,
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async {
+        mockCredentialMethods(messenger, channel, (_) async {
           throw PlatformException(
             code: 'vault_custody_missing',
             details: details,
@@ -65,8 +67,12 @@ void main() {
 
   List<Future<Object?> Function()> protectedActions() {
     return [
-      () => PlatformAccountClient().reveal(id),
-      () => PlatformPhraseViewClient().launch(id),
+      () => PlatformAccountClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).reveal(id),
+      () => PlatformPhraseViewClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).launch(id),
       () => PlatformAddressCheckClient().verify(id, handle),
     ];
   }
@@ -78,7 +84,7 @@ void main() {
         ('vault_custody_missing', CustodyFaultKind.missing),
         ('vault_custody_corrupt', CustodyFaultKind.corrupt),
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async {
+        mockCredentialMethods(messenger, channel, (_) async {
           throw PlatformException(
             code: code,
             message: 'provider-private-detail',
@@ -108,7 +114,7 @@ void main() {
         'vault_custody_missing\n',
         'private-provider-code',
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async {
+        mockCredentialMethods(messenger, channel, (_) async {
           throw PlatformException(
             code: code,
             message: 'provider-private-detail',

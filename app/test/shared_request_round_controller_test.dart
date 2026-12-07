@@ -69,12 +69,19 @@ void main() {
     final finish = service.channelCalls.lastWhere(
       (call) => call.method == 'finishSharedSpend',
     );
-    expect(finish.arguments, {
-      'version': 1,
-      'id': id,
-      'reviewId': sharedSpendFixtureHandle,
-      'binding': sharedSpendFixtureHandle,
-    });
+    expect(
+      (finish.arguments as Map)['operation'],
+      matches(RegExp(r'^[0-9a-f]{64}$')),
+    );
+    expect(
+      Map<Object?, Object?>.from(finish.arguments as Map)..remove('operation'),
+      {
+        'version': 1,
+        'id': id,
+        'reviewId': sharedSpendFixtureHandle,
+        'binding': sharedSpendFixtureHandle,
+      },
+    );
   });
 
   test(

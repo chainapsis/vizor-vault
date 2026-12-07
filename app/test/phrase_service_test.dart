@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -12,24 +14,32 @@ void main() {
   const id = 'abababababababababababababababababababababababababababababababab';
   Matcher fails(String code) =>
       throwsA(isA<NativeFailure>().having((value) => value.code, 'code', code));
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test('phrase viewing exchanges only exact id and terminal status', () async {
     for (final outcome in PhraseOutcome.values) {
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'launchPhraseView');
+      mockCredentialMethods(messenger, channel, (call) async {
+        if (call.method == 'launchPhraseView') return null;
+        expect(call.method, 'awaitPhraseViewTerminal');
         expect(call.arguments, {'version': 1, 'id': id});
         return {'version': 1, 'id': id, 'status': outcome.name};
       });
-      expect(await PlatformPhraseViewClient().launch(id), outcome);
+      expect(
+        await PlatformPhraseViewClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).launch(id),
+        outcome,
+      );
     }
     for (final status in ['closed', 'absent']) {
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         expect(call.method, 'cancelPhraseView');
         expect(call.arguments, {'version': 1, 'id': id});
         return {'version': 1, 'id': id, 'status': status};
       });
-      await PlatformPhraseViewClient().cancel(id);
+      await PlatformPhraseViewClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).cancel(id);
     }
   });
 
@@ -49,13 +59,17 @@ void main() {
           'words': [1],
         },
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => reply);
+        mockCredentialMethods(messenger, channel, (_) async => reply);
         await expectLater(
-          PlatformPhraseViewClient().launch(id),
+          PlatformPhraseViewClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).launch(id),
           fails('invalid_phrase_result'),
         );
         await expectLater(
-          PlatformPhraseViewClient().cancel(id),
+          PlatformPhraseViewClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).cancel(id),
           fails('vault_storage'),
         );
       }
@@ -64,13 +78,15 @@ void main() {
 
   test('invalid ids are rejected before native launch', () async {
     var calls = 0;
-    messenger.setMockMethodCallHandler(channel, (_) async {
+    mockCredentialMethods(messenger, channel, (_) async {
       calls++;
       return null;
     });
     for (final bad in ['', 'a' * 63, 'A' * 64, 'z' * 64]) {
       await expectLater(
-        PlatformPhraseViewClient().launch(bad),
+        PlatformPhraseViewClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).launch(bad),
         fails('invalid_phrase_id'),
       );
     }
@@ -80,7 +96,8 @@ void main() {
   test(
     'unknown provider details cannot become product copy or an absence proof',
     () async {
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => throw PlatformException(
           code: 'private-detail',
@@ -88,20 +105,27 @@ void main() {
         ),
       );
       await expectLater(
-        PlatformPhraseViewClient().launch(id),
+        PlatformPhraseViewClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).launch(id),
         fails('phrase_unavailable'),
       );
       await expectLater(
-        PlatformPhraseViewClient().cancel(id),
+        PlatformPhraseViewClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).cancel(id),
         fails('vault_storage'),
       );
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => throw MissingPluginException(),
       );
       await expectLater(
-        PlatformPhraseViewClient().launch(id),
-        fails('phrase_not_supported'),
+        PlatformPhraseViewClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).launch(id),
+        fails('vault_unavailable'),
       );
     },
   );
@@ -114,11 +138,17 @@ void main() {
         'vault_screen_capture_active',
         'vault_recovery_screenshot_exposure',
       ]) {
-        messenger.setMockMethodCallHandler(
+        mockCredentialMethods(
+          messenger,
           channel,
           (_) async => throw PlatformException(code: code),
         );
-        await expectLater(PlatformPhraseViewClient().launch(id), fails(code));
+        await expectLater(
+          PlatformPhraseViewClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).launch(id),
+          fails(code),
+        );
       }
     },
   );
@@ -130,7 +160,8 @@ void main() {
         'vault_cancelled': 'vault_cancelled',
         'private-provider-code': 'phrase_unavailable',
       }.entries) {
-        messenger.setMockMethodCallHandler(
+        mockCredentialMethods(
+          messenger,
           channel,
           (_) async => throw PlatformException(
             code: entry.key,
@@ -143,16 +174,25 @@ void main() {
           ),
         );
         try {
-          await PlatformPhraseViewClient().launch(id);
+          await PlatformPhraseViewClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).launch(id);
           fail('launch should fail');
         } on NativeFailure catch (failure) {
           expect(failure.code, entry.value);
-          expect(failure.diagnostic?.phase, 'protected-postcheck');
-          expect(failure.diagnostic?.reason, 'viewing-internal');
+          expect(
+            failure.diagnostic?.phase,
+            entry.key == 'vault_cancelled' ? 'protected-postcheck' : null,
+          );
+          expect(
+            failure.diagnostic?.reason,
+            entry.key == 'vault_cancelled' ? 'viewing-internal' : null,
+          );
         }
       }
 
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => throw PlatformException(
           code: 'vault_custody_missing',
@@ -164,7 +204,9 @@ void main() {
         ),
       );
       try {
-        await PlatformPhraseViewClient().launch(id);
+        await PlatformPhraseViewClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).launch(id);
         fail('launch should fail');
       } on CustodyFault catch (failure) {
         expect(failure.kind, CustodyFaultKind.missing);
@@ -177,7 +219,8 @@ void main() {
   test(
     'malformed diagnostic details are discarded without changing the error',
     () async {
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => throw PlatformException(
           code: 'vault_cancelled',
@@ -191,7 +234,9 @@ void main() {
         ),
       );
       try {
-        await PlatformPhraseViewClient().launch(id);
+        await PlatformPhraseViewClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).launch(id);
         fail('launch should fail');
       } on NativeFailure catch (failure) {
         expect(failure.code, 'vault_cancelled');

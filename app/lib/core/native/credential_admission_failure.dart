@@ -1,0 +1,126 @@
+import 'package:flutter/services.dart';
+
+import 'biometric_policy_change.dart';
+import 'native_support_diagnostic.dart';
+import 'retirement_diagnostic.dart';
+
+/// Only general-purpose pre-admission failures use this allowlist. Secret
+/// verify/commit/revoke never decode error envelopes.
+const credentialAdmissionCodes = {
+  ...biometricPolicyChangeCodes,
+  'vault_busy',
+  'vault_inactive',
+  'vault_cancelled',
+  'vault_denied',
+  'vault_expired',
+  'vault_unavailable',
+  'vault_storage',
+  'vault_custody_missing',
+  'vault_custody_corrupt',
+  'vault_network_mismatch',
+  'invalid_argument',
+  'invalid_vault_inventory',
+  'vault_native',
+  'vault_already_exists',
+  'vault_missing',
+  'vault_corrupt',
+  'vault_not_empty',
+  'vault_wallet_full',
+  'vault_phrase_interrupted',
+  'vault_screen_capture_active',
+  'vault_recovery_screenshot_exposure',
+  'vault_recovery_interrupted',
+  'vault_invalid_input',
+  'vault_binding_mismatch',
+  'vault_signing_failed',
+  'vault_camera_permission',
+  'vault_resource_limit',
+  'vault_unsupported_request',
+  'vault_unsupported_version',
+  'vault_round_continuation_unavailable',
+  'vault_unsupported_address',
+  'vault_external_sapling_recipient',
+  'vault_orchard_inflow',
+  'vault_sapling_new_funds',
+  'vault_one_time_address_verification_disabled',
+  'vault_consensus_branch_expiry',
+  'unsupported_request',
+  'unsupported_version',
+  'one_time_address_verification_disabled',
+};
+
+// StandardMessageCodec strings and flat diagnostic maps only. No provider
+// message, nested value or unknown field is decoded into an application object.
+PlatformException credentialAdmissionFailure(ByteData reply) {
+  final buffer = ReadBuffer(reply);
+  String code = 'credential_admission_unavailable';
+  try {
+    if (buffer.getUint8() != 1) throw const FormatException();
+    code = _allowedString(buffer, credentialAdmissionCodes);
+    final messageType = buffer.getUint8();
+    if (messageType == 7) {
+      buffer.getUint8List(const StandardMessageCodec().readSize(buffer));
+    } else if (messageType != 0) {
+      throw const FormatException();
+    }
+    final details = _diagnostic(buffer);
+    return PlatformException(code: code, details: details);
+  } catch (_) {
+    // Preserve a recognized fixed code even if its optional detail is malformed.
+    return PlatformException(code: code);
+  }
+}
+
+String _allowedString(ReadBuffer buffer, Set<String> allowed) {
+  if (buffer.getUint8() != 7) throw const FormatException();
+  final length = const StandardMessageCodec().readSize(buffer);
+  if (length > 64) throw const FormatException();
+  final bytes = buffer.getUint8List(length);
+  for (final value in allowed) {
+    if (value.length != bytes.length) continue;
+    var matches = true;
+    for (var i = 0; i < bytes.length; i++) {
+      if (value.codeUnitAt(i) != bytes[i]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) return value;
+  }
+  throw const FormatException();
+}
+
+Map<String, Object>? _diagnostic(ReadBuffer buffer) {
+  if (buffer.getUint8() != 13) return null;
+  final count = const StandardMessageCodec().readSize(buffer);
+  if (count < 2 || count > 4) return null;
+  final result = <String, Object>{};
+  for (var i = 0; i < count; i++) {
+    final key = _allowedString(buffer, const {
+      'version',
+      'phase',
+      'reason',
+      'osStatus',
+      'nativeStatus',
+      'keystoreStatus',
+    });
+    if (result.containsKey(key)) return null;
+    if (key == 'phase') {
+      result[key] = _allowedString(buffer, {
+        ...NativeSupportDiagnostic.phases,
+        ...RetirementDiagnostic.phases,
+      });
+    } else if (key == 'reason') {
+      result[key] = _allowedString(buffer, NativeSupportDiagnostic.reasons);
+    } else {
+      final type = buffer.getUint8();
+      result[key] = switch (type) {
+        3 => buffer.getInt32(),
+        4 => buffer.getInt64(),
+        _ => throw const FormatException(),
+      };
+    }
+  }
+  if (buffer.hasRemaining) return null;
+  return result;
+}

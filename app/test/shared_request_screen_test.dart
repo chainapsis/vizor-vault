@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
@@ -436,9 +438,11 @@ final class _ScreenRig {
     Map<String, dynamic>? nativeReview,
     CameraPermissionClient? permissionCamera,
   }) : nativeReview = nativeReview ?? _review {
-    messenger.setMockMethodCallHandler(_channel, _handleCall);
+    mockCredentialMethods(messenger, _channel, _handleCall);
     controller = SharedRequestController(
-      PlatformSigningRoundClient(),
+      PlatformSigningRoundClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ),
       waitForHiddenFrame: () async {
         hiddenFrames++;
         await hiddenFrameGate?.future;
@@ -613,7 +617,7 @@ final class _ScreenRig {
     if (controller.hasOwner) await controller.close();
     controller.dispose();
     await flush();
-    messenger.setMockMethodCallHandler(_channel, null);
+    mockCredentialMethods(messenger, _channel, null);
   }
 }
 

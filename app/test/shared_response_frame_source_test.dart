@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -33,7 +35,9 @@ void main() {
     'reviewId': '33' * 32,
     'binding': '77' * 32,
   });
-  final service = PlatformSigningRoundClient();
+  final service = PlatformSigningRoundClient(
+    credentialOperations: const TerminalCredentialRunner(),
+  );
   Completer<Object?>? heldFrame;
   Object? frameFailure;
   var frameCalls = 0;
@@ -67,7 +71,7 @@ void main() {
     frameFailure = null;
     // This scripts the channel boundary only. It does not admit a native
     // signing session, authenticate a key or create a signed transaction.
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       if (call.method == 'finishSharedSpend') {
         return {
           'version': 1,
@@ -89,7 +93,7 @@ void main() {
       throw PlatformException(code: 'unavailable');
     });
   });
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test(
     'density replacement erases old matrices and waits for the old native load',
