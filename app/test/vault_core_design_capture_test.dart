@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
+
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -149,7 +151,10 @@ void main() {
         await tester.pumpAndSettle();
         if (scene == 'home') {
           expect(find.text('Unavailable'), findsNothing);
-          expect(find.text('Testnet'), findsNothing);
+          expect(
+            find.text('Testnet'),
+            kSignerNetwork == 'testnet' ? findsOneWidget : findsNothing,
+          );
         } else if (scene == 'settings') {
           expect(find.text('Name and picture'), findsOneWidget);
           expect(find.text('Vault'), findsOneWidget);

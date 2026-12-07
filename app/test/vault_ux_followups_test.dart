@@ -760,7 +760,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.hasLockedVault, isFalse);
     expect(find.text('Mainnet'), findsNothing);
-    expect(find.text('Testnet'), findsNothing);
+    expect(find.text('Testnet'), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.settingsTestnet), findsOneWidget);
     expect(
       tester
           .widget<Semantics>(vaultControl(VaultSemanticIds.phraseEntry))
