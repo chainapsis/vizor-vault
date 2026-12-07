@@ -49,6 +49,7 @@ Future<GlobalKey> _mount(
     RepaintBoundary(
       key: boundary,
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: buildAppTheme(brightness, platform: platform),
         home: ProductShell(controller: rig.app),
       ),
