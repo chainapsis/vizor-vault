@@ -2122,8 +2122,9 @@ void main() {
         await value.flush();
         expect(shown, isFalse);
         expect(value.controller.phase, RequestPhase.authorizing);
-        if (end == 'inactive')
+        if (end == 'inactive') {
           value.controller.onLifecycle(AppLifecycleState.inactive);
+        }
         if (end == 'cancel' || end == 'failure') {
           finish.complete(
             _event(value.id!, 'error', {
