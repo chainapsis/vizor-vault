@@ -1101,7 +1101,7 @@ class _ProfileCard extends StatelessWidget {
                         style: t.title2.copyWith(color: c.ink),
                       ),
                       if (!stackedBadge) ...[
-                        const SizedBox(height: 2),
+                        SizedBox(height: isHidden ? 6 : 2),
                         if (isHidden)
                           const PassphraseWalletBadge()
                         else
@@ -1242,7 +1242,7 @@ class _Row extends StatelessWidget {
                 ? SizedBox(
                     width: 26,
                     child: IconTheme(
-                      data: IconThemeData(size: 24, color: c.inkSecondary),
+                      data: IconThemeData(size: 24, color: c.ink),
                       child: this.leading!,
                     ),
                   )
