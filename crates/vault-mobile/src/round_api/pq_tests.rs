@@ -22,10 +22,10 @@ use vault_store::native_vault::{
 };
 use vault_test_host::pq_wallet::{PqWallet, Receiver, SEND_VALUE, Unsigned};
 
-type Refusal = VaultNativeStatus;
+pub(super) type Refusal = VaultNativeStatus;
 
 /// Already in NFKD, so the wallet and the vault derive the same seed from it.
-const HIDDEN: &str = "Cafe\u{301}";
+pub(super) const HIDDEN: &str = "Cafe\u{301}";
 
 fn check(status: VaultNativeStatus) -> Result<(), Refusal> {
     match status {
@@ -34,19 +34,19 @@ fn check(status: VaultNativeStatus) -> Result<(), Refusal> {
     }
 }
 
-fn enable(enabled: bool) {
+pub(super) fn enable(enabled: bool) {
     assert_eq!(set_policy(u32::from(enabled)), VaultNativeStatus::Ok);
 }
 
-fn wallet() -> PqWallet {
+pub(super) fn wallet() -> PqWallet {
     PqWallet::public("").unwrap()
 }
 
-fn unsigned() -> Unsigned {
+pub(super) fn unsigned() -> Unsigned {
     wallet().build(&wallet().payment().unwrap()).unwrap()
 }
 
-fn testnet_account(passphrase: Option<&str>) -> AccountCommitment {
+pub(super) fn testnet_account(passphrase: Option<&str>) -> AccountCommitment {
     let material = public_bip39_vault(NetworkId::Testnet);
     match passphrase {
         None => material.account_export(),
@@ -63,7 +63,7 @@ fn testnet_account(passphrase: Option<&str>) -> AccountCommitment {
 }
 
 /// Opens the hidden vault as native code does.
-fn open_hidden_vault(selection: &InstalledSelection) {
+pub(super) fn open_hidden_vault(selection: &InstalledSelection) {
     let begun = crate::vault_passphrase_context_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     // SAFETY: The passphrase and the public record remain readable for each call.
@@ -109,7 +109,7 @@ fn request_for(
     .unwrap()
 }
 
-fn request(id: u8, unsigned: &Unsigned) -> PqTransparentRequest {
+pub(super) fn request(id: u8, unsigned: &Unsigned) -> PqTransparentRequest {
     request_for(id, NetworkId::Testnet, testnet_account(None), unsigned)
 }
 
@@ -122,7 +122,7 @@ fn fragments(request: &PqTransparentRequest) -> Vec<String> {
         .collect()
 }
 
-fn frame(scan: VaultNativeToken, fragment: &str) -> Result<(), Refusal> {
+pub(super) fn frame(scan: VaultNativeToken, fragment: &str) -> Result<(), Refusal> {
     // SAFETY: The fragment remains readable for this call.
     let result = unsafe { crate::vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
     match result.status {
@@ -131,11 +131,14 @@ fn frame(scan: VaultNativeToken, fragment: &str) -> Result<(), Refusal> {
     }
 }
 
-/// Scans every frame as the camera does, from a neutral scan.
 fn scan(request: &PqTransparentRequest) -> Result<VaultNativeToken, Refusal> {
+    scan_frames(&fragments(request))
+}
+
+/// Scans every frame as the camera does, from a neutral scan.
+pub(super) fn scan_frames(fragments: &[String]) -> Result<VaultNativeToken, Refusal> {
     let neutral = crate::vault_unified_scan_begin();
     assert_eq!(neutral.status, VaultNativeStatus::Ok);
-    let fragments = fragments(request);
     // SAFETY: The fragment remains readable for this call.
     let adopted = unsafe {
         crate::vault_unified_scan_adopt_round(
@@ -144,7 +147,12 @@ fn scan(request: &PqTransparentRequest) -> Result<VaultNativeToken, Refusal> {
             fragments[0].len(),
         )
     };
-    if adopted.status != VaultNativeStatus::Pending {
+    let adopting = if fragments.len() == 1 {
+        VaultNativeStatus::Ok
+    } else {
+        VaultNativeStatus::Pending
+    };
+    if adopted.status != adopting {
         assert_eq!(adopted.scan.bytes, [0; 32]);
         return Err(adopted.status);
     }
@@ -154,15 +162,15 @@ fn scan(request: &PqTransparentRequest) -> Result<VaultNativeToken, Refusal> {
     Ok(adopted.scan)
 }
 
-struct Reviewed {
-    outcome: u32,
-    review: VaultNativeToken,
-    request_retire: VaultNativeToken,
-    terminal_cancel: VaultNativeToken,
+pub(super) struct Reviewed {
+    pub(super) outcome: u32,
+    pub(super) review: VaultNativeToken,
+    pub(super) request_retire: VaultNativeToken,
+    pub(super) terminal_cancel: VaultNativeToken,
     response: VaultRoundResponseHandle,
 }
 
-fn acknowledge(scan: VaultNativeToken) -> Result<Reviewed, Refusal> {
+pub(super) fn acknowledge(scan: VaultNativeToken) -> Result<Reviewed, Refusal> {
     let hidden = crate::vault_round_camera_stopped(scan);
     check(hidden.status)?;
     let result = crate::vault_round_acknowledge_hidden(hidden.hidden);
@@ -176,11 +184,11 @@ fn acknowledge(scan: VaultNativeToken) -> Result<Reviewed, Refusal> {
     })
 }
 
-fn review(request: &PqTransparentRequest) -> Result<Reviewed, Refusal> {
+pub(super) fn review(request: &PqTransparentRequest) -> Result<Reviewed, Refusal> {
     acknowledge(scan(request)?)
 }
 
-fn take(buffer: VaultMobileBuffer) -> Vec<u8> {
+pub(super) fn take(buffer: VaultMobileBuffer) -> Vec<u8> {
     // SAFETY: The buffer was returned by the library, is copied here, and is
     // freed exactly once.
     unsafe {
@@ -192,7 +200,7 @@ fn take(buffer: VaultMobileBuffer) -> Vec<u8> {
 
 impl Reviewed {
     /// What native code hands to Flutter, and the binding it approves.
-    fn shown(&self) -> Result<(Value, [u8; 32]), Refusal> {
+    pub(super) fn shown(&self) -> Result<(Value, [u8; 32]), Refusal> {
         let result = crate::vault_custody_round_review(self.review);
         check(result.status)?;
         Ok((
@@ -201,12 +209,12 @@ impl Reviewed {
         ))
     }
 
-    fn approve(&self) -> Result<VaultNativeToken, Refusal> {
+    pub(super) fn approve(&self) -> Result<VaultNativeToken, Refusal> {
         let (_, binding) = self.shown()?;
         self.approve_observed(&binding)
     }
 
-    fn approve_observed(&self, binding: &[u8; 32]) -> Result<VaultNativeToken, Refusal> {
+    pub(super) fn approve_observed(&self, binding: &[u8; 32]) -> Result<VaultNativeToken, Refusal> {
         // SAFETY: The binding remains readable for this call.
         let result =
             unsafe { crate::vault_round_approve(self.review, binding.as_ptr(), binding.len()) };
@@ -215,7 +223,7 @@ impl Reviewed {
     }
 }
 
-fn finish_with(
+pub(super) fn finish_with(
     lease: VaultNativeToken,
     selection: &InstalledSelection,
 ) -> Result<VaultRoundResponseHandle, Refusal> {
@@ -231,7 +239,7 @@ fn finish_with(
     Ok(result.response)
 }
 
-fn sign(
+pub(super) fn sign(
     request: &PqTransparentRequest,
     selection: &InstalledSelection,
 ) -> Result<(Reviewed, VaultRoundResponseHandle), Refusal> {
@@ -240,27 +248,45 @@ fn sign(
     Ok((reviewed, response))
 }
 
-/// Reads every displayed frame. The modules must be those of the response's own
-/// fragments, and the fragments must reassemble into a response.
-fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
+/// The metadata native code receives, and the response bytes it never sees.
+pub(super) fn responded(handle: VaultRoundResponseHandle) -> (Value, Vec<u8>) {
     let shown = crate::vault_round_redisplay(handle);
     assert_eq!(shown.status, VaultNativeStatus::Ok);
     let metadata: Value = serde_json::from_slice(&take(shown.metadata_json)).unwrap();
-    let canonical = {
-        let owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &owner.state else {
-            panic!("round owner")
-        };
-        let RoundSession::Responded(responded) = round.as_ref() else {
-            panic!("response")
-        };
-        responded
-            .value
-            .response
-            .response
-            .canonical_response()
-            .to_vec()
+    let owner = OWNER.get().unwrap().lock().unwrap();
+    let SessionState::Round(round) = &owner.state else {
+        panic!("round owner")
     };
+    let RoundSession::Responded(responded) = round.as_ref() else {
+        panic!("response")
+    };
+    let canonical = responded.value.response.response.canonical_response();
+    (metadata, canonical.to_vec())
+}
+
+/// Reads one displayed frame, which must show exactly this fragment.
+pub(super) fn assert_frame_shows(
+    handle: VaultRoundResponseHandle,
+    (slot, count): (u32, usize),
+    fragment: &str,
+) {
+    let shown = crate::vault_round_response_frame(handle, slot);
+    assert_eq!(shown.status, VaultNativeStatus::Ok);
+    assert_eq!((shown.index, shown.frame_count), (slot, count as u32));
+    let qr = QrCode::with_error_correction_level(fragment, EcLevel::M).unwrap();
+    assert_eq!(shown.side as usize, qr.width());
+    let modules: Vec<u8> = qr
+        .into_colors()
+        .into_iter()
+        .map(|color| if color == Color::Dark { b'1' } else { b'0' })
+        .collect();
+    assert_eq!(take(shown.modules), modules);
+}
+
+/// Reads every displayed frame. The modules must be those of the response's own
+/// fragments, and the fragments must reassemble into a response.
+pub(super) fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
+    let (metadata, canonical) = responded(handle);
     let response = PqTransparentResponse::decode(&canonical).unwrap();
     let mut slot = 0;
     for (size, count) in [(400, 20), (200, 40), (100, 79)] {
@@ -271,17 +297,7 @@ fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse)
         for _ in 0..count {
             let fragment = encoder.next_fragment().unwrap();
             assert!(fragment.starts_with("ur:vv-pq-response/"));
-            let shown = crate::vault_round_response_frame(handle, slot);
-            assert_eq!(shown.status, VaultNativeStatus::Ok);
-            assert_eq!((shown.index, shown.frame_count), (slot, count as u32));
-            let qr = QrCode::with_error_correction_level(&fragment, EcLevel::M).unwrap();
-            assert_eq!(shown.side as usize, qr.width());
-            let modules: Vec<u8> = qr
-                .into_colors()
-                .into_iter()
-                .map(|color| if color == Color::Dark { b'1' } else { b'0' })
-                .collect();
-            assert_eq!(take(shown.modules), modules);
+            assert_frame_shows(handle, (slot, count), &fragment);
             if let PqTransparentReceiveStatus::Complete(value) =
                 reassembler.receive(&fragment, Duration::ZERO).unwrap()
             {
@@ -298,7 +314,7 @@ fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse)
     (metadata, response)
 }
 
-fn completes(unsigned: &Unsigned, response: &PqTransparentResponse, wallet: &PqWallet) {
+pub(super) fn completes(unsigned: &Unsigned, response: &PqTransparentResponse, wallet: &PqWallet) {
     let [signature] = response.signatures() else {
         panic!("one signature")
     };
@@ -311,7 +327,7 @@ fn completes(unsigned: &Unsigned, response: &PqTransparentResponse, wallet: &PqW
 }
 
 /// No request, response or pending work remains, and the next scan is admitted.
-fn assert_retired() {
+pub(super) fn assert_retired() {
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle

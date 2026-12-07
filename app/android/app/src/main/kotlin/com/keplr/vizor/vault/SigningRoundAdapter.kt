@@ -1078,6 +1078,7 @@ internal fun validSigningRoundReview(
             }
             return rawSum == raw && delegatedSum == delegated && ballotSum == ballots
         }
+        "pq_keys" -> return content.keys == setOf("members")
         else -> return false
     }
 }

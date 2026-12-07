@@ -1,14 +1,16 @@
-//! One experimental post-quantum transparent payment inside the round owner.
+//! One experimental post-quantum transparent payment, or one request for public
+//! keys, inside the round owner.
 //!
 //! [`crate::round_api`] owns the scan, session, lease, lifetime and cleanup of
 //! this request, as it does for a signing round. This module supplies only what
-//! differs: admission, the review and the signature.
+//! differs: admission, the review, and the signature or the keys.
 
 use crate::{
     VaultNativeStatus, experimental_policy::Claim, pq_transparent_policy::POLICY, selected_network,
 };
 use vault_protocol::{
-    NetworkId, ReviewHash,
+    NetworkId, ReviewHash, SeedFingerprint,
+    pq_keys::{PQ_PUBLIC_KEY_BYTES, PqKeysRequest, PqKeysResponse},
     pq_transparent::{
         PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest, PqTransparentResponse,
     },
@@ -105,6 +107,86 @@ pub(crate) struct PqSigned {
 
 impl PqSigned {
     pub(crate) fn response(&self) -> &PqTransparentResponse {
+        &self.response
+    }
+
+    pub(crate) fn canonical(&self) -> &[u8] {
+        &self.canonical
+    }
+
+    pub(crate) fn review(&self) -> ReviewHash {
+        self.review
+    }
+}
+
+/// One reviewed request for public keys.
+pub(crate) struct PqKeysPrepared {
+    request: PqKeysRequest,
+    review: ReviewHash,
+}
+
+impl PqKeysPrepared {
+    /// Reviews a request without the seed, under the opt-in it returns.
+    pub(crate) fn new(
+        identity: &VaultProcessViewingIdentity,
+        request: PqKeysRequest,
+    ) -> Result<(Self, Claim), VaultNativeStatus> {
+        let claim = POLICY.capture(true)?;
+        require_testnet(selected_network())?;
+        let review = identity.review_pq_keys(&request).map_err(map_review)?;
+        claim.check()?;
+        Ok((Self { request, review }, claim))
+    }
+
+    pub(crate) fn request(&self) -> &PqKeysRequest {
+        &self.request
+    }
+
+    pub(crate) fn review(&self) -> ReviewHash {
+        self.review
+    }
+
+    /// Every response to a request has one size, known before review. Scheme and
+    /// profile codes are one byte each.
+    pub(crate) fn projected_response_bytes(&self) -> Result<usize, VaultNativeStatus> {
+        let keys = vec![[0; PQ_PUBLIC_KEY_BYTES]; self.request.count().into()];
+        PqKeysResponse::new(&self.request, SeedFingerprint::new([0; 32]), 0, 0, keys)
+            .and_then(|response| response.encode())
+            .map(|canonical| canonical.len())
+            .map_err(|_| VaultNativeStatus::ResponseLimit)
+    }
+
+    /// Derives exactly the approved public keys.
+    pub(crate) fn export(
+        self,
+        material: VaultMaterial,
+        passphrase: Option<&NativePassphrase>,
+        identity: &VaultProcessViewingIdentity,
+    ) -> Result<PqKeysExported, VaultNativeStatus> {
+        require_testnet(selected_network())?;
+        let response = material
+            .export_pq_keys(passphrase, identity, &self.request, self.review)
+            .map_err(map_signing)?;
+        let canonical = response
+            .encode()
+            .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+        Ok(PqKeysExported {
+            response,
+            canonical,
+            review: self.review,
+        })
+    }
+}
+
+/// One response with public keys and the review it was approved under.
+pub(crate) struct PqKeysExported {
+    response: PqKeysResponse,
+    canonical: Zeroizing<Vec<u8>>,
+    review: ReviewHash,
+}
+
+impl PqKeysExported {
+    pub(crate) fn response(&self) -> &PqKeysResponse {
         &self.response
     }
 
