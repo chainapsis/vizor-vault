@@ -494,9 +494,12 @@ switches and resume; a fresh native rejection supplies new feedback. A native
 delay still blocks entry and method switching until its original wait expires.
 Keep the public mark and title elements alive across a method switch so their
 animation does not restart. Retire and replace the input form at its existing
-input identity; never retain the outgoing input for a crossfade. Only incoming
-input and method copy fade in over 140ms ease-out; Reduce Motion replaces them
-immediately. During a closing IME the PIN heading follows the same progress,
+input identity; never retain the outgoing input for a crossfade. Construct an
+empty public shape from its rectangles and static method copy, with no input
+controller, value or entered count. Crossfade that noninteractive, unfocusable,
+semantics-excluded shape against the incoming input, description and actions
+on one complementary 140ms ease-out timeline; no frame leaves both empty.
+Reduce Motion replaces them immediately. During a closing IME the PIN heading follows the same progress,
 while its keypad keeps the full resting viewport geometry.
 During submission, keep the filled PIN-dot shape and disabled keypad geometry.
 Password submission keeps an obscured mask of the submitted length, including

@@ -34,13 +34,15 @@ class CredentialRouteForm extends StatefulWidget {
     required this.frame,
     this.markKey,
     this.titleKey,
-    this.animateEntry = false,
+    this.entryOpacity,
+    this.registerShape,
   });
 
   final CredentialRouteController controller;
   final CredentialFormState frame;
   final GlobalKey? markKey, titleKey;
-  final bool animateEntry;
+  final Animation<double>? entryOpacity;
+  final VoidCallback Function(CredentialMethodShape Function())? registerShape;
 
   @override
   State<CredentialRouteForm> createState() => _CredentialRouteFormState();
@@ -63,6 +65,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   final _passwordMessage = GlobalKey();
   final _passwordScroll = _CredentialScrollController();
   final _passwordViewport = GlobalKey();
+  final _pageShape = GlobalKey();
+  final _detailShape = GlobalKey();
+  final _keypadShape = GlobalKey();
+  final _submitShape = GlobalKey();
+  final _switchShape = GlobalKey();
+  VoidCallback? _unregisterShape;
   GlobalKey? _focusedPasswordField;
   double _lastProgress = 0;
   double _restOffset = 0;
@@ -96,6 +104,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   void initState() {
     super.initState();
     _concealmentGeneration = widget.controller.concealmentGeneration;
+    _unregisterShape = widget.registerShape?.call(_publicMethodShape);
     _unregister = widget.controller.registerInputRetirement(
       frame.identity,
       _retire,
@@ -108,6 +117,31 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         if (mounted) setState(() {});
       });
     }
+  }
+
+  CredentialMethodShape _publicMethodShape() {
+    final page = _pageShape.currentContext?.findRenderObject();
+    final origin = page is RenderBox && page.attached
+        ? page.localToGlobal(Offset.zero)
+        : Offset.zero;
+    Rect? bounds(GlobalKey key) {
+      final box = key.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+      return (box.localToGlobal(Offset.zero) - origin) & box.size;
+    }
+
+    // Copy geometry and static method copy only, never a widget, input owner,
+    // controller, value, length, feedback or rendered pixels.
+    return CredentialMethodShape(
+      method: frame.method,
+      detail: _detail ?? '',
+      description: bounds(_detailShape),
+      dots: bounds(_shake),
+      keypad: bounds(_keypadShape),
+      password: bounds(_primaryField),
+      submit: bounds(_submitShape),
+      switcher: bounds(_switchShape),
+    );
   }
 
   void _passwordFocusChanged() {
@@ -300,16 +334,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   }
 
   Widget _entry(Widget child) {
-    if (!widget.animateEntry || MediaQuery.disableAnimationsOf(context)) {
+    final opacity = widget.entryOpacity;
+    if (opacity == null || MediaQuery.disableAnimationsOf(context)) {
       return child;
     }
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 140),
-      curve: Curves.easeOut,
-      builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
-      child: child,
-    );
+    return FadeTransition(opacity: opacity, child: child);
   }
 
   Widget _heading(
@@ -373,6 +402,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           _entry(
             Text(
               detail,
+              key: _detailShape,
               textAlign: TextAlign.center,
               style: context.type.body.copyWith(
                 color: context.colors.inkSecondary,
@@ -401,51 +431,54 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     for (final action in frame.actions)
       if (action == CredentialAction.switchToPassword ||
           action == CredentialAction.switchToPin)
-        Pressable(
-          semanticLabel: action == CredentialAction.switchToPassword
-              ? 'Use a password'
-              : 'Use a 6-digit PIN',
-          onPressed: _enabled
-              ? () => unawaited(widget.controller.perform(action))
-              : null,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 96, minHeight: 44),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      action == CredentialAction.switchToPassword
-                          ? VaultIcons.password
-                          : VaultIcons.pin,
-                      size: 16,
-                      color: _enabled
-                          ? context.colors.ink
-                          : context.colors.inkTertiary,
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
+        _entry(
+          Pressable(
+            key: _switchShape,
+            semanticLabel: action == CredentialAction.switchToPassword
+                ? 'Use a password'
+                : 'Use a 6-digit PIN',
+            onPressed: _enabled
+                ? () => unawaited(widget.controller.perform(action))
+                : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 96, minHeight: 44),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
                         action == CredentialAction.switchToPassword
-                            ? 'Use a password'
-                            : 'Use a 6-digit PIN',
-                        textAlign: TextAlign.center,
-                        style: context.type.caption.copyWith(
-                          fontSize: 14,
-                          height: 16 / 14,
-                          fontWeight: FontWeight.w500,
-                          color: _enabled
-                              ? context.colors.ink
-                              : context.colors.inkTertiary,
+                            ? VaultIcons.password
+                            : VaultIcons.pin,
+                        size: 16,
+                        color: _enabled
+                            ? context.colors.ink
+                            : context.colors.inkTertiary,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          action == CredentialAction.switchToPassword
+                              ? 'Use a password'
+                              : 'Use a 6-digit PIN',
+                          textAlign: TextAlign.center,
+                          style: context.type.caption.copyWith(
+                            fontSize: 14,
+                            height: 16 / 14,
+                            fontWeight: FontWeight.w500,
+                            color: _enabled
+                                ? context.colors.ink
+                                : context.colors.inkTertiary,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -657,6 +690,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                               height: keypadHeight,
                               child: _entry(
                                 VaultPinKeypad(
+                                  key: _keypadShape,
                                   onDigit: _digit,
                                   onDelete: _delete,
                                   enabled: _enabled,
@@ -1177,6 +1211,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
             },
           );
     final page = Semantics(
+      key: _pageShape,
       container: true,
       explicitChildNodes: true,
       identifier: VaultSemanticIds.screenCredential,
@@ -1221,23 +1256,28 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                           ? 64 * progress
                           : 0,
                     ),
-                    child: VaultButton(
-                      identifier: VaultSemanticIds.credentialSubmit,
-                      label: frame.purpose == CredentialPurpose.unlock
-                          ? 'Unlock'
-                          : 'Continue',
-                      icon: _checking
-                          ? TickerMode(
-                              enabled: !MediaQuery.disableAnimationsOf(context),
-                              child: const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                    child: _entry(
+                      VaultButton(
+                        key: _submitShape,
+                        identifier: VaultSemanticIds.credentialSubmit,
+                        label: frame.purpose == CredentialPurpose.unlock
+                            ? 'Unlock'
+                            : 'Continue',
+                        icon: _checking
+                            ? TickerMode(
+                                enabled: !MediaQuery.disableAnimationsOf(
+                                  context,
                                 ),
-                              ),
-                            )
-                          : null,
-                      onPressed: _canSubmitPassword ? _submitPassword : null,
+                                child: const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : null,
+                        onPressed: _canSubmitPassword ? _submitPassword : null,
+                      ),
                     ),
                   ),
                   for (final action in _switches(context))
@@ -1269,6 +1309,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   void dispose() {
+    _unregisterShape?.call();
     _primaryFocus.removeListener(_passwordFocusChanged);
     _confirmationFocus.removeListener(_passwordFocusChanged);
     _unregister();
@@ -1320,6 +1361,105 @@ class _CredentialScrollPosition extends ScrollPositionWithSingleContext {
     }
     return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
   }
+}
+
+/// Only public rectangles, a method enum and static copy. No input or count is
+/// retained by the outgoing crossfade; every child below is constructed empty.
+class CredentialMethodShape extends StatelessWidget {
+  const CredentialMethodShape({
+    super.key,
+    required this.method,
+    required this.detail,
+    this.description,
+    this.dots,
+    this.keypad,
+    this.password,
+    this.submit,
+    this.switcher,
+  });
+  final CredentialMethod method;
+  final String detail;
+  final Rect? description, dots, keypad, password, submit, switcher;
+  bool get hasContent =>
+      method == CredentialMethod.pin ? keypad != null : password != null;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      if (description case final rect?)
+        Positioned.fromRect(
+          rect: rect,
+          child: Text(
+            detail,
+            textAlign: TextAlign.center,
+            style: context.type.body.copyWith(
+              color: context.colors.inkSecondary,
+            ),
+          ),
+        ),
+      if (method == CredentialMethod.pin) ...[
+        if (dots case final rect?)
+          Positioned.fromRect(rect: rect, child: const VaultPinDots(length: 0)),
+        if (keypad case final rect?)
+          Positioned.fromRect(
+            rect: rect,
+            child: VaultPinKeypad(
+              enabled: false,
+              onDigit: (_) {},
+              onDelete: () {},
+            ),
+          ),
+      ] else ...[
+        if (password case final rect?)
+          Positioned.fromRect(
+            rect: rect,
+            child: const _RetiredPasswordField(label: 'Password'),
+          ),
+        if (submit case final rect?)
+          Positioned.fromRect(
+            rect: rect,
+            child: VaultButton(label: 'Unlock', onPressed: null),
+          ),
+      ],
+      if (switcher case final rect?)
+        Positioned.fromRect(
+          rect: rect,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    method == CredentialMethod.pin
+                        ? VaultIcons.password
+                        : VaultIcons.pin,
+                    size: 16,
+                    color: context.colors.ink,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      method == CredentialMethod.pin
+                          ? 'Use a password'
+                          : 'Use a 6-digit PIN',
+                      textAlign: TextAlign.center,
+                      style: context.type.caption.copyWith(
+                        fontSize: 14,
+                        height: 16 / 14,
+                        fontWeight: FontWeight.w500,
+                        color: context.colors.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
 }
 
 /// Submitted values and editing widgets have already been removed.

@@ -15,6 +15,7 @@ import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_heading_layout.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 
 import 'support/credential_operation_actor.dart';
@@ -107,6 +108,92 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final reduced in [false, true]) {
+      testWidgets(
+        '${platform.name} method crossfade keeps only an empty public outgoing shape, reduced=$reduced',
+        (tester) async {
+          final (actor, controller) = await mount(
+            tester,
+            platform,
+            reduced: reduced,
+          );
+          tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(1);
+          tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+          await paint(tester);
+          await controller.perform(CredentialAction.switchToPassword);
+          await paint(tester);
+          final field = find.byType(VaultSecretTextField);
+          expect(field, findsOneWidget);
+          expect(
+            tester.widget<VaultSecretTextField>(field).controller.length,
+            0,
+          );
+          if (reduced) {
+            expect(find.byType(VaultPinKeypad), findsNothing);
+          } else {
+            expect(find.byType(VaultPinKeypad), findsOneWidget);
+            expect(
+              tester
+                  .widget<VaultPinKeypad>(find.byType(VaultPinKeypad))
+                  .enabled,
+              false,
+            );
+            expect(
+              tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+              0,
+            );
+            // The outgoing shape is not an old input form or input owner.
+            expect(
+              find.ancestor(
+                of: find.byType(VaultPinKeypad),
+                matching: find.byType(CredentialRouteForm),
+              ),
+              findsNothing,
+            );
+            double alpha(Finder child) => tester
+                .widget<FadeTransition>(
+                  find
+                      .ancestor(
+                        of: child,
+                        matching: find.byType(FadeTransition),
+                      )
+                      .first,
+                )
+                .opacity
+                .value;
+            for (var frame = 0; frame < 3; frame++) {
+              expect(
+                alpha(field) + alpha(find.byType(VaultPinKeypad)),
+                closeTo(1, .0001),
+              );
+              await tester.pump(const Duration(milliseconds: 35));
+            }
+            await controller.perform(CredentialAction.switchToPin);
+            await paint(tester);
+            expect(find.byType(VaultSecretTextField), findsNothing);
+            expect(
+              tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+              0,
+            );
+            // Paint once past the 140ms endpoint so completion removes the shape.
+            await tester.pump(const Duration(milliseconds: 160));
+            await paint(tester);
+            expect(find.byType(VaultPinKeypad), findsOneWidget);
+            expect(find.text('Password'), findsNothing);
+            await controller.perform(CredentialAction.switchToPassword);
+            await paint(tester);
+            await tester.pump(const Duration(milliseconds: 35));
+            tester.platformDispatcher.accessibilityFeaturesTestValue =
+                const FakeAccessibilityFeatures(disableAnimations: true);
+            await paint(tester);
+            expect(find.byType(CredentialMethodShape), findsNothing);
+            expect(find.byType(VaultSecretTextField), findsOneWidget);
+          }
+          expect(actor.comparisons, 0);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
     for (final method in CredentialMethod.values) {
       testWidgets(
         '${platform.name} $method pending submission keeps only masked count, privacy clears it',
@@ -219,24 +306,25 @@ void main() {
           expect(tester.element(find.byType(LiquidMetal)), same(shader));
           final fades = find.ancestor(
             of: find.byType(VaultSecretTextField),
-            matching: find.byType(Opacity),
+            matching: find.byType(FadeTransition),
           );
           if (reduced) {
             expect(
               fades.evaluate().every(
-                (element) => (element.widget as Opacity).opacity == 1,
+                (element) =>
+                    (element.widget as FadeTransition).opacity.value == 1,
               ),
               true,
             );
           } else {
-            expect(tester.widget<Opacity>(fades.first).opacity, 0);
+            expect(tester.widget<FadeTransition>(fades.first).opacity.value, 0);
             await tester.pump(const Duration(milliseconds: 70));
             expect(
-              tester.widget<Opacity>(fades.first).opacity,
+              tester.widget<FadeTransition>(fades.first).opacity.value,
               inExclusiveRange(0, 1),
             );
             await tester.pump(const Duration(milliseconds: 70));
-            expect(tester.widget<Opacity>(fades.first).opacity, 1);
+            expect(tester.widget<FadeTransition>(fades.first).opacity.value, 1);
           }
           final field = find.byType(VaultSecretTextField);
           await tester.tap(field);
