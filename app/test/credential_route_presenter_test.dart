@@ -1322,6 +1322,8 @@ void main() {
   );
 
   for (final signingCase in [
+    (detail: {'kind': 'amount', 'display': '1.2501 ZEC'}, title: 'To sign 1.2501 ZEC'),
+    (detail: {'kind': 'amount', 'display': '0.0001 ZEC'}, title: 'To sign 0.0001 ZEC'),
     (
       detail: {'kind': 'amount', 'display': '0.0003 ZEC'},
       title: 'To sign 0.0003 ZEC',

@@ -170,11 +170,16 @@ class SigningRoundAdapterTest {
             verifiedRoundCredentialHeader(review(network = "testnet"))?.fields())
         assertEquals(mapOf("kind" to "amount", "display" to "21000000 ZEC"),
             verifiedRoundCredentialHeader(review(total = 2_100_000_000_000_000L))?.fields())
-        assertSame(CredentialSigningHeader.Request, verifiedRoundCredentialHeader(review(total = 10_000L, external = 0)))
+        assertEquals(mapOf("kind" to "amount", "display" to "0.0001 ZEC"),
+            verifiedRoundCredentialHeader(review(total = 10_000L, external = 0))?.fields())
+        assertEquals(mapOf("kind" to "amount", "display" to "0 ZEC"),
+            verifiedRoundCredentialHeader(review(total = 0, external = 0))?.fields())
         assertSame(CredentialSigningHeader.Vote,
             verifiedRoundCredentialHeader(mapOf("purpose" to "voting_delegation")))
         assertNull(verifiedRoundCredentialHeader(review(total = 2_100_000_000_000_001L)))
         assertNull(verifiedRoundCredentialHeader(review(total = 1.0)))
+        assertNull(verifiedRoundCredentialHeader(review() + mapOf(
+            "content" to ((review()["content"] as Map<*, *>) - "total_leaving_zat"))))
         assertNull(verifiedRoundCredentialHeader(review(external = -1)))
         assertNull(verifiedRoundCredentialHeader(review(secondNetwork = "testnet")))
         assertNull(verifiedRoundCredentialHeader(review(network = "unknown")))
