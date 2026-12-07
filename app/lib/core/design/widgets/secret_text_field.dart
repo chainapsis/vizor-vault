@@ -31,7 +31,11 @@ class VaultPasswordController extends ChangeNotifier {
   VaultPasswordController() : _extraWord = false;
   VaultPasswordController.extraWord() : _extraWord = true;
   final bool _extraWord;
-  TextEditingValue _value = TextEditingValue.empty;
+  // Android drops printable hardware keys when its editor has no selection.
+  static const _empty = TextEditingValue(
+    selection: TextSelection.collapsed(offset: 0),
+  );
+  TextEditingValue _value = _empty;
   bool _disposed = false;
   bool _sealed = false;
 
@@ -128,8 +132,8 @@ class VaultPasswordController extends ChangeNotifier {
 
   void clear() {
     if (_disposed) return;
-    final changed = _value != TextEditingValue.empty;
-    _value = TextEditingValue.empty;
+    final changed = _value != _empty;
+    _value = _empty;
     if (changed || _sealed) notifyListeners();
   }
 
