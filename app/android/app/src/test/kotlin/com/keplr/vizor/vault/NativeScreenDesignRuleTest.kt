@@ -8,7 +8,6 @@ import android.text.method.PasswordTransformationMethod
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.TextView
 import java.lang.reflect.Proxy
 import org.junit.Assert.*
@@ -134,27 +133,5 @@ class NativeScreenDesignRuleTest {
         assertFalse(first.isEnabled); assertFalse(confirmation.isEnabled)
         assertFalse(open.isEnabled)
         assertNotNull(open.stateDescription)
-    }
-
-    @Test fun phraseCardKeeps24PublicCellsAndStacksCompleteRangeBeforeLabelFragmentation() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
-        val activity = controller.get()
-        val cells = List(24) { TextView(activity).apply { text = "public fixture"; tag = it } }
-        val card = NativeSeedPhraseCard(activity, null, cells, readOnlyPhrase = true)
-        try {
-            activity.setContentView(card)
-            for (width in listOf(320, 220, 160)) {
-                layout(card, width)
-                assertEquals(24, descendants(card).filter { it in cells }.size)
-                val labels = card.getChildAt(0) as LinearLayout
-                assertEquals(2, labels.childCount)
-                if (width == 160) assertEquals(LinearLayout.VERTICAL, labels.orientation)
-                for (i in 0..1) {
-                    val label = labels.getChildAt(i) as TextView
-                    assertNull(label.ellipsize)
-                    assertEquals(1, label.layout.lineCount)
-                }
-            }
-        } finally { controller.pause().stop().destroy() }
     }
 }

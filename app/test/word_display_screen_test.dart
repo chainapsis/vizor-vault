@@ -85,8 +85,9 @@ void main() {
                   .rootSemanticsNode!,
             );
             expect(labels.any((label) => label.contains('fixture')), isFalse);
-            expect(find.bySemanticsLabel('Word 1'), findsOneWidget);
-            expect(find.bySemanticsLabel('Word 24'), findsOneWidget);
+            for (var position = 1; position <= 24; position++) {
+              expect(find.bySemanticsLabel('Word $position'), findsOneWidget);
+            }
             expect(
               find.text(
                 'Accessibility reads word positions only, never the words.',
