@@ -724,11 +724,10 @@ class RecoveryInputPresentationTest {
                 assertFalse(mark.isSaveEnabled)
                 val markLayout = mark.layoutParams as FrameLayout.LayoutParams
                 val density = cover.resources.displayMetrics.density
-                assertEquals((56 * density).toInt(), markLayout.width)
-                assertEquals((56 * density).toInt(), markLayout.height)
-                assertEquals(Gravity.TOP or Gravity.CENTER_HORIZONTAL, markLayout.gravity)
-                assertEquals((68 * density).toInt(), markLayout.topMargin)
-                assertEquals(ImageView.ScaleType.FIT_CENTER, mark.scaleType)
+                assertEquals((88 * density).toInt(), markLayout.width)
+                assertEquals((88 * density).toInt(), markLayout.height)
+                assertEquals(Gravity.CENTER, markLayout.gravity)
+                assertEquals(ImageView.ScaleType.MATRIX, mark.scaleType)
                 withAnimatorScale(1f) {
                     NativeEntryMotion.showContent(cover)
                     assertEquals(1f, cover.alpha)

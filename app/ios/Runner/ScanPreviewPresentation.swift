@@ -91,22 +91,23 @@ final class IOSPrivacyCoverAppearance {
   }
 
   private static func installMark(in cover: UIView) {
-    // Use only public posters; the protective cover never starts a renderer.
-    let posters = UIImageAsset()
-    for (style, theme) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {
-      if let image = UIImage(named: "LiquidMetal/vault_mark_frame0_" + theme + ".png") {
-        posters.register(image, with: UITraitCollection(userInterfaceStyle: style))
-      }
+    // This bundled public mark contains no captured or private content.
+    if let frameworks = Bundle.main.privateFrameworksURL,
+         let mark = UIImage(contentsOfFile: frameworks.appendingPathComponent(
+          "App.framework/flutter_assets/assets/marks/vault-lock.webp").path) {
+        let markView = UIImageView(image: mark)
+        markView.contentMode = .scaleAspectFit
+        markView.layer.cornerRadius = 20; markView.clipsToBounds = true
+        markView.translatesAutoresizingMaskIntoConstraints = false
+        markView.isAccessibilityElement = false
+        cover.addSubview(markView)
+        NSLayoutConstraint.activate([
+          markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+          markView.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+          markView.widthAnchor.constraint(equalToConstant: 88),
+          markView.heightAnchor.constraint(equalToConstant: 88),
+        ])
     }
-    let markView = UIImageView(image: posters.image(with: cover.traitCollection))
-    markView.translatesAutoresizingMaskIntoConstraints = false
-    cover.addSubview(markView)
-    NSLayoutConstraint.activate([
-      markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
-      markView.topAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.topAnchor, constant: 68),
-      markView.widthAnchor.constraint(equalToConstant: 56),
-      markView.heightAnchor.constraint(equalToConstant: 56),
-    ])
   }
 
   func removeIfSafe(

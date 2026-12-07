@@ -116,13 +116,10 @@ void main() {
               if (waiting) {
                 expect(find.byType(Text), findsNothing);
                 final mark = find.byType(Image);
-                expect(tester.getSize(mark), const Size(56, 56));
+                expect(tester.getSize(mark), const Size(88, 88));
                 expect(
-                  tester.getRect(mark).top,
-                  closeTo(
-                    MediaQuery.viewPaddingOf(tester.element(screen)).top + 68,
-                    .01,
-                  ),
+                  tester.getRect(mark).center.dy,
+                  closeTo(view.size.height / 2, .01),
                 );
                 expect(
                   tester.getRect(mark).center.dx,
@@ -130,7 +127,7 @@ void main() {
                 );
                 expect(
                   (tester.widget<Image>(mark).image as AssetImage).assetName,
-                  'ios/Runner/LiquidMetal/vault_mark_frame0_${brightness == Brightness.dark ? 'dark' : 'light'}.png',
+                  'assets/marks/vault-lock.webp',
                 );
               } else {
                 expect(find.byType(Image), findsNothing);
@@ -157,6 +154,44 @@ void main() {
         }
       }
     }
+
+    testWidgets('${platform.name} centered cover ignores a retiring keyboard', (
+      tester,
+    ) async {
+      final view = (
+        name: 'cover-keyboard',
+        size: const Size(375, 812),
+        textScale: 1.0,
+        brightness: Brightness.light,
+      );
+      await viewport(tester, view);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: platform),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(viewInsets: const EdgeInsets.only(bottom: 300)),
+            child: child!,
+          ),
+          home: const WalletEntryPublicScreen(
+            state: WalletEntryPublicState.waiting,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final mark = find.byType(Image);
+      expect(tester.getRect(mark).center, const Offset(187.5, 406));
+      expect(tester.getSize(mark), const Size(88, 88));
+      expect(
+        tester
+            .widget<ClipRRect>(
+              find.ancestor(of: mark, matching: find.byType(ClipRRect)).first,
+            )
+            .borderRadius,
+        BorderRadius.circular(20),
+      );
+      expect(tester.takeException(), isNull);
+    });
 
     for (final state in WalletEntryPublicState.values) {
       testWidgets('${platform.name} ${state.name} blocks underlay and Back', (

@@ -380,10 +380,10 @@ Cold entry keeps the platform launch ground until its native or public
 successor is available. Native unlock completion retains callback-free public
 chrome after private input and authentication ownership are gone: disabled PIN
 dots/keypad or an empty password card with activity inside its disabled primary
-button. The opaque privacy cover contains only the shared frame-zero vault
-mark, 56 points square and horizontally centered 68 points below the safe-area
-top, matching the unlock heading. Keep its existing installation and release
-conditions, with no status text or spinner. An admitted biometric step shows
+button. The opaque privacy cover contains only the existing vault app tile,
+88 points square and centered in the whole screen, with a 20-point corner
+radius. Keep its existing installation and release conditions, with no status
+text or spinner. An admitted biometric step shows
 that cover under the real OS prompt and retains it through
 success and vault loading. Do not show a separate biometric page or return to
 credential entry between success and Home. Cancellation or temporary biometric
@@ -402,6 +402,10 @@ neither times input nor changes the native authentication deadline.
 When biometric entry has no credential form, use the same logo-only public
 surface during admission and destination preparation. Cancellation returns to
 the native-admitted PIN/password form; failures retain their existing Retry.
+Once checking has crossed an inactive interval, keep that same centered cover
+through successful result adoption. Do not return to the keypad or the unlock
+heading between the operating-system biometric prompt and Home. Cancellation
+returns to a fresh empty credential challenge after normal foreground checks.
 
 Retain a setup public stage with its controls disabled while its existing
 continuation returns. Before the first word payload is adopted, keep the
