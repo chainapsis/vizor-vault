@@ -46,7 +46,7 @@ pub(crate) fn encode_exact(
     output.finish().map_err(|_| Error::CborEncode)
 }
 
-/// One request: an unsigned PCZT v3 and the transaction that created the coin
+/// One request: an unsigned version 4 PCZT and the transaction that created the coin
 /// it spends. The bytes are immutable for the lifetime of the value.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PqTransparentRequest {
