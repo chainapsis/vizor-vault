@@ -204,6 +204,11 @@ radius and a 3-point stroke.
 
 ## Components
 
+- **Public entry surface.** Waiting and lock-failure guidance use a full opaque
+  themed canvas, public status semantics and blocked input/Back. The waiting
+  mark is56pt with28pt to the brand heading. Guidance uses16/24 body with32pt
+  side clearance; both keep a520pt readable width and scroll at full text scale.
+  This component owns no secret, native operation, cover release or Home proof.
 - **Toast (C25).** Use the single wallet-owned `VaultToastHost` and
   `showVaultToast` entry point for the approved fixed catalog of completed
   changes, unexpected interruptions and actionable failures. A deliberate
@@ -392,6 +397,40 @@ including its own numeric keypad, obscured password fields and input disposal.
 Keep all 24 words, backup quiz, recovery-word entry and extra-word screens native
 pending that contract's second-phase decision. Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
+
+The shared PIN/password components are staged without product route callers.
+They do not attach themselves to native operations. `VaultPinKeypad` emits
+digit indices with key feedback disabled and static, value-free semantics;
+it never opens system text input. Empty dots use `surfacePressed`; digit keys
+retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
+bounded password input client, obscured by default, with its persistent public
+label above the input inside the raised card and a trailing eye/eye-off reveal
+button. Use row-radius geometry, 16/10/8/8 card padding, the footnote label and
+body input roles, and a 48-point reveal target with a 22-point glyph. Only focus
+or error draws the outline; its constant width keeps the card size stable.
+Its platform keyboard configuration stays obscured during deliberate app reveal.
+Its purpose-only activation button never advertises a text-field semantics
+role: a native text-input proxy can expose live input despite an empty Dart
+semantics value. Keep its static public purpose, focus and activation; an optional
+`semanticLabel` preserves that purpose when visible copy is shorter. Exclude all input values
+in masked, Show and Hide states. Its optional `error` flag
+paints the existing danger outline without changing input validation, focus or
+ownership. It mounts no EditableText or UndoHistory and disables autofill,
+suggestions, personalization, clipboard actions, handwriting or restoration.
+Platform replacement edits and focused Backspace/Delete share the same bounded
+current value and selection; key repeats never add editing history.
+Its route-owned controller transfers bytes once and retires; interrupted entry
+requires a fresh controller. Its read-only `rules` record exposes live boolean
+format guidance without a credential value. Native admission, validation and
+cleanup remain the route owner's responsibility. Recovery and extra-word UI
+remain native.
+
+Credential automation roles are static public semantics identifiers. PIN keys
+use `vault.credential.pin.key.0` through `.9`, and Delete uses
+`vault.credential.pin.delete`. The password field's optional `identifier` names
+only its value-excluded control node. Never derive these roles from an input,
+wallet, flow or native operation identity. The route owns its role registry.
+
 The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
 520 pt content maximum. The native setup owner remains admitted while this
