@@ -12,6 +12,7 @@ import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_heading_layout.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
 
 import 'support/credential_operation_actor.dart';
@@ -200,6 +201,14 @@ void main() {
             axis: Axis.vertical,
           );
           final viewport = tester.getRect(find.byWidget(scroll.widget));
+          if (flow != CredentialFlow.change) {
+            expect(
+              viewport.top -
+                  tester.getRect(find.byType(CredentialTitle)).bottom,
+              greaterThanOrEqualTo(12),
+              reason: 'The pinned heading gap must survive failure scrolling.',
+            );
+          }
           expect(
             tester.getRect(message).bottom,
             lessThanOrEqualTo(viewport.bottom - 12),
