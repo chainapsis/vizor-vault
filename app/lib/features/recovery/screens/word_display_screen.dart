@@ -29,7 +29,15 @@ class WordDisplayScreen extends StatelessWidget {
     this.showBiometricReminder = false,
     this.preparing,
   });
-  final WordDisplayController controller;
+  const WordDisplayScreen.concealed({
+    super.key,
+    required this.onClose,
+    this.onContinue,
+    this.vaultLabel,
+    this.showBiometricReminder = false,
+  }) : controller = null,
+       preparing = null;
+  final WordDisplayController? controller;
   final VoidCallback onClose;
   final VoidCallback? onContinue;
   final String? vaultLabel;
@@ -38,11 +46,12 @@ class WordDisplayScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: Listenable.merge([controller]),
     builder: (context, _) {
-      final current = controller.words;
+      final current = controller?.words;
+      final hasPublished = controller == null || controller!.hasPublished;
       final words = current?.disposed == false ? current : null;
-      if (words == null && !controller.hasPublished && preparing != null) {
+      if (words == null && !hasPublished && preparing != null) {
         return preparing!;
       }
       return StepScaffold(
@@ -313,6 +322,7 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
         widget.flow.recordWordDisplayFailure(widget.frame, failure),
     isCurrent: () =>
         mounted && identical(widget.flow.publicFrame, widget.frame),
+    onPublished: () => widget.flow.wordsPublished(widget.frame),
   );
   @override
   void initState() {

@@ -407,6 +407,20 @@ through successful result adoption. Do not return to the keypad or the unlock
 heading between the operating-system biometric prompt and Home. Cancellation
 returns to a fresh empty credential challenge after normal foreground checks.
 
+Account QR and My address release cleared authorization only when their checked
+display is adopted, or their existing close/failure completes. Recovery-word
+viewing retains the originating public screen through admission and the first
+bounded word payload, then releases authorization at valid word-owner adoption,
+not at the end of viewing. Settings keeps its Back control available to cancel
+that pending read. Neither path adds a native acknowledgment or read grant.
+
+Credential and biometric changes retain their cleared authorization through
+the existing Settings readback. If that mutation crossed inactivity, keep the
+centered public cover through readback, including a direct OS biometric prompt
+without a credential form. Removal releases only after its exact receipt or
+existing failure/cleanup state is adopted. Public readiness never keeps a
+native operation or input capability alive.
+
 Retain a setup public stage with its controls disabled while its existing
 continuation returns. Before the first word payload is adopted, keep the
 preceding backup introduction or exhausted-backup page. Retire word ownership
@@ -414,6 +428,13 @@ immediately when continuing to the quiz or closing; retain only constant masks
 in the word grid until its successor arrives. Masked cells carry no word
 semantics and cannot advance the quiz. These presentation states add no native
 acknowledgment or extension of an existing deadline.
+
+Setup admission and completion retain the last public setup page through the
+existing native result and inventory adoption; exclude its input and semantics
+while it is inert. Never retain a word or quiz owner as that public page. Before
+the first quiz choices arrive, keep the already concealed word grid. Between
+quiz payloads, wipe choices immediately and keep constant, noninteractive
+masks in the same option geometry, without word labels or option action ids.
 
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.

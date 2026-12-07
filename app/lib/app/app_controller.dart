@@ -120,11 +120,30 @@ class _PrivateRead {
   _PrivateRead(this.id, this.lease);
   final String id;
   final PrivateOperationLease lease;
+  final presentation = Completer<void>();
+  void presented() {
+    if (!presentation.isCompleted) presentation.complete();
+  }
+
   ProtectedReadReturn readReturn = ProtectedReadReturn.notAttempted;
   bool inventoryObservationRequested = false;
   Future<void>? cleanup;
   int? cleanupEpoch;
   int? cleanupRoute;
+}
+
+/// Public result readiness is independent of native operation settlement.
+final class _OperationPresentation {
+  _OperationPresentation(Future<void>? destination) {
+    ready = destination == null
+        ? settled.future
+        : Future.wait<void>([settled.future, destination]).then((_) {});
+  }
+  final settled = Completer<void>();
+  late final Future<void> ready;
+  void complete() {
+    if (!settled.isCompleted) settled.complete();
+  }
 }
 
 final class _EntryInspectionFailure {
@@ -768,7 +787,18 @@ class AppController extends ChangeNotifier {
               number,
             ),
       signing: flow == CredentialFlow.signing ? header : null,
-      resultPresentation: entry?.presentation.future,
+      resultPresentation: switch (flow) {
+        CredentialFlow.unlock => entry?.presentation.future,
+        CredentialFlow.account => _accountRead?.presentation.future,
+        CredentialFlow.phrase => _phraseRead?.presentation.future,
+        CredentialFlow.signing => requests.resultPresentation,
+        CredentialFlow.setupCreate ||
+        CredentialFlow.setupRestore => setupFlow.resultPresentation,
+        CredentialFlow.change ||
+        CredentialFlow.biometricRemoval ||
+        CredentialFlow.signingPolicy ||
+        CredentialFlow.removal => _operationPresentations[lease]?.ready,
+      },
       accept: (result) {
         if (_disposed ||
             route != _state.stamp ||
@@ -929,11 +959,28 @@ class AppController extends ChangeNotifier {
   bool _dispatch(AppEvent event, {AppRouteStamp? from}) =>
       _state.dispatch(event, from: from ?? _state.stamp);
   final _privateOwner = PrivateOperationOwner();
+  final _operationPresentations =
+      <PrivateOperationLease, _OperationPresentation>{};
   AppRouteStamp? _scanExitPresentationRoute;
 
-  PrivateOperationLease? _beginOperation(PrivateOperationKind kind) {
+  PrivateOperationLease? _beginOperation(
+    PrivateOperationKind kind, {
+    Future<void>? resultPresentation,
+  }) {
     final lease = _privateOwner.open(kind);
-    if (lease != null) _privateOwner.enterNative(lease);
+    if (lease != null) {
+      _privateOwner.enterNative(lease);
+      if (const {
+        PrivateOperationKind.passcodeChange,
+        PrivateOperationKind.vaultBiometrics,
+        PrivateOperationKind.vaultSigningSettings,
+        PrivateOperationKind.retirement,
+      }.contains(kind)) {
+        _operationPresentations[lease] = _OperationPresentation(
+          resultPresentation,
+        );
+      }
+    }
     return lease;
   }
 
@@ -944,6 +991,7 @@ class AppController extends ChangeNotifier {
     if (lease != null) {
       _backgroundRetiredOwners.remove(lease);
       _privateOwner.settle(lease, outcome);
+      _operationPresentations.remove(lease)?.complete();
       if (_active && stage == AppStage.loading && _pendingInventory != null) {
         scheduleMicrotask(() => unawaited(_drainInventory()));
       }
@@ -1249,6 +1297,7 @@ class AppController extends ChangeNotifier {
   _RetirementAttempt? _retirementAttempt;
   AppStage _retirementOrigin = AppStage.shell;
   AppStage _phraseOrigin = AppStage.shell;
+  bool get phraseFromStorage => _phraseOrigin == AppStage.storageBlocked;
   String? _phraseId;
   int _phraseEpoch = 0;
   bool get _phraseClosing =>
@@ -1987,10 +2036,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<VaultSigningSettings?> configureVaultSigningSettings(
-    VaultSigningPolicy policy,
-  ) async {
+    VaultSigningPolicy policy, {
+    Future<void>? resultPresentation,
+  }) async {
     if (!canManageWalletSecurity) return null;
-    final lease = _beginOperation(PrivateOperationKind.vaultSigningSettings);
+    final lease = _beginOperation(
+      PrivateOperationKind.vaultSigningSettings,
+      resultPresentation: resultPresentation,
+    );
     if (lease == null) return null;
     final epoch = walletPresentationEpoch;
     final route = _state.stamp;
@@ -2040,20 +2093,29 @@ class AppController extends ChangeNotifier {
         : null;
   }
 
-  Future<void> changeVaultCredential() => _configureWalletSecurity();
+  Future<void> changeVaultCredential({Future<void>? resultPresentation}) =>
+      _configureWalletSecurity(resultPresentation: resultPresentation);
 
-  Future<void> configureVaultBiometrics({String? biometricName}) =>
-      _configureWalletSecurity(biometrics: true, biometricName: biometricName);
+  Future<void> configureVaultBiometrics({
+    String? biometricName,
+    Future<void>? resultPresentation,
+  }) => _configureWalletSecurity(
+    biometrics: true,
+    biometricName: biometricName,
+    resultPresentation: resultPresentation,
+  );
 
   Future<void> _configureWalletSecurity({
     bool biometrics = false,
     String? biometricName,
+    Future<void>? resultPresentation,
   }) async {
     if (!canManageWalletSecurity) return;
     final lease = _beginOperation(
       biometrics
           ? PrivateOperationKind.vaultBiometrics
           : PrivateOperationKind.passcodeChange,
+      resultPresentation: resultPresentation,
     );
     if (lease == null) return;
     final operationId = biometrics ? null : newPrivateOperationId();
@@ -3222,6 +3284,7 @@ class AppController extends ChangeNotifier {
 
         notifyListeners();
       }
+      setupFlow.resultPresented();
     }
   }
 
@@ -3245,6 +3308,20 @@ class AppController extends ChangeNotifier {
     if (busy || stage != AppStage.phraseView) return;
     phraseAcknowledged = value;
     notifyListeners();
+  }
+
+  /// Releases cleared credential paint after the route adopts its word owner.
+  /// The opaque id has no read or native presentation authority.
+  void phraseWordsPublished(String id) {
+    final read = _phraseRead;
+    if (!_disposed &&
+        _active &&
+        stage == AppStage.phraseView &&
+        read?.id == id &&
+        _phraseId == id &&
+        _operationIsCurrent(read!.lease)) {
+      read.presented();
+    }
   }
 
   Future<void> launchPhraseView({
@@ -3402,6 +3479,7 @@ class AppController extends ChangeNotifier {
           notifyListeners();
         }
       }
+      read.presented();
     }
   }
 
@@ -3474,6 +3552,7 @@ class AppController extends ChangeNotifier {
       if (!_disposed && epoch == _phraseEpoch && read != null) {
         await _observePhraseRead(read);
       }
+      read?.presented();
       done.complete();
     }());
     return done.future;
@@ -4188,6 +4267,7 @@ class AppController extends ChangeNotifier {
           notifyListeners();
         }
       }
+      read.presented();
     }
   }
 
@@ -4260,6 +4340,7 @@ class AppController extends ChangeNotifier {
         }
         notifyListeners();
       }
+      read?.presented();
       done.complete();
     }());
     return done.future;
@@ -5061,6 +5142,12 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _inventoryFlight?.presented();
+    _phraseRead?.presented();
+    _accountRead?.presented();
+    for (final presentation in _operationPresentations.values) {
+      presentation.complete();
+    }
+    _operationPresentations.clear();
     _walletLockObservation?.settle(false);
     _settingsPresentation = null;
     _settingsNavigation = null;

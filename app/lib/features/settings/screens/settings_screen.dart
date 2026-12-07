@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../wallet/native/account_avatar_client.dart';
 import '../../wallet/native/vault_client.dart';
+import '../../wallet/screens/wallet_entry_public_screen.dart';
 import '../../../core/native/app_version_client.dart';
 import '../../connectivity/native/connection_state_client.dart';
 import '../../connectivity/presentation/device_check_projection.dart';
@@ -48,10 +49,14 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.connectionState,
+    this.onBack,
+    this.backIdentifier = VaultSemanticIds.actionBack,
   });
 
   final AppController controller;
   final ConnectionStateController? connectionState;
+  final VoidCallback? onBack;
+  final String backIdentifier;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -528,12 +533,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: 'Settings',
             handlesSystemBack: false,
             animateContent: false,
-            backFenced: controller.busy || controller.accountNames.busy,
-            onBack: () {
-              if (!controller.busy && !controller.accountNames.busy) {
-                controller.selectSection(AppSection.home);
-              }
-            },
+            backFenced:
+                widget.onBack == null &&
+                (controller.busy || controller.accountNames.busy),
+            navigationControl: widget.onBack == null
+                ? null
+                : BackChevron(
+                    onPressed: widget.onBack,
+                    identifier: widget.backIdentifier,
+                  ),
+            onBack:
+                widget.onBack ??
+                () {
+                  if (!controller.busy && !controller.accountNames.busy) {
+                    controller.selectSection(AppSection.home);
+                  }
+                },
             content: [
               _ProfileCard(
                 name: profile.name,
@@ -1513,6 +1528,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   bool _reading = false;
   bool _readAgain = false;
   bool _applying = false;
+  bool _applyingInactive = false;
   Completer<void>? _readFinished;
   Completer<void>? _readResume;
   int _readGeneration = 0;
@@ -1534,6 +1550,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   }
 
   void _controllerChanged() {
+    if (_applying && !widget.controller.isActive) _applyingInactive = true;
     // Even a completed native OS prompt can precede Flutter's focus return.
     // A read interrupted by inactivity needs a fresh authoritative observation.
     if (_reading && !widget.controller.isActive) _readAgain = true;
@@ -1602,7 +1619,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
     }
   }
 
-  Future<void> _apply(Future<void> Function() action) async {
+  Future<void> _apply(Future<void> Function(Future<void>) action) async {
     if (_applying || !widget.controller.canManageWalletSecurity) {
       return;
     }
@@ -1611,12 +1628,15 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       // OS action is pending. Keep the known row until the fresh readback.
       ++_readGeneration;
       _applying = true;
+      _applyingInactive = false;
     });
+    final presentation = Completer<void>();
     try {
-      await action();
+      await action(presentation.future);
       if (mounted) await _refresh();
     } finally {
       if (mounted) setState(() => _applying = false);
+      presentation.complete();
     }
   }
 
@@ -1625,6 +1645,11 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
     listenable: widget.controller,
     builder: (context, _) {
       final controller = widget.controller;
+      if (_applying && _applyingInactive) {
+        return const WalletEntryPublicScreen(
+          state: WalletEntryPublicState.waiting,
+        );
+      }
       final settings = _epoch == controller.walletPresentationEpoch
           ? _settings
           : null;
@@ -1668,8 +1693,13 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                   value: settings?.credentialLabel,
                   identifier: VaultSemanticIds.settingsChangePasscode,
                   onPressed: active
-                      ? () =>
-                            unawaited(_apply(controller.changeVaultCredential))
+                      ? () => unawaited(
+                          _apply(
+                            (presentation) => controller.changeVaultCredential(
+                              resultPresentation: presentation,
+                            ),
+                          ),
+                        )
                       : null,
                 ),
               ],
@@ -1718,9 +1748,11 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                                 settings.biometricEnabled)
                         ? (_) => unawaited(
                             _apply(
-                              () => controller.configureVaultBiometrics(
-                                biometricName: settings.biometricName,
-                              ),
+                              (presentation) =>
+                                  controller.configureVaultBiometrics(
+                                    biometricName: settings.biometricName,
+                                    resultPresentation: presentation,
+                                  ),
                             ),
                           )
                         : null,

@@ -2105,6 +2105,68 @@ void main() {
     );
   });
 
+  for (final end in ['ready', 'inactive', 'cancel', 'failure']) {
+    test(
+      'signing presentation follows checked response or $end failure adoption',
+      () async {
+        final finish = Completer<Map<String, dynamic>>();
+        final value = rig(finishReply: finish);
+        await value.controller.start();
+        await value.scanReady();
+        await value.reviewReady();
+        final approval = value.controller.approve();
+        var shown = false;
+        unawaited(
+          value.controller.resultPresentation!.then((_) => shown = true),
+        );
+        await value.flush();
+        expect(shown, isFalse);
+        expect(value.controller.phase, RequestPhase.authorizing);
+        if (end == 'inactive') {
+          value.controller.onLifecycle(AppLifecycleState.inactive);
+        }
+        if (end == 'cancel' || end == 'failure') {
+          finish.complete(
+            _event(value.id!, 'error', {
+              'code': end == 'cancel' ? 'cancelled' : 'resource_limit',
+            }),
+          );
+        } else {
+          finish.complete({
+            'version': 1,
+            'id': value.id!,
+            'phase': 'response',
+            'displayId': _display,
+            'frameCount': 2,
+            'lifetime': {'kind': 'timed', 'remainingMs': 1200},
+          });
+        }
+        if (end == 'inactive') {
+          await value.flush();
+          expect(shown, isFalse);
+          expect(value.controller.response, isNull);
+          value.controller.onLifecycle(AppLifecycleState.resumed);
+        }
+        await approval;
+        await value.flush();
+        expect(shown, isTrue);
+        expect(value.controller.resultPresentation, isNull);
+        expect(
+          value.controller.phase,
+          end == 'cancel'
+              ? RequestPhase.reviewing
+              : end == 'failure'
+              ? RequestPhase.idle
+              : RequestPhase.responded,
+        );
+        expect(
+          value.calls.where((call) => call.method == 'finishSharedSpend'),
+          hasLength(1),
+        );
+      },
+    );
+  }
+
   test(
     'a resource error during authorization keeps the signing warning',
     () async {

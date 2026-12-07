@@ -285,6 +285,8 @@ final class SharedRequestController extends ChangeNotifier {
   int _generation = 0;
   int _budgetGeneration = 0;
   int _approvalAttempt = 0;
+  Completer<void>? _approvalPresentation;
+  Future<void>? get resultPresentation => _approvalPresentation?.future;
   bool _active = true;
   bool _disposed = false;
   bool _cleanupFault = false;
@@ -1317,6 +1319,7 @@ final class SharedRequestController extends ChangeNotifier {
     final operationId = current.id;
     final reviewLifetime = _budget?.lifetime;
     final reviewDeadline = _budget?.deadline;
+    final presentation = _approvalPresentation = Completer<void>();
 
     phase = RequestPhase.authorizing;
     message = null;
@@ -1449,6 +1452,11 @@ final class SharedRequestController extends ChangeNotifier {
         }
         _recordFailure(failure);
         await close(message: _failureMessage(failure, signing: true));
+      }
+    } finally {
+      if (!presentation.isCompleted) presentation.complete();
+      if (identical(_approvalPresentation, presentation)) {
+        _approvalPresentation = null;
       }
     }
   }
@@ -2134,6 +2142,10 @@ final class SharedRequestController extends ChangeNotifier {
   @override
   void dispose() {
     _retainedResponseTimer?.cancel();
+    final presentation = _approvalPresentation;
+    if (presentation != null && !presentation.isCompleted) {
+      presentation.complete();
+    }
     _disposed = true;
     _clearBudget();
     unawaited(_events.cancel());

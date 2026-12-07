@@ -8,6 +8,88 @@ import 'setup_backup_flow_test.dart'
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('setup presentation follows first word and quiz owners without ending their native purpose', () async {
+    final native = BackupClient();
+    final flow = SetupFlowController(native);
+    addTearDown(flow.dispose);
+    final running = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
+    await flush();
+    native.next = native.receipt(SetupFlowPhase.backupIntroduction, 3);
+    final continuing = flow.continueFlow();
+    var introduced = false;
+    flow.resultPresentation!.then((_) => introduced = true);
+    await continuing;
+    await flush();
+    expect(introduced, isTrue);
+    final introduction = flow.publicFrame!;
+    expect(flow.lastPublicFrame, same(introduction));
+    native.next = native.receipt(SetupFlowPhase.wordsReady, 4);
+    final reveal = flow.continueBackup(SetupBackupAction.revealWords);
+    var wordsReady = false;
+    flow.resultPresentation!.then((_) => wordsReady = true);
+    await reveal;
+    await flush();
+    expect(wordsReady, isFalse);
+    expect(flow.lastPublicFrame, same(introduction));
+    flow.wordsPublished(introduction);
+    await flush();
+    expect(wordsReady, isFalse);
+    final words = flow.publicFrame!;
+    flow.wordsPublished(words);
+    await flush();
+    expect(wordsReady, isTrue);
+    expect(flow.ownsWordDisplay(words), isTrue);
+    native.next = SetupFlowSnapshot(
+      id: words.id,
+      generation: words.generation,
+      revision: 5,
+      phase: SetupFlowPhase.quizReady,
+      round: 1,
+      triesLeft: 3,
+    );
+    final quiz = flow.startQuiz(words, () async {});
+    var quizReady = false;
+    flow.resultPresentation!.then((_) => quizReady = true);
+    await quiz;
+    flow.wordsPublished(words);
+    await flush();
+    expect(quizReady, isFalse);
+    flow.quizPublished(flow.publicFrame!);
+    await flush();
+    expect(quizReady, isTrue);
+    expect(flow.lastPublicFrame, same(introduction));
+    await flow.cancel();
+    expect(await running, RecoveryOutcome.cancelled);
+  });
+
+  test(
+    'terminal setup keeps only public lock paint until caller adopts inventory',
+    () async {
+      final native = BackupClient();
+      final flow = SetupFlowController(native);
+      addTearDown(flow.dispose);
+      final running = flow.run(
+        RecoveryMode.restore,
+        RecoveryProfile.iosKeychain,
+      );
+      await flush();
+      final lock = flow.publicFrame!;
+      native.next = native.receipt(SetupFlowPhase.completed, 3);
+      final continuation = flow.continueFlow();
+      var shown = false;
+      flow.resultPresentation!.then((_) => shown = true);
+      await continuation;
+      expect(await running, RecoveryOutcome.completed);
+      await flush();
+      expect(flow.publicFrame, isNull);
+      expect(flow.lastPublicFrame, same(lock));
+      expect(shown, isFalse);
+      flow.resultPresented();
+      await flush();
+      expect(shown, isTrue);
+      expect(flow.canEdit, isFalse);
+    },
+  );
   test('show again uses a fresh wordsReady revision; an old borrow cannot cancel or fail its successor', () async {
     final native = BackupClient();
     final flow = SetupFlowController(native);

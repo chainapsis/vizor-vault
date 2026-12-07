@@ -575,9 +575,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
-  Widget _setupPublicFrame(SetupFlowSnapshot frame) {
+  Widget _setupPublicFrame(SetupFlowSnapshot frame, {bool inert = false}) {
     final flow = controller.setupFlow;
-    final back = controller.setupFlowCanGoBack
+    final back = controller.setupFlowCanGoBack || inert
         ? () => unawaited(_goBack())
         : null;
     VoidCallback? action(SetupBackupAction value) =>
@@ -668,6 +668,72 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     ),
   );
 
+  Widget _setupGround() {
+    final last = controller.setupFlow.lastPublicFrame;
+    final Widget ground;
+    if (last != null && controller.stage != AppStage.welcome) {
+      ground = _setupPublicFrame(last, inert: true);
+    } else if (controller.stage == AppStage.welcome) {
+      return _welcome(inert: true);
+    } else {
+      return _preparation(inert: true);
+    }
+    return ExcludeSemantics(
+      child: ExcludeFocus(child: IgnorePointer(child: ground)),
+    );
+  }
+
+  Widget _welcome({bool inert = false}) => ScanPresentationCommit(
+    binding: controller.setupInterruptionReceipt,
+    onRendered: controller.acknowledgeSetupInterruption,
+    child: ExcludeSemantics(
+      excluding: inert,
+      child: ExcludeFocus(
+        excluding: inert,
+        child: IgnorePointer(
+          ignoring: inert,
+          child: WelcomeScreen(
+            onBack: controller.hasWalletAdditionRoute
+                ? () => unawaited(_goBack())
+                : null,
+            onCreate: controller.busy
+                ? null
+                : () => _begin(RecoveryMode.create),
+            onRestore: controller.busy
+                ? null
+                : () => _begin(RecoveryMode.restore),
+            notice: controller.hasWalletAdditionRoute
+                ? null
+                : AppCopy.optional(
+                    controller.recoveryMessage ?? controller.retirementMessage,
+                  ),
+            onReviewExposure:
+                controller.recoveryMessage ==
+                        AppMessage.recoveryScreenshotExposure &&
+                    controller.canOpenRecoveryGuide
+                ? () => unawaited(controller.reviewRecoveryWordExposure())
+                : null,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _preparation({bool inert = false}) => ExcludeSemantics(
+    excluding: inert,
+    child: ExcludeFocus(
+      excluding: inert,
+      child: IgnorePointer(
+        ignoring: inert,
+        child: SetupPreparationScreen(
+          controller: controller,
+          connections: widget.connectionState ?? controller.connections,
+          checking: controller.stage == AppStage.protection,
+        ),
+      ),
+    ),
+  );
+
   Widget _buildShell(BuildContext context) => SetupProgressScope(
     listenable: controller,
     shouldReset: () => controller.stage == AppStage.welcome,
@@ -708,40 +774,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           child: switch (controller.stage) {
             _ when controller.setupFlow.publicFrame != null =>
               _setupPublicFrame(controller.setupFlow.publicFrame!),
-            _ when controller.recoveryPresentationCovered => const Scaffold(),
+            _ when controller.recoveryPresentationCovered => _setupGround(),
             _ when controller.preparingWalletEntry =>
               const WalletEntryPublicScreen(
                 state: WalletEntryPublicState.waiting,
               ),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),
-            AppStage.welcome => ScanPresentationCommit(
-              binding: controller.setupInterruptionReceipt,
-              onRendered: controller.acknowledgeSetupInterruption,
-              child: WelcomeScreen(
-                onBack: controller.hasWalletAdditionRoute
-                    ? () => unawaited(_goBack())
-                    : null,
-                onCreate: controller.busy
-                    ? null
-                    : () => _begin(RecoveryMode.create),
-                onRestore: controller.busy
-                    ? null
-                    : () => _begin(RecoveryMode.restore),
-                notice: controller.hasWalletAdditionRoute
-                    ? null
-                    : AppCopy.optional(
-                        controller.recoveryMessage ??
-                            controller.retirementMessage,
-                      ),
-                onReviewExposure:
-                    controller.recoveryMessage ==
-                            AppMessage.recoveryScreenshotExposure &&
-                        controller.canOpenRecoveryGuide
-                    ? () => unawaited(controller.reviewRecoveryWordExposure())
-                    : null,
-              ),
-            ),
+            AppStage.welcome => _welcome(),
             AppStage.checklist when controller.setupIntroductionPending =>
               HowItWorksScreen(
                 another: controller.hasWalletAdditionRoute,
@@ -750,11 +790,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                     ? null
                     : controller.continueSetupIntroduction,
               ),
-            AppStage.checklist || AppStage.protection => SetupPreparationScreen(
-              controller: controller,
-              connections: widget.connectionState ?? controller.connections,
-              checking: controller.stage == AppStage.protection,
-            ),
+            AppStage.checklist || AppStage.protection => _preparation(),
             AppStage.offlineUpdate => OfflineUpdateScreen(
               onDone: controller.closeOfflineUpdate,
             ),
@@ -767,6 +803,16 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.phraseView => PhraseScreen(
               controller: controller,
               accountName: controller.accountDisplayName,
+              preparing: controller.phraseFromStorage
+                  ? StorageScreen(controller: controller)
+                  : controller.section == AppSection.settings
+                  ? SettingsScreen(
+                      controller: controller,
+                      connectionState: widget.connectionState,
+                      onBack: () => unawaited(controller.closePhraseView()),
+                      backIdentifier: VaultSemanticIds.phraseClose,
+                    )
+                  : _mainShell(),
               wordClient: widget.wordClient,
               registerWordRetirement: _registerWordRetirement,
             ),

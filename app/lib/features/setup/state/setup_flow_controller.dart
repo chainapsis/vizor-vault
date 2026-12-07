@@ -17,6 +17,32 @@ final class SetupFlowController extends ChangeNotifier {
   SetupFlowSnapshot? _owner;
   SetupFlowSnapshot? _publicFrame;
   SetupFlowSnapshot? get publicFrame => _publicFrame;
+  SetupFlowSnapshot? _lastPublicFrame;
+  SetupFlowSnapshot? get lastPublicFrame => _lastPublicFrame;
+  Completer<void>? _resultPresentation;
+  Future<void>? get resultPresentation => _resultPresentation?.future;
+
+  /// Completes local public readiness, never a native display acknowledgment.
+  void resultPresented() {
+    final presentation = _resultPresentation;
+    _resultPresentation = null;
+    if (presentation != null && !presentation.isCompleted) {
+      presentation.complete();
+    }
+  }
+
+  void wordsPublished(SetupFlowSnapshot frame) {
+    if (identical(_publicFrame, frame) && ownsWordDisplay(frame)) {
+      resultPresented();
+    }
+  }
+
+  void quizPublished(SetupFlowSnapshot frame) {
+    if (identical(_publicFrame, frame) && ownsQuiz(frame)) {
+      resultPresented();
+    }
+  }
+
   bool get active => _terminal != null;
   Future<RecoveryOutcome>? get result => _terminal?.future;
   bool _nativeCovered = false;
@@ -73,6 +99,8 @@ final class SetupFlowController extends ChangeNotifier {
     _wordPreparationPhase = SetupFlowPhase.backupIntroduction;
     _owner = null;
     _publicFrame = null;
+    _lastPublicFrame = null;
+    resultPresented();
     _cancelRequested = false;
     _saveRequested = false;
     _cancellation = null;
@@ -218,6 +246,8 @@ final class SetupFlowController extends ChangeNotifier {
   Future<void> _continue(Future<SetupFlowSnapshot> Function() invoke) async {
     if (_advancing) return;
     final terminal = _terminal;
+    resultPresented();
+    _resultPresentation = Completer<void>();
     _advancing = true;
     _nativeCovered = true;
     _notify();
@@ -237,6 +267,15 @@ final class SetupFlowController extends ChangeNotifier {
       if (identical(_terminal, terminal)) {
         _advancing = false;
         _notify();
+      }
+      if (identical(_terminal, terminal) &&
+          !terminal!.isCompleted &&
+          _publicFrame != null &&
+          !const {
+            SetupFlowPhase.wordsReady,
+            SetupFlowPhase.quizReady,
+          }.contains(_publicFrame!.phase)) {
+        resultPresented();
       }
     }
   }
@@ -361,6 +400,15 @@ final class SetupFlowController extends ChangeNotifier {
     }
     if (frame.quizCleanupUncertain == true) cleanupUncertain = true;
     _owner = frame;
+    if (const {
+      SetupFlowPhase.lockChoice,
+      SetupFlowPhase.backupIntroduction,
+      SetupFlowPhase.backupExhausted,
+      SetupFlowPhase.backupConfirmed,
+      SetupFlowPhase.saving,
+    }.contains(frame.phase)) {
+      _lastPublicFrame = frame;
+    }
     if (frame.phase == SetupFlowPhase.backupIntroduction) {
       biometricReminder = frame.biometricNotice == SetupBiometricNotice.later;
     }
@@ -478,6 +526,7 @@ final class SetupFlowController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    resultPresented();
     unawaited(cancel());
     super.dispose();
   }

@@ -14,6 +14,7 @@ import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
@@ -91,6 +92,79 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        '${platform.name} signing settings keeps centered cover through readback ${brightness.name}',
+        (tester) async {
+          final view = (
+            name: '${platform.name}-375-${brightness.name}',
+            size: const Size(375, 812),
+            textScale: 1.0,
+            brightness: brightness,
+          );
+          final reply = Completer<VaultSigningConfigurationOutcome>();
+          final readback = Completer<VaultSigningSettings>();
+          var hold = false;
+          final (rig, boundary) = await mount(
+            tester,
+            viewport: view,
+            platform: platform,
+            read: () => hold ? readback.future : Future.value(_pin),
+          );
+          rig.vault.onConfigureSigningSettings = (_) => reply.future;
+          await open(tester);
+          await chooseBoth(tester);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'signing-settings-origin',
+            viewport: view,
+            primaryControls: const [],
+            evidence: const {
+              'scope': 'Public fixture only; no OS biometric prompt evidence',
+            },
+          );
+          hold = true;
+          await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+          await tester.pump();
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          await tester.pump();
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          reply.complete(VaultSigningConfigurationOutcome.configured);
+          await tester.pumpAndSettle();
+          final cover = find.byType(WalletEntryPublicScreen);
+          expect(cover, findsOneWidget);
+          final mark = find.descendant(of: cover, matching: find.byType(Image));
+          expect(tester.getSize(mark), const Size(88, 88));
+          expect(tester.getRect(mark).center, tester.getRect(cover).center);
+          expect(
+            find.descendant(of: cover, matching: find.byType(Text)),
+            findsNothing,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningSave),
+            findsNothing,
+          );
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'signing-settings-readback-cover',
+            viewport: view,
+            primaryControls: const [],
+            evidence: const {
+              'scope': 'Public fixture held readback after synthetic inactivity; no OS prompt evidence',
+            },
+          );
+          readback.complete(_both);
+          await tester.pumpAndSettle();
+          expect(find.byType(WalletEntryPublicScreen), findsNothing);
+          expect(
+            checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+            isTrue,
+          );
+        },
+      );
+    }
     final biometricName = platform == TargetPlatform.iOS
         ? 'Face ID'
         : 'Fingerprint';
