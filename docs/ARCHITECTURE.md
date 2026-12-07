@@ -506,7 +506,10 @@ name metadata at key 21 remains deferred.
 Use the canonical [message schemas](../crates/vault-protocol/PROTOCOL.md#message-schemas)
 and [hash definitions](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
 Do not redeclare preimages or invent compatibility formats here. Mobile signing
-intake admits only `vv-round-request`; TEX dependencies travel inside rounds.
+intake admits `vv-round-request` and, behind its
+[setting](SECURITY.md#experimental-post-quantum-transparent-signing),
+`vv-pq-request`; one round owner carries either. TEX dependencies travel inside
+rounds.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.
 

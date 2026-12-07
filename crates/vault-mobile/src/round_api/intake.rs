@@ -54,7 +54,7 @@ impl RoundIntakeContext {
     fn prior(&self) -> Option<Arc<ComputedSigningPrefix>> {
         match &self.lineage {
             ActiveLineage::RoundZero => None,
-            ActiveLineage::Continuation(anchor) => Some(Arc::clone(&anchor.accepted.prefix)),
+            ActiveLineage::Continuation(anchor) => anchor.accepted.prefix.continuation(),
         }
     }
 }
@@ -126,6 +126,18 @@ fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
     }
 }
 
+pub(super) fn map_receive(fragment: &str, error: vault_protocol::Error) -> VaultNativeStatus {
+    if matches!(
+        error,
+        vault_protocol::Error::InvalidUrType | vault_protocol::Error::UnsupportedRequest
+    ) && crate::native_ur_message_type(fragment.as_bytes()) == 8
+    {
+        VaultNativeStatus::UnsupportedVersion
+    } else {
+        map_intake_transport(error)
+    }
+}
+
 struct IntakeReceiveWorker {
     scan: [u8; HANDLE_BYTES],
     request_retire: [u8; HANDLE_BYTES],
@@ -136,7 +148,7 @@ struct IntakeReceiveWorker {
     preserves_eligible_prior: bool,
     progress: RoundScanProgress,
     context: Option<RoundIntakeContext>,
-    reassembler: Option<SigningRoundRequestReassembler>,
+    reassembler: Option<RoundReassembler>,
     probe: Option<WorkerPayloadProbe>,
     claim: Option<RoundWorkerClaim>,
     armed: bool,
@@ -145,7 +157,7 @@ struct IntakeReceiveWorker {
 impl IntakeReceiveWorker {
     fn new(
         context: RoundIntakeContext,
-        reassembler: SigningRoundRequestReassembler,
+        reassembler: RoundReassembler,
         claim: RoundWorkerClaim,
     ) -> Self {
         let scan = context.scan;
@@ -172,30 +184,15 @@ impl IntakeReceiveWorker {
             .expect("intake worker retains context")
     }
 
-    fn receive(
-        &mut self,
-        fragment: &str,
-    ) -> Result<SigningRoundRequestReceiveStatus, VaultNativeStatus> {
+    fn receive(&mut self, fragment: &str) -> Result<RoundReceived, VaultNativeStatus> {
         let now = Instant::now().saturating_duration_since(self.context().opened_at);
         self.reassembler
             .as_mut()
             .expect("intake worker retains reassembler")
             .receive(fragment, now)
-            .map_err(|error| {
-                if matches!(
-                    error,
-                    vault_protocol::Error::InvalidUrType
-                        | vault_protocol::Error::UnsupportedRequest
-                ) && crate::native_ur_message_type(fragment.as_bytes()) == 8
-                {
-                    VaultNativeStatus::UnsupportedVersion
-                } else {
-                    map_intake_transport(error)
-                }
-            })
     }
 
-    fn take_payload(&mut self) -> (RoundIntakeContext, SigningRoundRequestReassembler) {
+    fn take_payload(&mut self) -> (RoundIntakeContext, RoundReassembler) {
         (
             self.context.take().expect("intake worker retains context"),
             self.reassembler
@@ -521,11 +518,7 @@ fn scan_begin_admission(
         _ => return Err(VaultNativeStatus::Pending),
     };
     let terminal_cancel = lineage.terminal_cancel(fresh_terminal);
-    let reassembler = if lifetime.deadline().is_some() {
-        SigningRoundRequestReassembler::new()
-    } else {
-        SigningRoundRequestReassembler::new_untimed()
-    };
+    let reassembler = RoundReassembler::new(lifetime);
     let collecting = RoundIntakePhase::Collecting(RoundIntakeCollecting {
         context: RoundIntakeContext {
             scan,
@@ -588,11 +581,7 @@ pub(crate) fn adopt_unified_supported_locked(
     let terminal_cancel =
         unified_scan_api::fresh_handle_distinct_from(&[neutral.bytes, scan, request_retire])?;
     let unified = unified_scan_api::take_transfer_locked(session, neutral);
-    let reassembler = if unified.lifetime.deadline().is_some() {
-        SigningRoundRequestReassembler::new()
-    } else {
-        SigningRoundRequestReassembler::new_untimed()
-    };
+    let reassembler = RoundReassembler::new(unified.lifetime);
     let lifetime = unified.lifetime;
     let selection = unified.selection;
     let collecting = RoundIntakePhase::Collecting(RoundIntakeCollecting {
@@ -781,7 +770,7 @@ pub fn scan_frame(
     let (mut context, reassembler) = worker.take_payload();
     let deadline = context.deadline;
     let (status, next_phase) = match received {
-        SigningRoundRequestReceiveStatus::Pending {
+        RoundReceived::Pending {
             unique_fragments,
             expected_fragments,
         } => {
@@ -802,7 +791,7 @@ pub fn scan_frame(
                 }),
             )
         }
-        SigningRoundRequestReceiveStatus::Duplicate {
+        RoundReceived::Duplicate {
             unique_fragments,
             expected_fragments,
         } => {
@@ -823,9 +812,9 @@ pub fn scan_frame(
                 }),
             )
         }
-        SigningRoundRequestReceiveStatus::Complete(request) => {
+        RoundReceived::Complete(request) => {
             context.progress = completed_progress(context.progress)?;
-            let request_identity = RoundRequestIdentity::from_request(&request)?;
+            let request_identity = request.identity()?;
             (
                 RoundScanFrameStatus::RequestReady {
                     unique_fragments: context.progress.unique,
@@ -833,7 +822,7 @@ pub fn scan_frame(
                 },
                 RoundIntakePhase::AwaitingCameraStop(RoundIntakeDecoded {
                     context,
-                    request: *request,
+                    request,
                     request_identity,
                     classification: RoundRequestClassification::Ordinary,
                 }),

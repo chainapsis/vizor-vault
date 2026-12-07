@@ -11,9 +11,9 @@ starting and ending with a letter or digit. The current UR types are:
 - `vv-pq-request` / `vv-pq-response`, experimental; see
   [post-quantum transparent messages](#vv-pq-request-and-vv-pq-response)
 
-The families above are the SDK codecs. The Vault accepts only
-`vv-round-request` for signing intake. The retired flat `vv-sign-*` and
-`vv-batch-*` types have no codec and are refused; see
+The families above are the SDK codecs. The Vault accepts `vv-round-request` for
+signing intake, and `vv-pq-request` while its setting is on. The retired flat
+`vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
 `ur:bytes`, numeric message kinds, account pairing envelopes, linked-TEX
@@ -320,8 +320,9 @@ unreviewed extra operation.
 One experimental post-quantum transparent payment, behind its own
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 These families are separate from signing rounds and change none of their types
-or limits. `vault-pq` reviews and signs the request; no mobile intake adopts it
-yet, so a scanned header keeps the refusal of an unknown `vv-*` type.
+or limits. A scanned header is classified for native code as the round message
+in the same role, so a request takes the round's native route and a response is
+refused as a round response is.
 
 Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:pczt bstr,
 6:funding [bstr]}`. `pczt` is an unsigned PCZT v3 of at most 8 KiB. `funding`
@@ -338,7 +339,7 @@ canonical body is 7,890 bytes: 20, 40 and 79 frames at the round response's
 Both families use the general message transport limits. A request keeps one
 fragment geometry for the entire scan.
 
-The signer refuses, before it signs:
+Review refuses, without the seed, and signing refuses again:
 
 - Mainnet, in the envelope, the selected account or the PCZT; any other account;
 - any other input count, a transparent input, an Ironwood or other bundle, a
@@ -347,14 +348,16 @@ The signer refuses, before it signs:
 - an encoding that differs from upstream's own encoding of the parsed PCZT;
 - a null outpoint, or a coin that the funding transaction does not contain;
 - an input whose key origin is missing, or names another seed, an account other
-  than 0, another profile or a derivation version other than 1, or whose
-  re-derived key does not own the coin;
+  than 0, another profile or a derivation version other than 1;
 - an output whose key origin fails the same checks, or whose key index is more
   than 10 above the spent key's;
 - expiry 0, above 499,999,999, or below Testnet's NU7 height.
 
-An output is change only when its key origin re-derives to the key that owns
-it. Every other output is reviewed with its address and amount. A
+A key origin claims that the account owns the coin or output it is on. Signing
+also re-derives each claimed key and refuses if one does not own what it is on.
+Every output is reviewed with its address and amount, and a claimed one as
+returning to the account; see
+[why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing). A
 post-quantum output is shown as the unified address of its one receiver. The
 fee is the spent value less every output.
 
@@ -404,7 +407,7 @@ information keys are never hash inputs.
   `SHA256("zcash-offline-signer/pq-transparent-review/v1" || NUL ||
   request_hash || signature_digest || input_value_u64_be || fee_u64_be ||
   expiry_u32_be || output_count_u32_be || outputs)`. Each output is
-  `kind_u8 || change_u8 || value_u64_be || address_length_u32_be || address`,
+  `kind_u8 || claimed_u8 || value_u64_be || address_length_u32_be || address`,
   with kind `1` transparent or `2` post-quantum. This hash stays on the device.
 - **Spend review**: `SHA256("zcash-offline-signer/spend-review/v3" || NUL ||
   encode_review_cbor(review))`. Schema 3 is the only review schema.
@@ -474,14 +477,16 @@ UR types retain local `UnsupportedRequest` (`22`) and their existing guidance.
 There is no fallback to an older namespace or decoder.
 
 Network and account binding, ownership, proprietary metadata and policy must all
-pass before review or authentication. Refusal signs zero times and emits no
+pass before review or authentication, except that post-quantum ownership is
+[proven at signing](#vv-pq-request-and-vv-pq-response). Refusal signs zero times and emits no
 response QR. Other existing local refusals remain `InvalidInput`,
 `ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
 `OneTimeAddressVerificationDisabled` (`21`), `UnsupportedSapling`,
 `ConsensusBranchExpiry`, `ExpiryOutOfRange` (`30`) and the [pool policy](#pool-policy) refusals. These are
 local UI statuses, not wire messages. `PqTransparentSigningDisabled` (`31`) is
-reserved for the [post-quantum transparent signing](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-setting. Post-quantum review and signing return it when the setting is off.
+the refusal of a post-quantum request while its
+[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
+is off.
 
 Account and request admission supports account index 0 only. Shielded and
 transparent ownership is re-derived from the selected account. Transparent
