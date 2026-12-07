@@ -420,8 +420,11 @@ empty plate over stationary Home.
 PIN and app-password entry may render in Flutter only under the
 [credential-entry security contract](docs/SECURITY.md#flutter-credential-entry),
 including its own numeric keypad, obscured password fields and input disposal.
-Keep all 24 words, backup quiz, recovery-word entry and extra-word screens native
-pending that contract's second-phase decision. Privacy cover/capture handling,
+The 24-word display may render in Flutter only under the
+[recovery-word display contract](docs/SECURITY.md#flutter-recovery-word-display),
+with position-only semantics. The backup quiz uses the same display-word
+exception and its platform-specific accessibility rules. Keep recovery-word
+entry and extra-word screens native. Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 
 The shared PIN/password components render through the global credential route;
@@ -521,7 +524,8 @@ while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
 uses opaque ground, never a captured secret image. Creation's covered-word
 introduction, Check your paper and Backup confirmed use the shared Flutter
 scaffold under the same native owner. Render only fixed decorative placeholders
-before Show words; all actual words, quiz choices, draft and proof stay native.
+before Show words. Individual display words and quiz choices use the bounded
+Flutter exception above; draft authority and completion proof stay native.
 Each public action waits for its exact rendered-frame ACK. Restore keeps its
 native word-24/checksum/Continue form through its covered-word busy state.
 Match the shared roles, palette, scale and progress. For creation and restore,
@@ -603,8 +607,8 @@ Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
 
 Show **Your secret passphrase** with the words covered until **Show words**.
 Show all 24 numbered words in one scrolling grid, in row order.
-The covered public preview mirrors the native grid using constant masks; reveal
-keeps its card geometry while the words remain entirely native. In Settings,
+The covered public preview uses constant masks; reveal keeps its card geometry
+under the recovery-word display security exception above. In Settings,
 place **Your Secret Passphrase** in the navigation bar using headline 17/22
 semibold, with the selected vault name as a centered 16/21 semibold body eyebrow.
 Show no additional paper instruction. Keep the shield note **Anyone who sees
@@ -1040,9 +1044,10 @@ uses top-aligned source hero/title spacing of 24 pt, subtitle gap of 10 pt,
 card gap of 28 pt, a raised 24 pt selected-vault card and full 24 pt page sides.
 Its existing exact selected-PIN and attempt-bound slider remain unchanged.
 
-Native phrase and hidden-vault headers have 10 pt sides, 48 pt control slots
-and a growing system headline title. Phrase keeps all 24 words in one native
-grid; the complete range and count stack before either label fragments. Hidden
+Phrase and hidden-vault headers have 10 pt sides, 48 pt control slots
+and a growing system headline title. Phrase keeps all 24 words in one grid
+under the recovery-word display security exception above; the complete range
+and count stack before either label fragments. Hidden
 entry groups each native masked field in a raised 16 pt card, with a footnote
 label, body input and 3 pt focus border. Animate only its public border color
 over 180 ms with the shared ease-out; Reduce Motion applies it immediately.
