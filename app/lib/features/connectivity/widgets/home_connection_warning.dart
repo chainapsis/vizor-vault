@@ -232,7 +232,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 key: const ValueKey('connection-remediation-body'),
                 child: EdgeFade.whenScrollable(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(bottom: VaultSpace.sm),
+                    padding: const EdgeInsets.only(
+                      top: EdgeFade.topHeight,
+                      bottom: VaultSpace.sm,
+                    ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
