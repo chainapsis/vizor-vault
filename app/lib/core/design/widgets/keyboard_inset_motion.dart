@@ -7,8 +7,10 @@ final class KeyboardInsetMotion {
     this.endInset,
     this._from,
     this._to,
+    this.shownInset,
   );
   final double startInset, endInset, _from, _to;
+  final double shownInset;
 
   factory KeyboardInsetMotion.retarget({
     required double startInset,
@@ -19,7 +21,13 @@ final class KeyboardInsetMotion {
     final from = startInset == endInset
         ? target
         : previous?.progressAt(startInset) ?? (startInset > 0 ? 1.0 : 0.0);
-    return KeyboardInsetMotion._(startInset, endInset, from, target);
+    return KeyboardInsetMotion._(
+      startInset,
+      endInset,
+      from,
+      target,
+      endInset > 0 ? endInset : previous?.shownInset ?? startInset,
+    );
   }
 
   double progressAt(double inset) {
@@ -32,14 +40,22 @@ final class KeyboardInsetMotion {
   }
 }
 
-/// One compaction value for fields, mark, gaps and footer in the app host.
+/// One OS-driven progress value and keyboard endpoint for the app host.
 class KeyboardInsetScope extends InheritedWidget {
   const KeyboardInsetScope({
     super.key,
     required this.progress,
+    this.shownInset = 0,
     required super.child,
   });
   final double progress;
+  final double shownInset;
+
+  static double shownInsetOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<KeyboardInsetScope>()
+          ?.shownInset ??
+      0;
 
   static double progressOf(BuildContext context) =>
       context
@@ -49,5 +65,5 @@ class KeyboardInsetScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(KeyboardInsetScope oldWidget) =>
-      oldWidget.progress != progress;
+      oldWidget.progress != progress || oldWidget.shownInset != shownInset;
 }

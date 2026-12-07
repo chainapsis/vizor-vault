@@ -136,6 +136,8 @@ void main() {
   }
 
   Future<void> enter(WidgetTester tester, Finder field, String value) async {
+    await tester.ensureVisible(field);
+    await _paint(tester);
     await tester.tap(field);
     await _paint(tester);
     tester.testTextInput.enterText(value);
@@ -252,7 +254,7 @@ void main() {
               _outline(tester, errorField),
               tester.element(errorField).colors.danger,
             );
-            expect(tester.getSize(errorField).height, closeTo(64, .01));
+            expect(tester.getSize(errorField).height, closeTo(76, .01));
             expect(native.comparisons, 1);
             // Focus, reveal and rejected input do not constitute re-entry.
             await tester.tap(errorField);
@@ -294,7 +296,7 @@ void main() {
                 _outline(tester, finder),
                 isNot(tester.element(finder).colors.danger),
               );
-              expect(tester.getSize(finder).height, closeTo(64, .01));
+              expect(tester.getSize(finder).height, closeTo(76, .01));
             }
             expect(native.comparisons, 1);
             expect(controller.inputEnabled, isTrue);

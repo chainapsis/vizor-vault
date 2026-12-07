@@ -6,7 +6,6 @@ import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'pressable.dart';
-import 'keyboard_inset_motion.dart';
 
 /// Current password input only: no restoration or editing history.
 /// The route owns this controller and disposes it when its native owner retires.
@@ -397,7 +396,6 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final progress = KeyboardInsetScope.progressOf(context);
     final length = widget.controller.length;
     final caret = widget.controller._value.selection.extentOffset.clamp(
       0,
@@ -424,13 +422,8 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       behavior: HitTestBehavior.opaque,
       child: Container(
         key: _editorKey,
-        constraints: BoxConstraints(minHeight: 76 - 12 * progress),
-        padding: EdgeInsets.fromLTRB(
-          16,
-          10 - 2 * progress,
-          8,
-          7 - 5 * progress,
-        ),
+        constraints: const BoxConstraints(minHeight: 76),
+        padding: const EdgeInsets.fromLTRB(16, 10, 8, 7),
         decoration: ShapeDecoration(
           color: c.surface,
           shadows: VaultShadows.raised(c),
@@ -485,9 +478,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                           ),
                         ),
                         Padding(
-                          padding: EdgeInsets.symmetric(
-                            vertical: 4 - 3 * progress,
-                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 4),
                           child: ClipRect(
                             key: _viewportKey,
                             child: SelectionContainer.disabled(

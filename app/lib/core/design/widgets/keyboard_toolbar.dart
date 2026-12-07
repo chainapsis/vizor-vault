@@ -167,6 +167,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   @override
   Widget build(BuildContext context) {
     final body = KeyboardInsetScope(
+      shownInset: _motion?.shownInset ?? 0,
       progress:
           _motion?.progressAt(MediaQuery.viewInsetsOf(context).bottom) ?? 0,
       child: widget.child,

@@ -462,7 +462,7 @@ void main() {
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final setup in [false, true]) {
       testWidgets(
-        '${platform.name} Option A shares keyboard progress across mark fields and dock setup=$setup',
+        '${platform.name} Option B keeps cards fixed while body and dock follow keyboard setup=$setup',
         (tester) async {
           debugDefaultTargetPlatformOverride = platform;
           tester.view
@@ -494,7 +494,7 @@ void main() {
             for (final field in find.byType(VaultSecretTextField).evaluate()) {
               expect(
                 tester.getSize(find.byWidget(field.widget)).height,
-                closeTo(76 - 12 * t, .01),
+                closeTo(76, .01),
               );
             }
             if (!setup) {
@@ -507,14 +507,19 @@ void main() {
                       ),
                     )
                     .size,
-                closeTo(56 - 20 * t, .01),
+                closeTo(56, .01),
               );
             } else {
-              expect(tester.getRect(title).top, closeTo(restingTitleTop, .01));
+              expect(
+                tester.getRect(title).top,
+                closeTo(restingTitleTop - 8 * t, .01),
+              );
             }
             expect(tester.takeException(), isNull);
           }
           if (setup) {
+            await tester.testTextInput.receiveAction(TextInputAction.next);
+            await _paint(tester);
             expect(find.text('Both entries match'), findsOneWidget);
             final rule = tester.getRect(find.text('Both entries match'));
             final action = tester.getRect(
@@ -531,7 +536,7 @@ void main() {
             await _paint(tester, settleKeyboard: false);
             expect(
               tester.getSize(find.byType(VaultSecretTextField).first).height,
-              closeTo(76 - 12 * t, .01),
+              closeTo(76, .01),
             );
           }
           expect(tester.getRect(title).top, closeTo(restingTitleTop, .01));
@@ -659,7 +664,7 @@ void main() {
                   matching: find.byType(VaultLogoMetal),
                 ),
               );
-              expect(logo.top, greaterThanOrEqualTo(viewport.top));
+              expect(logo.bottom, lessThanOrEqualTo(viewport.top));
               expect(logo.bottom, lessThan(field.top));
             }
             if (scenario == 'confirmation at 200%') {
@@ -774,7 +779,7 @@ void main() {
             final field = tester.getRect(focused);
             expect(field.top, greaterThanOrEqualTo(viewport.top));
             expect(field.bottom, lessThanOrEqualTo(viewport.bottom - 12));
-            if (scale == 1) {
+            if (scale == 1 && target == 'confirmation') {
               expect(
                 tester.getRect(find.text('Both entries match')).bottom,
                 lessThanOrEqualTo(viewport.bottom - 12),
@@ -790,7 +795,7 @@ void main() {
     }
 
     testWidgets(
-      '${platform.name} current password keeps the native compact mark while IME is visible',
+      '${platform.name} current password scrolls its full-size mark above the body while IME is visible',
       (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         tester.view
@@ -823,8 +828,8 @@ void main() {
         await tester.pumpAndSettle();
         final logo = tester.getRect(mark);
         final title = tester.getRect(find.text('Enter your current password'));
-        expect(logo.height, 36);
-        expect(title.top - logo.bottom, closeTo(12, .01));
+        expect(logo.height, 56);
+        expect(title.top - logo.bottom, closeTo(28, .01));
         expect(actions, isEmpty);
         expect(submissions, isEmpty);
         tester.view.viewInsets = const FakeViewPadding();

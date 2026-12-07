@@ -41,8 +41,7 @@ class CredentialRouteForm extends StatefulWidget {
   State<CredentialRouteForm> createState() => _CredentialRouteFormState();
 }
 
-class _CredentialRouteFormState extends State<CredentialRouteForm>
-    with WidgetsBindingObserver {
+class _CredentialRouteFormState extends State<CredentialRouteForm> {
   Uint8List? _pin = Uint8List(6);
   int _count = 0;
   final _password = VaultPasswordController();
@@ -51,7 +50,20 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   final _confirmationFocus = FocusNode(debugLabel: 'CredentialConfirmation');
   final _primaryField = GlobalKey();
   final _confirmationField = GlobalKey();
-  final _passwordHeading = GlobalKey();
+  final _passwordTitle = GlobalKey();
+  final _passwordMark = GlobalKey();
+  final _passwordMessage = GlobalKey();
+  final _passwordScroll = _CredentialScrollController();
+  GlobalKey? _focusedPasswordField;
+  double _lastProgress = 0;
+  double _restOffset = 0;
+  double _anchorProgress = 0;
+  double _anchorOffset = 0;
+  int _scrollDirection = 0;
+  bool _revealRequested = true;
+  double? _lastViewport;
+  double? _lastViewportWidth;
+  TextScaler? _lastTextScaler;
   final _passwordRules = GlobalKey();
   final _passwordInputGroup = Object();
   late final VoidCallback _unregister;
@@ -59,8 +71,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   bool _focused = false;
   bool _feedbackAnimated = false;
   bool _feedbackDismissed = false;
-  bool _revealScheduled = false;
-  double _passwordRevealTail = 0;
   final _shake = GlobalKey<ShakerState>();
   Timer? _clock;
   final _elapsed = Stopwatch();
@@ -79,9 +89,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       frame.identity,
       _retire,
     );
-    WidgetsBinding.instance.addObserver(this);
-    _primaryFocus.addListener(_schedulePasswordReveal);
-    _confirmationFocus.addListener(_schedulePasswordReveal);
+    _primaryFocus.addListener(_passwordFocusChanged);
+    _confirmationFocus.addListener(_passwordFocusChanged);
     if (frame.remainingMs > 0) {
       _elapsed.start();
       _clock = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -90,120 +99,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     }
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _schedulePasswordReveal();
-  }
-
-  @override
-  void didChangeMetrics() => _schedulePasswordReveal();
-
-  @override
-  void didChangeTextScaleFactor() => _schedulePasswordReveal();
-
-  void _schedulePasswordReveal() {
-    if (_revealScheduled ||
-        !_enabled ||
-        frame.method != CredentialMethod.password ||
-        (!_primaryFocus.hasFocus && !_confirmationFocus.hasFocus)) {
+  void _passwordFocusChanged() {
+    if (!mounted || !_enabled || frame.method != CredentialMethod.password) {
       return;
     }
-    _revealScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _revealScheduled = false;
-      if (!mounted ||
-          !_enabled ||
-          (!_primaryFocus.hasFocus && !_confirmationFocus.hasFocus)) {
-        return;
-      }
-      final fieldContext =
-          (_confirmationFocus.hasFocus ? _confirmationField : _primaryField)
-              .currentContext;
-      if (fieldContext == null) return;
-      final field = fieldContext.findRenderObject();
-      final scrollable = Scrollable.maybeOf(fieldContext, axis: Axis.vertical);
-      final viewport = RenderAbstractViewport.maybeOf(field);
-      if (field is! RenderBox ||
-          !field.attached ||
-          scrollable == null ||
-          viewport == null ||
-          !scrollable.position.hasContentDimensions) {
-        return;
-      }
-      // The custom input client has no EditableText reveal behavior. Keep the
-      // label, entire input and reveal control clear of the visible body edge.
-      var rect = field.paintBounds.inflate(12);
-      final rules = _passwordRules.currentContext?.findRenderObject();
-      if (rules is RenderBox && rules.attached) {
-        final guidance = rect.expandToInclude(
-          MatrixUtils.transformRect(
-            rules.getTransformTo(field),
-            rules.paintBounds,
-          ).inflate(12),
-        );
-        // Keep guidance beside the focused input when both fit. At enlarged
-        // text sizes the whole form remains scrollable without hiding input.
-        if (guidance.height <= scrollable.position.viewportDimension) {
-          rect = guidance;
-        }
-      }
-      final heading = frame.isSetup
-          ? _passwordHeading.currentContext?.findRenderObject()
-          : null;
-      if (heading is RenderBox && heading.attached) {
-        final withHeading = rect.expandToInclude(
-          MatrixUtils.transformRect(
-            heading.getTransformTo(field),
-            heading.paintBounds,
-          ),
-        );
-        if (withHeading.height <= scrollable.position.viewportDimension) {
-          rect = withHeading;
-        }
-      }
-      final end = viewport
-          .getOffsetToReveal(field, 1, rect: rect, axis: Axis.vertical)
-          .offset;
-      final start = viewport
-          .getOffsetToReveal(field, 0, rect: rect, axis: Axis.vertical)
-          .offset;
-      final position = scrollable.position;
-      var target = position.pixels;
-      if (target < end) target = end;
-      if (target > start) target = start;
-      if (heading is RenderBox && heading.attached) {
-        final headingTop = viewport.getOffsetToReveal(heading, 0).offset;
-        final headingBottom = viewport
-            .getOffsetToReveal(
-              heading,
-              0,
-              rect: Rect.fromLTWH(
-                0,
-                heading.size.height,
-                heading.size.width,
-                0,
-              ),
-            )
-            .offset;
-        // If the title and required guidance cannot fit together, move the
-        // complete title past the pinned header instead of clipping a line.
-        if (headingTop < target && target < headingBottom) {
-          target = math.min(start, headingBottom);
-        }
-        final missingTail = target - position.maxScrollExtent;
-        if (missingTail > .01 &&
-            MediaQuery.viewInsetsOf(fieldContext).bottom > 0) {
-          // A short form needs only the measured tail that lets its complete
-          // title pass the header while keeping input and rules clear.
-          setState(() => _passwordRevealTail += missingTail);
-          _schedulePasswordReveal();
-          return;
-        }
-      }
-      target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
-      if (target != position.pixels) position.jumpTo(target);
-    });
+    if (_primaryFocus.hasFocus || _confirmationFocus.hasFocus) {
+      _focusedPasswordField = _confirmationFocus.hasFocus
+          ? _confirmationField
+          : _primaryField;
+      setState(() => _revealRequested = true);
+    }
   }
 
   void _retire() {
@@ -332,9 +237,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     },
   };
 
-  String? get _feedback {
+  String? get _feedback => _feedbackFor(_visibleFeedback);
+
+  String? _feedbackFor(CredentialFeedback feedback) {
     final password = frame.method == CredentialMethod.password;
-    return switch (_visibleFeedback) {
+    return switch (feedback) {
       CredentialFeedback.none => null,
       CredentialFeedback.biometricCancelled =>
         'Authentication was cancelled. Try again.',
@@ -390,21 +297,26 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         ],
       );
     }
-    final progress = frame.method == CredentialMethod.password
-        ? KeyboardInsetScope.progressOf(context)
-        : 0.0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (!frame.isSetup || frame.method == CredentialMethod.pin) ...[
           ExcludeSemantics(
             child: VaultLogoMetal(
-              size: VaultLogoMetal.promptSize - 20 * progress,
+              key: frame.method == CredentialMethod.password
+                  ? _passwordMark
+                  : null,
+              size: VaultLogoMetal.promptSize,
             ),
           ),
-          SizedBox(height: compact ? VaultSpace.xs : 28 - 16 * progress),
+          SizedBox(height: compact ? VaultSpace.xs : 28),
         ],
-        CredentialTitle(_prompt, availableWidth: width),
+        SizedBox(
+          key: frame.method == CredentialMethod.password
+              ? _passwordTitle
+              : null,
+          child: CredentialTitle(_prompt, availableWidth: width),
+        ),
         if (_detail case final detail?) ...[
           SizedBox(height: compact ? VaultSpace.xs : 10),
           Text(
@@ -694,6 +606,140 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     );
   }
 
+  double _passwordStatusHeight(BuildContext context, double width) {
+    var height = 42.0;
+    for (final feedback in CredentialFeedback.values) {
+      final text = _feedbackFor(feedback);
+      if (text == null) continue;
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: context.type.footnote),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: math.max(1, width));
+      height = math.max(height, painter.height);
+      painter.dispose();
+    }
+    return height;
+  }
+
+  Rect? _passwordContentRect(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached) return null;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return null;
+    return Rect.fromLTWH(
+      0,
+      viewport.getOffsetToReveal(box, 0).offset,
+      box.size.width,
+      box.size.height,
+    );
+  }
+
+  Widget _passwordScrollTail(
+    BuildContext context,
+    SliverConstraints constraints,
+    double progress,
+  ) {
+    final fieldKey = _focusedPasswordField ?? _primaryField;
+    final field = _passwordContentRect(fieldKey);
+    if (field == null) return const SliverToBoxAdapter();
+    final current = _passwordScroll.position.pixels;
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final restBottom = math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0);
+    // Predict the same viewport at the OS-announced docked endpoint. Body
+    // overlap, header gap and dock footer also follow this single progress.
+    final endpointViewport = progress == 0
+        ? constraints.viewportMainAxisExtent
+        : constraints.viewportMainAxisExtent -
+              math.max(0, shown - inset) +
+              (restBottom -
+                      12 +
+                      (frame.purpose == CredentialPurpose.unlock ? 52 : 0) +
+                      (frame.isSetup ? 8 : 0)) *
+                  (1 - progress);
+    var end = field.bottom;
+    final message = _passwordContentRect(_passwordMessage);
+    if (message != null &&
+        message.bottom - field.top <= endpointViewport - 12) {
+      end = message.bottom;
+    }
+    final rules = _passwordContentRect(_passwordRules);
+    if (rules != null) {
+      final dockedRulesBottom =
+          rules.bottom - (progress > 0 ? 30 * (1 - progress) : 0);
+      if (dockedRulesBottom - field.top <= endpointViewport - 12) {
+        end = dockedRulesBottom;
+      }
+    }
+    var target = math.max(0.0, end - endpointViewport + 12);
+    if (progress == 0) {
+      // Hardware and floating keyboards have no docked motion. Still reveal
+      // the focused group after focus, window or text-scale changes.
+      target = current.clamp(target, math.max(target, field.top));
+    } else if (frame.isSetup && fieldKey == _confirmationField) {
+      target = math.max(target, field.top);
+    } else if (!frame.isSetup) {
+      final mark = _passwordContentRect(_passwordMark);
+      if (mark != null) target = math.max(target, mark.bottom);
+      final title = _passwordContentRect(_passwordTitle);
+      if (title != null && target > title.top && target < title.bottom) {
+        target = title.bottom;
+      }
+    }
+    target = math.min(target, field.top);
+    final changed = progress != _lastProgress;
+    if (changed) {
+      if (_lastProgress == 0 && progress > 0) _restOffset = current;
+      final direction = progress > _lastProgress ? 1 : -1;
+      if (direction != _scrollDirection) {
+        _anchorProgress = _lastProgress;
+        _anchorOffset = current;
+        _scrollDirection = direction;
+      }
+    }
+    final textScaler = MediaQuery.textScalerOf(context);
+    final resized =
+        _lastViewport != constraints.viewportMainAxisExtent ||
+        _lastViewportWidth != constraints.crossAxisExtent ||
+        _lastTextScaler != textScaler;
+    if (_revealRequested && progress > 0 && progress < 1) {
+      _anchorProgress = progress;
+      _anchorOffset = current;
+    }
+    if (progress == 0 && !changed && (_revealRequested || resized)) {
+      _passwordScroll.layoutOffset = target;
+      _restOffset = target;
+    } else if (changed || (progress > 0 && (_revealRequested || resized))) {
+      final rising = _scrollDirection >= 0;
+      final fraction = rising
+          ? (progress - _anchorProgress) / (1 - _anchorProgress)
+          : (_anchorProgress - progress) / _anchorProgress;
+      _passwordScroll.layoutOffset = progress == 0
+          ? _restOffset
+          : progress == 1 && (_revealRequested || resized) && !changed
+          ? target
+          : _anchorOffset +
+                ((rising ? target : _restOffset) - _anchorOffset) *
+                    fraction.clamp(0.0, 1.0);
+    } else {
+      _passwordScroll.layoutOffset = null;
+    }
+    _lastProgress = progress;
+    _lastViewport = constraints.viewportMainAxisExtent;
+    _lastViewportWidth = constraints.crossAxisExtent;
+    _lastTextScaler = textScaler;
+    _revealRequested = false;
+    // Only the measured tail needed to reveal the focused group is scrollable.
+    final tail = math.max(
+      0.0,
+      constraints.viewportMainAxisExtent +
+          math.max(progress > 0 ? target : 0, _restOffset) -
+          constraints.precedingScrollExtent,
+    );
+    return SliverToBoxAdapter(child: SizedBox(height: tail));
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_enabled &&
@@ -768,135 +814,145 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
         : LayoutBuilder(
-            builder: (context, bounds) => SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: bounds.maxHeight),
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    24,
-                    16,
-                    24,
-                    16 +
-                        (frame.isSetup &&
-                                MediaQuery.viewInsetsOf(context).bottom > 0
-                            ? _passwordRevealTail
-                            : 0),
-                  ),
-                  child: Align(
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 520),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          SizedBox(
-                            key: _passwordHeading,
-                            child: _heading(
-                              context,
-                              math.min(
-                                520.0,
-                                math.max(0.0, bounds.maxWidth - 48),
-                              ),
-                              compact: false,
-                            ),
-                          ),
-                          SizedBox(
-                            height: 28 - (frame.isSetup ? 20 : 4) * progress,
-                          ),
-                          if (_enabled) ...[
-                            _passwordRegion(
-                              Shaker(
-                                key: confirmationError ? null : _shake,
-                                child: VaultSecretTextField(
+            builder: (context, bounds) {
+              final width = math.min(
+                520.0,
+                math.max(0.0, bounds.maxWidth - 48),
+              );
+              final scroll = CustomScrollView(
+                controller: _passwordScroll,
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        24,
+                        frame.isSetup ? 28 : 16,
+                        24,
+                        16,
+                      ),
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: SizedBox(
+                          width: width,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (!frame.isSetup) ...[
+                                _heading(context, width),
+                                const SizedBox(height: 28),
+                              ],
+                              if (_enabled) ...[
+                                _passwordRegion(
+                                  Shaker(
+                                    key: confirmationError ? null : _shake,
+                                    child: VaultSecretTextField(
+                                      key: _primaryField,
+                                      label: 'Password',
+                                      controller: _password,
+                                      identifier: VaultSemanticIds
+                                          .credentialPasswordPrimary,
+                                      enabled: _enabled,
+                                      error: passwordError,
+                                      focusNode: _primaryFocus,
+                                      textInputAction: frame.combinedPassword
+                                          ? TextInputAction.next
+                                          : TextInputAction.done,
+                                      onChanged: _passwordChanged,
+                                      onSubmitted: frame.combinedPassword
+                                          ? () {
+                                              if (_enabled) {
+                                                _confirmationFocus
+                                                    .requestFocus();
+                                              }
+                                            }
+                                          : _submitPassword,
+                                    ),
+                                  ),
+                                  dismissOutside: true,
+                                ),
+                                if (frame.combinedPassword) ...[
+                                  const SizedBox(height: 10),
+                                  _passwordRegion(
+                                    Shaker(
+                                      key: confirmationError ? _shake : null,
+                                      child: VaultSecretTextField(
+                                        key: _confirmationField,
+                                        label: 'Enter it again',
+                                        semanticLabel: 'Confirm password',
+                                        controller: _confirmation,
+                                        identifier: VaultSemanticIds
+                                            .credentialPasswordConfirmation,
+                                        enabled: _enabled,
+                                        error: confirmationError,
+                                        focusNode: _confirmationFocus,
+                                        onChanged: _passwordChanged,
+                                        onSubmitted: _submitPassword,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ] else ...[
+                                _RetiredPasswordField(
                                   key: _primaryField,
                                   label: 'Password',
-                                  controller: _password,
-                                  identifier: VaultSemanticIds
-                                      .credentialPasswordPrimary,
-                                  enabled: _enabled,
                                   error: passwordError,
-                                  focusNode: _primaryFocus,
-                                  textInputAction: frame.combinedPassword
-                                      ? TextInputAction.next
-                                      : TextInputAction.done,
-                                  onChanged: _passwordChanged,
-                                  onSubmitted: frame.combinedPassword
-                                      ? () {
-                                          if (_enabled) {
-                                            _confirmationFocus.requestFocus();
-                                          }
-                                        }
-                                      : _submitPassword,
                                 ),
-                              ),
-                              dismissOutside: true,
-                            ),
-                            if (frame.combinedPassword) ...[
-                              const SizedBox(height: 10),
-                              _passwordRegion(
-                                Shaker(
-                                  key: confirmationError ? _shake : null,
-                                  child: VaultSecretTextField(
+                                if (frame.combinedPassword) ...[
+                                  const SizedBox(height: 10),
+                                  _RetiredPasswordField(
                                     key: _confirmationField,
                                     label: 'Enter it again',
                                     semanticLabel: 'Confirm password',
-                                    controller: _confirmation,
-                                    identifier: VaultSemanticIds
-                                        .credentialPasswordConfirmation,
-                                    enabled: _enabled,
                                     error: confirmationError,
-                                    focusNode: _confirmationFocus,
-                                    onChanged: _passwordChanged,
-                                    onSubmitted: _submitPassword,
                                   ),
+                                ],
+                              ],
+
+                              if (frame.signing == null) ...[
+                                SizedBox(height: frame.isSetup ? 8 : 12),
+                                ConstrainedBox(
+                                  key: _passwordMessage,
+                                  constraints: BoxConstraints(
+                                    minHeight: _passwordStatusHeight(
+                                      context,
+                                      width,
+                                    ),
+                                  ),
+                                  child: _status(context),
                                 ),
-                              ),
-                            ],
-                          ] else ...[
-                            _RetiredPasswordField(
-                              label: 'Password',
-                              error: passwordError,
-                            ),
-                            if (frame.combinedPassword) ...[
-                              const SizedBox(height: 10),
-                              _RetiredPasswordField(
-                                label: 'Enter it again',
-                                semanticLabel: 'Confirm password',
-                                error: confirmationError,
-                              ),
-                            ],
-                          ],
-                          if (confirmationError) ...[
-                            const SizedBox(height: 8),
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _feedback!,
-                                style: context.type.footnote.copyWith(
-                                  color: context.colors.danger,
+                              ],
+                              if (frame.combinedPassword) ...[
+                                const SizedBox(height: 8),
+                                SizedBox(
+                                  key: _passwordRules,
+                                  child: _rules(context),
                                 ),
-                              ),
-                            ),
-                          ],
-                          if (frame.combinedPassword) ...[
-                            const SizedBox(height: 16),
-                            SizedBox(
-                              key: _passwordRules,
-                              child: _rules(context),
-                            ),
-                          ],
-                          if (!confirmationError && _feedback != null) ...[
-                            const SizedBox(height: 16),
-                            _status(context),
-                          ],
-                        ],
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
-            ),
+                  SliverLayoutBuilder(
+                    builder: (context, constraints) =>
+                        _passwordScrollTail(context, constraints, progress),
+                  ),
+                ],
+              );
+              if (!frame.isSetup) return scroll;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(24, 16 - 8 * progress, 24, 0),
+                    child: _heading(context, width),
+                  ),
+                  Expanded(child: scroll),
+                ],
+              );
+            },
           );
     return Semantics(
       container: true,
@@ -930,28 +986,47 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           navigationAtEnd: trailingClose,
           body: body,
           bodyTopOverlap: !pin && frame.purpose == CredentialPurpose.unlock
-              ? 43 * progress
+              ? 52 * progress
               : 0,
           actions: pin
               ? const []
               : [
-                  VaultButton(
-                    identifier: VaultSemanticIds.credentialSubmit,
-                    label: frame.purpose == CredentialPurpose.unlock
-                        ? 'Unlock'
-                        : 'Continue',
-                    icon: _checking
-                        ? TickerMode(
-                            enabled: !MediaQuery.disableAnimationsOf(context),
-                            child: const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        : null,
-                    onPressed: _canSubmitPassword ? _submitPassword : null,
+                  Padding(
+                    padding: EdgeInsets.only(
+                      right:
+                          Theme.of(context).platform == TargetPlatform.iOS &&
+                              _switches(context).isEmpty
+                          ? 64 * progress
+                          : 0,
+                    ),
+                    child: VaultButton(
+                      identifier: VaultSemanticIds.credentialSubmit,
+                      label: frame.purpose == CredentialPurpose.unlock
+                          ? 'Unlock'
+                          : 'Continue',
+                      icon: _checking
+                          ? TickerMode(
+                              enabled: !MediaQuery.disableAnimationsOf(context),
+                              child: const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : null,
+                      onPressed: _canSubmitPassword ? _submitPassword : null,
+                    ),
                   ),
-                  ..._switches(context),
+                  for (final action in _switches(context))
+                    Padding(
+                      padding: EdgeInsets.only(
+                        right: Theme.of(context).platform == TargetPlatform.iOS
+                            ? 64 * progress
+                            : 0,
+                      ),
+                      child: action,
+                    ),
                 ],
         ),
       ),
@@ -960,9 +1035,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _primaryFocus.removeListener(_schedulePasswordReveal);
-    _confirmationFocus.removeListener(_schedulePasswordReveal);
+    _primaryFocus.removeListener(_passwordFocusChanged);
+    _confirmationFocus.removeListener(_passwordFocusChanged);
     _unregister();
     try {
       _retire();
@@ -971,15 +1045,52 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     }
     _clock?.cancel();
     _elapsed.stop();
+    _passwordScroll.dispose();
     _primaryFocus.dispose();
     _confirmationFocus.dispose();
     super.dispose();
   }
 }
 
+/// Corrects the viewport during layout so the first painted frame already
+/// matches the current OS keyboard inset, without a post-frame scroll jump.
+class _CredentialScrollController extends ScrollController {
+  double? layoutOffset;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _CredentialScrollPosition(this, physics, context, oldPosition);
+}
+
+class _CredentialScrollPosition extends ScrollPositionWithSingleContext {
+  _CredentialScrollPosition(
+    this.owner,
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) : super(physics: physics, context: context, oldPosition: oldPosition);
+
+  final _CredentialScrollController owner;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final target = owner.layoutOffset?.clamp(minScrollExtent, maxScrollExtent);
+    owner.layoutOffset = null;
+    if (target != null && (target - pixels).abs() > .01) {
+      correctPixels(target);
+      return false;
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+}
+
 /// Submitted values and editing widgets have already been removed.
 class _RetiredPasswordField extends StatelessWidget {
   const _RetiredPasswordField({
+    super.key,
     required this.label,
     this.semanticLabel,
     this.error = false,
@@ -990,10 +1101,9 @@ class _RetiredPasswordField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progress = KeyboardInsetScope.progressOf(context);
     return Container(
-      constraints: BoxConstraints(minHeight: 76 - 12 * progress),
-      padding: EdgeInsets.fromLTRB(16, 10 - 2 * progress, 8, 7 - 5 * progress),
+      constraints: const BoxConstraints(minHeight: 76),
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 7),
       decoration: ShapeDecoration(
         color: context.colors.surface,
         shadows: VaultShadows.raised(context.colors),
@@ -1023,7 +1133,7 @@ class _RetiredPasswordField extends StatelessWidget {
                     ),
                   ),
                   Padding(
-                    padding: EdgeInsets.symmetric(vertical: 4 - 3 * progress),
+                    padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Text('\u200b', style: context.type.body),
                   ),
                 ],

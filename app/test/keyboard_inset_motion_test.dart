@@ -14,6 +14,7 @@ void main() {
     'show, hide and reversal follow current OS inset without another clock',
     () {
       final show = KeyboardInsetMotion.retarget(startInset: 0, endInset: 340);
+      expect(show.shownInset, 340);
       for (final t in [0.0, .1, .25, .5, .75, 1.0]) {
         expect(show.progressAt(340 * t), closeTo(t, 1e-12));
       }
@@ -23,6 +24,7 @@ void main() {
         previous: show,
       );
       expect(hide.progressAt(170), .5);
+      expect(hide.shownInset, 340);
       final reversed = KeyboardInsetMotion.retarget(
         startInset: 170,
         endInset: 340,
@@ -37,6 +39,7 @@ void main() {
         previous: show,
       );
       expect(resized.progressAt(360), 1);
+      expect(resized.shownInset, 380);
       expect(
         KeyboardInsetMotion.retarget(startInset: 0, endInset: 0).progressAt(0),
         0,
@@ -107,7 +110,7 @@ void main() {
           await tester.pump();
           expect(
             tester.getSize(find.byType(VaultSecretTextField)).height,
-            closeTo(76 - 12 * t, .01),
+            closeTo(76, .01),
           );
           expect(
             tester.getRect(find.byType(VaultButton)).bottom,
@@ -120,7 +123,7 @@ void main() {
           await tester.pump();
           expect(
             tester.getSize(find.byType(VaultSecretTextField)).height,
-            closeTo(76 - 12 * t, .01),
+            closeTo(76, .01),
           );
         }
         for (final invalid in <Object?>[
