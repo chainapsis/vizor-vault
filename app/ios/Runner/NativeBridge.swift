@@ -1032,6 +1032,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
        testGenericReset: (() -> Bool)? = nil,
        testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
+       testSigningRounds: IOSSigningRoundCoordinator? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
     multiWallet = testMultiWallet
@@ -1047,6 +1048,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testGenericResult = testGenericResult
     self.testGenericReset = testGenericReset
     self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
+    if let testSigningRounds { signingRounds = testSigningRounds }
     installAutoLockProtection()
   }
   #endif
@@ -2906,10 +2908,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         }
         else { vault.closePhrase(id: parentID) { _ in } }
       }
-    case "revealAccount", "revealReceiveAddress", "finishSharedSpend":
+    case "finishSharedSpend":
+      // The credential result rolls back its exact signing lease before the
+      // review resumes. Terminal exits keep the parent until that callback drains.
+      if !allowRewind || reason != nil { signingRounds.interrupt() }
+    case "revealAccount", "revealReceiveAddress":
       guard let parentID else { return false }
       handlePurpose(FlutterMethodCall(
-        methodName: method == "finishSharedSpend" ? "terminateSigningOperation" : "cancelAccountReveal",
+        methodName: "cancelAccountReveal",
         arguments: ["version": 1, "id": parentID])) { _ in }
     default: break
     }

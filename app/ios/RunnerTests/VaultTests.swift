@@ -649,7 +649,7 @@ private final class VaultTestClock {
 }
 
 /// Drives the current operation codec without a Flutter engine or private data.
-private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
+final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   private static let bridges = NSHashTable<NativeBridge>.weakObjects()
   static var backgroundWorkersDrained: Bool { bridges.allObjects.allSatisfy { !$0.testBackgroundLockIsInFlight } }
   private static let roots = NSMapTable<UIViewController, NativeBridgeTestMessenger>(
@@ -842,6 +842,14 @@ private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger 
 }
 
 final class VaultTests: XCTestCase {
+  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator) -> NativeBridge {
+    let admission = IOSRustAdmission()
+    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    return NativeBridge(testVault: vault, admission: admission,
+      testPresentationSafe: { true }, testSigningRounds: rounds)
+  }
+
   func testSetupBiometricAvailabilityDoesNotReuseAuthorizationFailurePolicy() {
     func error(_ code: LAError.Code, domain: String = LAError.errorDomain) -> NSError {
       NSError(domain: domain, code: code.rawValue)
