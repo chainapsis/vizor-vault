@@ -362,6 +362,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   }
 
   void _retire() {
+    if (_retired) return;
     _retired = true;
     _revealed = false;
     widget.controller._sealed = true;

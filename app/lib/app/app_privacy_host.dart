@@ -3,6 +3,22 @@ import 'package:material_ui/material_ui.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import 'privacy_cover_controller.dart';
 
+/// Private Flutter input joins the existing app-wide cover. This does not
+/// introduce a route-specific rendering receipt or native acknowledgment.
+class AppPrivacyScope extends InheritedWidget {
+  const AppPrivacyScope({
+    super.key,
+    required this.privacy,
+    required super.child,
+  });
+  final PrivacyCoverController privacy;
+  static PrivacyCoverController? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppPrivacyScope>()?.privacy;
+  @override
+  bool updateShouldNotify(AppPrivacyScope oldWidget) =>
+      privacy != oldWidget.privacy;
+}
+
 /// A single matching opaque app frame can acknowledge OS privacy protection.
 class AppPrivacyHost extends StatefulWidget {
   const AppPrivacyHost({
@@ -58,7 +74,10 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
             excluding: covered,
             child: IgnorePointer(
               ignoring: covered,
-              child: ExcludeFocus(excluding: covered, child: widget.child),
+              child: ExcludeFocus(
+                excluding: covered,
+                child: AppPrivacyScope(privacy: privacy, child: widget.child),
+              ),
             ),
           ),
           if (covered)

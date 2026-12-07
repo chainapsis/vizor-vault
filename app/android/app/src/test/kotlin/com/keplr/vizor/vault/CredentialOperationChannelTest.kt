@@ -9,6 +9,44 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CredentialOperationChannelTest {
+    @Test fun purposeInputAdoptsBeforePacketErasureAndErasesOnlyOwnedReplyBytes() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        var borrowed: ByteArray? = null
+        var adopted: ByteArray? = null
+        val replyToken = ByteArray(32) { 7 }
+        CredentialOperationChannel(messenger, endpoint, secretInput = { method, arguments, reply ->
+            assertEquals("recoveryInput.submit", method)
+            val fields = arguments as Map<*, *>
+            borrowed = fields["indices"] as ByteArray
+            adopted = borrowed!!.copyOf()
+            reply(mapOf("version" to 1, "id" to fields["id"], "generation" to fields["generation"],
+                "revision" to fields["revision"], "operation" to fields["operation"],
+                "status" to "input", "token" to replyToken))
+        })
+        messenger.receive(packet("recoveryInput.submit", mapOf("version" to 1,
+            "id" to operation, "generation" to 1, "revision" to 3, "operation" to operation,
+            "token" to ByteArray(32) { 3 }, "indices" to ByteArray(48) { if (it % 2 == 0) 0 else 1 })))
+        assertEquals(0, endpoint.calls)
+        assertTrue(checkNotNull(borrowed).all { it == 0.toByte() })
+        assertTrue(checkNotNull(adopted).any { it != 0.toByte() })
+        assertTrue(replyToken.all { it == 0.toByte() })
+        val decoded = codec.decodeEnvelope(ByteBuffer.wrap(messenger.replies.single())) as Map<*, *>
+        assertTrue((decoded["token"] as ByteArray).all { it == 7.toByte() })
+        assertTrue(messenger.engineBorrowed.all { buffer ->
+            (0 until buffer.position()).all { buffer.get(it) == 0.toByte() } })
+        adopted!!.fill(0)
+    }
+
+    @Test fun purposeInputEncodeFailureSettlesOnceAndRetiresTheNativeEndpoint() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        CredentialOperationChannel(messenger, endpoint, secretInput = { _, _, reply ->
+            reply(mapOf("oversized" to "x".repeat(4097)))
+        })
+        messenger.receive(packet("recoveryInput.begin", mapOf("version" to 1)))
+        assertEquals(1, endpoint.failed)
+        assertEquals(1, messenger.replies.size)
+        assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.replies.single())))
+    }
     private val codec = StandardMethodCodec.INSTANCE
     private val operation = "1".repeat(64)
     private fun fields() = mapOf("version" to 1, "operation" to operation,
