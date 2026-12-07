@@ -287,6 +287,12 @@ A valid credential refunds its reservation and clears historical failures at
 most once per hour across all vaults. A success with no remaining history does
 not consume this reset opportunity. Within the hour, only the current reservation
 is refunded. Unmatched duplicate probes and interrupted reservations stay charged.
+This policy deliberately lets a holder who knows one vault credential erase
+other vaults' shared failure history once per hour. Compared with refunding only
+the current reservation, this restores an additional allowance of five failed
+submissions without a wait after each reset; it does not limit the holder to one
+additional target guess per hour. The persisted one-hour reset cooldown and the
+unchanged shared delay ladder bound this allowance.
 The direct OS-biometric Settings paths do not submit a vault credential or
 reserve a credential attempt. Their narrowly scoped authorization is specified
 below; it never authorizes signing, account disclosure or phrase access.
