@@ -434,16 +434,22 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!selection.isValid) return;
     var start = selection.start;
     var end = selection.end;
+    final boundary = CharacterBoundary(value.text);
     if (selection.isCollapsed) {
       if (intent.forward) {
         if (end == value.text.length) return;
-        end++;
+        start = boundary.getLeadingTextBoundaryAt(start) ?? start;
+        end = boundary.getTrailingTextBoundaryAt(end) ?? value.text.length;
       } else {
         if (start == 0) return;
-        start--;
+        end = boundary.getTrailingTextBoundaryAt(end - 1) ?? end;
+        start = boundary.getLeadingTextBoundaryAt(start - 1) ?? 0;
       }
+    } else {
+      start = boundary.getLeadingTextBoundaryAt(start) ?? start;
+      end = boundary.getTrailingTextBoundaryAt(end - 1) ?? end;
     }
-    // Admitted visible ASCII has one code unit per password character.
+    // Preserve whole Unicode characters, including surrogate pairs and clusters.
     updateEditingValue(
       TextEditingValue(
         text: value.text.replaceRange(start, end, ''),
