@@ -82,6 +82,26 @@ void main() {
             await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
             await tester.pumpAndSettle();
           }
+          await tester.runAsync(rig.app.openPassphraseWallet);
+          await tester.pumpAndSettle();
+          expect(rig.app.homeConnectionBlocked, isTrue);
+          expect(rig.app.hasPassphraseWallet, isTrue);
+          final close = vaultControl(VaultSemanticIds.passphraseEntry);
+          await tester.ensureVisible(close);
+          await tester.pumpAndSettle();
+          expect(find.text('Close hidden vault'), findsOneWidget);
+          expect(
+            tester
+                .getSemantics(close)
+                .getSemanticsData()
+                .flagsCollection
+                .isEnabled,
+            Tristate.isTrue,
+          );
+          await tester.tap(close);
+          await tester.pumpAndSettle();
+          expect(rig.passphrase.closures, hasLength(1));
+          expect(rig.app.hasPassphraseWallet, isFalse);
           rig.app.ignoreHomeConnectionWarning(
             walletEpoch: rig.app.walletPresentationEpoch,
           );

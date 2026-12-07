@@ -65,7 +65,11 @@ class PassphraseWalletBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ExcludeSemantics(
-            child: VaultIcon(VaultGlyph.key, size: _iconSize, color: ink),
+            child: VaultIcon(
+              VaultGlyph.hiddenVaultOpen,
+              size: _iconSize,
+              color: ink,
+            ),
           ),
           const SizedBox(width: VaultSpacing.xxs),
           Text(

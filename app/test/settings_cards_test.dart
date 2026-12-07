@@ -19,10 +19,10 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/account_avatar_fakes.dart';
@@ -108,7 +108,7 @@ class _HeldSecurityLog implements SecurityLogClient {
 const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
     ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
-    ('Open hidden vault', VaultSemanticIds.passphraseEntry, VaultIcons.layers),
+    ('Open hidden vault', VaultSemanticIds.passphraseEntry, null),
     ('Add another vault', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
     ('Lock Vizor Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
   ],
@@ -1112,7 +1112,16 @@ void main() {
           );
           expect(tester.getTopLeft(control).dy, greaterThanOrEqualTo(bottom));
           bottom = tester.getBottomLeft(control).dy;
-          if (glyph != null) {
+          if (id == VaultSemanticIds.passphraseEntry) {
+            final icon = find.descendant(
+              of: control,
+              matching: find.byType(VaultIcon),
+            );
+            expect(
+              tester.widget<VaultIcon>(icon).glyph,
+              VaultGlyph.hiddenVaultClosed,
+            );
+          } else if (glyph != null) {
             expect(
               find.descendant(of: control, matching: find.byIcon(glyph)),
               findsOneWidget,

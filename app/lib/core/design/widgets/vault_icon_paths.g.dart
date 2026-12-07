@@ -19,6 +19,8 @@ enum VaultGlyph {
   flashlight,
   flask,
   globe,
+  hiddenVaultClosed,
+  hiddenVaultOpen,
   hourglass,
   info,
   key,
@@ -60,6 +62,8 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.flashlight => _flashlight,
   VaultGlyph.flask => _flask,
   VaultGlyph.globe => _globe,
+  VaultGlyph.hiddenVaultClosed => _hiddenVaultClosed,
+  VaultGlyph.hiddenVaultOpen => _hiddenVaultOpen,
   VaultGlyph.hourglass => _hourglass,
   VaultGlyph.info => _info,
   VaultGlyph.key => _key,
@@ -497,6 +501,37 @@ final Path _globe = Path()
   ..quadraticBezierTo(10.87635, 3.550001, 11.999999, 3.550002)
   ..quadraticBezierTo(13.123649, 3.55, 14.10249, 5.740739)
   ..quadraticBezierTo(15.099318, 7.971733, 15.230214, 11.05)
+  ..close();
+
+final Path _hiddenVaultClosed = Path()
+  ..moveTo(4, 10)
+  ..lineTo(12, 6)
+  ..lineTo(20, 10)
+  ..lineTo(20, 17)
+  ..lineTo(12, 21)
+  ..lineTo(4, 17)
+  ..close()
+  ..moveTo(4, 10)
+  ..lineTo(12, 14)
+  ..lineTo(20, 10)
+  ..close();
+
+final Path _hiddenVaultOpen = Path()
+  ..moveTo(4, 10)
+  ..lineTo(2, 7)
+  ..lineTo(10, 3)
+  ..lineTo(12, 6)
+  ..lineTo(14, 3)
+  ..lineTo(22, 7)
+  ..lineTo(20, 10)
+  ..lineTo(20, 17)
+  ..lineTo(12, 21)
+  ..lineTo(4, 17)
+  ..close()
+  ..moveTo(4, 10)
+  ..lineTo(12, 14)
+  ..lineTo(20, 10)
+  ..lineTo(12, 6)
   ..close();
 
 final Path _hourglass = Path()

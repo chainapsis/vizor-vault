@@ -1,6 +1,7 @@
 // Current develop UI retained for Home states awaiting design.
 import 'package:material_ui/material_ui.dart';
 
+import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -27,7 +28,7 @@ class HomeStatusContent extends StatelessWidget {
     this.animateEntrance = true,
     this.scanBusy = false,
     this.scrollStorageKey,
-    this.passphraseClose,
+    this.isHidden = false,
     this.warning,
     this.admittedWithRisk = false,
     this.unavailable,
@@ -39,7 +40,7 @@ class HomeStatusContent extends StatelessWidget {
   final VoidCallback? onScan;
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
-  final VoidCallback? passphraseClose;
+  final bool isHidden;
   final bool animateEntrance, scanBusy;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
@@ -171,36 +172,12 @@ class HomeStatusContent extends StatelessWidget {
                                       ),
                                     ],
                                   ),
-                                  if (passphraseClose != null)
-                                    Wrap(
-                                      alignment: WrapAlignment.center,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Text(
-                                          'Closes when Vault locks.',
-                                          style: type.callout.copyWith(
-                                            color: colors.inkSecondary,
-                                          ),
-                                        ),
-                                        Pressable(
-                                          semanticLabel:
-                                              'Close hidden vault now',
-                                          onPressed: passphraseClose,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 8,
-                                            ),
-                                            child: Text(
-                                              'Close now',
-                                              style: type.callout.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                  if (isHidden)
+                                    const SizedBox(
+                                      height: 44,
+                                      child: Center(
+                                        child: PassphraseWalletBadge(),
+                                      ),
                                     ),
                                   if (showsWarning) ...[
                                     const SizedBox(height: 16),
