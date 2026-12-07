@@ -16,6 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CAPTURE_PREFLIGHT = runpy.run_path(str(ROOT / "scripts/capture-preflight.py"))
 PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation"
@@ -165,6 +166,7 @@ def find_android_tools() -> tuple[Path, Path]:
 
 def load_resources(path: Path, expected_owner: str, serial: str,
                    avd: str) -> tuple[dict, str]:
+    CAPTURE_PREFLIGHT["validate_target"]("android", serial)
     # Reject a physical-looking serial before any adb command can be constructed.
     if re.fullmatch(r"emulator-[0-9]+", serial) is None:
         raise AdapterError("This lane refuses physical devices")
@@ -903,6 +905,10 @@ def run_case(args: argparse.Namespace) -> Path:
     adb, aapt = find_android_tools()
     target, device = validate_owned_emulator(adb, args.serial, args.avd)
     output.mkdir(parents=True)
+    CAPTURE_PREFLIGHT["preflight"](
+        "android", device=args.serial, appearance="light",
+        resources=args.resource_manifest, owner=args.resource_owner,
+        output=output / "capture-preflight", adb=adb)
     build_record, app, test = (load_prebuilt(args.prebuilt, identity) if args.prebuilt
                                else prepare_build(output, identity))
     build, installation = install_build(target, aapt, app, test, output)
@@ -912,6 +918,12 @@ def run_case(args: argparse.Namespace) -> Path:
     for invocation in definition["invocations"]:
         invocation_output = output / invocation
         invocation_output.mkdir()
+        # A long build or installation can outlive the screen timeout.
+        # Recheck immediately before each native capture invocation.
+        CAPTURE_PREFLIGHT["preflight"](
+            "android", device=args.serial, appearance="light",
+            resources=args.resource_manifest, owner=args.resource_owner,
+            output=invocation_output / "capture-preflight", adb=adb)
         _, record = run_instrumentation(
             target, invocation, invocation_output, args.case_id,
             definition["flow"], definition["completion"], identity, build, output / "installed-app.apk",
@@ -958,7 +970,7 @@ def main() -> int:
         receipt = run_case(args)
         print(f"PASS: Android signing UI case receipt {receipt}")
         return 0
-    except (AdapterError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+    except (AdapterError, CAPTURE_PREFLIGHT["PreflightError"], OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"Android signing UI case failed: {error}", file=sys.stderr)
         return 1
 
