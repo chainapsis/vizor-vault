@@ -16,13 +16,19 @@ import '../../../core/native/word_display_contract.dart';
 import '../../setup/native/recovery_client.dart';
 import '../../setup/state/setup_flow_controller.dart';
 import '../state/quiz_display_controller.dart';
+import 'word_display_screen.dart';
 
 String quizTries(int remaining) =>
     remaining == 1 ? '1 wrong pick left' : '$remaining wrong picks left';
 
 class QuizDisplayScreen extends StatefulWidget {
-  const QuizDisplayScreen({super.key, required this.controller});
+  const QuizDisplayScreen({
+    super.key,
+    required this.controller,
+    this.preparing,
+  });
   final QuizDisplayController controller;
+  final Widget? preparing;
   @override
   State<QuizDisplayScreen> createState() => _QuizDisplayScreenState();
 }
@@ -67,8 +73,11 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final owner = controller.choices;
-    if (owner == null || owner.disposed) return const Scaffold();
+    final current = controller.choices;
+    final owner = current?.disposed == false ? current : null;
+    if (owner == null && !controller.hasPublished && widget.preparing != null) {
+      return widget.preparing!;
+    }
     final frame = controller.frame;
     final answer = controller.answer;
     Widget options = Column(
@@ -80,7 +89,9 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen> {
             owner: owner,
             position: i,
             feedback: controller.selected == i + 1 ? answer?.feedback : null,
-            onChoose: () => unawaited(controller.choose(i + 1)),
+            onChoose: owner == null
+                ? null
+                : () => unawaited(controller.choose(i + 1)),
           ),
         ],
       ],
@@ -134,13 +145,15 @@ class _QuizOption extends StatelessWidget {
     required this.feedback,
     required this.onChoose,
   });
-  final OwnedQuizChoices owner;
+  final OwnedQuizChoices? owner;
   final int position;
   final QuizFeedback? feedback;
-  final VoidCallback onChoose;
+  final VoidCallback? onChoose;
   @override
   Widget build(BuildContext context) {
-    if (owner.disposed) return const SizedBox.shrink();
+    final current = owner;
+    final words = current?.disposed == false ? current : null;
+    final choose = words == null ? null : onChoose;
     final colors = context.colors;
     final correct = feedback == QuizFeedback.correct;
     final ink = feedback == null
@@ -151,27 +164,32 @@ class _QuizOption extends StatelessWidget {
     // Keep action semantics unchanged while the controller fences duplicate taps.
     // Native feedback changes only the drawable, not the option's AX result state.
     return Semantics(
-      identifier: 'vault.quizDisplay.option.${position + 1}',
+      identifier: words == null
+          ? null
+          : 'vault.quizDisplay.option.${position + 1}',
       container: true,
-      button: true,
+      button: words != null,
       sortKey: OrdinalSortKey(position.toDouble()),
-      label: Theme.of(context).platform == TargetPlatform.iOS
-          ? owner.word(position)
+      label: words == null
+          ? null
+          : Theme.of(context).platform == TargetPlatform.iOS
+          ? words.word(position)
           : 'Option ${position + 1}',
-      onTap: onChoose,
+      onTap: choose,
       excludeSemantics: true,
       child: FocusableActionDetector(
+        enabled: words != null,
         includeFocusSemantics: false,
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
             onInvoke: (_) {
-              onChoose();
+              choose?.call();
               return null;
             },
           ),
         },
         child: GestureDetector(
-          onTap: onChoose,
+          onTap: choose,
           excludeFromSemantics: true,
           behavior: HitTestBehavior.opaque,
           child: Container(
@@ -191,14 +209,28 @@ class _QuizOption extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    owner.word(position),
-                    style: context.type.headline.copyWith(
-                      fontSize: 19,
-                      letterSpacing: -.2,
-                      color: ink,
-                    ),
-                  ),
+                  child: words == null
+                      ? SizedBox(
+                          height:
+                              MediaQuery.textScalerOf(context).scale(19) *
+                              (context.type.headline.height ?? 1.3),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Container(
+                              width: 64,
+                              height: 8,
+                              color: colors.ink.withValues(alpha: .16),
+                            ),
+                          ),
+                        )
+                      : Text(
+                          words.word(position),
+                          style: context.type.headline.copyWith(
+                            fontSize: 19,
+                            letterSpacing: -.2,
+                            color: ink,
+                          ),
+                        ),
                 ),
                 const SizedBox(width: 12),
                 Icon(
@@ -262,6 +294,7 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen> {
       cancelNative: widget.flow.cancel,
       onFailure: (failure) => widget.flow.failQuiz(widget.frame, failure),
       onComplete: (frame) => widget.flow.completeQuiz(widget.frame, frame),
+      onPublished: () => widget.flow.quizPublished(widget.frame),
     );
     _unregister = widget.registerWordRetirement?.call(quiz.retire);
     unawaited(quiz.run());
@@ -275,6 +308,14 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _quiz == null ? const Scaffold() : QuizDisplayScreen(controller: _quiz!);
+  Widget build(BuildContext context) {
+    final preparing = WordDisplayScreen.concealed(
+      onClose: () => unawaited(widget.flow.cancel()),
+      onContinue: () {},
+      showBiometricReminder: widget.flow.biometricReminder,
+    );
+    return _quiz == null
+        ? preparing
+        : QuizDisplayScreen(controller: _quiz!, preparing: preparing);
+  }
 }

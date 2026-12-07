@@ -1,4 +1,5 @@
 import 'dart:ui' show Tristate, CheckedState;
+import 'dart:async';
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/quiz_display_contract.dart';
 import 'package:vizor_vault/features/recovery/screens/quiz_display_screen.dart';
 import 'package:vizor_vault/features/recovery/state/quiz_display_controller.dart';
+import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
 
 import 'support/design_capture.dart';
 import 'support/material_symbols_test_font.dart';
@@ -18,6 +20,135 @@ void main() {
     await loadCaptureFonts();
     await loadMaterialSymbolsTestFont();
   });
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final brightness in Brightness.values) {
+      for (final cancelLate in [false, true]) {
+        testWidgets(
+          'Q masked preparation ${platform.name} ${brightness.name} cancel=$cancelLate',
+          (tester) async {
+            binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+            final view = (
+              name: '${platform.name}-375-${brightness.name}',
+              size: const Size(375, 812),
+              textScale: 1.0,
+              brightness: brightness,
+            );
+            configureCaptureViewport(tester, view, safeArea: true);
+            final native = QuizDisplayActor()
+              ..heldAdvance = Completer<QuizDisplayReply>();
+            var published = 0;
+            final quiz = QuizDisplayController(
+              client: native,
+              initial: quizFrame(),
+              isCurrent: () => true,
+              cancelNative: native.cancel,
+              onFailure: (_) async => fail('valid held fixture'),
+              onComplete: (_) {},
+              onPublished: () => published++,
+            );
+            addTearDown(() async {
+              quiz.dispose();
+              await native.dispose();
+            });
+            final boundary = GlobalKey();
+            await tester.pumpWidget(
+              MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(brightness, platform: platform),
+                home: RepaintBoundary(
+                  key: boundary,
+                  child: QuizDisplayScreen(
+                    controller: quiz,
+                    preparing: WordDisplayScreen.concealed(
+                      onClose: () => unawaited(quiz.close()),
+                      onContinue: () {},
+                    ),
+                  ),
+                ),
+              ),
+            );
+            final running = quiz.run();
+            await tester.pumpAndSettle();
+            expect(find.text('Your secret passphrase'), findsOneWidget);
+            expect(
+              find.bySemanticsIdentifier('vault.quizDisplay.option.1'),
+              findsNothing,
+            );
+            expect(
+              find.bySemanticsIdentifier('vault.wordDisplay.position.1'),
+              findsNothing,
+            );
+            expect(published, 0);
+            if (!cancelLate) {
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: 'quiz-first-payload-masked-words',
+                viewport: view,
+                primaryControls: const [],
+                evidence: const {
+                  'scope': 'Constant masks only; no recovery words or choices in this capture',
+                },
+              );
+            }
+            final first = publicQuizChoices(quizFrame());
+            native.heldAdvance!.complete(first);
+            await running;
+            await tester.pumpAndSettle();
+            expect(published, 1);
+            expect(find.text('Select word 1'), findsOneWidget);
+            native.heldAdvance = Completer<QuizDisplayReply>();
+            await quiz.choose(1);
+            await tester.pump(const Duration(milliseconds: 300));
+            await tester.pump();
+            expect(first.choices.disposed, isTrue);
+            expect(quiz.choices, isNull);
+            expect(find.text('Select word 1'), findsOneWidget);
+            for (final canary in quizCanaries) {
+              expect(find.text(canary), findsNothing);
+            }
+            for (var i = 1; i <= 5; i++) {
+              expect(
+                find.bySemanticsIdentifier('vault.quizDisplay.option.$i'),
+                findsNothing,
+              );
+            }
+            expect(
+              find.bySemanticsIdentifier('vault.quizDisplay.pending'),
+              findsOneWidget,
+            );
+            if (!cancelLate) {
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: 'quiz-next-payload-masked-choices',
+                viewport: view,
+                primaryControls: const [],
+                evidence: const {
+                  'scope': 'Constant masks only; previous choice owner already disposed',
+                },
+              );
+            }
+            if (cancelLate) await quiz.close();
+            final next = publicQuizChoices(quizFrame(revision: 11, round: 2));
+            native.heldAdvance!.complete(next);
+            await tester.pumpAndSettle();
+            expect(published, cancelLate ? 1 : 2);
+            expect(next.choices.disposed, cancelLate);
+            expect(
+              find.text('Select word 2'),
+              cancelLate ? findsNothing : findsOneWidget,
+            );
+            expect(native.advances, 2);
+            expect(native.answers, 1);
+            await quiz.close();
+            expect(next.choices.disposed, isTrue);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+  }
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final size in [
       const Size(320, 640),

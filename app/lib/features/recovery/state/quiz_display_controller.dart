@@ -17,12 +17,16 @@ final class QuizDisplayController extends ChangeNotifier
     required this.cancelNative,
     required this.onFailure,
     required this.onComplete,
+    this.onPublished,
   }) : _frame = initial;
   final QuizDisplayClient client;
   final bool Function() isCurrent;
   final Future<void> Function() cancelNative;
   final Future<void> Function(NativeFailure) onFailure;
   final void Function(SetupFlowSnapshot) onComplete;
+  final VoidCallback? onPublished;
+  bool _hasPublished = false;
+  bool get hasPublished => _hasPublished;
   SetupFlowSnapshot _frame;
   SetupFlowSnapshot get frame => _frame;
   OwnedQuizChoices? _choices;
@@ -134,8 +138,12 @@ final class QuizDisplayController extends ChangeNotifier
         }
         _frame = frame;
         _choices = reply.choices;
+        _hasPublished = true;
         _busy = false;
         _notify();
+        if (identical(_choices, reply.choices) && !reply.choices.disposed) {
+          onPublished?.call();
+        }
       } else if (reply is QuizAdvanced &&
           answer != null &&
           reply.frame.id == previous.id &&

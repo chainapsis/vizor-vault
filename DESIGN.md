@@ -429,6 +429,13 @@ in the word grid until its successor arrives. Masked cells carry no word
 semantics and cannot advance the quiz. These presentation states add no native
 acknowledgment or extension of an existing deadline.
 
+Setup admission and completion retain the last public setup page through the
+existing native result and inventory adoption; exclude its input and semantics
+while it is inert. Never retain a word or quiz owner as that public page. Before
+the first quiz choices arrive, keep the already concealed word grid. Between
+quiz payloads, wipe choices immediately and keep constant, noninteractive
+masks in the same option geometry, without word labels or option action ids.
+
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.

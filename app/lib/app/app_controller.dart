@@ -792,11 +792,12 @@ class AppController extends ChangeNotifier {
         CredentialFlow.account => _accountRead?.presentation.future,
         CredentialFlow.phrase => _phraseRead?.presentation.future,
         CredentialFlow.signing => requests.resultPresentation,
+        CredentialFlow.setupCreate ||
+        CredentialFlow.setupRestore => setupFlow.resultPresentation,
         CredentialFlow.change ||
         CredentialFlow.biometricRemoval ||
         CredentialFlow.signingPolicy ||
         CredentialFlow.removal => _operationPresentations[lease]?.ready,
-        _ => null,
       },
       accept: (result) {
         if (_disposed ||
@@ -3283,6 +3284,7 @@ class AppController extends ChangeNotifier {
 
         notifyListeners();
       }
+      setupFlow.resultPresented();
     }
   }
 
