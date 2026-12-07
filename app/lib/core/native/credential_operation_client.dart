@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'credential_operation_contract.dart';
 import 'secret_payload.dart';
 import 'word_display_contract.dart';
+import 'quiz_display_contract.dart';
 
 abstract interface class CredentialOperationRunner {
   Future<void> revoke(String operation);
@@ -31,7 +32,7 @@ abstract interface class CredentialOperationClient {
 
 /// Sole bounded secret-channel handler. Events never wait for a rendered frame.
 final class PlatformCredentialOperationClient
-    implements CredentialOperationClient, WordDisplayClient {
+    implements CredentialOperationClient, WordDisplayClient, QuizDisplayClient {
   PlatformCredentialOperationClient({BinaryMessenger? messenger})
     : _messenger =
           messenger ?? ServicesBinding.instance.defaultBinaryMessenger {
@@ -171,6 +172,55 @@ final class PlatformCredentialOperationClient
       wipeReply: true,
     );
   }
+
+  @override
+  Future<QuizDisplayReply> retireSetupWords(WordDisplayRequest request) {
+    if (!request.setup || !request.valid) {
+      throw const CredentialFailure(CredentialFailureCode.invalidRequest);
+    }
+    return _quizCall(
+      'wordDisplay.setup.advance',
+      request.fields,
+      QuizReplyKind.retireWords,
+    );
+  }
+
+  @override
+  Future<QuizDisplayReply> advanceQuiz(QuizDisplayRequest request) {
+    if (!request.valid) {
+      throw const CredentialFailure(CredentialFailureCode.invalidRequest);
+    }
+    return _quizCall(
+      'wordDisplay.setup.advance',
+      request.fields,
+      QuizReplyKind.advance,
+    );
+  }
+
+  @override
+  Future<QuizDisplayReply> chooseQuiz(QuizDisplayRequest request, int slot) {
+    if (!request.valid || slot < 1 || slot > 5) {
+      throw const CredentialFailure(CredentialFailureCode.invalidRequest);
+    }
+    return _quizCall(
+      'quizDisplay.setup.choose',
+      request.fields,
+      QuizReplyKind.answer,
+      slot: slot,
+    );
+  }
+
+  Future<QuizDisplayReply> _quizCall(
+    String method,
+    Map<String, Object> fields,
+    QuizReplyKind kind, {
+    int? slot,
+  }) => _exchange(
+    _codec.encodeMethodCall(MethodCall(method, {...fields, 'slot': ?slot})),
+    (reply) =>
+        QuizDisplayReply.parse(_codec.decodeEnvelope(reply), fields, kind),
+    wipeReply: true,
+  );
 
   Future<T> _exchange<T>(
     ByteData owned,

@@ -256,7 +256,7 @@ continues through feedback and between reads. Any global cover installation,
 including transient iOS inactivity, cancels creation with new words required
 on restart, independently of Dart progress. Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
-Use the [quiz boundary](ARCHITECTURE.md#backup-quiz-boundary).
+Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
 
 After implementation, cutover requires paired native/Flutter accessibility,
 capture and keyboard comparisons on the same public fixture, device/OS,

@@ -138,12 +138,69 @@ final class SetupFlowController extends ChangeNotifier {
   }
 
   Future<void> continueBackup(SetupBackupAction action) async {
-    if (!canActOnBackup || _publicFrame!.phase != action.phase) return;
+    if (action == SetupBackupAction.beginQuiz ||
+        !canActOnBackup ||
+        _publicFrame!.phase != action.phase) {
+      return;
+    }
     final frame = _publicFrame!;
     // Block user navigation from the Save tap, including the accepted-reply
     // handoff. Real lifecycle cancellation still joins the native operation.
     if (action == SetupBackupAction.save) _saveRequested = true;
     await _continue(() => _client.continueBackup(frame, action));
+  }
+
+  /// The sole beginQuiz caller: no native admission before both W exchanges wipe.
+  Future<void> startQuiz(
+    SetupFlowSnapshot frame,
+    Future<void> Function() releaseWords,
+  ) async {
+    if (!ownsWordDisplay(frame) || !identical(_publicFrame, frame)) return;
+    await _continue(() async {
+      await releaseWords();
+      if (_cancelRequested || !ownsWordDisplay(frame)) {
+        throw const NativeFailure('vault_recovery_interrupted');
+      }
+      return _client.continueBackup(frame, SetupBackupAction.beginQuiz);
+    });
+  }
+
+  bool ownsQuiz(SetupFlowSnapshot initial) =>
+      active &&
+      !_terminal!.isCompleted &&
+      _owner?.phase == SetupFlowPhase.quizReady &&
+      _owner?.id == initial.id &&
+      _owner?.generation == initial.generation &&
+      _owner?.revision == initial.revision &&
+      !_cancelRequested;
+
+  /// Only the awaited terminal advance exchange may supply the post-Q frame.
+  void completeQuiz(SetupFlowSnapshot initial, SetupFlowSnapshot terminal) {
+    if (!ownsQuiz(initial)) return;
+    if (terminal.id != initial.id ||
+        terminal.generation != initial.generation ||
+        terminal.revision == null ||
+        terminal.revision! <= initial.revision! ||
+        !const {
+          SetupFlowPhase.backupConfirmed,
+          SetupFlowPhase.backupExhausted,
+        }.contains(terminal.phase)) {
+      unawaited(
+        failQuiz(initial, const NativeFailure('invalid_recovery_result')),
+      );
+      return;
+    }
+    _accept(terminal);
+  }
+
+  Future<void> failQuiz(
+    SetupFlowSnapshot initial,
+    NativeFailure failure,
+  ) async {
+    if (ownsQuiz(initial)) {
+      _wordFailure ??= failure;
+      await _failAfterCleanup(failure);
+    }
   }
 
   Future<void> _continue(Future<SetupFlowSnapshot> Function() invoke) async {
@@ -243,7 +300,8 @@ final class SetupFlowController extends ChangeNotifier {
       if (!identical(_terminal, terminal) || terminal!.isCompleted) return;
       if (!result.phase.terminal) throw const NativeFailure('vault_storage');
       if (result.phase == SetupFlowPhase.completed ||
-          result.phase == SetupFlowPhase.failed) {
+          result.phase == SetupFlowPhase.failed ||
+          result.quizEnd != null) {
         _accept(result);
       } else {
         _fail(failure);
@@ -251,7 +309,7 @@ final class SetupFlowController extends ChangeNotifier {
     } catch (_) {
       if (identical(_terminal, terminal) && !terminal!.isCompleted) {
         cleanupUncertain = true;
-        _fail(const NativeFailure('vault_storage'));
+        _fail(_wordFailure ?? const NativeFailure('vault_storage'));
       }
     }
   }
@@ -273,6 +331,7 @@ final class SetupFlowController extends ChangeNotifier {
         const {
           SetupFlowPhase.backupIntroduction,
           SetupFlowPhase.wordsReady,
+          SetupFlowPhase.quizReady,
           SetupFlowPhase.backupExhausted,
           SetupFlowPhase.backupConfirmed,
           SetupFlowPhase.saving,
@@ -282,9 +341,23 @@ final class SetupFlowController extends ChangeNotifier {
       );
       return;
     }
+    if (frame.quizCleanupUncertain == true) cleanupUncertain = true;
     _owner = frame;
     if (frame.phase == SetupFlowPhase.backupIntroduction) {
       biometricReminder = frame.biometricNotice == SetupBiometricNotice.later;
+    }
+    final quizCause = switch (frame.quizEnd) {
+      SetupQuizEnd.capture => 'vault_screen_capture_active',
+      SetupQuizEnd.exposure => 'vault_recovery_screenshot_exposure',
+      SetupQuizEnd.expired => 'vault_expired',
+      SetupQuizEnd.interrupted => 'vault_recovery_interrupted',
+      SetupQuizEnd.unavailable => 'vault_unavailable',
+      SetupQuizEnd.cancelled || null => null,
+    };
+    if (quizCause != null &&
+        (_wordFailure?.code != 'vault_recovery_screenshot_exposure' ||
+            quizCause == 'vault_recovery_screenshot_exposure')) {
+      _wordFailure = NativeFailure(quizCause);
     }
     final wordFailure = _wordFailure;
     if (wordFailure != null &&
@@ -306,6 +379,7 @@ final class SetupFlowController extends ChangeNotifier {
         _notify();
       case SetupFlowPhase.backupIntroduction:
       case SetupFlowPhase.wordsReady:
+      case SetupFlowPhase.quizReady:
       case SetupFlowPhase.backupExhausted:
       case SetupFlowPhase.backupConfirmed:
       case SetupFlowPhase.saving:
@@ -318,6 +392,10 @@ final class SetupFlowController extends ChangeNotifier {
       case SetupFlowPhase.completed:
         terminal.complete(RecoveryOutcome.completed);
       case SetupFlowPhase.cancelled:
+        if (frame.quizCleanupUncertain == true) {
+          _fail(const NativeFailure('vault_storage'));
+          return;
+        }
         terminal.complete(RecoveryOutcome.cancelled);
       case SetupFlowPhase.cancelledAfterBackupExhaustion:
         terminal.complete(RecoveryOutcome.cancelledAfterBackupExhaustion);

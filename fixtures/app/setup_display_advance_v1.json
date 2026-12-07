@@ -1,0 +1,293 @@
+{
+  "schema": "vault.setup-display-advance.v1",
+  "syntheticOnly": true,
+  "channel": "com.keplr.vizor.vault/secret",
+  "maximumEnvelopeBytes": 4096,
+  "request": {
+    "version": 1,
+    "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "generation": 7,
+    "revision": 9
+  },
+  "failures": [
+    "invalidRequest",
+    "denied",
+    "staleRead",
+    "busy",
+    "inactive",
+    "capture",
+    "exposure",
+    "expired",
+    "unavailable",
+    "cleanupUncertain"
+  ],
+  "exactFields": {
+    "request": [
+      "version",
+      "id",
+      "generation",
+      "revision"
+    ],
+    "retiredReply": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "status",
+      "cleanup"
+    ],
+    "failedReply": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "status",
+      "code"
+    ]
+  },
+  "validCases": [
+    {
+      "name": "settled",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "retired",
+        "cleanup": "settled"
+      }
+    },
+    {
+      "name": "uncertain",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "retired",
+        "cleanup": "uncertain"
+      }
+    }
+  ],
+  "failureCases": [
+    {
+      "name": "invalidRequest",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "invalidRequest"
+      }
+    },
+    {
+      "name": "denied",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "denied"
+      }
+    },
+    {
+      "name": "staleRead",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "staleRead"
+      }
+    },
+    {
+      "name": "busy",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "busy"
+      }
+    },
+    {
+      "name": "inactive",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "inactive"
+      }
+    },
+    {
+      "name": "capture",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "capture"
+      }
+    },
+    {
+      "name": "exposure",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "exposure"
+      }
+    },
+    {
+      "name": "expired",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "expired"
+      }
+    },
+    {
+      "name": "unavailable",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "unavailable"
+      }
+    },
+    {
+      "name": "cleanupUncertain",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "status": "failed",
+        "code": "cleanupUncertain"
+      }
+    }
+  ],
+  "rejectionCases": [
+    {
+      "name": "q_shape_at_words_phase",
+      "parentPhase": "wordsReady",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "round": 1
+      },
+      "code": "invalidRequest",
+      "attemptDelta": 0
+    }
+  ],
+  "sequencing": {
+    "branch": "parent phase wordsReady selects W; mismatched shape is invalidRequest",
+    "release": "exact delivered W borrow closes continued; preserve revision and one-use continued/settled fact; start no Q",
+    "protection": "transfer same parent's quiz idle/wake/protection scope before release",
+    "join": "actual advance AND original awaitWordTerminal exchange Futures, after finally/wipe; synthetic terminal is insufficient",
+    "joinMilliseconds": 5000,
+    "failure": "cancel exact parent, never beginQuiz or replay W; packets wipe when cancellation/replies drain",
+    "success": "sole coordinator sends continueSetupFlow beginQuiz with fresh Draft1 child only after both joins; prompt quizReady"
+  }
+}

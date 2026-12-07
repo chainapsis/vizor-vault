@@ -14,7 +14,7 @@ final class BackupClient implements RecoveryClient {
   int generation = 0, cancellations = 0, waits = 0;
   final actions = <SetupBackupAction>[];
   SetupFlowSnapshot? next, cancellation;
-  Object? cancellationFailure;
+  Object? cancellationFailure, backupFailure;
   Completer<SetupFlowSnapshot> completion = Completer();
   final terminations = <int, Completer<SetupFlowSnapshot>>{};
 
@@ -64,6 +64,7 @@ final class BackupClient implements RecoveryClient {
     SetupBackupAction action,
   ) async {
     actions.add(action);
+    if (backupFailure case final failure?) throw failure;
     return next!;
   }
 
@@ -88,6 +89,25 @@ Future<void> flush() async {
   for (var i = 0; i < 8; i++) {
     await Future<void>.value();
   }
+}
+
+Future<void> completeBackupQuiz(
+  SetupFlowController flow,
+  BackupClient client,
+  SetupFlowPhase outcome,
+) async {
+  final words = flow.publicFrame!;
+  client.next = SetupFlowSnapshot(
+    id: words.id,
+    generation: words.generation,
+    revision: words.revision! + 1,
+    phase: SetupFlowPhase.quizReady,
+    round: outcome == SetupFlowPhase.backupConfirmed ? 24 : 1,
+    triesLeft: 1,
+  );
+  await flow.startQuiz(words, () async {});
+  final admitted = flow.publicFrame!;
+  flow.completeQuiz(admitted, client.receipt(outcome, admitted.revision! + 1));
 }
 
 void main() {
@@ -213,13 +233,11 @@ void main() {
     expect(client.actions, isEmpty);
     client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
     await flow.continueBackup(SetupBackupAction.revealWords);
-    client.next = client.receipt(SetupFlowPhase.backupExhausted, 5);
-    await flow.continueBackup(SetupBackupAction.beginQuiz);
+    await completeBackupQuiz(flow, client, SetupFlowPhase.backupExhausted);
     expect(flow.canActOnBackup, isTrue);
-    client.next = client.receipt(SetupFlowPhase.wordsReady, 6);
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 7);
     await flow.continueBackup(SetupBackupAction.showWordsAgain);
-    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 7);
-    await flow.continueBackup(SetupBackupAction.beginQuiz);
+    await completeBackupQuiz(flow, client, SetupFlowPhase.backupConfirmed);
     expect(client.actions, [
       SetupBackupAction.revealWords,
       SetupBackupAction.beginQuiz,
@@ -243,9 +261,8 @@ void main() {
         await flow.continueFlow();
         client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
         await flow.continueBackup(SetupBackupAction.revealWords);
-        client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
-        await flow.continueBackup(SetupBackupAction.beginQuiz);
-        client.next = client.receipt(SetupFlowPhase.saving, 6);
+        await completeBackupQuiz(flow, client, SetupFlowPhase.backupConfirmed);
+        client.next = client.receipt(SetupFlowPhase.saving, 7);
         await flow.continueBackup(SetupBackupAction.save);
         expect(flow.canGoBack, isFalse);
         expect(flow.canActOnBackup, isFalse);
@@ -256,7 +273,7 @@ void main() {
           client.actions.where((a) => a == SetupBackupAction.save).length,
           1,
         );
-        client.completion.complete(client.receipt(SetupFlowPhase.completed, 7));
+        client.completion.complete(client.receipt(SetupFlowPhase.completed, 8));
         expect(await run, RecoveryOutcome.completed);
         expect(client.cancellations, 0);
         expect(flow.cleanupUncertain, isFalse);
@@ -292,11 +309,10 @@ void main() {
     await flow.continueFlow();
     client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
     await flow.continueBackup(SetupBackupAction.revealWords);
-    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
-    await flow.continueBackup(SetupBackupAction.beginQuiz);
-    client.next = client.receipt(SetupFlowPhase.saving, 6);
+    await completeBackupQuiz(flow, client, SetupFlowPhase.backupConfirmed);
+    client.next = client.receipt(SetupFlowPhase.saving, 7);
     await flow.continueBackup(SetupBackupAction.save);
-    final completed = client.receipt(SetupFlowPhase.completed, 7);
+    final completed = client.receipt(SetupFlowPhase.completed, 8);
     final oldWait = client.completion;
     client.cancellation = completed;
     await flow.cancel();
@@ -329,14 +345,13 @@ void main() {
     await flow.continueFlow();
     client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
     await flow.continueBackup(SetupBackupAction.revealWords);
-    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
-    await flow.continueBackup(SetupBackupAction.beginQuiz);
-    client.next = client.receipt(SetupFlowPhase.saving, 6);
+    await completeBackupQuiz(flow, client, SetupFlowPhase.backupConfirmed);
+    client.next = client.receipt(SetupFlowPhase.saving, 7);
     await flow.continueBackup(SetupBackupAction.save);
     client.cancellation = SetupFlowSnapshot(
       id: client.owner.id,
       generation: client.owner.generation,
-      revision: 7,
+      revision: 8,
       phase: SetupFlowPhase.failed,
       code: 'vault_storage',
     );
@@ -410,11 +425,15 @@ void main() {
             'revision': 5,
             'action': action.name,
           });
-          return packet(switch (action) {
-            SetupBackupAction.save => 'saving',
-            SetupBackupAction.beginQuiz => 'backupConfirmed',
-            _ => 'wordsReady',
-          }, action == SetupBackupAction.save ? 6 : 7);
+          return {
+            ...packet(switch (action) {
+              SetupBackupAction.save => 'saving',
+              SetupBackupAction.beginQuiz => 'quizReady',
+              _ => 'wordsReady',
+            }, action == SetupBackupAction.save ? 6 : 7),
+            if (action == SetupBackupAction.beginQuiz) 'round': 1,
+            if (action == SetupBackupAction.beginQuiz) 'triesLeft': 3,
+          };
         });
         await client.continueBackup(frame, action);
       }

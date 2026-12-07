@@ -31,6 +31,7 @@ enum SetupFlowPhase {
   nativeFlow,
   backupIntroduction,
   wordsReady,
+  quizReady,
   backupExhausted,
   backupConfirmed,
   saving,
@@ -44,6 +45,15 @@ enum SetupFlowPhase {
     completed || cancelled || cancelledAfterBackupExhaustion || failed => true,
     _ => false,
   };
+}
+
+enum SetupQuizEnd {
+  cancelled,
+  interrupted,
+  capture,
+  exposure,
+  expired,
+  unavailable,
 }
 
 enum SetupBiometricNotice { none, later }
@@ -90,6 +100,10 @@ final class SetupFlowSnapshot {
     this.biometricAvailability,
     this.biometricNotice,
     this.code,
+    this.round,
+    this.triesLeft,
+    this.quizEnd,
+    this.quizCleanupUncertain,
   });
 
   final String id;
@@ -102,6 +116,9 @@ final class SetupFlowSnapshot {
   final SetupBiometricAvailability? biometricAvailability;
   final SetupBiometricNotice? biometricNotice;
   final String? code;
+  final int? round, triesLeft;
+  final SetupQuizEnd? quizEnd;
+  final bool? quizCleanupUncertain;
 
   static SetupFlowSnapshot parse(Object? value, String id, {int? generation}) {
     Never invalid() => throw const NativeFailure('invalid_recovery_result');
@@ -159,9 +176,43 @@ final class SetupFlowSnapshot {
           .where((n) => n.name == value['biometricNotice'])
           .firstOrNull;
       if (notice == null) invalid();
+    } else if (phase == SetupFlowPhase.quizReady) {
+      keys.addAll({'round', 'triesLeft'});
+      if (value['round'] is! int ||
+          (value['round'] as int) < 1 ||
+          (value['round'] as int) > 24 ||
+          value['triesLeft'] is! int ||
+          (value['triesLeft'] as int) < 1 ||
+          (value['triesLeft'] as int) > 3) {
+        invalid();
+      }
     } else if (phase == SetupFlowPhase.failed) {
       keys.add('code');
       if (!setupFailureCodes.contains(value['code'])) invalid();
+    }
+    SetupQuizEnd? quizEnd;
+    bool? quizCleanupUncertain;
+    if (value.containsKey('quizEnd') || value.containsKey('cleanup')) {
+      keys.addAll({'quizEnd', 'cleanup'});
+      quizEnd = SetupQuizEnd.values
+          .where((e) => e.name == value['quizEnd'])
+          .firstOrNull;
+      if (!const {
+            SetupFlowPhase.failed,
+            SetupFlowPhase.cancelled,
+          }.contains(phase) ||
+          quizEnd == null ||
+          !const {'settled', 'uncertain'}.contains(value['cleanup'])) {
+        invalid();
+      }
+      if (phase == SetupFlowPhase.failed &&
+          ((quizEnd == SetupQuizEnd.capture &&
+                  value['code'] != 'vault_screen_capture_active') ||
+              (quizEnd == SetupQuizEnd.exposure &&
+                  value['code'] != 'vault_recovery_screenshot_exposure'))) {
+        invalid();
+      }
+      quizCleanupUncertain = value['cleanup'] == 'uncertain';
     }
     if (value.length != keys.length || !value.keys.every(keys.contains)) {
       invalid();
@@ -177,6 +228,10 @@ final class SetupFlowSnapshot {
       biometricAvailability: availability,
       biometricNotice: notice,
       code: value['code'] as String?,
+      round: value['round'] as int?,
+      triesLeft: value['triesLeft'] as int?,
+      quizEnd: quizEnd,
+      quizCleanupUncertain: quizCleanupUncertain,
     );
   }
 }
@@ -311,6 +366,7 @@ class PlatformRecoveryClient implements RecoveryClient {
         final value = credentialPurposeValue(receipt);
         if (const {
               'wordsReady',
+              'quizReady',
               'backupConfirmed',
               'backupExhausted',
             }.contains(value?['phase']) &&
@@ -381,10 +437,8 @@ class PlatformRecoveryClient implements RecoveryClient {
           SetupBackupAction.save => result.phase == SetupFlowPhase.saving,
           SetupBackupAction.revealWords || SetupBackupAction.showWordsAgain =>
             result.phase == SetupFlowPhase.wordsReady,
-          SetupBackupAction.beginQuiz => const {
-            SetupFlowPhase.backupConfirmed,
-            SetupFlowPhase.backupExhausted,
-          }.contains(result.phase),
+          SetupBackupAction.beginQuiz =>
+            result.phase == SetupFlowPhase.quizReady,
         };
     final minimumRevision = frame.revision! + 1;
     if (!validPhase ||
@@ -449,8 +503,16 @@ class PlatformRecoveryClient implements RecoveryClient {
   }
 
   @override
-  Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner) =>
-      _observe('readSetupFlow', owner);
+  Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner) async {
+    final frame = await _observe('readSetupFlow', owner);
+    if (const {
+      SetupFlowPhase.backupConfirmed,
+      SetupFlowPhase.backupExhausted,
+    }.contains(frame.phase)) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return frame;
+  }
 
   @override
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner) async {

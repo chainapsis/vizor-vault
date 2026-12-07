@@ -3,7 +3,8 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/state/setup_flow_controller.dart';
 
-import 'setup_backup_flow_test.dart' show BackupClient, flush;
+import 'setup_backup_flow_test.dart'
+    show BackupClient, flush, completeBackupQuiz;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -19,9 +20,8 @@ void main() {
     await flow.continueBackup(SetupBackupAction.revealWords);
     final original = flow.publicFrame!;
     expect(flow.ownsWordDisplay(original), isTrue);
-    native.next = native.receipt(SetupFlowPhase.backupExhausted, 5);
-    await flow.continueBackup(SetupBackupAction.beginQuiz);
-    native.next = native.receipt(SetupFlowPhase.wordsReady, 6);
+    await completeBackupQuiz(flow, native, SetupFlowPhase.backupExhausted);
+    native.next = native.receipt(SetupFlowPhase.wordsReady, 7);
     await flow.continueBackup(SetupBackupAction.showWordsAgain);
     final fresh = flow.publicFrame!;
     expect(fresh.id, original.id);

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/word_display_contract.dart';
+import '../../../core/native/quiz_display_contract.dart';
 
 /// Owns a route-local display until native purpose settlement.
 final class WordDisplayController extends ChangeNotifier
@@ -23,6 +24,7 @@ final class WordDisplayController extends ChangeNotifier
   final void Function(NativeFailure)? beforeFailureCleanup;
   OwnedWordDisplay? _words;
   OwnedWordDisplay? get words => _words;
+  Future<WordDisplayReply>? _terminalExchange;
   final _terminal = Completer<WordDisplayTerminal>();
   StreamSubscription<PrivacyCover>? _privacy;
   Future<void>? _closing;
@@ -51,22 +53,23 @@ final class WordDisplayController extends ChangeNotifier
         throw const NativeFailure('vault_phrase_interrupted');
       }
       // Register first, without awaiting the parked reply or serializing sends.
+      final terminalExchange = _terminalExchange = client.awaitWordTerminal(
+        request,
+      );
       unawaited(
-        client
-            .awaitWordTerminal(request)
-            .then(
-              _end,
-              onError: (Object _) {
-                _recordFailure(const NativeFailure('phrase_unavailable'));
-                if (!_terminal.isCompleted) {
-                  _terminal.completeError(
-                    const NativeFailure('phrase_unavailable'),
-                  );
-                }
-                retire();
-                unawaited(close());
-              },
-            ),
+        terminalExchange.then(
+          _end,
+          onError: (Object _) {
+            _recordFailure(const NativeFailure('phrase_unavailable'));
+            if (!_terminal.isCompleted) {
+              _terminal.completeError(
+                const NativeFailure('phrase_unavailable'),
+              );
+            }
+            retire();
+            unawaited(close());
+          },
+        ),
       );
       final reply = await client.consumeWords(request);
       if (reply is OwnedWordDisplay) {
@@ -141,6 +144,36 @@ final class WordDisplayController extends ChangeNotifier
   void beginContinuation() {
     _handoff = true;
     retire();
+  }
+
+  /// Joins the real transport Futures, not the synthetic route terminal.
+  Future<void> releaseForQuiz(QuizDisplayClient quiz) async {
+    final pending = _terminalExchange;
+    if (!request.setup ||
+        pending == null ||
+        _handoff ||
+        _retired ||
+        _disposed) {
+      throw const NativeFailure('recovery_unavailable');
+    }
+    beginContinuation();
+    final replies = await Future.wait<Object>([
+      quiz.retireSetupWords(request),
+      pending,
+    ]).timeout(displayAdvanceJoinLimit);
+    final retired = replies[0];
+    final terminal = replies[1];
+    if (retired is QuizDisplayRejected) throw retired.failure;
+    if (retired is! SetupWordsRetired ||
+        retired.uncertain ||
+        terminal is! WordDisplayTerminal ||
+        terminal.uncertain ||
+        terminal.reason != WordDisplayEnd.continued) {
+      if (terminal is WordDisplayTerminal && terminal.failure != null) {
+        throw terminal.failure!;
+      }
+      throw const WordDisplayTerminationFailure('vault_storage', true);
+    }
   }
 
   Future<void> _cancel() {

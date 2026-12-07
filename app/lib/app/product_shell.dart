@@ -50,6 +50,7 @@ import '../features/scanning/widgets/shared_scan_layout.dart';
 import '../features/scanning/screens/unified_scan_screen.dart';
 import '../features/recovery/screens/phrase_screen.dart';
 import '../features/recovery/screens/word_display_screen.dart';
+import '../features/recovery/screens/quiz_display_screen.dart';
 import '../core/native/word_display_contract.dart';
 import '../features/recovery/screens/recovery_guide.dart';
 import '../features/wallet/screens/retirement_screen.dart';
@@ -620,6 +621,16 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.wordsReady => (
         'vault.wordDisplay.setup',
         SetupWordDisplayScreen(
+          key: ValueKey((frame.id, frame.generation, frame.revision)),
+          client: widget.wordClient!,
+          registerWordRetirement: _registerWordRetirement,
+          flow: flow,
+          frame: frame,
+        ),
+      ),
+      SetupFlowPhase.quizReady => (
+        'vault.quizDisplay.setup',
+        SetupQuizDisplayScreen(
           key: ValueKey((frame.id, frame.generation, frame.revision)),
           client: widget.wordClient!,
           registerWordRetirement: _registerWordRetirement,
