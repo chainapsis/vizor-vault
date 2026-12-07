@@ -26,12 +26,14 @@ class ExtraWordScreen extends StatefulWidget {
     List<Widget> fields, {
     VoidCallback? submit,
     bool warning = false,
+    bool tooLong = false,
   }) => _ExtraWordScreenState.frame(
     context,
     controller,
     fields,
     submit: submit,
     warning: warning,
+    tooLong: tooLong,
   );
 }
 
@@ -80,22 +82,26 @@ class _ExtraWordScreenState extends State<ExtraWordScreen> {
     List<Widget> fields, {
     VoidCallback? submit,
     bool warning = false,
+    bool tooLong = false,
   }) {
     final checking = controller.phase == ExtraWordPhase.checking;
-    final message = switch (controller.feedback) {
-      ExtraWordFeedback.none => null,
-      ExtraWordFeedback.mismatch =>
-        'The entries do not match. Enter the extra word again.',
-      ExtraWordFeedback.invalid =>
-        'This extra word cannot be used. Enter it again.',
-      ExtraWordFeedback.limit =>
-        'This extra word is too long. Enter a shorter one.',
-    };
+    final message = tooLong
+        ? 'This extra word is too long. Enter a shorter one.'
+        : switch (controller.feedback) {
+            ExtraWordFeedback.none => null,
+            ExtraWordFeedback.mismatch =>
+              'The entries do not match. Enter the extra word again.',
+            ExtraWordFeedback.invalid =>
+              'This extra word cannot be used. Enter it again.',
+            ExtraWordFeedback.limit =>
+              'This extra word is too long. Enter a shorter one.',
+          };
     return Semantics(
       identifier: 'vault.screen.extra_word',
       container: true,
       explicitChildNodes: true,
       child: StepScaffold(
+        handlesSystemBack: false,
         navigationTitle: 'Open hidden vault',
         onBack: () => unawaited(controller.cancel()),
         backFenced: checking,
@@ -240,6 +246,9 @@ class _ExtraWordFormState extends State<_ExtraWordForm> {
       ],
       submit: _canSubmit ? _submit : null,
       warning: !_retired && _first.hasSpaceWarning,
+      tooLong:
+          !_retired &&
+          (!_first.extraWordWithinLimit || !_confirmation.extraWordWithinLimit),
     ),
   );
 

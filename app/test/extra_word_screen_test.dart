@@ -19,6 +19,7 @@ import 'support/credential_operation_actor.dart';
 
 class _Client implements ExtraWordInputClient {
   int begins = 0, submits = 0;
+  ExtraWordFeedback? retryFeedback;
   final terminal = Completer<bool>();
   @override
   Future<ExtraWordInput> begin(String id) async {
@@ -39,6 +40,12 @@ class _Client implements ExtraWordInputClient {
     final bytes = token.take();
     bytes.fillRange(0, bytes.length, 0);
     payload.encodeOnce((first, second) => ByteData(1));
+    if (retryFeedback case final feedback?) {
+      return ExtraWordInput(
+        CredentialToken.parse(Uint8List.fromList(List.filled(32, 2)))!,
+        feedback,
+      );
+    }
     return null;
   }
 
@@ -49,6 +56,105 @@ class _Client implements ExtraWordInputClient {
 }
 
 void main() {
+  const limitMessage = 'This extra word is too long. Enter a shorter one.';
+  const spaceMessage =
+      'The extra word has a space at the start or end, or two spaces in a row. Spaces are part of the extra word.';
+  Future<(ExtraWordRouteController, _Client)> mountInput(
+    WidgetTester tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 316);
+    addTearDown(tester.view.reset);
+    final route = ExtraWordRouteController(), client = _Client();
+    unawaited(route.run('public-bound-feedback', client));
+    route.admit();
+    addTearDown(() {
+      if (!client.terminal.isCompleted) client.terminal.complete(false);
+      route.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ExtraWordScreen(controller: route),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return (route, client);
+  }
+
+  Future<void> enter(WidgetTester tester, String label, String value) async {
+    await tester.tap(find.bySemanticsLabel(label));
+    tester.testTextInput.enterText(value);
+    await tester.pumpAndSettle();
+  }
+
+  Finder openButton() => find.byWidgetPredicate(
+    (widget) => widget is VaultButton && widget.label == 'Open',
+  );
+  Future<void> reachFeedback(WidgetTester tester, String message) async {
+    final text = find.text(message);
+    await tester.scrollUntilVisible(
+      text,
+      80,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final bounds = tester.getRect(text);
+    expect(
+      bounds.top,
+      greaterThanOrEqualTo(tester.getRect(find.byType(Scrollable).first).top),
+    );
+    expect(bounds.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
+  }
+
+  for (final field in ['Extra word', 'Confirm extra word']) {
+    for (final (name, value) in [
+      ('257 ASCII', 'a' * 257),
+      ('65 emoji', '😀' * 65),
+    ]) {
+      testWidgets(
+        '$field reports $name raw byte limit and permits correction',
+        (tester) async {
+          final (route, client) = await mountInput(tester);
+          final revision = route.revision;
+          await enter(tester, 'Extra word', 'Public fixture');
+          await enter(tester, 'Confirm extra word', 'Public fixture');
+          await enter(tester, field, value);
+          expect(find.text(limitMessage), findsOneWidget);
+          expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
+          expect(client.submits, 0);
+          await reachFeedback(tester, limitMessage);
+          await tester.ensureVisible(find.bySemanticsLabel(field));
+          await enter(tester, field, 'Public fixture');
+          expect(find.text(limitMessage), findsNothing);
+          expect(tester.widget<VaultButton>(openButton()).onPressed, isNotNull);
+          expect(route.revision, revision);
+          expect(client.begins, 1);
+          expect(client.submits, 0);
+        },
+      );
+    }
+  }
+  testWidgets(
+    'space and mismatch feedback remain reachable above the keyboard dock',
+    (tester) async {
+      final (_, client) = await mountInput(tester);
+      client.retryFeedback = ExtraWordFeedback.mismatch;
+      await enter(tester, 'Extra word', ' Public fixture ');
+      await enter(tester, 'Confirm extra word', 'Public fixture');
+      await reachFeedback(tester, spaceMessage);
+      await tester.tap(openButton());
+      await tester.pumpAndSettle();
+      expect(client.submits, 1);
+      await reachFeedback(
+        tester,
+        'The entries do not match. Enter the extra word again.',
+      );
+      expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
+    },
+  );
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {
       testWidgets(

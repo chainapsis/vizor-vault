@@ -31,6 +31,7 @@ import '../features/wallet/screens/account_avatar_picker.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/pending_unlock_screen.dart';
 import '../features/wallet/screens/extra_word_screen.dart';
+import '../features/wallet/state/extra_word_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
 import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
@@ -291,6 +292,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   Future<void> _performBack() async {
     if (controller.extraWords.presented) {
+      if (controller.extraWords.phase == ExtraWordPhase.checking) return;
       await controller.extraWords.cancel();
       return;
     }
