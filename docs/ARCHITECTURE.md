@@ -154,7 +154,8 @@ fraction of at most eight digits, followed by ` ZEC` (or ` TAZ` only for the
 existing isolated Testnet fixture build). Native supplies the same
 verified `content.total_leaving_zat` shown on the preceding review, including
 its existing debit/fee meaning; Dart only displays it. A fee-only internal
-transfer uses `request`; voting without an amount uses `vote`. No fee, address,
+transfer uses `amount` with that verified total; voting without an amount uses
+`vote`. The existing missing-display error path retains `request`. No fee, address,
 recipient count or action summary is sent. Signing PIN shows small **Enter your
 PIN** and large **To sign <display>**, **To sign the vote** or **To sign this
 request**. Display metadata never authorizes the request.

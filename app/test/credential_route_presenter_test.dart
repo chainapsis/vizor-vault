@@ -1321,6 +1321,42 @@ void main() {
     },
   );
 
+  for (final signingCase in [
+    (
+      detail: {'kind': 'amount', 'display': '0.0003 ZEC'},
+      title: 'To sign 0.0003 ZEC',
+    ),
+    (
+      detail: {'kind': 'amount', 'display': '0.0002 ZEC'},
+      title: 'To sign 0.0002 ZEC',
+    ),
+    (detail: {'kind': 'vote'}, title: 'To sign the vote'),
+  ]) {
+    testWidgets('signing displays the native heading ${signingCase.title}', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await mount(tester);
+        await present(
+          tester,
+          _frame(
+            flow: 'signing',
+            purpose: 'authorize',
+            actions: const ['cancel'],
+            signing: signingCase.detail,
+          ),
+        );
+        expect(find.text('Enter your PIN'), findsOneWidget);
+        expect(find.bySemanticsLabel(signingCase.title), findsOneWidget);
+        expect(find.text('To sign this request'), findsNothing);
+        expect(find.byType(VaultPinKeypad), findsOneWidget);
+      } finally {
+        semantics.dispose();
+      }
+    });
+  }
+
   testWidgets(
     'signing uses only the verified native amount and keeps long title scrollable',
     (tester) async {
