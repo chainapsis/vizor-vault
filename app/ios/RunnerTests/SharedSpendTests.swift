@@ -1021,6 +1021,9 @@ final class SharedSpendTests: XCTestCase {
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var acknowledged = 0
       var redisplayRoundIndex = 0
+      var awake = false
+      let idle = IOSIdlePreferenceController(read: { awake }, write: { awake = $0 })
+      let wake = IOSRequestKeepAwakeController(idle: idle)
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
       let coordinator = IOSSigningRoundCoordinator(
@@ -1040,12 +1043,18 @@ final class SharedSpendTests: XCTestCase {
         frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
         makeAlias: { defer { nextAlias += 1 }; return aliases[nextAlias] },
+        endKeepAwake: { _ = wake.end(id: $0) },
         event: { _ in }
       )
 
       let first = try! coordinator.adopt(
         id: id, begin: roundScan(10), storageOwner: owner
       ).get()
+      XCTAssertTrue(coordinator.activateKeepAwake(id: id, begin: wake.begin(id:)))
+      XCTAssertTrue(awake)
+      XCTAssertTrue(wake.revokeAll()); XCTAssertFalse(awake)
+      coordinator.restoreKeepAwake(begin: wake.begin(id:))
+      XCTAssertTrue(awake, "A surviving partial request scanner restores its exact grant")
       _ = coordinator.acceptFrame(
         roundScan(10, state: 3, unique: 1, expected: 1), handle: first.handle
       )
@@ -1054,6 +1063,9 @@ final class SharedSpendTests: XCTestCase {
       ))
       var reviewed: [String: Any]?
       coordinator.acknowledgeHidden(id: id, handle: first.handle) { reviewed = try? $0.get() }
+      XCTAssertFalse(awake, "Rendered-hidden scanner releases wake before review preparation")
+      coordinator.restoreKeepAwake(begin: wake.begin(id:))
+      XCTAssertFalse(awake, "Review preparation cannot reacquire a scanner grant")
       acknowledgement?(roundReviewed(12))
       XCTAssertEqual(acknowledged, 1)
       XCTAssertEqual(reviewed?["outcome"] as? String, "reviewed")

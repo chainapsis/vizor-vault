@@ -801,8 +801,16 @@ final class IOSSigningRoundCoordinator {
   }
   func activateKeepAwake(id: String, begin: (String) -> Bool) -> Bool {
     precondition(Thread.isMainThread)
-    guard operation?.id == id else { return false }
+    guard let current = operation, current.id == id else { return false }
+    guard current.stage?.phase == .scanning else { return true }
     return begin(id)
+  }
+
+  func restoreKeepAwake(begin: (String) -> Bool) {
+    precondition(Thread.isMainThread)
+    guard !hasCleanupFault, let current = operation, let stage = current.stage,
+          allowsCamera(stage.alias), stage.lifetime.failure(now: now()) == nil else { return }
+    _ = begin(current.id)
   }
   var hasPrivatePresentation: Bool {
     guard let current = operation else { return false }
@@ -1116,6 +1124,7 @@ final class IOSSigningRoundCoordinator {
     guard foreground(), current.storageOwner.isCurrent else {
       completion(.failure(.cancelled)); terminateCurrent(.cancelled); return
     }
+    endKeepAwake(current.id)
     stage.phase = .preparing
     stage.preparationCompletion = completion
     acknowledge(hidden) { native in
@@ -1635,6 +1644,7 @@ final class IOSSigningRoundCoordinator {
   }
 
   private func terminateNow(_ current: Operation) -> Result<[String: Any], IOSVaultFailure> {
+    if operation === current { endKeepAwake(current.id) }
     let id = current.id
     let released: Bool
     if let token = current.terminalCancel {
@@ -1700,6 +1710,7 @@ final class IOSSigningRoundCoordinator {
       terminateCurrent(.storage); return operation !== current
     }
     guard stage.phase != .cancelling else { return true }
+    endKeepAwake(current.id)
     if failure != .cancelled {
       event(envelope(current, phase: "error", result: ["code": errorCode(failure)]))
     }

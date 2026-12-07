@@ -33,6 +33,8 @@ final class UnifiedScanTests: XCTestCase {
 
   private final class Rig {
     var now: TimeInterval = 100
+    var awake = false
+    lazy var idle = IOSIdlePreferenceController(read: { self.awake }, write: { self.awake = $0 })
     let gate = IOSVaultStorageGate()
     var begin: VaultQrLifetimeLeaseResult
     var events: [[String: Any]] = []
@@ -146,7 +148,11 @@ final class UnifiedScanTests: XCTestCase {
         completion(.success(()))
       },
       selectedStateChanged: { self.selectedHints.append($0) },
-      event: { self.events.append($0) })
+      event: { self.events.append($0) },
+      keepAwake: { id, visible in
+        if visible { _ = self.idle.begin(owner: "scan:\(id)") }
+        else { _ = self.idle.end(owner: "scan:\(id)") }
+      })
 
     init(
       begin: VaultQrLifetimeLeaseResult,
@@ -535,6 +541,39 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
+  func testRetiringUnifiedRequestCannotRestoreSelectedScannerBeforeHiddenAck() throws {
+    let rig = Rig(begin: begin())
+    rig.roundNative = roundScan(unique: 1, expected: 3)
+    rig.roundSelected = (session: [
+      "version": 1, "id": id, "handle": selected, "phase": "scanning",
+      "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
+    ], requestState: "scanning")
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
+    let alias = started["handle"] as! String
+    let admission = rig.installCapture(started)
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
+    XCTAssertTrue(rig.fence(admission))
+    var adopted: Result<[String: Any], IOSVaultFailure>?
+    rig.coordinator.acknowledgeHidden(startedCommand(started, method: "adoptUnifiedScan")) {
+      adopted = $0
+    }
+    _ = try XCTUnwrap(adopted).get()
+    var restores = 0
+    rig.coordinator.restoreSelectedRequestKeepAwake { restores += 1 }
+    XCTAssertEqual(restores, 1)
+    rig.coordinator.interrupt()
+    XCTAssertTrue(rig.coordinator.hasOwner, "Retirement still awaits hidden acknowledgement")
+    XCTAssertTrue(try XCTUnwrap(rig.roundAdoptedOwner).isCurrent)
+    rig.coordinator.restoreSelectedRequestKeepAwake { restores += 1 }
+    XCTAssertEqual(restores, 1, "A retained child is not an eligible visible scanner")
+    let closed = expectation(description: "retired request joined")
+    rig.coordinator.acknowledgeCancelledHidden(
+      startedCommand(started, method: "acknowledgeUnifiedScanCancelledHidden")
+    ) { _ in closed.fulfill() }
+    wait(for: [closed], timeout: 1)
+    rig.roundAdoptedOwner?.close()
+  }
+
   func testRequestMailboxAndCaptureRootRemainUntilPresentationHiddenAck() throws {
     let rig = Rig(begin: begin())
     rig.roundNative = roundScan(unique: 1, expected: 3)
@@ -868,14 +907,22 @@ final class UnifiedScanTests: XCTestCase {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id, purpose: .any).get()
     XCTAssertEqual((response["lifetime"] as? [String: Any])?["kind"] as? String, "untimed")
+    XCTAssertTrue(rig.awake, "Scanner admission acquires wake before any frame selects a request")
 
     rig.now += 121
+    XCTAssertTrue(rig.awake)
     rig.coordinator.didBecomeInactive()
+    XCTAssertFalse(rig.awake)
     XCTAssertTrue(rig.coordinator.allowsCamera(response["handle"] as! String))
     XCTAssertEqual(rig.neutralCancels, 0)
+    rig.coordinator.didBecomeActive()
+    XCTAssertTrue(rig.awake, "Only the surviving exact scanner reacquires wake")
 
     let cancel = startedCommand(response, method: "cancelUnifiedScan")
     _ = rig.coordinator.cancel(cancel)
+    XCTAssertFalse(rig.awake, "Cancel releases wake before hidden/cleanup acknowledgement")
+    rig.coordinator.didBecomeActive()
+    XCTAssertFalse(rig.awake, "A revoked scanner cannot reacquire on foreground return")
     let closed = expectation(description: "untimed owner closed")
     let acknowledge = startedCommand(response, method: "acknowledgeUnifiedScanCancelledHidden")
     rig.coordinator.acknowledgeCancelledHidden(acknowledge) { result in
@@ -884,6 +931,15 @@ final class UnifiedScanTests: XCTestCase {
     }
     wait(for: [closed], timeout: 1)
     XCTAssertEqual(rig.neutralCancels, 1)
+  }
+
+  func testExpiredScannerCannotRestoreWakeOnForegroundReturn() throws {
+    let rig = Rig(begin: begin(kind: IOSQrLifetime.timedTag, remainingMs: 120_000))
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
+    rig.coordinator.didBecomeInactive(); XCTAssertFalse(rig.awake)
+    rig.now += 121
+    rig.coordinator.didBecomeActive(); XCTAssertFalse(rig.awake)
+    retireNewAdmission(rig, response: response)
   }
 
   func testTimedUnifiedAdoptionKeepsOriginalDeadlineWithoutRenewal() throws {

@@ -700,6 +700,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       IOSAppE2E.recordUnifiedEventForE2E(value)
       #endif
       self.channel?.invokeMethod("unifiedScanEvent", arguments: value)
+    },
+    keepAwake: { [unowned self] id, visible in
+      let owner = "scan:\(id)"
+      if visible { _ = self.idlePreferences.begin(owner: owner) }
+      else { _ = self.idlePreferences.end(owner: owner) }
     })
   private func handleSigningRoundEvent(_ event: [String: Any]) {
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -1820,6 +1825,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             self.responseDisplayId == nil else {
         finish(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
       }
+      revokeQrKeepAwake()
       func lockAfterDrain() {
         self.rustQueue.async {
           do {
@@ -2493,6 +2499,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     backgroundRetiredCredentialPrompt = credentialPrompt
     credentialPresentations?.revoke(.cancelled, reason: "background")
+    revokeQrKeepAwake()
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
     qrPreferenceEpoch &+= 1
@@ -2553,6 +2560,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func willResignActive() {
     credentialPresentations?.willResignActive()
     credentialPublicSurface?.willResignActive()
+    revokeQrKeepAwake()
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
     cameraPermission.willResignActive()
@@ -2604,6 +2612,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     biometricSettings?.resume()
     phrasePresenter?.didBecomeActive()
     cameraPermission.didBecomeActive()
+    if lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe {
+      unifiedScans.didBecomeActive()
+      unifiedScans.restoreSelectedRequestKeepAwake {
+        signingRounds.restoreKeepAwake(begin: requestKeepAwake.begin(id:))
+      }
+    }
     NotificationCenter.default.post(name: Self.custodyResumed, object: nil)
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     IOSAppE2E.verifySigningRoundBackgroundDrainOnForeground()
@@ -2651,6 +2665,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   private func revokePrivatePresentation(closePhrase: Bool) {
+    revokeQrKeepAwake()
     scanPreviewPresentation.clearAll()
     precondition(Thread.isMainThread)
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
@@ -2670,6 +2685,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       "privacyRevoked",
       arguments: ["version": 1, "kind": "unifiedScan", "id": id])
     unifiedScans.interrupt()
+  }
+
+  private func revokeQrKeepAwake() {
+    _ = requestKeepAwake.revokeAll()
+    idlePreferences.revokePresentations()
   }
 
   private func beginAccountCleanup(_ id: String) {
@@ -2713,14 +2733,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       result(["version": 2, "attached": true]); return
     }
 
-    if call.method == "notePresentationActivity" {
-      guard IOSPresentationRequest.read(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid presentation activity.")); return
-      }
-      if UIApplication.shared.applicationState == .active { idlePreferences.noteUserActivity() }
-      result(["version": 1, "status": "noted"])
-      return
-    }
     if call.method == "startConnectionPath" || call.method == "stopConnectionPath" {
       guard let request = IOSConnectionPathRequest.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid connection path request.")); return
