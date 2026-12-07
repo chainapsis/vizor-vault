@@ -573,8 +573,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun currentNativeOverlayOrNull(owned: E2EMainActivity): View? {
         val matches = descendants(owned.window.decorView).filter {
-            it.isShown && (it is AndroidRecoveryOverlay ||
-                it is AndroidPassphraseOverlay)
+            it.isShown && (it is AndroidRecoveryOverlay)
         }.toList()
         check(matches.size <= 1) { "Multiple visible native overlays: ${matches.size}" }
         return matches.singleOrNull()
