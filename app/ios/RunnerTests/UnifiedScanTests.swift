@@ -368,7 +368,7 @@ final class UnifiedScanTests: XCTestCase {
       (11, .networkMismatch), (13, .resourceLimit), (19, .unsupportedAddress), (27, .externalSaplingRecipient), (28, .orchardInflow), (29, .saplingNewFunds),
       (20, .consensusBranchExpiry), (30, .expiryOutOfRange), (21, .oneTimeAddressVerificationDisabled),
       (22, .unsupportedRequest), (23, .unsupportedVersion),
-      (26, .roundContinuationUnavailable),
+      (26, .roundContinuationUnavailable), (31, .pqTransparentSigningDisabled),
     ] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundFailure(status)
@@ -485,7 +485,8 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testSelectedMailboxPreservesOnlyKnownOneTimeRefusal() throws {
-    for code in ["one_time_address_verification_disabled", "unknown-provider-code"] {
+    let known = ["one_time_address_verification_disabled", "pq_transparent_signing_disabled"]
+    for code in known + ["unknown-provider-code"] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundScan(unique: 1, expected: 3)
       rig.roundSelected = (session: [
@@ -520,7 +521,7 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual(rig.coordinator.readSelected(read)["phase"] as? String, "error")
       XCTAssertEqual(
         rig.coordinator.readSelected(read)["code"] as? String,
-        code == "one_time_address_verification_disabled" ? code : "native")
+        known.contains(code) ? code : "native")
       let cleanup = expectation(description: "selected refusal cleanup")
       rig.coordinator.finishSelectedCaptureCleanup(.request, id: id) {
         XCTAssertTrue($0)

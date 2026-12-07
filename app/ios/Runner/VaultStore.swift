@@ -76,6 +76,7 @@ enum IOSVaultFailure: Error, Equatable {
     case 20: return .consensusBranchExpiry
     case 30: return .expiryOutOfRange
     case 21: return .oneTimeAddressVerificationDisabled
+    case 31: return .pqTransparentSigningDisabled
     case 22: return .unsupportedRequest
     case 23: return .unsupportedVersion
     case 26: return .roundContinuationUnavailable

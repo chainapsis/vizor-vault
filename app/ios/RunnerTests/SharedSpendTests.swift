@@ -959,6 +959,7 @@ final class SharedSpendTests: XCTestCase {
         (28, .orchardInflow, false), (28, .native, true),
         (29, .saplingNewFunds, false), (29, .native, true),
         (30, .expiryOutOfRange, false), (30, .native, true),
+        (31, .pqTransparentSigningDisabled, false), (31, .native, true),
         (3, .bindingMismatch, false), (9, .storage, false), (99, .native, false)
       ] {
         let id = String(repeating: "a", count: 64)
@@ -1907,6 +1908,7 @@ final class SharedSpendTests: XCTestCase {
         (20, "consensus_branch_expiry"), (30, "expiry_out_of_range"), (21, "one_time_address_verification_disabled"),
         (22, "unsupported_request"), (23, "unsupported_version"),
         (26, "round_continuation_unavailable"), (27, "external_sapling_recipient"), (28, "orchard_inflow"), (29, "sapling_new_funds"),
+        (31, "pq_transparent_signing_disabled"),
       ] {
         let id = String(repeating: status == 22 ? "2" : "3", count: 64)
         let gate = IOSVaultStorageGate()

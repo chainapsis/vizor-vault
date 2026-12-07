@@ -315,6 +315,7 @@ class SigningRoundAdapterTest {
             28 to VaultFailureCode.ORCHARD_INFLOW,
             29 to VaultFailureCode.SAPLING_NEW_FUNDS,
             30 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
+            31 to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
             9 to VaultFailureCode.STORAGE, 99 to VaultFailureCode.NATIVE)) {
             val f = Fixture(); f.native.hiddenStatus = status
             val alias = f.capture()
@@ -627,6 +628,7 @@ class SigningRoundAdapterTest {
             28 to VaultFailureCode.ORCHARD_INFLOW,
             29 to VaultFailureCode.SAPLING_NEW_FUNDS,
             30 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
+            31 to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
         )) {
             val f = Fixture()
             val alias = f.coordinator.start(f.id).getOrThrow().handle
