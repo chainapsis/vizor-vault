@@ -8,7 +8,11 @@ use super::pq_tests::{
 };
 use super::tests::install_one_time_testnet_selection as install_testnet;
 use super::*;
-use crate::{VaultRoundResponseHandle, pq_transparent_policy::POLICY};
+use crate::{
+    VaultRoundResponseHandle,
+    pq_transparent_api::{PqKeysPrepared, PqPrepared},
+    pq_transparent_policy::POLICY,
+};
 use serde_json::{Value, json};
 use vault_protocol::{
     ReassemblyLifetime, RequestId, ReviewHash, UrFragmentEncoder,
@@ -391,6 +395,36 @@ fn an_approval_of_one_kind_never_approves_the_other() {
     );
     reviewed.approve_observed(&keys_binding).unwrap();
     conceal(&reviewed);
+}
+
+/// The owner compares the binding first, so only a direct call reaches this check.
+#[test]
+fn a_prepared_request_approves_only_its_own_kind_and_hash() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_testnet();
+    enable(true);
+    let identity = public_bip39_vault(NetworkId::Testnet)
+        .process_viewing_identity()
+        .unwrap();
+    let mismatch = Some(VaultNativeStatus::BindingMismatch);
+    let keys = || PqKeysPrepared::new(&identity, request()).unwrap().0;
+    let hash = keys().review();
+    for observed in [
+        RoundReviewBinding::Pq(hash),
+        RoundReviewBinding::PqKeys(ReviewHash::new([0; 32])),
+    ] {
+        let prepared = RoundPrepared::PqKeys(keys());
+        assert_eq!(prepared.approve(observed).err(), mismatch);
+    }
+    let prepared = RoundPrepared::PqKeys(keys());
+    assert!(prepared.approve(RoundReviewBinding::PqKeys(hash)).is_ok());
+
+    let unsigned = pq_tests::unsigned();
+    let payment = PqPrepared::new(&identity, pq_tests::request(0x51, &unsigned));
+    let payment = payment.unwrap().0;
+    let observed = RoundReviewBinding::PqKeys(payment.review().hash());
+    let prepared = RoundPrepared::Pq(Box::new(payment));
+    assert_eq!(prepared.approve(observed).err(), mismatch);
 }
 
 #[test]
