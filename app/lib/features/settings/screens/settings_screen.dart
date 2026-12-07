@@ -360,6 +360,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         controller: controller,
         initial: _currentSigningSettings,
         initialReadFailed: _signingSettingsReadFailed,
+        onOpenUnlockMethod: _openUnlockMethodFromSigning,
         onChanged: (settings) {
           if (!mounted || epoch != controller.walletPresentationEpoch) return;
           final revision = controller.walletSecuritySettingsRevision;
@@ -396,18 +397,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _loadUnlockSettingsWhenAvailable();
   }
 
+  Future<void> _openUnlockMethodFromSigning() async {
+    if (!mounted || !controller.canManageWalletSecurity) return;
+    final epoch = controller.walletPresentationEpoch;
+    // The parent already owns its pushed signing page. This child route returns
+    // there, rather than trying to start another parent Settings push.
+    await Navigator.of(context).push<void>(
+      _settingsRoute(
+        _UnlockMethodSettings(
+          controller: controller,
+          initial: _currentUnlockSettings,
+          initialReadFailed: _unlockSettingsReadFailed,
+        ),
+      ),
+    );
+    if (!mounted ||
+        epoch != controller.walletPresentationEpoch ||
+        !controller.canManageWalletSecurity) {
+      return;
+    }
+    _unlockRead = null;
+    _signingRead = null;
+    _loadUnlockSettingsWhenAvailable();
+  }
+
+  PageRoute<void> _settingsRoute(Widget screen) => PageRouteBuilder<void>(
+    transitionDuration: Duration.zero,
+    reverseTransitionDuration: Duration.zero,
+    pageBuilder: (context, _, _) =>
+        VaultPageTransition(identity: screen.runtimeType, child: screen),
+  );
+
   Future<void> _push(Widget screen) async {
     if (!mounted || _pushing || controller.busy) return;
     _pushing = true;
     try {
-      await Navigator.of(context).push<void>(
-        PageRouteBuilder<void>(
-          transitionDuration: Duration.zero,
-          reverseTransitionDuration: Duration.zero,
-          pageBuilder: (context, _, _) =>
-              VaultPageTransition(identity: screen.runtimeType, child: screen),
-        ),
-      );
+      await Navigator.of(context).push<void>(_settingsRoute(screen));
     } finally {
       _pushing = false;
     }
