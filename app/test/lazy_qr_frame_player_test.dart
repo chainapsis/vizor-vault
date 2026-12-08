@@ -707,6 +707,21 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect((source.calls.last.index, source.calls.last.repair), (1, false));
     await load(8);
+
+    // A step back from a repair frame shows the part before it.
+    for (var position = 2; position < 6; position++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      await load(position + 7);
+    }
+    expect((source.calls.last.index, source.calls.last.repair), (2, true));
+    await tester.pump();
+    expect(tester.widget<QrHelpPlayback>(find.byType(QrHelpPlayback)).index, 2);
+    await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
+    await tester.pump();
+    expect((source.calls.last.index, source.calls.last.repair), (1, false));
+    await load(13);
+    await tester.pump();
+    expect(tester.widget<QrHelpPlayback>(find.byType(QrHelpPlayback)).index, 1);
     await tester.pumpWidget(const SizedBox());
   });
 
