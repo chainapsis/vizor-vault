@@ -541,10 +541,14 @@ flow. Do not publish Home or reuse the cancelled claim. Failed/cancelled entry,
 unavailable context, actual background, selection retirement or the existing
 entry-presentation expiry discards the mode. A transferred result arriving after
 expiry or interruption must drain and revoke under its current owner.
-Only this successor reuses explicit Lock's `publicFramePainted` hint to retain
-the already-cleared, callback-free credential paint. The hint grants no native
-authority and cannot release an existing OS, capture, background or fault cover;
-native transfer admission, retirement, capacity and stale-result checks remain
+An addition transfer may reuse explicit Lock's `publicFramePainted` hint only
+after Flutter has painted its opaque, callback-free public Welcome, or while
+the fresh-entry successor retains its already-cleared public credential paint.
+The initial Welcome drops any outgoing private page before that frame and waits
+at most 100ms; absent current paint proof, the transfer uses the required cover.
+The hint omits only the transfer's transient logo plate, grants no native
+authority and cannot release an existing OS, capture, background or fault cover.
+Native transfer admission, retirement, capacity and stale-result checks remain
 mandatory. Transfer failure restores the required cover.
 
 Setup confirms and checks the new credential before word display or optional
