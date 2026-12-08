@@ -131,7 +131,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
           ? focusContext!.findAncestorWidgetOfExactType<VaultSecretTextField>()
           : null;
       final hideAccessories =
-          password?.enabled == true && !password!.showKeyboardAccessories;
+          password?.enabled == true && !password!.showKeyboardDismissAction;
       final accessoryFocus = hideAccessories
           ? FocusManager.instance.primaryFocus
           : null;

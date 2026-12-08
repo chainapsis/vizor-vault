@@ -216,7 +216,8 @@ class VaultSecretTextField extends StatefulWidget {
     this.onSubmitted,
     this.onEmptyBackspace,
     this.recoveryPosition,
-    this.showKeyboardAccessories = true,
+    this.showPasswordSuggestions = true,
+    this.showKeyboardDismissAction = true,
     this.textInputAction = TextInputAction.done,
   });
 
@@ -226,9 +227,11 @@ class VaultSecretTextField extends StatefulWidget {
   final bool error;
   final int? recoveryPosition;
 
-  /// iOS Passwords and the app's floating Done control. Non-password secret
-  /// entry disables these without enabling Flutter autofill.
-  final bool showKeyboardAccessories;
+  /// iOS Passwords suggestions. This does not enable Flutter autofill.
+  final bool showPasswordSuggestions;
+
+  /// The app's floating keyboard-dismiss control.
+  final bool showKeyboardDismissAction;
 
   /// A static public control role, never an input or operation identity.
   final String? identifier;
@@ -295,14 +298,14 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       _retire();
     }
     if ((oldWidget.textInputAction != widget.textInputAction ||
-            oldWidget.showKeyboardAccessories !=
-                widget.showKeyboardAccessories) &&
+            oldWidget.showPasswordSuggestions !=
+                widget.showPasswordSuggestions) &&
         _enabled &&
         _focusNode.hasFocus &&
         (_connection?.attached ?? false)) {
       if (_preparesKeyboard ||
           (defaultTargetPlatform == TargetPlatform.iOS &&
-              !oldWidget.showKeyboardAccessories)) {
+              !oldWidget.showPasswordSuggestions)) {
         // Reconfiguration resets UIKit traits. Replace the client while the
         // keyboard stays open, then prepare the new view before showing it.
         _closeInput();
@@ -383,7 +386,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   bool get _preparesKeyboard =>
       defaultTargetPlatform == TargetPlatform.iOS &&
-      !widget.showKeyboardAccessories;
+      !widget.showPasswordSuggestions;
 
   Future<void> _prepareKeyboardAndShow(TextInputConnection connection) async {
     try {
@@ -639,8 +642,16 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         : visible
         ? widget.controller._value.text
         : '•' * length;
-    final bodyStyle = (recovery ? context.type.title2 : context.type.body)
-        .copyWith(color: placeholder ? c.inkTertiary : c.ink);
+    final bodyStyle =
+        (recovery
+                ? context.type.word.copyWith(
+                    fontSize: 22,
+                    height: 28 / 22,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -.3,
+                  )
+                : context.type.body)
+            .copyWith(color: placeholder ? c.inkTertiary : c.ink);
     // SF's body bullet is much smaller than UIKit's secure-entry dot. Match
     // its approximately 7pt circle / 10pt advance within the same 24pt line.
     // The same measured style drives painting, caret placement and scrolling.
@@ -671,7 +682,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
             : const EdgeInsets.fromLTRB(16, 10, 8, 7),
         decoration: ShapeDecoration(
           color: c.surface,
-          shadows: VaultShadows.raised(c),
+          shadows: recovery ? null : VaultShadows.raised(c),
           shape: RoundedSuperellipseBorder(
             borderRadius: BorderRadius.circular(
               recovery ? 20 : VaultRadius.row,

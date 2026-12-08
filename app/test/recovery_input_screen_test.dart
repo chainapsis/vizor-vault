@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -100,6 +101,20 @@ Future<void> enterPublicFixture(WidgetTester tester) async {
   }
 }
 
+Future<bool> paintsInk(CustomPainter painter) async {
+  final recorder = ui.PictureRecorder();
+  painter.paint(ui.Canvas(recorder), const Size(200, 28));
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(200, 28);
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final bytes = data!.buffer.asUint8List();
+  final visible = bytes.any((byte) => byte != 0);
+  bytes.fillRange(0, bytes.length, 0);
+  image.dispose();
+  picture.dispose();
+  return visible;
+}
+
 void main() {
   testWidgets(
     'word 24 stays on input and submission erases every entered word before awaiting native',
@@ -110,6 +125,16 @@ void main() {
       await mount(tester, flow, input);
       await enterPublicFixture(tester);
       expect(find.text('All 24 words entered.'), findsOneWidget);
+      final completed = find.byKey(
+        const ValueKey('vault.recovery.input.completedCard'),
+      );
+      expect(completed, findsOneWidget);
+      final completedPainter = tester
+          .widget<CustomPaint>(
+            find.descendant(of: completed, matching: find.byType(CustomPaint)),
+          )
+          .painter!;
+      expect(await tester.runAsync(() => paintsInk(completedPainter)), isTrue);
       expect(input.submissions, 0);
       expect(flow.lastPublicFrame!.phase, SetupFlowPhase.lockChoice);
       await tester.ensureVisible(
@@ -118,10 +143,14 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('vault.recovery.input.continue')),
       );
+      // Even a stale painter retained by the compositor must read the retired
+      // owner as blank before another frame or the native reply can arrive.
+      expect(await tester.runAsync(() => paintsInk(completedPainter)), isFalse);
       await tester.pump();
       expect(input.submissions, 1);
       expect(flow.saving, isTrue);
       expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(completed, findsNothing);
       expect(find.text('Enter your secret passphrase'), findsOneWidget);
       expect(find.textContaining(recoveryDictionary[23]), findsNothing);
       expect(input.adopted, hasLength(48));
@@ -192,7 +221,7 @@ void main() {
       await tester.ensureVisible(find.text('View entered'));
       await tester.tap(find.text('View entered'));
       await tester.pumpAndSettle();
-      expect(find.text('1. ${recoveryDictionary[0]}'), findsOneWidget);
+      expect(find.text(recoveryDictionary[0]), findsOneWidget);
       expect(field.controller.length, 2);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -279,10 +308,10 @@ void main() {
       await tester.ensureVisible(find.text('View entered'));
       await tester.tap(find.text('View entered'));
       await tester.pumpAndSettle();
-      expect(find.text('1. ${recoveryDictionary[0]}'), findsOneWidget);
+      expect(find.text(recoveryDictionary[0]), findsOneWidget);
       retire!();
       await tester.pumpAndSettle();
-      expect(find.text('1. ${recoveryDictionary[0]}'), findsNothing);
+      expect(find.text(recoveryDictionary[0]), findsNothing);
       expect(find.text('Entered words'), findsNothing);
       expect(tester.testTextInput.hasAnyClients, isFalse);
       expect(find.byType(VaultSecretTextField), findsNothing);

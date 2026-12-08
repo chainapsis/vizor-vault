@@ -745,9 +745,18 @@ the input accepts a complete word through the keyboard's Next action or Space.
 Suggestion and entered-word accessibility labels expose only public ordinals.
 On iOS this field explicitly hides keyboard accessories so the Passwords strip
 and floating Done control cannot occupy or cover its continuation dock.
-After word 24 the keyboard closes. Show **All 24 words entered.**
-on the same screen, with **Continue** to check the checksum and commit. If
-the checksum fails, show the invalid-phrase message in that status line and
+Reserve one 54-point bottom slot for either 44-point raised word-style
+suggestions or the horizontal Previous/Continue row. Previous is a 54-point
+round left-arrow button that grows in after the first word, with an ordinal-free
+**Previous word** accessibility label. Center the card and its fixed 24-point
+status and 44-point **View entered** row between the heading and keyboard.
+Refused input shakes the card, respecting reduced motion. The entered-word
+sheet uses ruled 48-point rows and can expand from half to 92% of the screen.
+After word 24 the keyboard closes. Retain the live word-24 card and show green
+**All 24 words entered.** on the same screen, with **Continue** to check the
+checksum and commit. Submission immediately removes the live card along with
+the erased draft, preserving only inert public layout. If
+the checksum fails, show the invalid-phrase message in the reserved review row and
 replace Continue with **Start over**, which returns to word 1 under a fresh
 input capability after both drafts have been erased. Restoring does not collect
 a wallet start.

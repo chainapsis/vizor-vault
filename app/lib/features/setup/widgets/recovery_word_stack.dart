@@ -33,7 +33,16 @@ class _RecoveryWordStackState extends State<RecoveryWordStack>
   @override
   void didUpdateWidget(RecoveryWordStack oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.position != widget.position) _settle();
+    if (oldWidget.position != widget.position) {
+      // A review-sheet jump still moves one adjacent card, rather than
+      // scrolling through every intervening ordinal.
+      if ((oldWidget.position - widget.position).abs() > 1) {
+        _position.value =
+            widget.position +
+            (oldWidget.position < widget.position ? -1.0 : 1.0);
+      }
+      _settle();
+    }
   }
 
   @override
@@ -113,13 +122,21 @@ class _RecoveryWordStackState extends State<RecoveryWordStack>
           clipBehavior: Clip.none,
           children: [
             for (var depth = 3; depth >= 0; depth--)
-              Positioned.fill(
-                child: _plate(
-                  context,
-                  _position.value.floor() + depth - _position.value,
+              if (_position.value.floor() + depth >= 1 &&
+                  _position.value.floor() + depth <= 24)
+                Positioned.fill(
+                  child: _plate(
+                    context,
+                    _position.value.floor() + depth - _position.value,
+                  ),
                 ),
+            _shift(
+              delta,
+              Opacity(
+                opacity: (1 - delta.abs() / .45).clamp(0.0, 1.0),
+                child: child!,
               ),
-            _shift(delta, child!),
+            ),
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(
@@ -132,7 +149,7 @@ class _RecoveryWordStackState extends State<RecoveryWordStack>
                             ? colors.danger
                             : widget.focus.hasFocus
                             ? colors.ink
-                            : Colors.transparent,
+                            : colors.inkTertiary,
                       ),
                     ),
                   ),
