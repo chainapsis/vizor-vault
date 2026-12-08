@@ -51,6 +51,7 @@ import '../review/spend_review_body.dart';
 import '../review/special_request_review.dart';
 import '../review/spend_review_details.dart';
 import '../review/signing_intent_review.dart';
+import '../review/owned_move_presentation.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
@@ -221,6 +222,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             : round.internalOutputZat,
         kindLabel: kind == SpecialRequestKind.shielding
             ? 'Shielding'
+            : kind == SpecialRequestKind.saplingConsolidation
+            ? ScreenCopy.move
             : 'Migration',
       );
     }
@@ -693,7 +696,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               (singleRoundReview.hasSaplingSpends &&
                   singleRoundReview.paymentDestinations.single.pool ==
                       SpendPool.transparent));
-      final collection = CollectionReviewKind.fromRound(roundReview);
+      final collection =
+          roundReview?.isPayment == true &&
+              reviewProvesOwnedDestinations(
+                roundReview!.members.map((member) => member.review.review),
+              )
+          ? null
+          : CollectionReviewKind.fromRound(roundReview);
       final specialReview = SpecialRequestKind.fromRound(roundReview);
       final fidelityReview =
           fidelitySinglePayment || collection != null || specialReview != null;
@@ -1247,6 +1256,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           ],
                                           if (specialReview != null)
                                             SpecialRequestReview(
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
                                               connectionWarning:
                                                   widget.connectionWarning,
                                               kind: specialReview,

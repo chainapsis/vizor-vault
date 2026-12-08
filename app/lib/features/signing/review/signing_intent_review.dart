@@ -34,6 +34,8 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import 'verified_value_flow.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/design/widgets/pool_badge.dart';
+import 'owned_move_presentation.dart';
 
 // Owned zero-value padding remains in the frozen facts and details, but is
 // not a destination for a validated self-only Sapling move.
@@ -204,15 +206,19 @@ class SigningIntentReview extends StatelessWidget {
               .where((output) => output.role == SpendOutputRole.ownedInternal)
               .fold<int>(0, (total, output) => total + output.amountZat)
         : 0;
+    final ownedDestinations =
+        voting == null && reviewProvesOwnedDestinations(spends);
     final privacy = voting != null
         ? ScreenCopy.noFundsSent
         : internalOnly
-        ? action == ScreenCopy.youMove
+        ? !ownedDestinations && action == ScreenCopy.youMove
               ? ScreenCopy.movedWithinWallet
               : publicInput
               ? ScreenCopy.retainedPublicInputPrivacy
               : crossPool
               ? ScreenCopy.retainedCrossPoolPrivacy
+              : action == ScreenCopy.youMove
+              ? ScreenCopy.movedWithinWallet
               : ScreenCopy.staysInWallet
         : publicInput
         ? ScreenCopy.publicInputPrivacy
@@ -222,6 +228,136 @@ class SigningIntentReview extends StatelessWidget {
               recipients.every((recipient) => recipient.owned)
         ? ScreenCopy.staysInWallet
         : ScreenCopy.privateIntent;
+    if (voting == null && onOpenDetails != null && ownedDestinations) {
+      final sourcePools = {
+        for (final spend in spends)
+          for (final pool in spend.poolBalances)
+            if (pool.inputZat > 0) pool.pool,
+      };
+      final destinationPools = {
+        for (final output in outputs)
+          if (output.amountZat > 0) output.pool,
+      };
+      final showMoves =
+          destinationPools.contains(SpendPool.transparent) ||
+          sourcePools.length != destinationPools.length ||
+          sourcePools.any((pool) => !destinationPools.contains(pool));
+      Widget poolTag(SpendPool pool) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: pool == SpendPool.transparent
+              ? context.colors.warnSoft
+              : context.colors.surfaceSunken,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: PoolBadge(
+            shielded: pool != SpendPool.transparent,
+            label: _poolLabel(pool),
+          ),
+        ),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          VaultIdentifiedSemantics(
+            key: const ValueKey('verified-value-source'),
+            identifier: VaultSemanticIds.reviewSource,
+            child: ReviewActionAmount(
+              action: action,
+              amountZat: amountZat,
+              centered: true,
+              caption: round != null && round.members.length > 1
+                  ? ScreenCopy.transactionCount(round.members.length)
+                  : null,
+            ),
+          ),
+          ?connectionWarning,
+          if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
+          if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
+            Note(recipientPrivacyCaution ?? privacy, tone: NoteTone.warn),
+            sectionGap,
+          ] else
+            const SizedBox(height: 24),
+          Section(
+            children: [
+              if (showMoves)
+                DetailRow(
+                  label: 'Moves',
+                  valueContent: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final pool in sourcePools) poolTag(pool),
+                      Icon(
+                        VaultIcons.arrowForward,
+                        size: 20,
+                        semanticLabel: ScreenCopy.to,
+                      ),
+                      for (final pool in destinationPools) poolTag(pool),
+                    ],
+                  ),
+                ),
+              DetailRow(
+                label: 'Stays in',
+                value:
+                    walletName ??
+                    (isPassphraseWallet
+                        ? ModelCopy.account0
+                        : accountName.signingLabel),
+              ),
+              if ((round?.network ?? review!.network) == SpendNetwork.testnet)
+                const DetailRow(
+                  label: ScreenCopy.networkLabel,
+                  value: ScreenCopy.zcashTestnet,
+                ),
+              for (final spend in spends)
+                for (final output in spend.outputs)
+                  if (output.memo case final memo?
+                      when memo.kind != ReviewMemoKind.empty)
+                    if (memo.kind == ReviewMemoKind.arbitrary ||
+                        (memo.decodedText?.isNotEmpty ?? false))
+                      ReviewMessageRow(
+                        value: memo.kind == ReviewMemoKind.arbitrary
+                            ? ScreenCopy.memoDataDetails
+                            : memo.decodedText!,
+                      ),
+              Column(
+                children: [
+                  DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                  if (feeAboveStandard)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: NetworkFeeWarning(),
+                    ),
+                ],
+              ),
+              if (noExpiry)
+                const DetailRow(
+                  label: ScreenCopy.expiry,
+                  value: ScreenCopy.noExpiry,
+                ),
+              VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.reviewTotalDebit,
+                child: DetailRow(
+                  label: 'Total leaving',
+                  value: formatZat(debit!),
+                  emphasis: true,
+                ),
+              ),
+            ],
+          ),
+          if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
+          const SizedBox(height: 8),
+          DetailsLink(
+            label: ScreenCopy.transactionDetails,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: () => onOpenDetails!(detailsContent),
+          ),
+        ],
+      );
+    }
     if (singlePayment && onOpenDetails != null) {
       final recipient = recipients.single;
       final spend = spends.single;

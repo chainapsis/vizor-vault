@@ -1570,12 +1570,28 @@ void main() {
             .value,
         '${formatReviewZecAmount(move)} TAZ',
       );
-      expect(
-        tester
-            .widget<DetailRow>(find.widgetWithText(DetailRow, 'Change · yours'))
-            .value,
-        '${formatReviewZecAmount(change)} TAZ',
-      );
+      if (change > 0) {
+        expect(
+          tester
+              .widget<DetailRow>(
+                find.widgetWithText(DetailRow, 'Change · yours'),
+              )
+              .value,
+          '${formatReviewZecAmount(change)} TAZ',
+        );
+      } else {
+        expect(find.widgetWithText(DetailRow, 'Change · yours'), findsNothing);
+      }
+      for (final output in round.members.single.review.review.outputs.where(
+        (output) => output.amountZat > 0,
+      )) {
+        expect(
+          tester
+              .widgetList<AddressBlock>(find.byType(AddressBlock))
+              .map((block) => block.address),
+          contains(output.address),
+        );
+      }
       await tester.tap(find.text('Back to review'));
       await tester.pumpAndSettle();
       expect(controller.review, same(frozen));
@@ -1680,7 +1696,8 @@ void main() {
           expect(find.byType(CurrentDetailsLink), findsNothing);
           expect(find.byType(DetailsLink), findsOneWidget);
           expect(find.byType(KindChip), findsNothing);
-          expect(find.widgetWithText(KindRow, 'Migration'), findsOneWidget);
+          expect(find.widgetWithText(KindRow, 'Migration'), findsNothing);
+          expect(find.text('Stays in'), findsOneWidget);
           final approval = tester.widget<SlideToApprove>(
             find.byType(SlideToApprove),
           );
@@ -2088,7 +2105,12 @@ void main() {
                 ? ScreenCopy.transparentAddress
                 : ScreenCopy.shieldedAddress;
             expect(find.text(title), findsOneWidget);
-            expect(find.text(outputType), findsOneWidget);
+            expect(
+              find.text(outputType),
+              scenario == 'payment-owned-transparent'
+                  ? findsNothing
+                  : findsOneWidget,
+            );
             expect(spend.externalPaymentZat, output.amountZat);
             expect(
               tester
@@ -2117,14 +2139,20 @@ void main() {
             final direction = output.pool == SpendPool.transparent
                 ? 'Transparent'
                 : 'Ironwood';
-            final chip = tester.widget<KindChip>(find.byType(KindChip));
-            expect(chip.label, 'Sapling to $direction');
-            expect(
-              chip.tone,
-              output.pool == SpendPool.transparent
-                  ? ChipTone.warn
-                  : ChipTone.neutral,
-            );
+            if (scenario == 'payment-owned-transparent') {
+              expect(find.byType(KindChip), findsNothing);
+              expect(find.text('Stays in'), findsOneWidget);
+              expect(find.text(ScreenCopy.transparent), findsWidgets);
+            } else {
+              final chip = tester.widget<KindChip>(find.byType(KindChip));
+              expect(chip.label, 'Sapling to $direction');
+              expect(
+                chip.tone,
+                output.pool == SpendPool.transparent
+                    ? ChipTone.warn
+                    : ChipTone.neutral,
+              );
+            }
             expect(
               tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
               'Slide to send $amount TAZ',
@@ -2227,7 +2255,12 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.byType(PaymentDetailsScreen), findsOneWidget);
             expect(find.text(ScreenCopy.transactionDetails), findsOneWidget);
-            expect(find.text('Migration'), findsOneWidget);
+            expect(
+              find.text(
+                scenario == 'consolidation' ? ScreenCopy.move : 'Migration',
+              ),
+              findsOneWidget,
+            );
             expect(find.text('Stays shielded'), findsOneWidget);
             expect(find.text('Vault 1 · Testnet'), findsOneWidget);
             expect(
@@ -2245,7 +2278,21 @@ void main() {
 
             expectDetail('2 notes · Sapling', '0.02 TAZ');
             expectDetail('To this vault', '$amount TAZ');
-            expectDetail('Change · yours', '0 TAZ');
+            expect(
+              find.widgetWithText(DetailRow, 'Change · yours'),
+              findsNothing,
+            );
+            for (final output
+                in frozen.review.members.single.review.review.outputs.where(
+                  (output) => output.amountZat > 0,
+                )) {
+              expect(
+                tester
+                    .widgetList<AddressBlock>(find.byType(AddressBlock))
+                    .map((block) => block.address),
+                contains(output.address),
+              );
+            }
             expectDetail(
               'Fee',
               scenario == 'ironwood' ? '0.0002 TAZ' : '0.0001 TAZ',
@@ -3478,7 +3525,8 @@ void main() {
       tester.widget<AmountHero>(find.byType(AmountHero)).amount,
       formatReviewZecAmount(round.internalOutputZat),
     );
-    expect(find.text(ScreenCopy.movedWithinWallet), findsOneWidget);
+    expect(find.text('Stays in'), findsOneWidget);
+    expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
     expect(
       tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
       approvalLabel,

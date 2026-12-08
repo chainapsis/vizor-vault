@@ -13,6 +13,7 @@ import '../../../core/design/widgets/warn_mark.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import 'review_presentation.dart';
 import 'sapling_payment_chip.dart';
+import 'owned_move_presentation.dart';
 
 /// The product transaction facts still come from the immutable native review.
 class PaymentDetailsScreen extends StatelessWidget {
@@ -67,6 +68,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     final c = context.colors;
     final t = context.type;
     final move = moveZat;
+    final owned = reviewProvesOwnedDestinations([review]);
     final unit = review.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
     String amount(int value) => move == null
         ? formatZat(value)
@@ -190,7 +192,46 @@ class PaymentDetailsScreen extends StatelessWidget {
         Section(
           label: ScreenCopy.outputs,
           children: [
-            if (move != null) ...[
+            if (owned && move != null) ...[
+              DetailRow(
+                label: 'To this vault',
+                value: amount(move),
+                below: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final output in review.outputs)
+                      if (output.amountZat > 0) AddressBlock(output.address),
+                  ],
+                ),
+              ),
+              if (review.outputs.fold<int>(
+                    0,
+                    (sum, output) => sum + output.amountZat,
+                  ) >
+                  move)
+                DetailRow(
+                  label: 'Change · yours',
+                  value: amount(
+                    review.outputs.fold<int>(
+                          0,
+                          (sum, output) => sum + output.amountZat,
+                        ) -
+                        move,
+                  ),
+                ),
+            ] else if (owned) ...[
+              for (final output in review.outputs)
+                if (output.amountZat > 0)
+                  DetailRow(
+                    label:
+                        move == null &&
+                            output.role == SpendOutputRole.ownedInternal
+                        ? 'Change · yours'
+                        : 'To this vault',
+                    value: amount(output.amountZat),
+                    below: AddressBlock(output.address),
+                  ),
+            ] else if (move != null) ...[
               DetailRow(label: 'To this vault', value: amount(move)),
               DetailRow(
                 label: 'Change · yours',

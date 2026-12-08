@@ -5005,6 +5005,33 @@ class RecoveryInstrumentation : Instrumentation() {
                 else -> error("Unknown current paired output role")
             }
         }
+        if (profile == "self" || profile == "immediate") {
+            val owned = payments + internal
+            check(owned.isNotEmpty() && owned.all {
+                it.getString("role") in setOf("owned_external_payment", "owned_internal")
+            })
+            revealFlutter("Stays in")
+            revealFlutter("Account 0")
+            revealFlutter("Tx fee")
+            revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+            revealFlutter("Total leaving")
+            revealFlutter("${formatZat(review.getLong("external_debit_zat"))} ZEC")
+            clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
+            for (output in owned.filter { it.getLong("amount_zat") > 0 }) {
+                revealFlutter(fullAddressLabel(output.getString("address")))
+                addressEvidence.put(JSONObject().apply {
+                    put("presentation", "one-tap-details")
+                    put("nativeRole", output.getString("role"))
+                    put("amountZat", output.getLong("amount_zat"))
+                })
+            }
+            revealFlutter("Account")
+            revealFlutter("Account 0 · ${if (review.getString("network") == "testnet") "Testnet" else "Mainnet"}")
+            clickFlutterLabel("Back to review")
+            revealFlutter("Stays in")
+            report.putString("currentPairedOwnedAddressChecks", addressEvidence.toString())
+            return
+        }
         if (profile == "immediate") {
             check(payments.isEmpty() && internal.size == 1)
             val output = internal.single()

@@ -16,6 +16,7 @@ import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
 import 'review_route.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
+import 'owned_move_presentation.dart';
 
 /// Read-only groups over the same immutable round and bound detail callback.
 class RoundDetailsScreen extends StatelessWidget {
@@ -42,8 +43,16 @@ class RoundDetailsScreen extends StatelessWidget {
         ? round.members
         : const <NativeSigningRoundMember>[];
     final spends = paymentMembers.map((member) => member.review.review);
+    final owned = vote == null && reviewProvesOwnedDestinations(spends);
     Iterable<SpendOutput> destinations(NativeSigningRoundMember member) {
       final spend = member.review.review;
+      if (owned) {
+        return spend.outputs.where(
+          (output) =>
+              output.amountZat > 0 &&
+              !round.isIntermediateOutput(member.globalOrdinal, output),
+        );
+      }
       final payments = spend.paymentDestinations
           .where(
             (output) =>
@@ -88,6 +97,7 @@ class RoundDetailsScreen extends StatelessWidget {
       content: [
         Section(
           children: [
+            if (owned) const KindRow(ScreenCopy.move),
             DetailRow(
               label: ScreenCopy.signingWith,
               valueContent: ReviewSigningAccountValue(
@@ -150,7 +160,7 @@ class RoundDetailsScreen extends StatelessWidget {
             ],
           ),
         ] else ...[
-          if (privacy != null || publicSource || crossPool) ...[
+          if (!owned && (privacy != null || publicSource || crossPool)) ...[
             Note(
               privacy ??
                   (publicSource
@@ -160,31 +170,35 @@ class RoundDetailsScreen extends StatelessWidget {
             ),
             sectionGap,
           ],
-          Section(
-            children: [
-              if (round.externalOutgoingZat > 0)
-                DetailRow(
-                  label: ScreenCopy.toRecipients,
-                  value: formatZat(round.externalOutgoingZat),
+          if (!owned)
+            Section(
+              children: [
+                if (round.externalOutgoingZat > 0)
+                  DetailRow(
+                    label: ScreenCopy.toRecipients,
+                    value: formatZat(round.externalOutgoingZat),
+                  ),
+                DetailRow(label: 'Total fees', value: formatZat(round.feeZat)),
+                if (round.feeAboveStandard) const NetworkFeeWarning(),
+                VaultIdentifiedSemantics(
+                  identifier: VaultSemanticIds.reviewTotalDebit,
+                  child: DetailRow(
+                    label: 'Total leaving',
+                    value: formatZat(round.totalLeavingZat),
+                    emphasis: true,
+                  ),
                 ),
-              DetailRow(label: 'Total fees', value: formatZat(round.feeZat)),
-              if (round.feeAboveStandard) const NetworkFeeWarning(),
-              VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.reviewTotalDebit,
-                child: DetailRow(
-                  label: 'Total leaving',
-                  value: formatZat(round.totalLeavingZat),
-                  emphasis: true,
-                ),
-              ),
-            ],
-          ),
-          if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-          sectionGap,
+              ],
+            ),
+          if (!owned && round.changeIndexUnusual)
+            const ChangeIndexUnusualWarning(),
+          if (!owned) sectionGap,
           for (final (index, member) in round.members.indexed) ...[
             Section(
               label: ScreenCopy.transactionOf(index + 1, round.members.length),
-              footer: ScreenCopy.offlineChainLimit,
+              footer: !owned || index == round.members.length - 1
+                  ? ScreenCopy.offlineChainLimit
+                  : null,
               children: [
                 for (final output in destinations(member))
                   DetailRow(
@@ -215,8 +229,27 @@ class RoundDetailsScreen extends StatelessWidget {
             if (member.changeIndexUnusual) const ChangeIndexUnusualWarning(),
             sectionGap,
           ],
+          if (owned && round.intermediates.isNotEmpty) ...[
+            Section(
+              label: 'Spent from an earlier transaction',
+              children: [
+                for (final (index, link) in round.intermediates.indexed)
+                  DetailRow(
+                    label:
+                        '${ScreenCopy.outputOrdinal(index + 1)} · ${switch (link.pool) {
+                          SpendPool.transparent => ScreenCopy.transparent,
+                          SpendPool.sapling => ScreenCopy.sapling,
+                          SpendPool.orchard => ScreenCopy.orchard,
+                          SpendPool.ironwood => ScreenCopy.ironwood,
+                        }}',
+                    value: formatZat(link.valueZat),
+                  ),
+              ],
+            ),
+            sectionGap,
+          ],
         ],
-        sectionGap,
+        if (!owned) sectionGap,
         VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewSupportDetails,
           child: VaultDisclosureRow(

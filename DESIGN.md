@@ -346,8 +346,19 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
-  Verified payment, internal-move and ordered reviews use the same figure,
-  recipient card, grouped facts and quiet details entry. Keep arbitrary memo
+  Verified payments and ordered reviews with external destinations retain the
+  figure, recipient cards, grouped facts and quiet details entry. When every
+  output is explicitly native-verified as owned by this vault, with no opaque
+  outputs, internal and pool moves instead use one card below the figure:
+  Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
+  show any owned transparent destination. Type, mainnet Network, full addresses
+  and per-transaction amounts move into the one-tap Transaction details page;
+  testnet Network remains on the review. Omit empty Message rows. Preserve
+  non-empty messages, hidden-vault context, linked-request context, connection
+  status, public/cross-pool warnings, high-fee, no-expiry and unusual-change
+  warnings, and the existing approval control. Any external or unverified output,
+  and voting, keeps its existing presentation. Privacy warnings take precedence
+  over a generic within-vault reassurance. Keep arbitrary memo
   data as a data marker, with exact bytes in the bound technical disclosure.
   Request subtitles use the centered header-subtitle role; active connection
   warnings and linked-sequence context retain their conditions before the figure.
@@ -366,6 +377,14 @@ radius and a 3-point stroke.
   disclosure. Its caller owns the immutable review, child lifetime and Back;
   return wording names the actual review or batch-summary parent. This page
   grants no approval and owns no native request or transaction policy.
+  For the compact all-owned move presentation, keep aggregate totals on the
+  review, not repeated above the member facts in Details. Show Type, signing
+  vault, Network, full owned addresses, per-member amounts, fees and expiry;
+  show the offline-height limitation once after the last member. Present verified
+  dependency amounts directly as Spent from an earlier transaction. Simple and
+  pool-move details expose full destination addresses without opening support
+  details, and omit a zero Change row. Complete original native facts remain in
+  their technical disclosure.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. Account and response QR use a 327pt white square when space
   permits, shrinking toward the canonical compact plate on constrained layouts.

@@ -13,6 +13,10 @@ import 'review_presentation.dart';
 import 'review_route.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/review/review_memo.dart';
+import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import 'owned_move_presentation.dart';
+import 'signing_intent_review.dart' show ReviewMessageRow;
 
 enum SpecialRequestKind {
   vote,
@@ -72,6 +76,7 @@ class SpecialRequestReview extends StatelessWidget {
     required this.openDetails,
     this.accountAvatar,
     this.connectionWarning,
+    this.isPassphraseWallet = false,
   });
 
   final SpecialRequestKind kind;
@@ -80,6 +85,7 @@ class SpecialRequestReview extends StatelessWidget {
   final Widget? accountAvatar;
   final Widget? connectionWarning;
   final VoidCallback openDetails;
+  final bool isPassphraseWallet;
 
   @override
   Widget build(BuildContext context) {
@@ -173,8 +179,11 @@ class SpecialRequestReview extends StatelessWidget {
     final amount = shielding
         ? round.shieldedValueIncreaseZat
         : round.internalOutputZat;
+    final compact = reviewProvesOwnedDestinations(
+      round.members.map((member) => member.review.review),
+    );
     final facts = <Widget>[
-      KindRow(shielding ? 'Shielding' : 'Migration'),
+      if (!compact) KindRow(shielding ? 'Shielding' : 'Migration'),
       DetailRow(
         label: 'Moves',
         valueContent: Wrap(
@@ -195,9 +204,39 @@ class SpecialRequestReview extends StatelessWidget {
           ],
         ),
       ),
-      DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
-      if (round.feeAboveStandard) const NetworkFeeWarning(),
-      DetailRow(label: 'Stays in', value: walletName),
+      if (compact) ...[
+        DetailRow(label: 'Stays in', value: walletName),
+        if (round.network == SpendNetwork.testnet)
+          const DetailRow(
+            label: ScreenCopy.networkLabel,
+            value: ScreenCopy.zcashTestnet,
+          ),
+        for (final member in round.members)
+          for (final output in member.review.review.outputs)
+            if (output.memo case final memo?
+                when memo.kind != ReviewMemoKind.empty)
+              if (memo.kind == ReviewMemoKind.arbitrary ||
+                  (memo.decodedText?.isNotEmpty ?? false))
+                ReviewMessageRow(
+                  value: memo.kind == ReviewMemoKind.arbitrary
+                      ? ScreenCopy.memoDataDetails
+                      : memo.decodedText!,
+                ),
+        Column(
+          children: [
+            DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+            if (round.feeAboveStandard)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: NetworkFeeWarning(),
+              ),
+          ],
+        ),
+      ] else ...[
+        DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+        if (round.feeAboveStandard) const NetworkFeeWarning(),
+        DetailRow(label: 'Stays in', value: walletName),
+      ],
       if (round.members.any((member) => member.review.review.expiryHeight == 0))
         DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
       VaultIdentifiedSemantics(
@@ -235,6 +274,7 @@ class SpecialRequestReview extends StatelessWidget {
           ),
         ),
         ?connectionWarning,
+        if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
         if (connectionWarning == null)
           SizedBox(
             height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24,
@@ -246,7 +286,11 @@ class SpecialRequestReview extends StatelessWidget {
         Section(children: facts),
         if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
         SizedBox(
-          height: kind == SpecialRequestKind.saplingToIronwood ? 16 : 24,
+          height: compact
+              ? 8
+              : kind == SpecialRequestKind.saplingToIronwood
+              ? 16
+              : 24,
         ),
         DetailsLink(
           label: ScreenCopy.transactionDetails,
