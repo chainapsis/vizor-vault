@@ -154,6 +154,11 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   var _shake = 0;
   ModalRoute<int>? _enteredRoute;
 
+  // The fixed stack/status/review group needs 186pt. Only its heading
+  // clearance shrinks on short viewports; prefix/count changes never move it.
+  static double _headingClearance(double height) =>
+      (height - 186).clamp(0.0, 40.0);
+
   bool get _current =>
       mounted && !_retired && widget.flow.ownsRestoreInput(widget.frame);
   bool get _editable => _current && !_submitted && _token != null;
@@ -398,6 +403,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         showBack: !_submitted && widget.onBack != null,
         handlesSystemBack: false,
         animateContent: false,
+        dockHorizontalPadding: 0,
         body: Column(
           children: [
             Padding(
@@ -429,10 +435,18 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
               child: LayoutBuilder(
                 builder: (context, box) => EdgeFade.whenScrollable(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      _headingClearance(box.maxHeight),
+                      24,
+                      0,
+                    ),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        minHeight: math.max(0, box.maxHeight - 40),
+                        minHeight: math.max(
+                          0,
+                          box.maxHeight - _headingClearance(box.maxHeight),
+                        ),
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -570,116 +584,144 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
             key: const ValueKey('vault.recovery.input.actionSlot'),
             height: 54,
             child: _invalidWords
-                ? VaultButton(
-                    identifier: 'vault.recovery.input.restart',
-                    label: 'Start over',
-                    onPressed: _current ? _restart : null,
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: VaultButton(
+                      identifier: 'vault.recovery.input.restart',
+                      label: 'Start over',
+                      onPressed: _current ? _restart : null,
+                    ),
                   )
                 : suggestions.isNotEmpty
-                ? SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final (slot, index) in suggestions.indexed) ...[
-                          if (slot > 0) const SizedBox(width: 8),
-                          Semantics(
-                            identifier: 'vault.recovery.input.suggestion.$slot',
-                            label: 'Word suggestion ${slot + 1}',
-                            button: true,
-                            enabled: true,
-                            onTap: () => choose(slot, index),
-                            excludeSemantics: true,
-                            child: Pressable(
-                              onPressed: () => choose(slot, index),
-                              builder: (context, pressed) => Container(
-                                height: 44,
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                decoration: ShapeDecoration(
-                                  color: pressed
-                                      ? context.colors.surfacePressed
-                                      : context.colors.surface,
-                                  shape: const StadiumBorder(),
-                                  shadows: VaultShadows.raised(context.colors),
-                                ),
-                                child: Text(
-                                  recoveryDictionary[index],
-                                  style: context.type.word.copyWith(
-                                    color: context.colors.ink,
+                ? ShaderMask(
+                    key: const ValueKey(
+                      'vault.recovery.input.suggestionViewport',
+                    ),
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (rect) {
+                      final edge = (24 / rect.width).clamp(0.0, .5);
+                      return LinearGradient(
+                        colors: const [
+                          Color(0x00ffffff),
+                          Color(0xffffffff),
+                          Color(0xffffffff),
+                          Color(0x00ffffff),
+                        ],
+                        stops: [0, edge, 1 - edge, 1],
+                      ).createShader(rect);
+                    },
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Row(
+                        children: [
+                          for (final (slot, index) in suggestions.indexed) ...[
+                            if (slot > 0) const SizedBox(width: 8),
+                            Semantics(
+                              identifier:
+                                  'vault.recovery.input.suggestion.$slot',
+                              label: 'Word suggestion ${slot + 1}',
+                              button: true,
+                              enabled: true,
+                              onTap: () => choose(slot, index),
+                              excludeSemantics: true,
+                              child: Pressable(
+                                onPressed: () => choose(slot, index),
+                                builder: (context, pressed) => Container(
+                                  height: 44,
+                                  alignment: Alignment.center,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  decoration: ShapeDecoration(
+                                    color: pressed
+                                        ? context.colors.surfacePressed
+                                        : context.colors.surface,
+                                    shape: const StadiumBorder(),
+                                    shadows: VaultShadows.raised(
+                                      context.colors,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    recoveryDictionary[index],
+                                    style: context.type.word.copyWith(
+                                      color: context.colors.ink,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   )
-                : Row(
-                    children: [
-                      AnimatedContainer(
-                        duration: reduced ? Duration.zero : VaultMotion.base,
-                        curve: VaultMotion.easeOut,
-                        width: live && count > 0 ? 62 : 0,
-                        height: 54,
-                        clipBehavior: Clip.hardEdge,
-                        decoration: const BoxDecoration(),
-                        child: OverflowBox(
-                          alignment: Alignment.centerLeft,
-                          minWidth: 54,
-                          maxWidth: 54,
-                          child: AnimatedScale(
-                            scale: live && count > 0 ? 1 : .9,
-                            duration: reduced
-                                ? Duration.zero
-                                : VaultMotion.base,
-                            child: AnimatedOpacity(
-                              opacity: live && count > 0 ? 1 : 0,
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Row(
+                      children: [
+                        AnimatedContainer(
+                          duration: reduced ? Duration.zero : VaultMotion.base,
+                          curve: VaultMotion.easeOut,
+                          width: live && count > 0 ? 62 : 0,
+                          height: 54,
+                          clipBehavior: Clip.hardEdge,
+                          decoration: const BoxDecoration(),
+                          child: OverflowBox(
+                            alignment: Alignment.centerLeft,
+                            minWidth: 54,
+                            maxWidth: 54,
+                            child: AnimatedScale(
+                              scale: live && count > 0 ? 1 : .9,
                               duration: reduced
                                   ? Duration.zero
-                                  : VaultMotion.quick,
-                              child: Pressable(
-                                identifier: 'vault.recovery.input.previous',
-                                semanticLabel: 'Previous word',
-                                onPressed: enabled && count > 0
-                                    ? () {
-                                        _draft.previous();
-                                        _focus.requestFocus();
-                                      }
-                                    : null,
-                                builder: (context, pressed) => Container(
-                                  width: 54,
-                                  height: 54,
-                                  decoration: BoxDecoration(
-                                    color: pressed
-                                        ? context.colors.surfacePressed
-                                        : context.colors.surfaceSunken,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    VaultIcons.backAndroid,
-                                    size: 24,
-                                    color: context.colors.ink,
+                                  : VaultMotion.base,
+                              child: AnimatedOpacity(
+                                opacity: live && count > 0 ? 1 : 0,
+                                duration: reduced
+                                    ? Duration.zero
+                                    : VaultMotion.quick,
+                                child: Pressable(
+                                  identifier: 'vault.recovery.input.previous',
+                                  semanticLabel: 'Previous word',
+                                  onPressed: enabled && count > 0
+                                      ? () {
+                                          _draft.previous();
+                                          _focus.requestFocus();
+                                        }
+                                      : null,
+                                  builder: (context, pressed) => Container(
+                                    width: 54,
+                                    height: 54,
+                                    decoration: BoxDecoration(
+                                      color: pressed
+                                          ? context.colors.surfacePressed
+                                          : context.colors.surfaceSunken,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      VaultIcons.backAndroid,
+                                      size: 24,
+                                      color: context.colors.ink,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      Expanded(
-                        child: complete
-                            ? SetupCommitAction.restore(
-                                busy: _submitted,
-                                onPressed: enabled
-                                    ? () => unawaited(_submit())
-                                    : null,
-                              )
-                            : next,
-                      ),
-                    ],
+                        Expanded(
+                          child: complete
+                              ? SetupCommitAction.restore(
+                                  busy: _submitted,
+                                  onPressed: enabled
+                                      ? () => unawaited(_submit())
+                                      : null,
+                                )
+                              : next,
+                        ),
+                      ],
+                    ),
                   ),
           ),
         ],

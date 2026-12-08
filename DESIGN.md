@@ -750,6 +750,11 @@ suggestions or the horizontal Previous/Continue row. Previous is a 54-point
 round left-arrow button that grows in after the first word, with an ordinal-free
 **Previous word** accessibility label. Center the card and its fixed 24-point
 status and 44-point **View entered** row between the heading and keyboard.
+On short viewports, shrink only the 40-point heading clearance as needed to
+keep the entire View entered target above the dock; larger layouts retain it.
+Suggestions scroll to the screen edges with a 24-point fade and content inset.
+The scaffold's dock padding defaults to the page margin; full-bleed actions can
+own their content insets without putting visible controls outside hit-test bounds.
 Refused input shakes the card, respecting reduced motion. The entered-word
 sheet uses ruled 48-point rows and can expand from half to 92% of the screen.
 After word 24 the keyboard closes. Retain the live word-24 card and show green

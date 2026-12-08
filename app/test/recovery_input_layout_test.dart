@@ -12,7 +12,10 @@ import 'recovery_input_screen_test.dart' as input;
 import 'support/design_capture.dart';
 
 void main() {
-  setUpAll(loadCaptureFonts);
+  setUpAll(() async {
+    await loadCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
+  });
   testWidgets('mini restore reserves the card, status and one action slot', (
     tester,
   ) async {
@@ -109,6 +112,18 @@ void main() {
       await tester.pumpAndSettle();
     }
     await capture('few-words');
+    final review = tester.getRect(
+      find.byKey(const ValueKey('vault.recovery.input.viewEntered')),
+    );
+    final dock = tester.getRect(
+      find.byKey(const ValueKey('vault.recovery.input.actionSlot')),
+    );
+    expect(review.bottom, lessThanOrEqualTo(dock.top - 4));
+    await tester.tapAt(Offset(review.center.dx, review.bottom - 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Entered words'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     final previous = tester.getSize(
       find.byKey(const ValueKey('vault.recovery.input.previous')),
     );
@@ -154,6 +169,52 @@ void main() {
           .height,
       44,
     );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('suggestions reach the screen edge and remain tappable there', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, (
+      name: '375-light',
+      size: const Size(375, 812),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ), safeArea: true);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 291);
+    addTearDown(tester.view.resetViewInsets);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.keplr.vizor.vault/keyboard_toolbar'),
+      (_) async => null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.keplr.vizor.vault/keyboard_toolbar'),
+        null,
+      ),
+    );
+    final (flow, _) = await input.restoreFlow();
+    addTearDown(flow.dispose);
+    await input.mount(tester, flow, input.InputActor());
+    await tester.pumpAndSettle();
+    final editor = tester.widget<VaultSecretTextField>(
+      find.byType(VaultSecretTextField),
+    );
+    editor.controller.replaceRecoveryPrefix('a');
+    await tester.pumpAndSettle();
+    final candidate = tester.getRect(
+      find.bySemanticsLabel('Word suggestion 4'),
+    );
+    expect(candidate.left, lessThan(375));
+    expect(candidate.right, greaterThan(351));
+    await tester.tapAt(
+      Offset((candidate.right - 1).clamp(352.0, 374.0), candidate.center.dy),
+    );
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Word 2 of 24'), findsOneWidget);
+    expect(editor.controller.length, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
