@@ -20,6 +20,7 @@ final class _CredentialRun {
   CredentialMethod? localMethod;
   CredentialFeedback feedback = CredentialFeedback.none;
   bool revoked = false, revoking = false;
+  bool returningToSet = false;
 }
 
 /// Local form/operation state. No native frame, route ticket or paint ACK.
@@ -258,11 +259,16 @@ final class CredentialRouteController extends ChangeNotifier
         failure = const CredentialFailure(CredentialFailureCode.invalidRequest);
       }
     }
+    final rewound =
+        run.returningToSet &&
+        _foreground &&
+        result?.outcome == CredentialOutcome.cancelled &&
+        result?.value?['status'] == 'rewound';
     final presentation =
         failure == null &&
-            result?.outcome == CredentialOutcome.completed &&
+            (result?.outcome == CredentialOutcome.completed || rewound) &&
             !_cleanupUncertain &&
-            !run.revoked
+            (!run.revoked || rewound)
         ? run.context.resultPresentation
         : null;
     final retain = presentation != null && (_frame != null || _checkingCover);
@@ -354,7 +360,14 @@ final class CredentialRouteController extends ChangeNotifier
     final run = _current;
     if (run == null || !canPerform(action)) return;
     if (action == CredentialAction.back || action == CredentialAction.cancel) {
-      await _revoke(run);
+      await _revoke(
+        run,
+        returningToSet:
+            action == CredentialAction.back &&
+            (_frame?.isSetup ?? false) &&
+            _frame?.purpose == CredentialPurpose.confirm &&
+            run.context.resultPresentation != null,
+      );
       return;
     }
     final step = run.challenge!;
@@ -375,16 +388,25 @@ final class CredentialRouteController extends ChangeNotifier
     await run.terminal.future;
   }
 
-  Future<void> _revoke(_CredentialRun run) async {
+  Future<void> _revoke(
+    _CredentialRun run, {
+    bool returningToSet = false,
+  }) async {
     if (!_owns(run) || run.revoking) return;
     run.revoked = true;
     run.revoking = true;
     _clearInput();
     run.challenge?.token.dispose();
-    _frame = null;
+    // Back may replace a setup Confirm child with a new Set child. The form
+    // has already retired its buffers/controllers; keep only disabled empty
+    // paint while native drains, then only for its actual rewind receipt.
+    run.returningToSet = returningToSet && _foreground && !_cleanupUncertain;
+    if (!run.returningToSet) _frame = null;
     _checkingCover = false;
     _phase = _cleanupUncertain
         ? CredentialRoutePhase.faulted
+        : run.returningToSet
+        ? CredentialRoutePhase.checking
         : CredentialRoutePhase.absent;
     _changed();
     try {

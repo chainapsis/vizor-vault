@@ -70,6 +70,9 @@ class _Preparation extends StatefulWidget {
 class _PreparationState extends State<_Preparation>
     with WidgetsBindingObserver {
   ScreenLockAdvice _lock = ScreenLockAdvice.unknown;
+  bool _lockResolved = false;
+  bool _showPendingIndicators = false;
+  Timer? _pendingIndicatorTimer;
   int _epoch = 0;
   int _resolved = 0;
   Timer? _checkTimer;
@@ -89,6 +92,8 @@ class _PreparationState extends State<_Preparation>
       ScreenLockAdvice.notSet => ConnectionSetting.off,
       ScreenLockAdvice.unknown => ConnectionSetting.unknown,
     },
+    phonePasscodePending: !_lockResolved,
+    observationPending: !(widget.connections?.hasObservation ?? true),
     setup: true,
   );
 
@@ -107,6 +112,9 @@ class _PreparationState extends State<_Preparation>
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     controller.addListener(_announceResult);
     widget.connections?.addListener(_observationsChanged);
+    _pendingIndicatorTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() => _showPendingIndicators = true);
+    });
     unawaited(_readLock());
   }
 
@@ -138,6 +146,7 @@ class _PreparationState extends State<_Preparation>
   void dispose() {
     ++_epoch;
     _checkTimer?.cancel();
+    _pendingIndicatorTimer?.cancel();
     controller.removeListener(_announceResult);
     widget.connections?.removeListener(_observationsChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -233,13 +242,16 @@ class _PreparationState extends State<_Preparation>
     final epoch = ++_epoch;
     ScreenLockAdvice lock;
     try {
-      lock = await widget.screenLockAdvice.read();
+      lock = await widget.screenLockAdvice.read().timeout(
+        const Duration(milliseconds: 1500),
+      );
     } catch (_) {
       lock = ScreenLockAdvice.unknown;
     }
     if (mounted && epoch == _epoch) {
       setState(() {
         _lock = lock;
+        _lockResolved = true;
       });
       _observationsChanged();
     }
@@ -265,7 +277,9 @@ class _PreparationState extends State<_Preparation>
       final data = widget.connections?.observation;
       final radioRisk = data?.homeBlockingCauses.isNotEmpty ?? false;
       final checks = _projection;
-      final confirmed = controller.setupConfirmationsComplete(checks.manual);
+      final confirmed =
+          !checks.pending &&
+          controller.setupConfirmationsComplete(checks.manual);
       final checking = widget.checking;
       final ready = controller.recoveryProfiles.isNotEmpty;
       final pending = controller.signer.busy;
@@ -288,6 +302,7 @@ class _PreparationState extends State<_Preparation>
               checks: checks,
               setup: true,
               preparing: true,
+              showPendingIndicators: _showPendingIndicators,
               confirmed: controller.setupConfirmed,
               onToggle: controller.busy
                   ? null

@@ -571,8 +571,12 @@ progress value from the engine's current inset and those endpoints; use it for
 body scrolling, spacing and vertical dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
 Keep the password card at its 76-point ordinary minimum. On single-field forms,
-with that same keyboard progress, compact the prompt mark from 56 to 36 points and its following gap
-from 28 to 12 points. Keep the mark, title, description, full card, feedback and
+with that same keyboard progress, retain the 56-point unlock mark and 28-point
+gaps when the full form and reserved feedback fit the final keyboard viewport.
+Spend only missing height on the existing compression range: mark down to 36
+points and gaps down to 12 points. Derive that amount from the endpoint body
+constraints, including the action dock, rather than a phone-size threshold.
+Keep the mark, title, description, full card, feedback and
 actions visible on an ordinary 375×812 unlock screen including the Passwords row.
 Scroll only the remaining overflow on smaller windows or enlarged text; fade
 the mark before it reaches the viewport clip. Reserve full feedback space in
@@ -925,8 +929,11 @@ design and keep their recovery presentation.
   passcode check are advisory here. Confirmed key protection enables
   native setup.
 - Prepare and its readiness result separate actual observations from personal
-  acknowledgments. Put only known observations in **Vault checks**, with their
-  actual **On/Off** value. On iOS, a known **Network connection** uses
+  acknowledgments. Supported first readings keep their final status-row group
+  and glyph space while pending; hide the initial preparation spinner for
+  300ms. Bound public advice reads to 1500ms, then treat an unanswered reading
+  as unknown and require its manual confirmation. Put known observations in
+  **Vault checks**, with their actual **On/Off** value. On iOS, a known **Network connection** uses
   **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
   switch value. Android reports its individual known switches and location,
   not an all-network-path observation. Split each fact so an active setting
