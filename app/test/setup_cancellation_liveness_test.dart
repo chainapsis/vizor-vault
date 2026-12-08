@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate, SemanticsAction;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,8 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart'
+    as foundation;
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
@@ -124,6 +127,13 @@ void main() {
         await paint(tester);
         await tester.pump(const Duration(milliseconds: 500));
         expect(native.cancellations, 0);
+        expect(find.text('Discard this setup?'), findsOneWidget);
+        expect(
+          find.text(
+            "The 24 words you were shown won't open a vault. You'll get new ones next time.",
+          ),
+          findsOneWidget,
+        );
         if (!const {'quiz', 'confirmed'}.contains(path)) {
           expect(words.delivered!.disposed, isFalse);
         }
@@ -161,6 +171,25 @@ void main() {
           );
           await paint(tester);
         }
+        await tester.pump(const Duration(milliseconds: 800));
+        for (final id in [
+          VaultSemanticIds.setupCreate,
+          VaultSemanticIds.setupRestore,
+        ]) {
+          final button = tester.widget<foundation.VaultButton>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is foundation.VaultButton && widget.identifier == id,
+            ),
+          );
+          expect(button.busy, isTrue);
+          expect(button.onPressed, isNotNull);
+          final semantics = tester
+              .getSemantics(vaultControl(id))
+              .getSemanticsData();
+          expect(semantics.flagsCollection.isEnabled, Tristate.isFalse);
+          expect(semantics.hasAction(SemanticsAction.tap), isFalse);
+        }
         await tester.pump(const Duration(seconds: 3));
         await paint(tester);
         expect(returned, isFalse);
@@ -169,9 +198,25 @@ void main() {
         expect(rig.app.canAttemptRecovery, isFalse);
         expect(find.byType(SetupWordDisplayScreen), findsNothing);
         expect(vaultControl(VaultSemanticIds.setupCreate), findsOneWidget);
-        await tester.tap(vaultControl('vault.setup.reset.help'));
-        await paint(tester);
-        expect(find.textContaining('Close and reopen the app'), findsOneWidget);
+        expect(
+          find.text(
+            'Setup is still closing. If this stays, close and reopen the app.',
+          ),
+          findsOneWidget,
+        );
+        expect(vaultControl('vault.setup.reset.help'), findsNothing);
+        for (final id in [
+          VaultSemanticIds.setupCreate,
+          VaultSemanticIds.setupRestore,
+        ]) {
+          final button = tester.widget<foundation.VaultButton>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is foundation.VaultButton && widget.identifier == id,
+            ),
+          );
+          expect(button.onPressed, isNull);
+        }
         expect(native.cancellations, 1);
         if (path == 'inventory') {
           pendingInventory.complete(inventory);
@@ -190,7 +235,12 @@ void main() {
         expect(rig.app.recoveryClosing, isFalse);
         expect(rig.app.setupFlow.cleanupUncertain, isFalse);
         expect(rig.app.stage, AppStage.welcome);
-        expect(find.textContaining('Close and reopen the app'), findsNothing);
+        expect(
+          find.text(
+            'Setup is still closing. If this stays, close and reopen the app.',
+          ),
+          findsNothing,
+        );
         expect(find.byType(SetupWordDisplayScreen), findsNothing);
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
         await paint(tester);

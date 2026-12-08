@@ -28,6 +28,7 @@ class WelcomeScreen extends StatelessWidget {
     this.onBack,
     this.onReviewExposure,
     this.resetDelayed = false,
+    this.resetPending = false,
     super.key,
   });
 
@@ -35,6 +36,7 @@ class WelcomeScreen extends StatelessWidget {
   final String? notice;
   final VoidCallback? onReviewExposure, onBack;
   final bool resetDelayed;
+  final bool resetPending;
 
   @override
   Widget build(BuildContext context) {
@@ -194,7 +196,10 @@ class WelcomeScreen extends StatelessWidget {
                                                 glow: true,
                                                 identifier: VaultSemanticIds
                                                     .setupCreate,
-                                                onPressed: onCreate,
+                                                onPressed: resetDelayed
+                                                    ? null
+                                                    : onCreate,
+                                                busy: resetPending,
                                               ),
                                               VaultButton.secondary(
                                                 key: const ValueKey(
@@ -203,7 +208,10 @@ class WelcomeScreen extends StatelessWidget {
                                                 label: 'Restore from secret passphrase',
                                                 identifier: VaultSemanticIds
                                                     .setupRestore,
-                                                onPressed: onRestore,
+                                                onPressed: resetDelayed
+                                                    ? null
+                                                    : onRestore,
+                                                busy: resetPending,
                                               ),
                                             ],
                                           ),
@@ -288,13 +296,15 @@ class WelcomeScreen extends StatelessWidget {
                 label: 'Set up new vault',
                 glow: true,
                 identifier: VaultSemanticIds.setupCreate,
-                onPressed: onCreate,
+                onPressed: resetDelayed ? null : onCreate,
+                busy: resetPending,
               ),
               VaultButton.secondary(
                 key: const ValueKey('welcome-restore'),
                 label: 'Restore from secret passphrase',
                 identifier: VaultSemanticIds.setupRestore,
-                onPressed: onRestore,
+                onPressed: resetDelayed ? null : onRestore,
+                busy: resetPending,
               ),
               const Padding(
                 padding: EdgeInsets.only(top: 10),
@@ -308,35 +318,20 @@ class WelcomeScreen extends StatelessWidget {
   }
 }
 
-class _ResetGuidance extends StatefulWidget {
+class _ResetGuidance extends StatelessWidget {
   const _ResetGuidance();
-  @override
-  State<_ResetGuidance> createState() => _ResetGuidanceState();
-}
-
-class _ResetGuidanceState extends State<_ResetGuidance> {
-  bool _showHelp = false;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Semantics(
-        liveRegion: true,
-        child: Text(
-          _showHelp
-              ? 'Keep this phone offline. Close and reopen the app before trying again. Keep your written backup safe.'
-              : 'This setup is taking longer than expected to close. Wait before setting up another vault.',
-          textAlign: TextAlign.center,
-          style: context.type.body.copyWith(color: context.colors.inkSecondary),
-        ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Semantics(
+      liveRegion: true,
+      child: Text(
+        'Setup is still closing. If this stays, close and reopen the app.',
+        textAlign: TextAlign.center,
+        style: context.type.body.copyWith(color: context.colors.inkSecondary),
       ),
-      VaultButton.plain(
-        identifier: 'vault.setup.reset.help',
-        label: _showHelp ? 'Back' : 'What can I do?',
-        onPressed: () => setState(() => _showHelp = !_showHelp),
-      ),
-    ],
+    ),
   );
 }
 

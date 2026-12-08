@@ -321,10 +321,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   Future<bool> _confirmSetupExit(SetupFlowSnapshot frame) async {
     _setupExitFrame = frame;
+    final restore = frame.phase == SetupFlowPhase.restoreInput;
     try {
       final discard = await showVaultDetailsSheet<bool>(
         context,
-        title: 'Discard this setup?',
+        title: restore ? 'Discard what you entered?' : 'Discard this setup?',
         closeLabel: 'Keep going',
         child: Builder(
           builder: (promptContext) {
@@ -333,8 +334,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'This setup will be discarded. Keep your written backup safe if you start again.',
+                Text(
+                  restore
+                      ? "You'll need to enter your words again. Your written backup is still good."
+                      : "The 24 words you were shown won't open a vault. You'll get new ones next time.",
                 ),
                 const SizedBox(height: 24),
                 VaultButton(
@@ -347,7 +350,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   identifier: 'vault.setup.discard.confirm',
                   child: TextButton(
                     onPressed: () => Navigator.of(promptContext).pop(true),
-                    child: const Text('Discard setup'),
+                    child: Text(restore ? 'Discard' : 'Discard setup'),
                   ),
                 ),
               ],
@@ -868,13 +871,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 onBack: !resetPending && controller.hasWalletAdditionRoute
                     ? () => unawaited(_goBack())
                     : null,
-                onCreate: resetPending || controller.busy
+                onCreate: !resetPending && controller.busy
                     ? null
                     : () => _begin(RecoveryMode.create),
-                onRestore: resetPending || controller.busy
+                onRestore: !resetPending && controller.busy
                     ? null
                     : () => _begin(RecoveryMode.restore),
                 resetDelayed: resetPending && controller.recoveryCloseDelayed,
+                resetPending: resetPending,
                 notice: resetPending || controller.hasWalletAdditionRoute
                     ? null
                     : AppCopy.optional(

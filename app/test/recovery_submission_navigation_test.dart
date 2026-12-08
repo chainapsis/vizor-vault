@@ -257,6 +257,14 @@ void main() {
         await tester.pumpAndSettle();
         if (hasWord) {
           expect(vaultControl('vault.setup.discard.keep'), findsOneWidget);
+          expect(find.text('Discard what you entered?'), findsOneWidget);
+          expect(
+            find.text(
+              "You'll need to enter your words again. Your written backup is still good.",
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Discard'), findsOneWidget);
           expect(native.cancellations, 0);
           await tester.tap(vaultControl('vault.setup.discard.keep'));
           await tester.pumpAndSettle();
