@@ -830,8 +830,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: 'Auto-close QR screens',
                     detail: ShellCopy.appliesToNewQRExchanges,
                     changing: controller.qrAutoClose.changing,
-                    temporarilyBusy:
-                        controller.busy || controller.qrAutoClose.busy,
+                    temporarilyBusy: controller.qrAutoClose.busy,
                     identifier: VaultSemanticIds.settingsQrAutoClose,
                     value: controller.qrAutoClose.enabled,
                     available: controller.qrAutoClose.available,
@@ -869,7 +868,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     available: controller.oneTimeAddressVerification.available,
                     changing: controller.oneTimeAddressVerification.changing,
                     temporarilyBusy:
-                        controller.busy ||
                         controller.oneTimeAddressVerification.busy,
                     iconColor: c.warnInk,
                     onChanged:
