@@ -25,6 +25,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     await loadCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
     await loadMaterialSymbolsTestFont();
   });
   testWidgets('capture public Testnet Home and Experimental settings', (
