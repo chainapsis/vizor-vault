@@ -1083,6 +1083,13 @@ final class SecurityLogTests: XCTestCase {
       XCTAssertNil(event(method, "completed"), "Public receipts cannot create setup log events")
     }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"]), .signed)
+    // Dart's arguments and the reply cannot choose; only the native review's purpose can.
+    XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: ["publicKeys": true, "purpose": "pq_keys"],
+      response: ["phase": "response", "publicKeys": true, "purpose": "pq_keys"] as [String: Any]), .signed)
+    XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"], publicKeys: true), .sharedKeys)
+    XCTAssertEqual(IOSSecurityEventKind.sharedKeys.rawValue, 10)
+    XCTAssertNil(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "error"], publicKeys: true))
+    XCTAssertNil(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"], eligibleAtStart: false, publicKeys: true))
     for method in ["redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet", "closePassphraseWallet"] {
       XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["phase": "response", "status": "completed"]))
     }

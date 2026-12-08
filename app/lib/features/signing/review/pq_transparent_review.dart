@@ -4,6 +4,7 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/vault_components.dart'
     show VaultCautionCard;
@@ -11,6 +12,22 @@ import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import 'review_route.dart';
+
+class _ExperimentalChip extends StatelessWidget {
+  const _ExperimentalChip();
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    child: const Align(
+      child: KindChip(
+        label: '${ScreenCopy.zcashTestnet} · Experimental',
+        icon: VaultIcons.experimental,
+        tone: ChipTone.warn,
+      ),
+    ),
+  );
+}
 
 /// An experimental post-quantum payment, from immutable native facts.
 ///
@@ -34,16 +51,7 @@ class PqTransparentReview extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Semantics(
-        container: true,
-        child: const Align(
-          child: KindChip(
-            label: '${ScreenCopy.zcashTestnet} · Experimental',
-            icon: VaultIcons.experimental,
-            tone: ChipTone.warn,
-          ),
-        ),
-      ),
+      const _ExperimentalChip(),
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewSource,
         child: ReviewActionAmount(
@@ -111,6 +119,54 @@ class PqTransparentReview extends StatelessWidget {
           ),
         ],
       ),
+    ],
+  );
+}
+
+/// A request for post-quantum public keys, from immutable native facts. It spends
+/// nothing, so it has no amount, recipient or fee.
+class PqKeysReview extends StatelessWidget {
+  const PqKeysReview({
+    super.key,
+    required this.review,
+    required this.walletName,
+    this.isPassphraseWallet = false,
+    this.connectionWarning,
+  });
+
+  final NativePqKeysContent review;
+  final String walletName;
+  final bool isPassphraseWallet;
+  final Widget? connectionWarning;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const _ExperimentalChip(),
+      if (isPassphraseWallet) ...[
+        const SizedBox(height: 12),
+        const Align(child: PassphraseWalletBadge()),
+      ],
+      ?connectionWarning,
+      if (connectionWarning == null) const SizedBox(height: 24),
+      Section(
+        children: [
+          DetailRow(
+            label: ScreenCopy.sharingLabel,
+            value: ScreenCopy.publicKeyCount(review.keyCount),
+          ),
+          DetailRow(label: ScreenCopy.walletLabel, value: walletName),
+          const DetailRow(
+            label: ScreenCopy.networkLabel,
+            value: ScreenCopy.zcashTestnet,
+          ),
+        ],
+      ),
+      sectionGap,
+      const Note(ScreenCopy.noFundsSent, tone: NoteTone.ok),
+      const SizedBox(height: 12),
+      const VaultCautionCard(text: ScreenCopy.publicKeysAccess),
     ],
   );
 }

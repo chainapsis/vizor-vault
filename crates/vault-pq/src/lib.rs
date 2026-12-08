@@ -1,4 +1,5 @@
-//! Review and signing of one experimental post-quantum transparent payment.
+//! Review and signing of one experimental post-quantum transparent payment, and
+//! export of the public keys a wallet receives at.
 //!
 //! Testnet only. Upstream key derivation is provisional and NU8 has no
 //! activation height, so Mainnet is refused on both the review and the signing
@@ -11,7 +12,10 @@
 //! reports such claims as claims. Signing proves every one of them before it
 //! signs, so no signature exists for a review that showed a false claim.
 
+mod keys;
 mod preflight;
+
+pub use keys::{derive_keys, review_keys};
 
 use std::convert::Infallible;
 
@@ -228,11 +232,15 @@ pub fn sign(
 }
 
 /// Runs before any transaction byte is read.
-fn admit(account: &PqAccount, request: &PqTransparentRequest) -> Result<(), PqError> {
-    if account.network != NetworkId::Testnet || request.network() != NetworkId::Testnet {
+fn admit(
+    account: &PqAccount,
+    network: NetworkId,
+    commitment: AccountCommitment,
+) -> Result<(), PqError> {
+    if account.network != NetworkId::Testnet || network != NetworkId::Testnet {
         return Err(PqError::WrongNetwork);
     }
-    if request.account_commitment() != account.commitment {
+    if commitment != account.commitment {
         return Err(PqError::WrongAccount);
     }
     Ok(())
@@ -289,7 +297,7 @@ struct Checked {
 }
 
 fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked, PqError> {
-    admit(account, request)?;
+    admit(account, request.network(), request.account_commitment())?;
     let preflight = preflight::pczt(request.pczt())?;
     let target = Nu8Testnet.target()?;
     if preflight.expiry_height == 0 || preflight.expiry_height > MAX_EXPIRY_HEIGHT {

@@ -7,9 +7,10 @@ transport. Apply the [evidence policy](SECURITY.md#threat-model-and-evidence).
 
 ## Accepted request intake
 
-- Signing admits `vv-round-request`, and `vv-pq-request` with the
+- Signing admits `vv-round-request`, and `vv-pq-request` and `vv-pq-keys-request`
+  with the
   [post-quantum setting](SECURITY.md#experimental-post-quantum-transparent-signing) on.
-  Both use one owner and the rules below. Refuse flat `vv-sign-request`,
+  All use one owner and the rules below. Refuse flat `vv-sign-request`,
   `vv-batch-request`, linked-TEX and transparent-operation envelopes before
   adoption/review/protected retrieval. TEX dependencies inside rounds remain
   supported under their local policy.

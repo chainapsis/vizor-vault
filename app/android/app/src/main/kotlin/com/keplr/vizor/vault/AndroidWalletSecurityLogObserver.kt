@@ -35,6 +35,8 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
         val previousDelay = if (initial != null && call.method == "autoLockSet") {
             owner.securityLogAutoLockDelay()
         } else null
+        // The review this call approves; a successful finish has already released it.
+        val publicKeys = owner.securityLogReviewsPublicKeys()
         val delivered = AtomicBoolean()
         return object : MethodChannel.Result {
             override fun success(value: Any?) {
@@ -44,6 +46,7 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
                         call.method, call.arguments, value, previous, metadataChanged,
                         eligibleAtStart = initial != null,
                         previousDelaySeconds = previousDelay,
+                        publicKeys = publicKeys,
                     )
                     val current = if (kind == null || currentOwner == null) null
                     else if (call.method == "finishSharedSpend") {

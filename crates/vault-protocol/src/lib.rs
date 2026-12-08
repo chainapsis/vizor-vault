@@ -14,6 +14,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub mod logical_manifest;
 mod map_cbor;
 mod map_codec;
+pub mod pq_keys;
 pub mod pq_transparent;
 mod resource_policy;
 mod sapling_proof_key;

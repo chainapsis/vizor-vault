@@ -440,6 +440,7 @@ final class IOSSigningRoundReview {
             let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= 64, intermediates.allSatisfy(validIntermediate)
       else { return false }; return true
     case "voting_delegation": return validVotingContent(content, members: members)
+    case "pq_keys": return Set(content.keys) == ["members"]
     default: return false
     }
   }
@@ -1343,6 +1344,8 @@ final class IOSSigningRoundCoordinator {
       }
     }
   }
+
+  var reviewsPublicKeys: Bool { operation?.stage?.review?.review["purpose"] as? String == "pq_keys" }
 
   func finish(id: String, reviewId: String, binding: String,
               admitted: () -> Void = {},

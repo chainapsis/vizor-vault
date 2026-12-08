@@ -994,6 +994,90 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(review?.finalRound, true)
   }
 
+  func testPublicKeyRequestHasItsOwnPurposeAndNoAmount() {
+    let fixture = rustSchemaTwoRoundFixture()
+    let digest = String(repeating: "ab", count: 32)
+    let member: [String: Any] = [
+      "global_ordinal": 0,
+      "review": [
+        "network": "testnet", "account_commitment": digest, "key_count": 10,
+      ] as [String: Any],
+    ]
+    func parse(_ content: [String: Any], purpose: String = "pq_keys") -> IOSSigningRoundReview? {
+      let review: [String: Any] = [
+        "schema_version": 2, "profile": "signing_round_v1", "purpose": purpose,
+        "operation_id": digest, "manifest_digest": digest, "round_index": 0,
+        "roundCount": 1, "first_ordinal": 0, "end_ordinal": 1,
+        "expected_prefix_digest": NSNull(), "projected_prefix_digest": digest,
+        "final_round": true, "review_binding": IOSSharedSpendBytes.hex(fixture.binding),
+        "projected_response_geometry": [
+          "canonical_bytes": 571, "fragment_count": 2,
+          "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
+        ] as [String: Any],
+        "content": content,
+      ]
+      return parseRustSchemaTwoRound(review, binding: fixture.binding)
+    }
+    let review = parse(["members": [member]])
+    XCTAssertEqual(review?.operationId, digest)
+    XCTAssertNil(review?.pinSigningDetail)
+    XCTAssertNil(parse(["members": [member], "total_leaving_zat": 0]))
+    XCTAssertNil(parse(["members": [member]], purpose: "payment"))
+  }
+
+  func testOnlyAHeldPublicKeyReviewIsReportedAsOne() {
+    onMain {
+      let digest = String(repeating: "ab", count: 32)
+      let binding = [UInt8](repeating: 7, count: 32)
+      let keys: [String: Any] = [
+        "schema_version": 2, "profile": "signing_round_v1", "purpose": "pq_keys",
+        "operation_id": digest, "manifest_digest": digest, "round_index": 0,
+        "roundCount": 1, "first_ordinal": 0, "end_ordinal": 1,
+        "expected_prefix_digest": NSNull(), "projected_prefix_digest": digest,
+        "final_round": true, "review_binding": IOSSharedSpendBytes.hex(binding),
+        "projected_response_geometry": [
+          "canonical_bytes": 571, "fragment_count": 2,
+          "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
+        ] as [String: Any],
+        "content": ["members": [["global_ordinal": 0, "review": ["key_count": 10]] as [String: Any]]],
+      ]
+      for publicKeys in [false, true] {
+        let id = String(repeating: "a", count: 64)
+        let aliases = ["1", "2", "3"].map { String(repeating: $0, count: 64) }
+        var nextAlias = 0
+        var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
+        var finishCompletion: ((Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+        let gate = IOSVaultStorageGate()
+        let owner = try! gate.reserveOwner()
+        let held = publicKeys ? parseRustSchemaTwoRound(keys, binding: binding)!
+          : roundReview(operationId: digest, roundIndex: 0)
+        let coordinator = IOSSigningRoundCoordinator(
+          now: { 100 }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
+          review: { _, _, _, completion in completion(.success((held, self.roundLifetime(now: 100)))) },
+          finish: { _, _, _, _, _, _, completion in finishCompletion = completion },
+          redisplay: { _, _, _, _, completion in completion(.failure(.unavailable)) },
+          frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
+          concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
+          makeAlias: { defer { nextAlias += 1 }; return aliases[nextAlias] }, event: { _ in }
+        )
+        XCTAssertFalse(coordinator.reviewsPublicKeys)
+        let scan = try! coordinator.adopt(id: id, begin: roundScan(30), storageOwner: owner).get()
+        _ = coordinator.acceptFrame(roundScan(30, state: 3, unique: 1, expected: 1), handle: scan.handle)
+        XCTAssertTrue(coordinator.cameraStopped(
+          handle: scan.handle, result: roundHidden(31), completeCamera: { true }))
+        var reviewed: [String: Any]?
+        coordinator.acknowledgeHidden(id: id, handle: scan.handle) { reviewed = try? $0.get() }
+        XCTAssertFalse(coordinator.reviewsPublicKeys)
+        acknowledgement?(roundReviewed(32))
+        XCTAssertEqual(coordinator.reviewsPublicKeys, publicKeys)
+        coordinator.finish(id: id, reviewId: reviewed!["reviewId"] as! String,
+          binding: reviewed!["binding"] as! String) { _ in }
+        finishCompletion?(.failure(.cancelled))
+        XCTAssertEqual(coordinator.reviewsPublicKeys, publicKeys, "A cancelled approval keeps its review")
+      }
+    }
+  }
+
   func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {
     onMain {
       for (status, expected, malformed): (UInt32, IOSVaultFailure, Bool) in [

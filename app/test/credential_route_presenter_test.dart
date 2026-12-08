@@ -144,6 +144,10 @@ void main() {
       title: 'To sign 0.0002 ZEC',
     ),
     (header: const CredentialSigningHeader.vote(), title: 'To sign the vote'),
+    (
+      header: const CredentialSigningHeader.publicKeys(),
+      title: 'To share public keys',
+    ),
   ]) {
     testWidgets('signing displays the verified heading ${signingCase.title}', (
       tester,

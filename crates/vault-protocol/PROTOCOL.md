@@ -10,9 +10,12 @@ starting and ending with a letter or digit. The current UR types are:
 - `vv-round-request` / `vv-round-response`
 - `vv-pq-request` / `vv-pq-response`, experimental; see
   [post-quantum transparent messages](#vv-pq-request-and-vv-pq-response)
+- `vv-pq-keys-request` / `vv-pq-keys-response`, experimental; see
+  [post-quantum public keys](#vv-pq-keys-request-and-vv-pq-keys-response)
 
 The families above are the SDK codecs. The Vault accepts `vv-round-request` for
-signing intake, and `vv-pq-request` while its setting is on. The retired flat
+signing intake, and `vv-pq-request` and `vv-pq-keys-request` while their setting
+is on. The retired flat
 `vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
@@ -361,6 +364,28 @@ returning to the account; see
 post-quantum output is shown as the unified address of its one receiver. The
 fee is the spent value less every output.
 
+### `vv-pq-keys-request` and `vv-pq-keys-response`
+
+Public keys for experimental post-quantum transparent addresses, behind the same
+[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+A wallet cannot derive these keys from viewing data. These families follow the
+rules above for native classification and transport.
+
+Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:start_index u32,
+6:count u8}`. `count` is 1 to 10, and `start_index + count` is at most
+`2^31 - 1`. Every key is required.
+
+Response: `{2:request_id b32, 3:request_hash b32, 4:network u8,
+5:account_id b32, 6:seed_fingerprint b32, 7:scheme u8, 8:profile u8,
+9:start_index u32, 10:[public_key b40]}`. It holds exactly `count` keys, in index
+order. `seed_fingerprint` is the ZIP 32 fingerprint of the seed the keys came
+from. `scheme` is `1`, Bonsai, and `profile` is `0`, regular, as in the key
+derivation. The canonical body is at most 575 bytes: 2, 3 and 6 frames.
+
+Review refuses, without the seed, and derivation refuses again, Mainnet in the
+request or the selected account, and any other account. The keys are those that
+signing accepts for account 0.
+
 ### Refused message types
 
 The flat `vv-sign-request`, `vv-sign-response`, `vv-batch-request` and
@@ -409,6 +434,13 @@ information keys are never hash inputs.
   expiry_u32_be || output_count_u32_be || outputs)`. Each output is
   `kind_u8 || claimed_u8 || value_u64_be || address_length_u32_be || address`,
   with kind `1` transparent or `2` post-quantum. This hash stays on the device.
+- **Post-quantum keys request hash**:
+  `SHA256("zcash-offline-signer/pq-keys-request/v1" || NUL ||
+  dcbor([request_id, network, account_id, start_index, count]))`.
+- **Post-quantum keys review**:
+  `SHA256("zcash-offline-signer/pq-keys-review/v1" || NUL ||
+  request_hash || seed_fingerprint || scheme_u8 || profile_u8)`. This hash stays
+  on the device.
 - **Spend review**: `SHA256("zcash-offline-signer/spend-review/v3" || NUL ||
   encode_review_cbor(review))`. Schema 3 is the only review schema.
   The encoder in `vault-core/src/spend.rs::encode_review_cbor` emits a

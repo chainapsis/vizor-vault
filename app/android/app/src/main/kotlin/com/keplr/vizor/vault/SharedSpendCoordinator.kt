@@ -56,6 +56,7 @@ internal class AndroidSharedSpendCoordinator(
 
     val hasOwner get() = rounds.hasOwner
     val hasCleanupFault get() = rounds.hasCleanupFault
+    val reviewsPublicKeys get() = rounds.reviewsPublicKeys
 
     fun ownsRound(id: String) = rounds.owns(id)
     fun ownsUnifiedRound(id: String, handle: String) = rounds.ownsStage(id, handle)

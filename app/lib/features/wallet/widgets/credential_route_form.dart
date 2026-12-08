@@ -371,6 +371,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       final headline = switch (signing.kind) {
         CredentialSigningKind.amount => 'To sign ${signing.display}',
         CredentialSigningKind.vote => 'To sign the vote',
+        CredentialSigningKind.publicKeys => 'To share public keys',
         CredentialSigningKind.request => 'To sign this request',
       };
       return Column(

@@ -86,6 +86,7 @@ void main() {
       ControllerMessageCode.requestCleanupUnconfirmed,
       ControllerMessageCode.unconfirmedSigningResponse,
       ControllerMessageCode.unconfirmedVotingSignature,
+      ControllerMessageCode.unconfirmedPublicKeys,
       ControllerMessageCode.signedResponseUnavailable,
       ControllerMessageCode.qrSettingUnconfirmed,
       ControllerMessageCode.experimentalSettingUnchecked,

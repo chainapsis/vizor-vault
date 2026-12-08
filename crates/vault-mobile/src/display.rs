@@ -7,8 +7,9 @@ use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
-    Message, NetworkId, ReviewHash, UrFragmentEncoder, UrMessageType,
-    pq_transparent::PqTransparentResponse, signing_round::SigningRoundResponse,
+    Message, NetworkId, RequestDigest, RequestId, ReviewHash, UrFragmentEncoder, UrMessageType,
+    pq_keys::PqKeysResponse, pq_transparent::PqTransparentResponse,
+    signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -263,6 +264,19 @@ pub(crate) fn pq_transparent_response_geometry(
     })
 }
 
+/// Geometry of a response with public keys, under the same limits.
+pub(crate) fn pq_keys_response_geometry(
+    response: &PqKeysResponse,
+) -> Result<SigningRoundResponseGeometry, StableError> {
+    let canonical_bytes = response
+        .encode()
+        .map_err(|_| StableError::TransportLimit)?
+        .len();
+    response_geometry(canonical_bytes, &|size| {
+        UrFragmentEncoder::for_pq_keys_response(response, size)
+    })
+}
+
 fn response_geometry(
     canonical_bytes: usize,
     encoder: ResponseEncoder<'_>,
@@ -324,17 +338,18 @@ pub(crate) fn signing_round_response_display(
 }
 
 /// Describes a post-quantum response as the one round of its own operation.
-pub(crate) fn pq_transparent_response_display(
-    response: &PqTransparentResponse,
+pub(crate) fn pq_response_display(
+    request_id: RequestId,
+    request_digest: RequestDigest,
     review: ReviewHash,
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
-    let request_digest = hex::encode(response.request_digest().as_bytes());
+    let request_digest = hex::encode(request_digest.as_bytes());
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
         protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
-        operation_id: hex::encode(response.request_id().as_bytes()),
+        operation_id: hex::encode(request_id.as_bytes()),
         round_index: 0,
         round_digest: request_digest.clone(),
         aggregate_review_hash: hex::encode(review.as_bytes()),
@@ -388,6 +403,16 @@ pub(crate) fn pq_transparent_response_frame(
 ) -> Result<SigningRoundQrFrame, StableError> {
     response_frame(expected, index, &|size| {
         UrFragmentEncoder::for_pq_transparent_response(response, size)
+    })
+}
+
+pub(crate) fn pq_keys_response_frame(
+    response: &PqKeysResponse,
+    expected: SigningRoundResponseGeometry,
+    index: usize,
+) -> Result<SigningRoundQrFrame, StableError> {
+    response_frame(expected, index, &|size| {
+        UrFragmentEncoder::for_pq_keys_response(response, size)
     })
 }
 

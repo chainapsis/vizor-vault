@@ -1202,7 +1202,7 @@ fn decode_round_envelope(
 mod pq_transparent;
 #[path = "spend_api/voting.rs"]
 mod voting;
-pub(super) use pq_transparent::encode_pq_transparent_review_json;
+pub(super) use pq_transparent::{encode_pq_keys_review_json, encode_pq_transparent_review_json};
 use voting::encode_voting_round_review_json;
 
 fn strict_round_review_json(

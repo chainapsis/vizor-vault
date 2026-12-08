@@ -17,6 +17,8 @@ pub enum UrMessageType {
     // 2, 3, 6, 7 and 8 are native classification codes for refused headers.
     PqRequest = 9,
     PqResponse = 10,
+    PqKeysRequest = 11,
+    PqKeysResponse = 12,
 }
 
 static PCZT_PREFIX: LazyLock<String> = LazyLock::new(|| format!("{PROTOCOL_NAMESPACE}:"));
@@ -28,8 +30,13 @@ static GOVERNANCE_KEY: LazyLock<String> =
 impl UrMessageType {
     /// The families carried by [`crate::Message`].
     pub const ALL: [Self; 3] = [Self::Account, Self::RoundRequest, Self::RoundResponse];
-    /// The families carried only by [`crate::pq_transparent`].
-    pub const PQ_TRANSPARENT: [Self; 2] = [Self::PqRequest, Self::PqResponse];
+    /// The families carried only by [`crate::pq_transparent`] and [`crate::pq_keys`].
+    pub const PQ_TRANSPARENT: [Self; 4] = [
+        Self::PqRequest,
+        Self::PqResponse,
+        Self::PqKeysRequest,
+        Self::PqKeysResponse,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -39,6 +46,8 @@ impl UrMessageType {
             Self::RoundResponse => "vv-round-response",
             Self::PqRequest => "vv-pq-request",
             Self::PqResponse => "vv-pq-response",
+            Self::PqKeysRequest => "vv-pq-keys-request",
+            Self::PqKeysResponse => "vv-pq-keys-response",
         }
     }
 
@@ -51,11 +60,17 @@ impl UrMessageType {
     }
 
     pub const fn is_request(self) -> bool {
-        matches!(self, Self::RoundRequest | Self::PqRequest)
+        matches!(
+            self,
+            Self::RoundRequest | Self::PqRequest | Self::PqKeysRequest
+        )
     }
 
     pub const fn is_pq_transparent(self) -> bool {
-        matches!(self, Self::PqRequest | Self::PqResponse)
+        matches!(
+            self,
+            Self::PqRequest | Self::PqResponse | Self::PqKeysRequest | Self::PqKeysResponse
+        )
     }
 }
 

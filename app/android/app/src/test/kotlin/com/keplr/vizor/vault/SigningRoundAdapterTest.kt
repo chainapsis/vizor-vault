@@ -100,6 +100,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var responseCount = 1
     var memberCount = 1
     var paymentNetworks = listOf("mainnet")
+    var publicKeys = false
     var canonicalBytes = 400
     var acceptedPrefix = "14".repeat(32)
     var responseSide = 21
@@ -117,12 +118,13 @@ internal class RoundNativeFake : SigningRoundNative {
     override fun conceal(request: ByteArray): Int { conceals++; return 0 }
     override fun terminate(terminal: ByteArray): Int { terminals++; return terminalStatus }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
-        "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
+        "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to if (publicKeys) "pq_keys" else "payment", "review_binding" to binding.hex(),
         "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex, "roundCount" to roundIndex + 2,
         "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + memberCount, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
         "projected_prefix_digest" to "14".repeat(32), "final_round" to false,
         "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
-        "content" to mapOf("fee_zat" to 10_000, "fee_above_standard" to false, "change_index_unusual" to false, "total_leaving_zat" to 10_001,
+        "content" to if (publicKeys) mapOf("members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "review" to emptyMap<String, Any?>()) })
+        else mapOf("fee_zat" to 10_000, "fee_above_standard" to false, "change_index_unusual" to false, "total_leaving_zat" to 10_001,
             "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
             "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "change_index_unusual" to false, "review" to mapOf("network" to paymentNetworks[it % paymentNetworks.size], "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
     ) else mapOf(
@@ -302,6 +304,25 @@ class SigningRoundAdapterTest {
             var response: Result<Map<String, Any?>>? = null
             coordinator.finish(id, review["reviewId"] as String, review["binding"] as String) { response = it }
             return response!!.getOrThrow()
+        }
+    }
+
+    @Test fun onlyAHeldPublicKeyReviewIsReportedAsOne() {
+        for (publicKeys in listOf(false, true)) {
+            val f = Fixture(); f.native.publicKeys = publicKeys
+            assertFalse(f.coordinator.reviewsPublicKeys)
+            val review = f.reviewed()
+            assertEquals(publicKeys, f.coordinator.reviewsPublicKeys)
+            var result: Result<Map<String, Any?>>? = null
+            fun finish() = f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
+            f.protected.failure = VaultFailureCode.CANCELLED
+            finish()
+            assertTrue(result!!.isFailure)
+            assertEquals(publicKeys, f.coordinator.reviewsPublicKeys)
+            f.protected.failure = null
+            finish()
+            assertEquals("response", result!!.getOrThrow()["phase"])
+            assertFalse(f.coordinator.reviewsPublicKeys)
         }
     }
 
