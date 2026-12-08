@@ -854,10 +854,8 @@ class _HomeContentState extends State<HomeContent>
       _relocking = false;
       _scanEpoch++;
       _insert.stop();
-      _keyExit.stop();
     }
-    if (_keyExit.isCompleted) _insert.value = 0;
-    _keyExit.value = 0;
+    UnlockMotion.restoreKey(insert: _insert, keyExit: _keyExit);
     _measureSlot();
     unawaited(Haptics.knock());
     setState(() {
@@ -1012,14 +1010,12 @@ class _HomeContentState extends State<HomeContent>
     _relocking = false;
     _scanEpoch++;
     _scanTimer?.cancel();
-    _unlock.stop();
-    _insert.stop();
-    _present.stop();
-    _keyExit.stop();
-    _keyExit.value = 1;
-    _unlock.value = 0;
-    _insert.value = 0;
-    _present.value = 0;
+    UnlockMotion.retire(
+      unlock: _unlock,
+      insert: _insert,
+      present: _present,
+      keyExit: _keyExit,
+    );
     _soundFired = false;
     _shackleHapticFired = false;
     _stopEffects();

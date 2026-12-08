@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
@@ -6,6 +7,13 @@ import '../motion/key_disintegration_motion.dart';
 /// Owns the key-only cutout materials and a fixed pool of neutral grains.
 class KeyDisintegration {
   KeyDisintegration._(this._materials, this._grainRoot, this._grains);
+
+  @visibleForTesting
+  KeyDisintegration.withResources({
+    required Map<String, PreprocessedMaterial> materials,
+    required Node grainRoot,
+    required List<Node> grains,
+  }) : this._(materials, grainRoot, grains);
 
   static const asset = 'assets/home3d/materials/key_disintegration.fmat';
   final Map<String, PreprocessedMaterial> _materials;
@@ -98,6 +106,16 @@ class KeyDisintegration {
         ..visible = true
         ..position = vm.Vector3(0, -100, 0)
         ..scale = vm.Vector3.all(0.01);
+    }
+  }
+
+  Future<void> warmUp(Future<void> Function() draw) async {
+    await draw();
+    prepareWarmUp();
+    try {
+      await draw();
+    } finally {
+      reset();
     }
   }
 

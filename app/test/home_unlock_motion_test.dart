@@ -70,8 +70,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       final interrupted = unlock.value;
       current = false;
-      keyExit.stop();
-      keyExit.value = 0;
+      UnlockMotion.restoreKey(insert: insert, keyExit: keyExit);
       final forward = unlock.forward();
       expect(unlock.value, interrupted);
       await tester.pumpAndSettle();
@@ -88,7 +87,7 @@ void main() {
     },
   );
   testWidgets(
-    'visibility retirement stops relocking and settles the pose immediately',
+    'reduced-motion and visibility retirement settle every exit ticker immediately',
     (tester) async {
       final unlock = AnimationController(vsync: tester, value: 1);
       final insert = AnimationController.unbounded(vsync: tester, value: 1);
@@ -106,14 +105,17 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
       current = false;
-      unlock.stop();
-      insert.stop();
-      present.stop();
-      keyExit.stop();
-      keyExit.value = 1;
-      unlock.value = 0;
-      insert.value = 0;
-      present.value = 0;
+      UnlockMotion.retire(
+        unlock: unlock,
+        insert: insert,
+        present: present,
+        keyExit: keyExit,
+      );
+      expect(keyExit.value, 1);
+      expect(
+        [unlock, insert, present, keyExit].any((c) => c.isAnimating),
+        isFalse,
+      );
       await old;
       await tester.pump(const Duration(seconds: 1));
       expect(unlock.value, 0);
@@ -123,6 +125,91 @@ void main() {
       insert.dispose();
       present.dispose();
       keyExit.dispose();
+    },
+  );
+  testWidgets(
+    'repeated cancels retire stale callbacks before the next unlock',
+    (tester) async {
+      final unlock = AnimationController(vsync: tester, value: 1);
+      final insert = AnimationController.unbounded(vsync: tester, value: 1);
+      final present = AnimationController(vsync: tester, value: 1);
+      final keyExit = AnimationController(vsync: tester);
+      addTearDown(() {
+        unlock.dispose();
+        insert.dispose();
+        present.dispose();
+        keyExit.dispose();
+      });
+      var epoch = 1;
+      final first = UnlockMotion.relock(
+        unlock: unlock,
+        insert: insert,
+        present: present,
+        keyExit: keyExit,
+        duration: const Duration(milliseconds: 320),
+        isCurrent: () => epoch == 1,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      epoch = 2;
+      final replacement = UnlockMotion.relock(
+        unlock: unlock,
+        insert: insert,
+        present: present,
+        keyExit: keyExit,
+        duration: const Duration(milliseconds: 320),
+        isCurrent: () => epoch == 2,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(insert.value, 1);
+      expect(keyExit.value, lessThan(1));
+      await tester.pumpAndSettle();
+      await first;
+      await replacement;
+      expect(keyExit.value, 1);
+      expect(present.value, 0);
+      UnlockMotion.restoreKey(insert: insert, keyExit: keyExit);
+      expect(keyExit.value, 0);
+      expect(insert.value, 0);
+    },
+  );
+
+  testWidgets(
+    'three completed cancels each leave a key ready for the next scan',
+    (tester) async {
+      final unlock = AnimationController(vsync: tester);
+      final insert = AnimationController.unbounded(vsync: tester);
+      final present = AnimationController(vsync: tester);
+      final keyExit = AnimationController(vsync: tester, value: 1);
+      addTearDown(() {
+        unlock.dispose();
+        insert.dispose();
+        present.dispose();
+        keyExit.dispose();
+      });
+      for (var attempt = 0; attempt < 3; attempt++) {
+        UnlockMotion.restoreKey(insert: insert, keyExit: keyExit);
+        expect(keyExit.value, 0);
+        expect(
+          UnlockMotion.pose(insert: insert.value, unlock: unlock.value).keyLift,
+          0,
+        );
+        unlock.value = insert.value = present.value = 1;
+        final done = UnlockMotion.relock(
+          unlock: unlock,
+          insert: insert,
+          present: present,
+          keyExit: keyExit,
+          duration: const Duration(milliseconds: 320),
+          isCurrent: () => true,
+        );
+        await tester.pumpAndSettle();
+        await done;
+        expect(keyExit.value, 1);
+        expect(insert.value, 0);
+        expect(present.value, 0);
+      }
     },
   );
   group('UnlockMotion.pose', () {

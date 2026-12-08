@@ -161,6 +161,32 @@ abstract final class UnlockMotion {
     }
   }
 
+  static void restoreKey({
+    required AnimationController insert,
+    required AnimationController keyExit,
+  }) {
+    keyExit.stop();
+    if (keyExit.isCompleted) insert.value = 0;
+    keyExit.value = 0;
+  }
+
+  /// Immediate retirement for reduced motion and lost visibility.
+  static void retire({
+    required AnimationController unlock,
+    required AnimationController insert,
+    required AnimationController present,
+    required AnimationController keyExit,
+  }) {
+    unlock.stop();
+    insert.stop();
+    present.stop();
+    keyExit.stop();
+    keyExit.value = 1;
+    unlock.value = 0;
+    insert.value = 0;
+    present.value = 0;
+  }
+
   /// Whether letting go should seat the key (true) or drop it back (false).
   /// [upwardVelocity] is in logical px/s, positive when moving up the screen.
   static bool shouldCompleteInsertion({

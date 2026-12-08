@@ -135,12 +135,9 @@ abstract final class PadlockPreload {
         // setup) keeps its frames while it compiles.
         sliceBudget: const Duration(milliseconds: 6),
       );
-      await warmUp();
       // The cutout and grain pipelines must also be ready before their first
       // visible use. Restore the ordinary materials after the discarded draw.
-      keyDisintegration.prepareWarmUp();
-      await warmUp();
-      keyDisintegration.reset();
+      await keyDisintegration.warmUp(warmUp);
       return LoadedPadlock(
         scene: scene,
         model: lock,
