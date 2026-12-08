@@ -24,6 +24,7 @@ import '../../connectivity/state/connection_state_controller.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/design/widgets/vault_toast.dart';
+import '../../../core/wallet/signer_network_client.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -75,6 +76,7 @@ typedef _ProfileSummary = ({
 class _SettingsScreenState extends State<SettingsScreen> {
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
+  bool _networkSelectionFailed = false;
   ConnectionStateController? get connections =>
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
@@ -231,6 +233,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != controller) {
+      _networkSelectionFailed = false;
       oldWidget.controller.removeListener(_loadUnlockSettingsWhenAvailable);
       _unlockRead = null;
       _unlockSettings = null;
@@ -494,6 +497,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     unawaited(_push(WalletNamePage(controller: controller)));
+  }
+
+  Future<void> _switchNetwork(bool testnet) async {
+    if (!controller.canSwitchNetwork ||
+        testnet == (kSignerNetwork == 'testnet')) {
+      return;
+    }
+    final epoch = controller.walletPresentationEpoch;
+    setState(() => _networkSelectionFailed = false);
+    try {
+      final session = await controller.captureNetworkEdit();
+      if (!mounted || epoch != controller.walletPresentationEpoch) return;
+      await controller.switchNetwork(
+        testnet,
+        session: session,
+        presentationEpoch: epoch,
+      );
+    } catch (_) {
+      if (mounted && epoch == controller.walletPresentationEpoch) {
+        setState(() => _networkSelectionFailed = true);
+      }
+    }
   }
 
   @override
@@ -822,6 +847,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   _BoolRow(
                     icon: VaultIcons.experimental,
+                    iconColor: c.warnInk,
+                    title: 'Testnet',
+                    identifier: VaultSemanticIds.settingsTestnet,
+                    value: kSignerNetwork == 'testnet',
+                    available: controller.hasLockedVault,
+                    changing: controller.networkBusy,
+                    temporarilyBusy: controller.busy,
+                    disabledReason: hiddenReason,
+                    onDisabledPressed: explainHidden,
+                    onChanged: controller.canSwitchNetwork
+                        ? (on) => unawaited(_switchNetwork(on))
+                        : null,
+                  ),
+                  if (_networkSelectionFailed || controller.networkSwitchFailed)
+                    const _PreferenceNotice(
+                      text: 'The network could not be changed. Try again.',
+                    ),
+                  _BoolRow(
+                    icon: VaultIcons.oneTimeAddress,
                     title: 'One-time address signing',
                     identifier:
                         VaultSemanticIds.settingsOneTimeAddressVerification,
@@ -1456,6 +1500,8 @@ class _BoolRow extends StatelessWidget {
     this.detail,
     this.changing = false,
     this.temporarilyBusy = false,
+    this.disabledReason,
+    this.onDisabledPressed,
   });
   final IconData icon;
   final String title;
@@ -1466,20 +1512,45 @@ class _BoolRow extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;
 
+  final String? disabledReason;
+  final VoidCallback? onDisabledPressed;
+
   @override
-  Widget build(BuildContext context) => Opacity(
-    opacity: onChanged == null && !available && !changing && !temporarilyBusy
-        ? .4
-        : 1,
-    child: _buildRow(context),
-  );
+  Widget build(BuildContext context) {
+    final disabled = onChanged == null && disabledReason != null;
+    final unavailable =
+        onChanged == null && !available && !changing && !temporarilyBusy;
+    final row = Opacity(
+      opacity: disabled || unavailable ? .4 : 1,
+      child: _buildRow(context),
+    );
+    if (!disabled || onDisabledPressed == null) return row;
+    return Semantics(
+      identifier: identifier,
+      label: title,
+      hint: disabledReason,
+      toggled: value,
+      enabled: false,
+      onTap: onDisabledPressed,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: onDisabledPressed,
+        child: row,
+      ),
+    );
+  }
 
   Widget _buildRow(BuildContext context) {
+    final controlIdentifier = onChanged == null && onDisabledPressed != null
+        ? null
+        : identifier;
     if (_SettingsLayout.usesCurrent(context)) {
       return _CurrentSettingsBoolRow(
         icon: icon,
         title: title,
-        identifier: identifier,
+        identifier: controlIdentifier,
         value: value,
         available: available,
         onChanged: onChanged,
@@ -1498,7 +1569,7 @@ class _BoolRow extends StatelessWidget {
             changed(next);
           };
     return Semantics(
-      identifier: identifier,
+      identifier: controlIdentifier,
       label: title,
       hint: detail,
       toggled: value,
@@ -2242,7 +2313,7 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
   final String title;
   final String? detail;
   final bool changing;
-  final String identifier;
+  final String? identifier;
   final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;

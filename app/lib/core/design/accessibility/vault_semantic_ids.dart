@@ -77,6 +77,7 @@ abstract final class VaultSemanticIds {
 
   static const settingsEntry = 'vault.settings.entry';
   static const settingsName = 'vault.settings.name';
+  static const settingsTestnet = 'vault.settings.testnet';
   static const settingsNameInput = 'vault.settings.name.input';
   static const settingsProfileImage = 'vault.settings.profile_image';
   static const settingsProtection = 'vault.settings.protection';

@@ -1032,22 +1032,22 @@ class AppController extends ChangeNotifier {
 
   bool get networkBusy => _privateOwner.isKind(PrivateOperationKind.network);
   String? _networkOperationId;
+  bool networkSwitchFailed = false;
 
   bool get canSwitchNetwork =>
       _networkVerified &&
-      hasLockedVault &&
-      !busy &&
-      !accountNames.busy &&
+      canManageWallet &&
+      hasViewingContext &&
+      !hasPassphraseWallet &&
       !requests.hasOwner &&
-      !addresses.hasOwner &&
-      stage == AppStage.shell;
+      !unified.hasOwner;
 
   Future<String?> captureNetworkEdit() =>
       _network is PlatformSignerNetworkClient
       ? WalletSelectionController.capture()
       : Future.value(null);
 
-  /// Only native E2E fixtures request a network change from the application.
+  /// Selects one process network under the existing native activation owner.
   Future<void> switchNetwork(
     bool testnet, {
     String? session,
@@ -1063,6 +1063,7 @@ class AppController extends ChangeNotifier {
     final route = _state.stamp;
     final operation = newPrivateOperationId();
     _networkOperationId = operation;
+    networkSwitchFailed = false;
     _settingsNamePresentation = null;
     ++_inventoryEpoch;
     inventoryBusy = false;
@@ -1123,6 +1124,7 @@ class AppController extends ChangeNotifier {
         _dispatch(AppEvent.storageFault);
       }
     } on NativeFailure catch (failure) {
+      if (!_disposed && _operationIsCurrent(lease)) networkSwitchFailed = true;
       if (!_disposed &&
           _operationIsCurrent(lease) &&
           (committed ||
@@ -2265,6 +2267,7 @@ class AppController extends ChangeNotifier {
     accountMessage = null;
     phraseMessage = null;
     passphraseMessage = null;
+    networkSwitchFailed = false;
     retirementMessage = null;
     walletSecurityMessage = null;
     recoveryMessage = null;
