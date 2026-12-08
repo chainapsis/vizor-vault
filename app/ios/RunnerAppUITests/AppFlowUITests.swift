@@ -4304,16 +4304,16 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(submit.isEnabled)
     // A public throwaway value tests length only. Never read the field value,
     // attach a hierarchy, or capture pixels while any entered text is present.
-    field.typeText("Pub1!abc")
+    tapPublicFixtureKeyboardText("Pub1!abc")
     assertSubmissionEnabled(true)
     deleteLastCharacter()
-    field.typeText("c")
+    tapPublicFixtureKeyboardText("c")
     assertSubmissionEnabled(true)
     XCTAssertTrue(show.isEnabled && show.isHittable)
     show.tap()
     XCTAssertTrue(app.buttons["Hide password"].exists)
     deleteLastCharacter()
-    field.typeText("c")
+    tapPublicFixtureKeyboardText("c")
     assertSubmissionEnabled(true)
     let hide = app.buttons["Hide password"]
     XCTAssertTrue(hide.isEnabled && hide.isHittable)
@@ -4321,7 +4321,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Show password"].exists)
     deleteLastCharacter()
     field.tap()
-    field.typeText("c")
+    tapPublicFixtureKeyboardText("c")
     assertSubmissionEnabled(true)
     deleteLastCharacter()
     for _ in 0..<7 { delete.tap() }
@@ -4508,10 +4508,10 @@ final class AppFlowUITests: XCTestCase {
     first.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     recordDesignScreen("\(name)-set", fullDisplay: true)
-    first.typeText(password)
+    tapPublicFixtureKeyboardText(password)
     // The fixed footer stays behind the keyboard. The actual system Done
     // action keeps the existing admitted submit; the floating check only unfocuses.
-    confirmation.tap(); confirmation.typeText(password + "\n")
+    confirmation.tap(); tapPublicFixtureKeyboardText(password + "\n")
   }
 
   private func assertSetupLockProgress(native: Bool = false) {
@@ -4615,7 +4615,7 @@ final class AppFlowUITests: XCTestCase {
     }
     // A system Return/Done still calls the route's native submit. The fixed
     // screen footer is intentionally behind the keyboard, without narrowing.
-    field.typeText(password + "\n")
+    tapPublicFixtureKeyboardText(password + "\n")
   }
 
   private func failAfterConcealingUnverifiedPhrase() {
@@ -4889,9 +4889,9 @@ final class AppFlowUITests: XCTestCase {
     let input = element(identifier: "vault.recovery.input.word")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-    input.tap(); app.typeText("aban")
+    input.tap(); tapPublicFixtureKeyboardText("aban")
     XCTAssertFalse((input.value as? String)?.contains("aban") == true)
-    app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    tapPublicFixtureKeyboardText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
     for position in 1...24 {
       wait("Word \(position) of 24")
       enterRecoveryWord(position == 24 ? "art" : "abandon")
@@ -4934,10 +4934,10 @@ final class AppFlowUITests: XCTestCase {
     let input = element(identifier: "vault.recovery.input.word")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
-    app.typeText("aban")
+    tapPublicFixtureKeyboardText("aban")
     let prefixIsPlain = (input.value as? String)?.contains("aban") == true
     XCTAssertFalse(prefixIsPlain, "Secure recovery input must not publish its typed prefix as its value")
-    app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    tapPublicFixtureKeyboardText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
     for position in 0..<24 { enterRecoveryWord(position == 23 ? "art" : "abandon") }
     wait("All 24 words entered.")
     let exposed = (1...24).filter {
@@ -5142,11 +5142,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(open.isEnabled)
     recordDesignScreen("fidelity-passphrase-form.png")
     first.tap()
-    app.typeText("public probe")
+    tapPublicFixtureKeyboardText("public probe")
     XCTAssertFalse(open.isEnabled)
     let confirmation = element(identifier: "vault.extraWord.confirmation")
     confirmation.tap()
-    app.typeText("public probe")
+    tapPublicFixtureKeyboardText("public probe")
     XCTAssertTrue(open.isEnabled)
     for _ in 0..<4 where !open.isHittable { app.swipeUp() }
     XCTAssertTrue(open.isHittable)
@@ -6381,11 +6381,57 @@ final class AppFlowUITests: XCTestCase {
     return result
   }
 
+  // Protected editors expose a public purpose, not an editable AX value.
+  // Use actual OS keys without requiring XCTest text-field focus or reading input.
+  private func tapPublicFixtureKeyboardText(_ text: String) {
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10),
+      "Protected fixture input must use the actual system keyboard")
+    func press(_ key: XCUIElement) {
+      XCTAssertTrue(key.waitForExistence(timeout: 10) && key.isEnabled && key.isHittable,
+        "The actual system keyboard key must be ready")
+      key.tap()
+    }
+    for character in text {
+      let token = String(character)
+      switch token {
+      case XCUIKeyboardKey.delete.rawValue:
+        press(keyboard.keys["delete"])
+      case "\n":
+        press(keyboard.buttons.matching(NSPredicate(
+          format: "label ==[c] %@ OR label ==[c] %@", "next", "done")).firstMatch)
+      case " ":
+        press(keyboard.keys["space"])
+      default:
+        let key = keyboard.keys[token]
+        if !key.exists {
+          let letter = character.isLetter
+          let lower = keyboard.keys[token.lowercased()]
+          let upper = keyboard.keys[token.uppercased()]
+          if !letter || (!lower.exists && !upper.exists) {
+            press(keyboard.keys["more"])
+          }
+          if letter && !key.exists { press(keyboard.buttons["shift"]) }
+        }
+        press(key)
+      }
+    }
+  }
+
   private func enterRecoveryWord(_ word: String) {
     let input = element(identifier: "vault.recovery.input.word")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
+    let position = app.descendants(matching: .any).matching(NSPredicate(
+      format: "label MATCHES %@", "Word [0-9]+ of 24")).firstMatch
+    XCTAssertTrue(position.waitForExistence(timeout: 10))
+    guard let ordinal = position.label.split(separator: " ").dropFirst().first.flatMap({ Int($0) }),
+          (1...24).contains(ordinal) else {
+      XCTFail("Recovery entry must expose only its current public word position")
+      return
+    }
     input.tap()
-    app.typeText(word + "\n")
+    tapPublicFixtureKeyboardText(word + "\n")
+    wait(ordinal == 24 ? "All 24 words entered." : "Word \(ordinal + 1) of 24")
   }
   private func authenticate(_ action: String, timeout: TimeInterval = 15) {
     if welcomeFlow {
