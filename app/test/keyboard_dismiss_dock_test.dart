@@ -37,6 +37,7 @@ void main() {
     bool ordinary = false,
     bool suppressSuggestions = false,
     bool allowDismiss = true,
+    double dockPadding = 24,
     TargetPlatform platform = TargetPlatform.iOS,
   }) async {
     debugDefaultTargetPlatformOverride = platform;
@@ -63,6 +64,7 @@ void main() {
         builder: (_, child) => VaultKeyboardToolbar(child: child!),
         home: StepScaffold(
           animateContent: false,
+          dockHorizontalPadding: dockPadding,
           title: 'Public keyboard fixture',
           content: [
             if (ordinary)
@@ -142,6 +144,21 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(dismissed, 4);
+  });
+
+  testWidgets('an opted-out full-bleed dock retains its entire width', (
+    tester,
+  ) async {
+    await mount(tester, allowDismiss: false, dockPadding: 0);
+    expect(tester.getRect(find.byKey(_primary)).left, 0);
+    expect(tester.getSize(find.byKey(_primary)).width, 375);
+    await announceKeyboardFrame(tester, startInset: 0, endInset: 300);
+    await inset(tester, 300);
+    await tester.pumpAndSettle();
+    expect(progress(tester), 0);
+    expect(tester.getSize(find.byKey(_primary)).width, 375);
+    expect(tester.getRect(find.byKey(_primary)).height, 54);
+    expect(_dismiss, findsNothing);
   });
 
   for (final secondary in [false, true]) {

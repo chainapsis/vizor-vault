@@ -189,7 +189,10 @@ actions remain legible and reachable while content moves. The scaffold resizes
 above the reported keyboard; its full-width dock follows it, with the last
 action 12 points above a raised keyboard, matching Vizor's mobile footer.
 Interpolate the dock's bottom inset from its resting safe-area value to 12
-using the same keyboard progress as the password components. At rest the dock
+using the same keyboard progress as the password components. A per-screen
+`dockHorizontalPadding` override passes through every action and the shared
+dismiss wrapper; full-bleed rows may use zero without an extra reservation.
+At rest the dock
 retains the bottom safe-area inset or 16 points. The body stays
 above the dock and, when needed, the iOS dismiss control's 48-point height and
 16-point gap. A shared outside-tap action unfocuses editable input on touch
