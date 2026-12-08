@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/widgets/keyboard_inset_motion.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
 
 /// Shared geometry for the admitted keypad and its empty, inert preparation.
 /// The layout owns no input, focus, credential identity or native operation.
@@ -29,7 +30,10 @@ class CredentialPinLayout extends StatelessWidget {
       builder: (context, bounds) {
         final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
         final widthSide = ((width - 48) / 3).clamp(44.0, 76.0);
-        final bottom = math.max(MediaQuery.paddingOf(context).bottom, 16.0);
+        final bottom = Dock.restingBottomFor(
+          context,
+          safeBottom: MediaQuery.paddingOf(context).bottom,
+        );
         final switchHeight = switchExtent(context, width);
         final statusHeight = statusExtent(context, width);
         return CustomScrollView(

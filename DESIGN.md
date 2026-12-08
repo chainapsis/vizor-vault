@@ -183,14 +183,16 @@ Clip the body viewport below the measured top bar, including the status-bar
 inset, so scrolling content never paints behind its pinned title or controls.
 Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
-action dock reserves its controls, 12 points between actions and the greater of the
-bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
+action dock reserves its controls and 12 points between actions. Android's resting
+bottom padding is the greater of the bottom safe-area inset plus 12 points or
+16 points; iOS retains the greater of its inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
 actions remain legible and reachable while content moves. The scaffold resizes
 above the reported keyboard; its full-width dock follows it, with the last
 action 12 points above a raised keyboard, matching Vizor's mobile footer.
 Interpolate the dock's bottom inset from its resting safe-area value to 12
 using the same keyboard progress as the password components. At rest the dock
-retains the bottom safe-area inset or 16 points. The body stays
+uses that platform's resting padding, shared with credential viewport prediction
+and PIN layout. The body stays
 above the dock and, when needed, the iOS dismiss control's 48-point height and
 16-point gap. A shared outside-tap action unfocuses editable input on touch
 as well as pointer devices; composite input regions preserve their hit groups
@@ -743,7 +745,7 @@ Show no additional paper instruction. Keep the shield note **Anyone who sees
 these words can take your funds.** Dock **Hide** below the approved all-24 grid;
 hiding immediately conceals words and completes the same native owner cleanup.
 Use 24 pt content/action sides, a 54 pt minimum primary action and bottom padding
-of max(safe-area bottom, 16). Use three columns when they fit, then two or one at larger text sizes;
+from the shared platform Dock rule above. Use three columns when they fit, then two or one at larger text sizes;
 scroll and keep complete words legible. Show the range once
 on the setup backup card; place each backup ordinal above its word with a
 rule below. Settings retains its existing word-card layout. Put the shield and dashed
