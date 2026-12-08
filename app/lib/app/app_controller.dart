@@ -742,8 +742,32 @@ class AppController extends ChangeNotifier {
       _privateOwner.isKind(PrivateOperationKind.vaultSigningSettings);
   final SignerNetworkClient _network;
   final SetupFlowController setupFlow;
+  bool _recoveryClosing = false;
+  bool _setupResetToWelcome = false;
+  bool _recoveryCloseDelayed = false;
+  Timer? _recoveryCloseTimer;
+  bool get recoveryClosing => _recoveryClosing;
+  bool get recoveryCloseDelayed => _recoveryCloseDelayed;
 
   void _forwardSetupFlowChange() {
+    if (!_disposed &&
+        recoveryBusy &&
+        setupFlow.cancelling &&
+        _recoveryCloseTimer == null) {
+      _recoveryClosing =
+          _setupResetToWelcome ||
+          const {
+            SetupFlowPhase.wordsReady,
+            SetupFlowPhase.quizReady,
+            SetupFlowPhase.backupConfirmed,
+          }.contains(setupFlow.cancellationSource);
+      _recoveryCloseTimer = Timer(const Duration(seconds: 3), () {
+        if (_disposed) return;
+        _recoveryClosing = true;
+        _recoveryCloseDelayed = true;
+        notifyListeners();
+      });
+    }
     if (!_disposed) notifyListeners();
   }
 
@@ -3436,6 +3460,20 @@ class AppController extends ChangeNotifier {
 
   Future<void> launchRecovery(RecoveryMode mode) async {
     if (!canAttemptRecovery) return;
+    _setupResetToWelcome = false;
+    try {
+      await _launchRecovery(mode);
+    } finally {
+      _recoveryCloseTimer?.cancel();
+      _recoveryCloseTimer = null;
+      _recoveryClosing = false;
+      _recoveryCloseDelayed = false;
+      _setupResetToWelcome = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> _launchRecovery(RecoveryMode mode) async {
     final profile = selectedProfile!;
     final lease = _beginOperation(PrivateOperationKind.recovery);
     if (lease == null) return;
@@ -3506,7 +3544,12 @@ class AppController extends ChangeNotifier {
         _resume ??= Completer<void>();
         await _resume!.future;
       }
-      _settleOperation(lease, PrivateCloseOutcome.released);
+      _settleOperation(
+        lease,
+        setupFlow.cleanupUncertain
+            ? PrivateCloseOutcome.failed
+            : PrivateCloseOutcome.released,
+      );
       final completedInventoryBeforeReturn = _completedInventorySerial;
       final cancelledAdditionWelcome =
           !_disposed &&
@@ -3537,8 +3580,15 @@ class AppController extends ChangeNotifier {
         notifyListeners();
       }
       if (!_disposed && !cancelledAdditionWelcome) {
-        await _requestInventory(_InventoryReason.protectedReadReturn);
-        if (!_active) {
+        if (setupFlow.cleanupUncertain) {
+          // An unconfirmed owner may still hold native storage. Keep custody
+          // blocked without queuing another read behind that same owner.
+          _pendingInventory = null;
+          _dispatch(AppEvent.storageFault);
+        } else {
+          await _requestInventory(_InventoryReason.protectedReadReturn);
+        }
+        if (!_active && !setupFlow.cleanupUncertain) {
           final waiting = _beginOperation(PrivateOperationKind.recovery);
           _resume ??= Completer<void>();
           await _resume!.future;
@@ -3550,7 +3600,19 @@ class AppController extends ChangeNotifier {
       }
       if (!_disposed && !cancelledAdditionWelcome) {
         final sameAttempt = attemptEpoch == _navigationEpoch;
-        if (((mode == RecoveryMode.restore &&
+        if (mode == RecoveryMode.create &&
+            outcome == RecoveryOutcome.cancelled &&
+            _setupResetToWelcome &&
+            sameAttempt &&
+            !setupFlow.cleanupUncertain &&
+            !_setupCleanupFault &&
+            custodyFault == null &&
+            _inventoryFailure == null &&
+            _canSetUpObservedStore) {
+          selectedProfile = null;
+          recoveryMessage = null;
+          _dispatch(AppEvent.setupCancelled);
+        } else if (((mode == RecoveryMode.restore &&
                     (outcome == RecoveryOutcome.cancelled ||
                         presentationFailure != null)) ||
                 outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) &&
@@ -3560,7 +3622,8 @@ class AppController extends ChangeNotifier {
               _inventoryFailure == null &&
               _canSetUpObservedStore) {
             if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion ||
-                presentationFailure != null) {
+                presentationFailure != null ||
+                _setupResetToWelcome) {
               selectedProfile = null;
               if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
                 recoveryMessage = null;
@@ -5278,9 +5341,10 @@ class AppController extends ChangeNotifier {
       _privateOwner.isIdle &&
       (stage == AppStage.protection || stage == AppStage.checklist);
 
-  Future<void> goBack() async {
+  Future<void> goBack({bool resetSetup = false}) async {
     if (setupFlow.active) {
       if (setupFlow.saving) return;
+      if (resetSetup) _setupResetToWelcome = true;
       await setupFlow.cancel();
       return;
     }
@@ -5453,6 +5517,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _recoveryCloseTimer?.cancel();
     _inventoryFlight?.presented();
     _phraseRead?.presented();
     _accountRead?.presented();

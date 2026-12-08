@@ -195,6 +195,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Rect? _responseExitPlateBounds;
   bool _closingResponse = false;
   bool _backRunning = false;
+  BuildContext? _setupExitPromptContext;
+  SetupFlowSnapshot? _setupExitFrame;
+  bool Function()? _restoreHasProgress;
   bool _settingsHasEntered = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
@@ -233,6 +236,19 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   void _observeSetup() {
     _preloadHome();
+    if (_setupExitFrame != null &&
+        !identical(_setupExitFrame, controller.setupFlow.publicFrame)) {
+      final prompt = _setupExitPromptContext;
+      _setupExitFrame = null;
+      _setupExitPromptContext = null;
+      if (prompt != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (prompt.mounted && ModalRoute.of(prompt)?.isCurrent == true) {
+            Navigator.of(prompt).pop(false);
+          }
+        });
+      }
+    }
     final fence = _remainingRoundExitFence;
     if (fence != null &&
         (controller.stage != AppStage.requestReview ||
@@ -282,12 +298,81 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return;
     }
     _backRunning = true;
-    _retireWords?.call();
     try {
-      await _performBack();
+      final frame = controller.setupFlow.publicFrame;
+      final confirmsSetup =
+          frame != null &&
+          switch (frame.phase) {
+            SetupFlowPhase.wordsReady ||
+            SetupFlowPhase.quizReady ||
+            SetupFlowPhase.backupConfirmed => true,
+            SetupFlowPhase.restoreInput => _restoreHasProgress?.call() == true,
+            _ => false,
+          };
+      if (confirmsSetup && !await _confirmSetupExit(frame)) return;
+      _retireWords?.call();
+      await _performBack(resetSetup: confirmsSetup);
     } finally {
       _backRunning = false;
     }
+  }
+
+  Future<bool> _confirmSetupExit(SetupFlowSnapshot frame) async {
+    _setupExitFrame = frame;
+    final restore = frame.phase == SetupFlowPhase.restoreInput;
+    try {
+      final discard = await showVaultDetailsSheet<bool>(
+        context,
+        title: restore ? 'Discard what you entered?' : 'Discard this setup?',
+        closeLabel: 'Keep going',
+        child: Builder(
+          builder: (promptContext) {
+            _setupExitPromptContext = promptContext;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  restore
+                      ? "You'll need to enter your words again. Your written backup is still good."
+                      : "The 24 words you were shown won't open a vault. You'll get new ones next time.",
+                ),
+                const SizedBox(height: 24),
+                VaultButton(
+                  label: 'Keep going',
+                  semanticsIdentifier: 'vault.setup.discard.keep',
+                  onPressed: () => Navigator.of(promptContext).pop(false),
+                ),
+                const SizedBox(height: VaultSpacing.xs),
+                VaultIdentifiedSemantics(
+                  identifier: 'vault.setup.discard.confirm',
+                  child: TextButton(
+                    onPressed: () => Navigator.of(promptContext).pop(true),
+                    child: Text(restore ? 'Discard' : 'Discard setup'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      return mounted &&
+          discard == true &&
+          identical(controller.setupFlow.publicFrame, frame) &&
+          controller.setupFlowCanGoBack;
+    } finally {
+      _setupExitFrame = null;
+      _setupExitPromptContext = null;
+    }
+  }
+
+  VoidCallback _registerRestoreProgress(bool Function() hasProgress) {
+    _restoreHasProgress = hasProgress;
+    return () {
+      if (identical(_restoreHasProgress, hasProgress)) {
+        _restoreHasProgress = null;
+      }
+    };
   }
 
   VoidCallback? _retireWords;
@@ -298,10 +383,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     };
   }
 
-  Future<void> _performBack() async {
+  Future<void> _performBack({bool resetSetup = false}) async {
     if (controller.extraWords.presented) {
       if (controller.extraWords.phase == ExtraWordPhase.checking) return;
       await controller.extraWords.cancel();
+      return;
+    }
+    if (controller.setupFlow.active) {
+      await controller.goBack(resetSetup: resetSetup);
       return;
     }
     if (_closingScan || _closingResponse) return;
@@ -508,6 +597,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   Object get _pageIdentity {
     if (controller.extraWords.presented) return 'extra-word';
+    if (controller.recoveryClosing) return (AppStage.welcome, false);
     if (controller.waitingForReceiveAddress) return AppStage.shell;
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
@@ -644,6 +734,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           frame: frame,
           onBack: back,
           registerRetirement: _registerWordRetirement,
+          registerProgress: _registerRestoreProgress,
         ),
       ),
       SetupFlowPhase.backupExhausted => (
@@ -661,6 +752,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           registerWordRetirement: _registerWordRetirement,
           flow: flow,
           frame: frame,
+          onBack: back,
         ),
       ),
       SetupFlowPhase.quizReady => (
@@ -671,6 +763,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           registerWordRetirement: _registerWordRetirement,
           flow: flow,
           frame: frame,
+          onBack: back,
         ),
       ),
       SetupFlowPhase.backupConfirmed || SetupFlowPhase.saving => (
@@ -770,7 +863,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
-  Widget _welcome({bool inert = false}) {
+  Widget _welcome({bool inert = false, bool resetPending = false}) {
     inert = inert || controller.preparingAdditionFromWelcome;
     return ScanPresentationCommit(
       binding: controller.setupInterruptionReceipt,
@@ -782,16 +875,18 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           child: IgnorePointer(
             ignoring: inert,
             child: WelcomeScreen(
-              onBack: controller.hasWalletAdditionRoute
+              onBack: !resetPending && controller.hasWalletAdditionRoute
                   ? () => unawaited(_goBack())
                   : null,
-              onCreate: controller.busy && !inert
+              onCreate: !resetPending && controller.busy && !inert
                   ? null
                   : () => _begin(RecoveryMode.create),
-              onRestore: controller.busy && !inert
+              onRestore: !resetPending && controller.busy && !inert
                   ? null
                   : () => _begin(RecoveryMode.restore),
-              notice: controller.hasWalletAdditionRoute
+              resetDelayed: resetPending && controller.recoveryCloseDelayed,
+              resetPending: resetPending,
+              notice: resetPending || controller.hasWalletAdditionRoute
                   ? null
                   : AppCopy.optional(
                       controller.recoveryMessage ??
@@ -873,6 +968,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             _ when controller.extraWords.presented => ExtraWordScreen(
               controller: controller.extraWords,
             ),
+            _ when controller.recoveryClosing => _welcome(resetPending: true),
             _ when controller.setupFlow.publicFrame != null =>
               _setupPublicFrame(controller.setupFlow.publicFrame!),
             _ when controller.recoveryPresentationCovered => _setupGround(),
@@ -1087,7 +1183,7 @@ class StorageScreen extends StatelessWidget {
           label: recoveryPrimary
               ? ShellCopy.reviewRecoverySteps
               : ShellCopy.checkAgain,
-          identifier: problem.requiresRestart
+          identifier: recoveryPrimary
               ? VaultSemanticIds.recoverySteps
               : VaultSemanticIds.settingsRecheck,
           onPressed: recoveryPrimary
