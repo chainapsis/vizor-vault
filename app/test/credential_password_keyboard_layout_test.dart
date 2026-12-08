@@ -116,6 +116,54 @@ void main() {
         CredentialFlow.change,
       ]) {
         testWidgets(
+          'iOS ${flow.name} field transfer keeps the whole page steady during accessory resizing',
+          (tester) async {
+            await mount(tester, platform, flow, safeTop: 50);
+            final tracked = [
+              find.byType(CredentialTitle),
+              _fields.first,
+              _fields.last,
+              for (final label in _ruleLabels) find.text(label),
+              find.byType(VaultButton),
+            ];
+            final closed = tracked.map(tester.getRect).toList();
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 337);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 337);
+            await tester.pumpAndSettle();
+            final opened = tracked.map(tester.getRect).toList();
+            tester
+                .widget<VaultSecretTextField>(_fields.last)
+                .focusNode!
+                .requestFocus();
+            await _paint(tester);
+            expect(tracked.map(tester.getRect).toList(), opened);
+            var previous = 337.0;
+            for (final inset in [310.0, 337.0, 344.0, 337.0]) {
+              await announceKeyboardFrame(
+                tester,
+                startInset: previous,
+                endInset: inset,
+              );
+              tester.view.viewInsets = FakeViewPadding(bottom: inset);
+              await tester.pumpAndSettle();
+              expect(tracked.map(tester.getRect).toList(), opened);
+              previous = inset;
+            }
+            await announceKeyboardFrame(tester, startInset: 337, endInset: 0);
+            tester.view.viewInsets = FakeViewPadding.zero;
+            await tester.pumpAndSettle();
+            expect(tracked.map(tester.getRect).toList(), closed);
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 310);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+            await tester.pumpAndSettle();
+            expect(
+              tester.getRect(find.byType(VaultButton)).top,
+              closeTo(opened.last.top + 27, .01),
+              reason: 'A new keyboard session uses its own endpoint',
+            );
+          },
+        );
+        testWidgets(
           'iOS ${flow.name} Passwords accessory keeps both whole cards after confirmation keyboard resize',
           (tester) async {
             await mount(tester, platform, flow, safeTop: 50);
