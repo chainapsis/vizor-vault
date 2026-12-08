@@ -25,12 +25,14 @@ import '../../../core/design/widgets/vault_toast_notice.dart';
 class PhraseScreen extends StatefulWidget {
   const PhraseScreen({
     super.key,
+    this.surfaceKey,
     required this.controller,
     required this.accountName,
     required this.preparing,
     this.wordClient,
     this.registerWordRetirement,
   });
+  final Key? surfaceKey;
   final AppController controller;
   final AccountDisplayName accountName;
   final Widget preparing;
@@ -109,6 +111,7 @@ class _PhraseScreenState extends State<PhraseScreen> {
   Widget build(BuildContext context) {
     if (_words case final words?) {
       return WordDisplayScreen(
+        surfaceKey: widget.surfaceKey,
         controller: words,
         vaultLabel: widget.accountName.signingLabel,
         onClose: () => unawaited(words.close()),

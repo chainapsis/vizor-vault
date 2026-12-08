@@ -182,6 +182,9 @@ class _ProductShellPage extends StatefulWidget {
 
 class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
+  // Reparent only the public frame; display owners remain purpose scoped.
+  final _setupWordSurfaceKey = GlobalKey();
+  final _phraseWordSurfaceKey = GlobalKey();
   final _scanCardKey = GlobalKey<ScanCardTransitionState>();
   bool _closingScan = false;
   final _responseExitKey = GlobalKey<ScanCardTransitionState>();
@@ -607,6 +610,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.backupIntroduction => (
         VaultSemanticIds.screenSetupBackupIntroduction,
         SetupBackupIntroductionScreen(
+          surfaceKey: _setupWordSurfaceKey,
           showBiometricReminder:
               frame.biometricNotice == SetupBiometricNotice.later,
           onShowWords: action(SetupBackupAction.revealWords),
@@ -622,6 +626,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.wordsReady => (
         'vault.wordDisplay.setup',
         SetupWordDisplayScreen(
+          surfaceKey: _setupWordSurfaceKey,
           key: ValueKey((frame.id, frame.generation, frame.revision)),
           client: widget.wordClient!,
           registerWordRetirement: _registerWordRetirement,
@@ -842,6 +847,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   ? ReceiveAddressScreen(controller: controller)
                   : AccountScreen(controller: controller),
             AppStage.phraseView => PhraseScreen(
+              surfaceKey: _phraseWordSurfaceKey,
               controller: controller,
               accountName: controller.accountDisplayName,
               preparing: _phraseGround(),
