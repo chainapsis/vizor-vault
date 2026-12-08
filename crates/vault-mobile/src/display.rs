@@ -7,7 +7,8 @@ use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
-    Message, NetworkId, UrFragmentEncoder, UrMessageType, signing_round::SigningRoundResponse,
+    Message, NetworkId, UrFragmentEncoder, UrMessageType, pq_transparent::PqTransparentResponse,
+    signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -305,6 +306,42 @@ pub(crate) fn signing_round_response_display(
     Ok(Zeroizing::new(bytes))
 }
 
+/// Geometry of a post-quantum response, under the signing-round display limits.
+pub(crate) fn pq_transparent_response_geometry(
+    response: &PqTransparentResponse,
+) -> Result<SigningRoundResponseGeometry, StableError> {
+    let canonical_bytes = response
+        .encode()
+        .map_err(|_| StableError::TransportLimit)?
+        .len();
+    let mut encoder =
+        UrFragmentEncoder::for_pq_transparent_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
+            .map_err(|_| StableError::TransportLimit)?;
+    let fragment_count = encoder.fragment_count();
+    if canonical_bytes > MAX_SIGNING_ROUND_RESPONSE_BYTES
+        || fragment_count > MAX_SIGNING_ROUND_RESPONSE_FRAMES
+    {
+        return Err(StableError::TransportLimit);
+    }
+    let mut geometry = SigningRoundResponseGeometry {
+        canonical_bytes,
+        fragment_count,
+        max_side: 0,
+        qr_payload_bytes: 0,
+    };
+    for _ in 0..fragment_count {
+        let fragment = Zeroizing::new(
+            encoder
+                .next_fragment()
+                .map_err(|_| StableError::TransportLimit)?,
+        );
+        let frame = signing_round_qr_frame(&fragment)?;
+        geometry.max_side = geometry.max_side.max(frame.side);
+        geometry.qr_payload_bytes += frame.modules.len() + std::mem::size_of::<QrFrame>();
+    }
+    Ok(geometry)
+}
+
 /// Maps an indexed display slot to its cycle without changing the primary
 /// cycle's indices or the response handle. Equal-sized single cycles are omitted.
 pub(crate) fn signing_round_response_slot(
@@ -449,6 +486,41 @@ mod tests {
             );
         }
         assert_eq!(signing_round_response_slot(bytes, 224), None);
+    }
+
+    #[test]
+    fn one_pq_signature_fits_the_response_display_and_two_do_not() {
+        use vault_protocol::{
+            AccountCommitment, RequestId,
+            pq_transparent::{PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest},
+        };
+        let request = PqTransparentRequest::new(
+            RequestId::new([0xa5; 32]),
+            NetworkId::Testnet,
+            AccountCommitment::new([0x5a; 32]),
+            &[1],
+            &[&[1]],
+        )
+        .unwrap();
+        // Byte values do not change the size of any part of a response.
+        for byte in [0x00, 0xff] {
+            let signature = PqInputSignature::new(0, &[byte; PQ_SIGNATURE_BYTES]).unwrap();
+            let response = PqTransparentResponse::new(&request, vec![signature]).unwrap();
+            let geometry = pq_transparent_response_geometry(&response).unwrap();
+            assert_eq!(geometry.canonical_bytes, 7_890);
+            assert_eq!(geometry.fragment_count, 20);
+            assert!(geometry.canonical_bytes <= MAX_SIGNING_ROUND_RESPONSE_BYTES);
+            assert!(geometry.fragment_count <= MAX_SIGNING_ROUND_RESPONSE_FRAMES);
+            assert!(geometry.max_side > 0 && geometry.max_side <= MAX_SIDE);
+            // Both coarser cycles remain available.
+            for (start, size, count) in [(0, 400, 20), (20, 200, 40), (60, 100, 79)] {
+                assert_eq!(
+                    signing_round_response_slot(geometry.canonical_bytes, start),
+                    Some((size, count, 0))
+                );
+            }
+        }
+        const { assert!(2 * PQ_SIGNATURE_BYTES > MAX_SIGNING_ROUND_RESPONSE_BYTES) };
     }
 
     #[test]

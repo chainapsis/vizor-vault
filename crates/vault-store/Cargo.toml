@@ -59,6 +59,8 @@ zip32 = { version = "=0.2.1", default-features = false }
 zeroize = "1.9.1"
 # Immutable transaction validation and viewing contexts. This workspace.
 vault-core = { path = "../vault-core" }
+# Experimental post-quantum transparent review and signing. This workspace.
+vault-pq = { path = "../vault-pq" }
 # QR wire messages, digests and bounds. This workspace.
 vault-protocol = { path = "../vault-protocol" }
 

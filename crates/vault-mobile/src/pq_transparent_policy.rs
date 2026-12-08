@@ -1,7 +1,8 @@
 //! Process-local opt-in for experimental post-quantum transparent signing.
 //!
-//! No request path claims this policy yet. The setter publishes the persisted
-//! Settings value so a later request path only has to capture a claim.
+//! The setter publishes the persisted Settings value. The request path in
+//! [`crate::pq_transparent_api`] captures a claim before review and checks it
+//! again before and after signing.
 
 use crate::experimental_policy::ExperimentalPolicy;
 use crate::native_api::VaultNativeStatus;

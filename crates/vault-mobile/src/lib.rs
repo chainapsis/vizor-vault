@@ -8,6 +8,7 @@ mod export_api;
 mod native_api;
 mod one_time_policy;
 mod phrase_api;
+pub mod pq_transparent_api;
 mod pq_transparent_policy;
 mod qr_lifetime;
 mod round_abi;
@@ -160,7 +161,9 @@ pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
         }
     }
     let kind = vault_protocol::ur_message_type_bytes(bytes);
-    if kind == vault_protocol::UrMessageType::Unknown
+    // No native route adopts the post-quantum families yet, so they keep the
+    // update guidance of any other family this build cannot scan.
+    if (kind == vault_protocol::UrMessageType::Unknown || kind.is_pq_transparent())
         && vault_protocol::is_protocol_ur_type_bytes(bytes)
     {
         8
@@ -832,6 +835,13 @@ mod tests {
             unsupported_request_status("ur:vv-future/body"),
             VaultNativeStatus::UnsupportedVersion
         );
+        for frame in ["ur:vv-pq-request/body", "ur:vv-pq-response/body"] {
+            assert_eq!(native_ur_message_type(frame.as_bytes()), 8);
+            assert_eq!(
+                unsupported_request_status(frame),
+                VaultNativeStatus::UnsupportedVersion
+            );
+        }
         for frame in [
             "ur:vv-sign-request",
             "ur:vv-SIGN-request/body",

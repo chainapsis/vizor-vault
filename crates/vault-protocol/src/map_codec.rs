@@ -12,26 +12,26 @@ macro_rules! enc {
         $value.map_err(|_| Error::CborEncode)?
     };
 }
-fn key<W: Write>(e: &mut Encoder<W>, k: u8) -> Result<(), Error> {
+pub(crate) fn key<W: Write>(e: &mut Encoder<W>, k: u8) -> Result<(), Error> {
     enc!(e.u8(k));
     Ok(())
 }
-fn digest<W: Write>(e: &mut Encoder<W>, k: u8, v: &[u8]) -> Result<(), Error> {
+pub(crate) fn digest<W: Write>(e: &mut Encoder<W>, k: u8, v: &[u8]) -> Result<(), Error> {
     key(e, k)?;
     enc!(e.bytes(v));
     Ok(())
 }
-fn uint<W: Write>(e: &mut Encoder<W>, k: u8, v: u64) -> Result<(), Error> {
+pub(crate) fn uint<W: Write>(e: &mut Encoder<W>, k: u8, v: u64) -> Result<(), Error> {
     key(e, k)?;
     enc!(e.u64(v));
     Ok(())
 }
-fn start<W: Write>(e: &mut Encoder<W>, count: u64) -> Result<(), Error> {
+pub(crate) fn start<W: Write>(e: &mut Encoder<W>, count: u64) -> Result<(), Error> {
     enc!(e.map(count));
     Ok(())
 }
 
-fn fixed<const N: usize>(f: &Fields<'_>, k: u8) -> Result<[u8; N], Error> {
+pub(crate) fn fixed<const N: usize>(f: &Fields<'_>, k: u8) -> Result<[u8; N], Error> {
     Decoder::new(f.require(k)?)
         .bytes()
         .map_err(|_| Error::CborDecode)?
@@ -43,18 +43,18 @@ fn number(f: &Fields<'_>, k: u8) -> Result<u64, Error> {
         .u64()
         .map_err(|_| Error::CborDecode)
 }
-fn small(f: &Fields<'_>, k: u8) -> Result<u8, Error> {
+pub(crate) fn small(f: &Fields<'_>, k: u8) -> Result<u8, Error> {
     u8::try_from(number(f, k)?).map_err(|_| Error::CborShape)
 }
 fn index(f: &Fields<'_>, k: u8) -> Result<u32, Error> {
     u32::try_from(number(f, k)?).map_err(|_| Error::CborShape)
 }
-fn bytes<'a>(f: &Fields<'a>, k: u8) -> Result<&'a [u8], Error> {
+pub(crate) fn bytes<'a>(f: &Fields<'a>, k: u8) -> Result<&'a [u8], Error> {
     Decoder::new(f.require(k)?)
         .bytes()
         .map_err(|_| Error::CborDecode)
 }
-fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error> {
+pub(crate) fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error> {
     let mut d = Decoder::new(bytes);
     let count = d
         .array()
@@ -173,7 +173,9 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         UrMessageType::Account => Schema::Account,
         UrMessageType::RoundRequest => Schema::RoundRequest,
         UrMessageType::RoundResponse => Schema::RoundResponse,
-        UrMessageType::Unknown => return Err(Error::UnsupportedRequest),
+        UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
+            return Err(Error::UnsupportedRequest);
+        }
     };
     let f = fields(body, schema)?;
     match kind {
@@ -314,7 +316,9 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             crate::signing_round::validate_response_shape(&value)?;
             Ok(Message::SigningRoundResponse(Box::new(value)))
         }
-        UrMessageType::Unknown => Err(Error::UnsupportedRequest),
+        UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
+            Err(Error::UnsupportedRequest)
+        }
     }
 }
 

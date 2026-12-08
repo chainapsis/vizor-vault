@@ -718,11 +718,18 @@ explicit Settings opt-in and defaults OFF. Its preference, persistence and
 native publication follow the
 [one-time address verification](#experimental-one-time-address-verification)
 contract, with its own file, pending marker and native policy. Changing either
-setting never changes the other. No request format uses this setting yet: it
-admits, refuses and signs nothing on its own, and a fault reading it never
-refuses an ordinary request. A request that needs it must capture the native
-claim before review and recheck it before signing, so turning it off refuses
-with `PqTransparentSigningDisabled` (`31`) even after review.
+setting never changes the other. Only a
+[post-quantum request](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
+uses this setting, and a fault reading it never refuses an ordinary request.
+That request captures the native claim before review and rechecks it before
+signing and before returning a response, so turning it off refuses with
+`PqTransparentSigningDisabled` (`31`) even after review.
+
+Signing is limited to Testnet because upstream key derivation is provisional.
+Rust refuses Mainnet at review and again at signing. Unlike a signing round,
+the review needs the seed, because no account data names a post-quantum key: a
+native route must authorize before it can show the review. Post-quantum types
+and dependencies stay inside `vault-pq`.
 
 ### Receive-address verification
 

@@ -14,6 +14,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub mod logical_manifest;
 mod map_cbor;
 mod map_codec;
+pub mod pq_transparent;
 mod resource_policy;
 mod sapling_proof_key;
 mod sensitive;
@@ -1302,7 +1303,10 @@ impl UrReassembler {
 
     pub fn receive(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
         let kind = ur_message_type(fragment);
-        if kind == UrMessageType::Unknown || (self.requests_only && !kind.is_request()) {
+        if kind == UrMessageType::Unknown
+            || kind.is_pq_transparent()
+            || (self.requests_only && !kind.is_request())
+        {
             self.reset();
             return Err(Error::UnsupportedRequest);
         }
