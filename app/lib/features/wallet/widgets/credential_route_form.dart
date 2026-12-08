@@ -79,6 +79,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   int _scrollDirection = 0;
   bool _revealRequested = true;
   bool _setupHeadingPinned = true;
+  double _pairedViewportInset = 0;
+  Size? _pairedViewportSize;
+  bool _holdPairedViewport = false;
   double? _lastViewport;
   double? _lastViewportWidth;
   TextScaler? _lastTextScaler;
@@ -162,10 +165,21 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       return;
     }
     if (_primaryFocus.hasFocus || _confirmationFocus.hasFocus) {
-      _focusedPasswordField = _confirmationFocus.hasFocus
+      final next = _confirmationFocus.hasFocus
           ? _confirmationField
           : _primaryField;
+      if (_focusedPasswordField != null &&
+          _focusedPasswordField != next &&
+          _pairedViewportInset > 0) {
+        _holdPairedViewport = true;
+      }
+      _focusedPasswordField = next;
       setState(() => _revealRequested = true);
+    } else if (_pairedViewportInset > 0) {
+      setState(() {
+        _pairedViewportInset = 0;
+        _holdPairedViewport = false;
+      });
     }
   }
 
@@ -887,6 +901,49 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final inset = media.viewInsets.bottom;
+    final progress = KeyboardInsetScope.progressOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final paired =
+        frame.combinedPassword &&
+        Theme.of(context).platform == TargetPlatform.iOS;
+    final focused = _primaryFocus.hasFocus || _confirmationFocus.hasFocus;
+    if (!paired ||
+        !_enabled ||
+        !focused ||
+        inset == 0 ||
+        progress < .999 ||
+        _pairedViewportSize != media.size) {
+      _pairedViewportInset = 0;
+      _holdPairedViewport = false;
+    }
+    _pairedViewportSize = media.size;
+    if (!paired) return _buildForm(context);
+    if (_enabled &&
+        focused &&
+        !_holdPairedViewport &&
+        progress >= .999 &&
+        (inset - shown).abs() < .5) {
+      _pairedViewportInset = math.max(_pairedViewportInset, inset);
+    }
+    // The same password keyboard can briefly resize its accessory row on a
+    // field transfer. Keep this form's settled geometry until closing starts.
+    return MediaQuery(
+      data: media.copyWith(
+        viewInsets: media.viewInsets.copyWith(
+          bottom: _holdPairedViewport ? _pairedViewportInset : inset,
+        ),
+      ),
+      child: KeyboardInsetScope(
+        progress: progress,
+        shownInset: _holdPairedViewport ? _pairedViewportInset : shown,
+        child: Builder(builder: _buildForm),
+      ),
+    );
+  }
+
+  Widget _buildForm(BuildContext context) {
     _remainingMs = widget.controller.remainingDelayMs;
     if (_concealmentGeneration != widget.controller.concealmentGeneration) {
       _concealmentGeneration = widget.controller.concealmentGeneration;
