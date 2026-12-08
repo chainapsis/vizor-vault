@@ -40,16 +40,12 @@ final class CredentialContext {
     this.flow, {
     this.vault,
     this.signing,
-    this.forVaultAddition = false,
     this.accept,
     this.resultPresentation,
   });
   final CredentialFlow flow;
   final CredentialVaultLabel? vault;
   final CredentialSigningHeader? signing;
-
-  /// Public unlock context only; it grants no addition or credential authority.
-  final bool forVaultAddition;
   final bool Function(CredentialResult)? accept;
 
   /// Settles after the caller adopts the result or its existing failure page.

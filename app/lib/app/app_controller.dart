@@ -809,9 +809,6 @@ class AppController extends ChangeNotifier {
         : const CredentialSigningHeader.request();
     return CredentialContext(
       flow,
-      forVaultAddition:
-          flow == CredentialFlow.unlock &&
-          _additionRetry?.walletEpoch == walletEpoch,
       vault: number == null || !hasViewingContext
           ? null
           : CredentialVaultLabel(

@@ -343,10 +343,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       Theme.of(context).platform == TargetPlatform.android
           ? "To change this vault's unlock method."
           : 'To change how this vault unlocks.',
-    CredentialPurpose.unlock when frame.context.forVaultAddition =>
-      frame.method == CredentialMethod.password
-          ? "Enter a vault's password to add another"
-          : "Enter a vault's PIN to add another",
     CredentialPurpose.unlock =>
       frame.method == CredentialMethod.password
           ? "Enter a vault's password"

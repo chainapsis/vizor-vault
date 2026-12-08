@@ -4,7 +4,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -42,16 +41,8 @@ void main() {
         final inspections = rig.vault.authenticatedInspections;
         final stages = <AppStage>[];
         rig.app.addListener(() => stages.add(rig.app.stage));
-        expect(
-          rig.app.credentialContext(CredentialFlow.unlock).forVaultAddition,
-          isFalse,
-        );
         final pending = choose(rig, mode);
         await settle();
-        expect(
-          rig.app.credentialContext(CredentialFlow.unlock).forVaultAddition,
-          isTrue,
-        );
         expect(rig.vault.authenticatedInspections, inspections + 1);
         expect(rig.app.stage, AppStage.loading);
         expect(rig.app.hasViewingContext, false);
@@ -69,10 +60,6 @@ void main() {
         expect(rig.vault.additionPublicFrames, [false, true]);
         expect(rig.app.hasViewingContext, false);
         expect(stages, isNot(contains(AppStage.shell)));
-        expect(
-          rig.app.credentialContext(CredentialFlow.unlock).forVaultAddition,
-          isFalse,
-        );
       },
     );
   }
