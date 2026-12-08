@@ -1003,6 +1003,7 @@ class StorageScreen extends StatelessWidget {
     final explained =
         problem.isPasscodeCaptureRefusal ||
         problem.isPasscodeInactiveRefusal ||
+        problem.isEntryCancelled ||
         problem.kind == VaultProblemKind.networkMismatch ||
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);

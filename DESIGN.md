@@ -787,6 +787,11 @@ design and keep their recovery presentation.
   retaining the exact outcome text, setup actions and any exposure-guide row.
   Welcome with only an explicit Back action keeps its existing responsive
   artwork, text and action layout.
+  After cancelling a claimed additional-vault setup, Create or Import requires
+  fresh credential entry and then continues to the chosen Prepare flow without
+  showing Home. Keep the cleared submitted PIN/password presentation through
+  that transition, including filled public PIN dots; do not insert waiting or
+  logo pages. Preserve the existing entry-presentation timeout and failure UI.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading

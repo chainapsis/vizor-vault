@@ -47,19 +47,33 @@ void main() {
         expect(rig.vault.walletLocks, 0);
         expect(rig.vault.authenticatedInspections, inspections);
 
-        await rig.app.addWallet();
-        await tester.pumpAndSettle();
-        await tester.tap(vaultControl(VaultSemanticIds.setupHowContinue));
-        await tester.pumpAndSettle();
-        expect(find.byType(WelcomeScreen), findsOneWidget);
-        await rig.app.goBack();
-        await tester.pumpAndSettle();
-        expect(find.byType(HowItWorksScreen), findsOneWidget);
-        await rig.app.goBack();
-        await tester.pumpAndSettle();
-        expect(rig.app.section, AppSection.settings);
-        expect(rig.vault.walletLocks, 0);
-        expect(rig.vault.authenticatedInspections, inspections);
+        for (final back in [
+          'button',
+          'system',
+          if (platform == TargetPlatform.iOS) 'edge',
+        ]) {
+          await rig.app.addWallet();
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.setupHowContinue));
+          await tester.pumpAndSettle();
+          expect(find.byType(WelcomeScreen), findsOneWidget);
+          switch (back) {
+            case 'button':
+              await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+            case 'system':
+              await tester.binding.handlePopRoute();
+            case 'edge':
+              await tester.dragFrom(const Offset(1, 350), const Offset(500, 0));
+          }
+          await tester.pumpAndSettle();
+          expect(find.byType(HowItWorksScreen), findsNothing, reason: back);
+          expect(find.byType(WelcomeScreen), findsNothing, reason: back);
+          expect(rig.app.stage, AppStage.shell);
+          expect(rig.app.hasViewingContext, isTrue);
+          expect(rig.app.section, AppSection.settings);
+          expect(rig.vault.walletLocks, 0);
+          expect(rig.vault.authenticatedInspections, inspections);
+        }
       },
     );
   }

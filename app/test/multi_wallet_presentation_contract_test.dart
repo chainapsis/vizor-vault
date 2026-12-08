@@ -33,8 +33,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Unlock wallet'), findsNothing);
       expect(find.text('Wallet locked'), findsNothing);
-      expect(find.text('Enter this vault’s PIN or password'), findsNothing);
-      expect(find.text('Storage could not be checked'), findsOneWidget);
+      expect(find.text('Enter this vault’s PIN or password'), findsOneWidget);
+      expect(find.text('Storage could not be checked'), findsNothing);
+      expect(
+        find.text('Unlock was cancelled. Try again to open a vault.'),
+        findsOneWidget,
+      );
+      expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
       expect(rig.app.hasLockedVault, isFalse);
     },
   );

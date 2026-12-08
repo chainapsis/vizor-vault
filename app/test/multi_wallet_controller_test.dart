@@ -211,28 +211,30 @@ void main() {
     },
   );
 
-  test('pre-action addition Welcome Back returns through explanation to open Settings', () async {
-    await rig.app.refreshInventory();
-    rig.app.selectSection(AppSection.settings);
-    final epoch = rig.app.walletPresentationEpoch;
-    await rig.app.addWallet();
-    expect(rig.vault.walletLocks, 0);
-    expect(rig.app.walletEntryState, WalletEntryState.opened);
-    expect(rig.app.walletPresentationEpoch, epoch);
-    expect(rig.app.hasLockedVault, isTrue);
-    expect(rig.app.stage, AppStage.welcome);
-    rig.app.continueAdditionIntroduction();
-    await rig.app.goBack();
-    expect(rig.app.showingAdditionIntroduction, isTrue);
-    expect(rig.app.hasViewingContext, isTrue);
-    expect(rig.app.walletPresentationEpoch, epoch);
-    expect(rig.vault.authenticatedInspections, 1);
-    expect(rig.vault.walletLocks, 0);
-    expect(rig.vault.walletAdditions, 0);
-    await rig.app.goBack();
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.section, AppSection.settings);
-  });
+  test(
+    'pre-action addition Welcome Back returns directly to open Settings',
+    () async {
+      await rig.app.refreshInventory();
+      rig.app.selectSection(AppSection.settings);
+      final epoch = rig.app.walletPresentationEpoch;
+      await rig.app.addWallet();
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      expect(rig.app.walletPresentationEpoch, epoch);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.stage, AppStage.welcome);
+      rig.app.continueAdditionIntroduction();
+      await rig.app.goBack();
+      expect(rig.app.showingAdditionIntroduction, isFalse);
+      expect(rig.app.hasViewingContext, isTrue);
+      expect(rig.app.walletPresentationEpoch, epoch);
+      expect(rig.vault.authenticatedInspections, 1);
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.vault.walletAdditions, 0);
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.section, AppSection.settings);
+    },
+  );
 
   test(
     'full precheck returns to the still-open Settings without PIN entry',
@@ -409,7 +411,7 @@ void main() {
     },
   );
 
-  test('Back while capacity is pending returns through explanation to Settings and rejects late full', () async {
+  test('Back while capacity is pending returns directly to Settings and rejects late full', () async {
     await rig.app.refreshInventory();
     await rig.app.addWallet();
     rig.app.continueAdditionIntroduction();
@@ -418,10 +420,7 @@ void main() {
     final starting = rig.app.begin();
     await settle();
     await rig.app.goBack();
-    expect(rig.app.stage, AppStage.welcome);
-    expect(rig.app.showingAdditionIntroduction, isTrue);
-    expect(rig.app.section, AppSection.home);
-    await rig.app.goBack();
+    expect(rig.app.showingAdditionIntroduction, isFalse);
     expect(rig.app.stage, AppStage.shell);
     expect(rig.app.section, AppSection.settings);
     capacity.complete(true);
