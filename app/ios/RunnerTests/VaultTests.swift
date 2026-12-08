@@ -526,6 +526,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var passphraseSubmitOverride: (() -> UInt32)?
   var observePublicPassphraseSubmit: ((UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> Void)?
   var passphrasePrepares = 0
+  var passphrasePrepareStatus: UInt32?
   var passphraseCommits = 0
   var passphraseCancels = 0
   var passphraseCancelOverride: ((VaultNativeToken) -> UInt32)?
@@ -586,6 +587,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     _ context: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> UInt32 {
     passphrasePrepares += 1
+    if let passphrasePrepareStatus { return passphrasePrepareStatus }
     return vault_custody_passphrase_context_prepare(context, protected.baseAddress, protected.count)
   }
   func commitPassphraseContext(_ context: VaultNativeToken) -> UInt32 {
@@ -3452,6 +3454,86 @@ final class VaultTests: XCTestCase {
     _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
     _ = retryToken.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
     XCTAssertEqual(sessions.passphraseCancels, 1)
+  }
+
+  private func assertFlutterExtraWordFailureDrains(
+    status: UInt32, expected: IOSVaultFailure, cleanupFails: Bool = false
+  ) throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let cancelling = expectation(description: "accepted attempt requests exact cleanup")
+    let finished = expectation(description: "owner finishes after cleanup")
+    let awaited = expectation(description: "accepted submission await settles")
+    let allowCleanup = DispatchSemaphore(value: 0)
+    defer { allowCleanup.signal() }
+    sessions.passphrasePrepareStatus = status
+    sessions.passphraseCancelOverride = { token in
+      if sessions.passphraseCancels == 1 {
+        cancelling.fulfill()
+        _ = allowCleanup.wait(timeout: .now() + 8)
+      }
+      return cleanupFails ? 9 : vault_passphrase_context_cancel(token)
+    }
+    defer { sessions.passphraseCancelOverride = nil }
+    let id = String(repeating: "ad", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0, completions = 0, awaitedReplies = 0
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        completions += 1
+        XCTAssertEqual(result.failure, expected)
+        root.close(); finished.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+      owner.awaitOpened {
+        awaitedReplies += 1
+        XCTAssertEqual($0["status"] as? String, expected == .cancelled ? "cancelled" : "failed")
+        if expected != .cancelled { XCTAssertEqual($0["code"] as? String, expected.channelCode) }
+        awaited.fulfill()
+      }
+    }
+    wait(for: [cancelling], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(completions, 0)
+      XCTAssertEqual(awaitedReplies, 0)
+      XCTAssertTrue(owner.hasWork)
+    }
+    allowCleanup.signal()
+    wait(for: [finished, awaited], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(completions, 1)
+      XCTAssertEqual(awaitedReplies, 1)
+      XCTAssertFalse(owner.hasWork)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertEqual(coordinator.hasCleanupFault, cleanupFails)
+      if !cleanupFails { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+  }
+
+  func testFlutterExtraWordCancelledAcceptedAttemptSettlesAfterDrain() throws {
+    try assertFlutterExtraWordFailureDrains(status: 2, expected: .cancelled)
+  }
+
+  func testFlutterExtraWordUnavailableAcceptedAttemptSettlesAfterDrain() throws {
+    try assertFlutterExtraWordFailureDrains(status: 14, expected: .unavailable)
+  }
+
+  func testFlutterExtraWordAcceptedFailureCannotHideCleanupFault() throws {
+    try assertFlutterExtraWordFailureDrains(status: 14, expected: .storage, cleanupFails: true)
   }
 
   func testFlutterExtraWordLongInputStartsRustOnlyOnSubmit() throws {

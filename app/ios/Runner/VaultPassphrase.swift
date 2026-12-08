@@ -273,6 +273,8 @@ final class IOSExtraWordInputOwner {
           case .passphraseMismatch: self.retryInput("mismatch"); return
           case .invalidInput: self.retryInput("invalid"); return
           case .resourceLimit: self.retryInput("limit"); return
+          case .cancelled, .denied, .unavailable:
+            self.finishFailedAttempt(failure); return
           default: break
           }
         }
@@ -284,6 +286,19 @@ final class IOSExtraWordInputOwner {
   private func replyToSubmission(_ fields: [String: Any]) {
     let reply = submissionReply; submissionReply = nil
     reply?(fields)
+  }
+
+  private func finishFailedAttempt(_ failure: IOSVaultFailure) {
+    // Accepted submission already settled its channel reply. Drain the retained
+    // attempt before settling awaitOpened; the coordinator's cancellation
+    // callback must not replace this outcome or publish before verified cleanup.
+    retrying = true
+    coordinator.cancelPassphrase(id: id) { [weak self] result in
+      guard let self else { return }
+      self.retrying = false; self.started = false
+      if case .failure = result { self.complete(.failure(.storage)) }
+      else { self.complete(.failure(self.cancelling ? .cancelled : failure)) }
+    }
   }
 
   private func retryInput(_ feedback: String) {
