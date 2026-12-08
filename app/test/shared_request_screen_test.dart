@@ -1284,6 +1284,120 @@ void main() {
     return value;
   }
 
+  for (final (primaryCount, coarseCounts) in [
+    (1, <int>[2, 4]),
+    (13, <int>[40, 80]),
+    (1, <int>[]),
+  ]) {
+    testWidgets(
+      'response help keeps the native lease and one density hop $primaryCount $coarseCounts',
+      (tester) async {
+        tester.view
+          ..physicalSize = const Size(375, 812)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final service = RecordingSharedSpendService(
+          canonicalRound: true,
+          autoClose: false,
+        );
+        service.transformReply = (method, reply) {
+          if (reply is! Map) return reply;
+          if (method == 'finishSharedSpend') {
+            return {
+              ...reply,
+              'frameCount': primaryCount,
+              if (coarseCounts.isNotEmpty) 'coarserFrameCounts': coarseCounts,
+            };
+          }
+          if (method == 'sharedSpendResponseFrame') {
+            return {
+              ...reply,
+              'count': (reply['index'] as int) < primaryCount
+                  ? primaryCount
+                  : coarseCounts.first,
+            };
+          }
+          return reply;
+        };
+        service.installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+        );
+        final presentation = _PresentationService();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await controller.start();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: controller.close,
+              cameraBuilder: _CameraPreview().build,
+              presentationService: presentation,
+            ),
+          ),
+        );
+        service.emitScanReady(controller.operationId!);
+        await _finishScanCompletion(tester);
+        await controller.approve();
+        await _pumpFrames(tester, count: 12);
+        expect(controller.phase, RequestPhase.responded);
+        expect(find.text(ScreenCopy.signed), findsOneWidget);
+        expect(find.text(ScreenCopy.stepTwoOfTwo), findsNothing);
+        expect(find.textContaining('Part '), findsNothing);
+        final plate = tester.getRect(
+          find.byKey(const ValueKey('qr-plate-square')),
+        );
+        final slot = tester.getRect(
+          find.byKey(const ValueKey('account-qr-controls-slot')),
+        );
+        final leaseBegins = presentation.beginIds.length;
+        expect(leaseBegins, 1);
+        final response = controller.response;
+        await tester.tap(find.text(ScreenCopy.scanNotWorking));
+        await _pumpFrames(tester, count: 12);
+        expect(controller.response, same(response));
+        expect(controller.response!.coarserFrameCounts, coarseCounts);
+        expect(presentation.beginIds, hasLength(leaseBegins));
+        expect(presentation.endIds, isEmpty);
+        expect(service.cancellations, isEmpty);
+        expect(
+          tester.getRect(find.byKey(const ValueKey('qr-plate-square'))),
+          plate,
+        );
+        expect(
+          tester.getRect(
+            find.byKey(const ValueKey('account-qr-controls-slot')),
+          ),
+          slot,
+        );
+        expect(find.text(ScreenCopy.scanNotWorking), findsNothing);
+        final count = coarseCounts.firstOrNull ?? primaryCount;
+        expect(controller.responseSource!.canAdvanceDensity, isFalse);
+        if (count > 1) {
+          expect(find.text('Part 1 of $count'), findsOneWidget);
+          await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
+          await _pumpFrames(tester, count: 12);
+          expect(find.text('Part $count of $count'), findsOneWidget);
+          expect(service.frameRequests.last.index, primaryCount + count - 1);
+          expect(vaultControl(VaultSemanticIds.qrPlay), findsOneWidget);
+        } else {
+          expect(
+            find.byKey(const ValueKey('qr-frame-play-pause')),
+            findsNothing,
+          );
+        }
+      },
+    );
+  }
+
   for (final kind in ['migration', 'shielding', 'internal']) {
     testWidgets('transfer details distinguish destination from change: $kind', (
       tester,
@@ -2122,7 +2236,7 @@ void main() {
             );
             expect(
               responseScroll.padding,
-              const EdgeInsets.fromLTRB(24, 16, 24, 16),
+              const EdgeInsets.fromLTRB(24, 8, 24, 8),
             );
             expect(
               vaultControl(VaultSemanticIds.actionScanNextRequest),
@@ -2647,12 +2761,15 @@ void main() {
       await signing;
       await _pumpFrames(tester, count: 8);
       expect(value.controller.phase, RequestPhase.responded);
-      expectRequestBodyTop(tester, bottom: 16, top: 16);
+      expectRequestBodyTop(tester, bottom: 8, top: 8);
       final code = tester.getRect(
         find.byKey(const ValueKey('qr-plate-square')),
       );
       final viewportRect = tester.getRect(find.byType(Scrollable).first);
-      expect(code.width, 272);
+      expect(
+        code.width,
+        viewport.textScale == 1 ? 327 : lessThanOrEqualTo(272),
+      );
       expect(code.height, code.width);
       expect(code.center.dx, closeTo(viewportRect.center.dx, .01));
       if (viewport.textScale == 1) {
@@ -2819,7 +2936,7 @@ void main() {
         await signing;
         await _pumpFrames(tester);
         expect(controller.phase, RequestPhase.responded);
-        expect(find.text(ScreenCopy.requestOf(2, 2)), findsOneWidget);
+        expect(find.text(ScreenCopy.signedOf(2, 2)), findsOneWidget);
         await _closeController(tester, controller);
         expect(tester.takeException(), isNull);
       },
@@ -4028,7 +4145,7 @@ void main() {
             );
             expect(
               responseScroll.padding,
-              const EdgeInsets.fromLTRB(24, 16, 24, 16),
+              const EdgeInsets.fromLTRB(24, 8, 24, 8),
             );
             const instruction = ScreenCopy.responseInstruction;
             expect(
@@ -4141,13 +4258,14 @@ void main() {
       await value.flush();
       await _pumpFrames(tester, count: 8);
 
-      final controls = find.byKey(const ValueKey('qr-frame-controls'));
+      final controls = find.byKey(const ValueKey('account-qr-controls-slot'));
       final pill = find.byKey(const ValueKey('qr-time-left'));
       expect(value.controller.phase, RequestPhase.responded);
       expect(
         find.descendant(of: controls, matching: find.text('Part 1 of 2')),
-        findsOneWidget,
+        findsNothing,
       );
+      expect(find.text(ScreenCopy.scanNotWorking), findsOneWidget);
       expect(find.descendant(of: controls, matching: pill), findsNothing);
       expect(
         tester.getRect(pill).top,
@@ -4219,20 +4337,23 @@ void main() {
         final scroll = tester.widget<SingleChildScrollView>(
           find.byKey(const ValueKey('shared-request-scroll')),
         );
-        expect(scroll.padding, const EdgeInsets.fromLTRB(24, 16, 24, 16));
+        expect(scroll.padding, const EdgeInsets.fromLTRB(24, 8, 24, 8));
         expect(
           find.widgetWithText(VaultStatusTitle, ScreenCopy.scanResponse),
           findsNothing,
         );
         expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
         expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
+        expect(find.textContaining('Part '), findsNothing);
+        await tester.tap(find.text(ScreenCopy.scanNotWorking));
+        await _pumpFrames(tester);
         expect(find.textContaining('Part '), findsOneWidget);
         final pause = vaultControl(VaultSemanticIds.qrPause);
         expect(pause, findsOneWidget);
         await tester.ensureVisible(pause);
         await tester.tap(pause);
         await tester.pump();
-        expect(find.text(ScreenCopy.play), findsOneWidget);
+        expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
         expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
         if (!timed) {
           expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);

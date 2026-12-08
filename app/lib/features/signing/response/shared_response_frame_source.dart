@@ -34,7 +34,7 @@ final class SharedResponseFrameSource implements QrFrameSource {
   Completer<void>? _loading;
 
   bool get canAdvanceDensity =>
-      !_closed && _density < response.coarserFrameCounts.length;
+      !_closed && _density < 1 && _density < response.coarserFrameCounts.length;
 
   /// Keeps the display and its lifetime, but retires this player's matrices.
   SharedResponseFrameSource? advanceDensity() {

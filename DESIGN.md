@@ -356,8 +356,9 @@ radius and a 3-point stroke.
   formatting; technical bytes and hashes retain their exact source values.
   Approval appearance variants share the same binding and lifecycle logic.
   All signing responses use the canonical QR layout with one catalog title
-  and caption. Retain their native timer, step or round, continuation action,
-  QR playback controls and applicable viewing-data warnings.
+  and caption. Mark them **Signed**, or **Signed n of N** for continuing
+  requests; voting keeps its native round label. Retain their native timer,
+  continuation action, help/playback row and applicable viewing-data warnings.
 - **Round details.** The shared read-only page groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
@@ -366,7 +367,7 @@ radius and a 3-point stroke.
   return wording names the actual review or batch-summary parent. This page
   grants no approval and owns no native request or transaction policy.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
-  across density changes. Account QR uses a 327pt white square when space
+  across density changes. Account and response QR use a 327pt white square when space
   permits, shrinking toward the canonical compact plate on constrained layouts.
   Its reserved row initially shows **Scan not working?** only. That action
   selects the first coarser level once and replaces the row with Previous,
@@ -377,7 +378,8 @@ radius and a 3-point stroke.
   height stable across this transition, including at large text. Separate the
   plate, control highlight and following metadata by 8pt each. Center visible
   label ink within the highlight using even leading and measured, text-scaled
-  SF/Roboto optical adjustments. Other multipart displays retain
+  SF/Roboto optical adjustments. A response that is still one part after help
+  retains the slot without playback controls. Other multipart displays retain
   their visible part and playback controls. Preserve applicable receipt and
   time controls.
 - **My address QR.** Keep the existing order and actions. Size the plate from
@@ -1079,12 +1081,18 @@ design and keep their recovery presentation.
   **Back to Home**, and **Nothing was signed.** for unsigned refusals.
   Name a service-specific payment only when Vault can verify its purpose.
 - Deliberate approval leads to fresh native authorization and then **Show to
-  Vizor Wallet**. Give the response its step or round label. Keep the QR
-  whole at large text and place the heading below it when space is limited.
-  Paused QR controls wrap **Play** and **Next** onto separate rows when
-  needed, retaining their labels and at least 44pt touch targets. Reduce
-  their normal 20pt side padding only when a compact QR needs more room
-  for a whole action label.
+  Vizor Wallet**. Put a green check with **Signed** or **Signed n of N** above
+  the plate; voting retains its round label. Keep the QR whole at large text,
+  shrinking to the space left by its heading when needed. The same Account
+  help/player row follows it. **Scan not working?** selects only the first
+  existing coarser density and reveals playback for multipart responses.
+  Keep response pacing and the complete native frame-count metadata. Below
+  the row, retain **Screen stays awake. Scan this with Vizor Wallet to finish
+  this request.**, followed by the native timer and Sapling warning when
+  applicable. Signed labels use the existing positive ink in both themes.
+  When timer and Sapling warning appear together at ordinary text sizes,
+  measure all that chrome and let only the plate yield enough room to keep
+  it above Done without scrolling. Metadata remains scrollable on constrained layouts.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.

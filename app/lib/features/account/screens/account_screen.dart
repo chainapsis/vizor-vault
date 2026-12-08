@@ -167,7 +167,7 @@ class _AccountScreenState extends State<AccountScreen> {
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
               child: _AccountQrContent(
                 viewportHeight: math.max(0, room.maxHeight - 12),
-                controlsHeight: QrFramePlayer.accountControlsExtent(
+                controlsHeight: QrHelpPlayback.extentFor(
                   context,
                   math.max(1, room.maxWidth - 48),
                 ),

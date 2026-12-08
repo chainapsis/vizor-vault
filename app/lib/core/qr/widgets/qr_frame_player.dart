@@ -15,40 +15,6 @@ import '../../design/widgets/vault_icon.dart';
 import '../../design/widgets/vault_icon_paths.g.dart' show vaultIconPath;
 
 class QrFramePlayer extends StatefulWidget {
-  // Equal leading centers line boxes, but these labels' visible SF/Roboto ink
-  // still differs from the box center. Measured at 16pt; scale with the text.
-  static double _accountLabelOffset(BuildContext context, {bool part = false}) {
-    final apple = switch (Theme.of(context).platform) {
-      TargetPlatform.iOS || TargetPlatform.macOS => true,
-      _ => false,
-    };
-    final emScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-    return emScale * (part ? (apple ? 0 : 7 / 6) : (apple ? -4 / 3 : -2 / 3));
-  }
-
-  static TextStyle _accountHelpStyle(BuildContext context) =>
-      context.type.callout.copyWith(
-        leadingDistribution: TextLeadingDistribution.even,
-        fontWeight: MediaQuery.boldTextOf(context)
-            ? FontWeight.bold
-            : FontWeight.w500,
-      );
-
-  /// Reserve the same readable row and plate separation at every density.
-  static double accountControlsExtent(BuildContext context, double width) {
-    final text = TextPainter(
-      text: TextSpan(
-        text: ScreenCopy.scanNotWorking,
-        style: _accountHelpStyle(context),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: math.max(1, width - 16));
-    final height = 8.0 + math.max(48.0, text.height + 8);
-    text.dispose();
-    return height;
-  }
-
   const QrFramePlayer({
     super.key,
     required this.frames,
@@ -154,7 +120,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final controlExtent = widget.accountPlayback
-            ? QrFramePlayer.accountControlsExtent(context, constraints.maxWidth)
+            ? QrHelpPlayback.extentFor(context, constraints.maxWidth)
             : 48.0;
         final side = math.min(
           math.min(widget.maxSide, constraints.maxWidth),
@@ -203,53 +169,16 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
           ),
         );
         if (widget.accountPlayback) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              plate,
-              const SizedBox(height: 8),
-              SizedBox(
-                key: const ValueKey('account-qr-controls-slot'),
-                width: double.infinity,
-                height: controlExtent - 8,
-                child: widget.scanHelpOpen
-                    ? _AccountPlaybackControls(
-                        index: _index,
-                        count: count,
-                        playing: _playing,
-                        onPrevious: widget.preparing ? null : _showPrevious,
-                        onTogglePlaying: widget.preparing
-                            ? null
-                            : _togglePlaying,
-                        onNext: widget.preparing ? null : _showNext,
-                      )
-                    : Center(
-                        child: TextButton(
-                          style: TextButton.styleFrom(
-                            textStyle: QrFramePlayer._accountHelpStyle(context),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            minimumSize: const Size(0, 48),
-                          ),
-                          onPressed: widget.preparing
-                              ? null
-                              : widget.onCoarserDensity,
-                          child: Transform.translate(
-                            offset: Offset(
-                              0,
-                              QrFramePlayer._accountLabelOffset(context),
-                            ),
-                            child: const Text(
-                              ScreenCopy.scanNotWorking,
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
-                      ),
-              ),
-            ],
+          return QrHelpPlayback(
+            plate: plate,
+            index: _index,
+            count: count,
+            playing: _playing,
+            helpOpen: widget.scanHelpOpen,
+            onHelp: widget.preparing ? null : widget.onCoarserDensity,
+            onPrevious: widget.preparing ? null : _showPrevious,
+            onTogglePlaying: widget.preparing ? null : _togglePlaying,
+            onNext: widget.preparing ? null : _showNext,
           );
         }
         if (showPlayback && widget.integratedPlayback) {
@@ -288,8 +217,109 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
   }
 }
 
-class _AccountPlaybackControls extends StatelessWidget {
-  const _AccountPlaybackControls({
+/// Shared help and playback chrome; callers retain frames, pacing and lifetime.
+class QrHelpPlayback extends StatelessWidget {
+  const QrHelpPlayback({
+    super.key,
+    required this.plate,
+    required this.index,
+    required this.count,
+    required this.playing,
+    required this.helpOpen,
+    required this.onHelp,
+    required this.onPrevious,
+    required this.onTogglePlaying,
+    required this.onNext,
+  });
+  final Widget plate;
+  final int index, count;
+  final bool playing, helpOpen;
+  final VoidCallback? onHelp, onPrevious, onTogglePlaying, onNext;
+
+  // Equal leading centers line boxes, but these labels' visible SF/Roboto ink
+  // still differs from the box center. Measured at 16pt; scale with the text.
+  static double _labelOffset(BuildContext context, {bool part = false}) {
+    final apple = switch (Theme.of(context).platform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => true,
+      _ => false,
+    };
+    final emScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return emScale * (part ? (apple ? 0 : 7 / 6) : (apple ? -4 / 3 : -2 / 3));
+  }
+
+  static TextStyle _helpStyle(BuildContext context) =>
+      context.type.callout.copyWith(
+        leadingDistribution: TextLeadingDistribution.even,
+        fontWeight: MediaQuery.boldTextOf(context)
+            ? FontWeight.bold
+            : FontWeight.w500,
+      );
+
+  /// Reserve the same readable row and plate separation at every density.
+  static double extentFor(BuildContext context, double width) {
+    final text = TextPainter(
+      text: TextSpan(
+        text: ScreenCopy.scanNotWorking,
+        style: _helpStyle(context),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: math.max(1, width - 16));
+    final height = 8.0 + math.max(48.0, text.height + 8);
+    text.dispose();
+    return height;
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        plate,
+        const SizedBox(height: 8),
+        SizedBox(
+          key: const ValueKey('account-qr-controls-slot'),
+          width: double.infinity,
+          height: extentFor(context, bounds.maxWidth) - 8,
+          child: helpOpen
+              ? count > 1
+                    ? _HelpPlaybackControls(
+                        index: index,
+                        count: count,
+                        playing: playing,
+                        onPrevious: onPrevious,
+                        onTogglePlaying: onTogglePlaying,
+                        onNext: onNext,
+                      )
+                    : const SizedBox.shrink()
+              : Center(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      textStyle: _helpStyle(context),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      minimumSize: const Size(0, 48),
+                    ),
+                    onPressed: onHelp,
+                    child: Transform.translate(
+                      offset: Offset(0, _labelOffset(context)),
+                      child: const Text(
+                        ScreenCopy.scanNotWorking,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _HelpPlaybackControls extends StatelessWidget {
+  const _HelpPlaybackControls({
     required this.index,
     required this.count,
     required this.playing,
@@ -396,7 +426,7 @@ class _AccountPlaybackControls extends StatelessWidget {
                     child: Transform.translate(
                       offset: Offset(
                         0,
-                        QrFramePlayer._accountLabelOffset(context, part: true),
+                        QrHelpPlayback._labelOffset(context, part: true),
                       ),
                       child: Text(part, style: style),
                     ),
@@ -693,7 +723,7 @@ class ResponseQrPresentation extends StatelessWidget {
           if (bounds.hasBoundedHeight) Flexible(child: card) else card,
           if (timeLeft case final remaining?) ...[
             const SizedBox(height: 16),
-            _ResponseTimeLeft(remaining: remaining),
+            ResponseQrTimeLeft(remaining: remaining),
           ],
         ],
       );
@@ -925,8 +955,8 @@ class ResponseQrControls extends StatelessWidget {
   }
 }
 
-class _ResponseTimeLeft extends StatelessWidget {
-  const _ResponseTimeLeft({required this.remaining});
+class ResponseQrTimeLeft extends StatelessWidget {
+  const ResponseQrTimeLeft({super.key, required this.remaining});
   final Duration remaining;
   @override
   Widget build(BuildContext context) {

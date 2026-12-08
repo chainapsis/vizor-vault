@@ -20,12 +20,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
 
-// The SDK finder recognizes its own Material Tooltip type. Our controls use
-// the standalone Material library and intentionally exclude tooltip semantics.
-Finder _tooltip(String message) => find.byWidgetPredicate(
-  (widget) => widget is Tooltip && widget.message == message,
-);
-
 class _LoadCall {
   _LoadCall(this.index);
 
@@ -66,7 +60,11 @@ QrFrame _frame(int marker) {
 final _plate = find.byWidgetPredicate(
   (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
 );
-final _controls = find.byKey(const ValueKey('qr-frame-controls'));
+final _controls = find.byWidgetPredicate(
+  (widget) =>
+      widget.key == const ValueKey('qr-frame-controls') ||
+      widget.key == const ValueKey('account-qr-controls-slot'),
+);
 final _playPause = find.byKey(const ValueKey('qr-frame-play-pause'));
 final _next = find.byKey(const ValueKey('qr-frame-next'));
 
@@ -83,6 +81,8 @@ Widget _host(
   Brightness brightness = Brightness.light,
   bool reduceMotion = false,
   bool preparing = false,
+  bool helpOpen = true,
+  VoidCallback? onHelp,
   int maximumFrameCount = 12,
   Duration frameInterval = const Duration(milliseconds: 500),
   GlobalKey? boundaryKey,
@@ -112,6 +112,9 @@ Widget _host(
                 label: 'Signed response QR',
                 onUnavailable: onUnavailable,
                 preparing: preparing,
+
+                helpOpen: helpOpen,
+                onHelp: onHelp,
               ),
             ),
           ),
@@ -136,6 +139,86 @@ Future<void> _showFirst(
 }
 
 void main() {
+  testWidgets(
+    'shared help keeps geometry and manually wraps a 40-part response',
+    (tester) async {
+      final source = _FakeSource(40);
+      var helpTaps = 0;
+      Widget host(bool open) => _host(
+        source,
+        onUnavailable: (_) => fail('source unavailable'),
+        maxWidth: 327,
+        maximumFrameCount: 128,
+
+        helpOpen: open,
+        onHelp: () => helpTaps++,
+      );
+      await tester.pumpWidget(host(false));
+      source.calls.single.completer.complete(_frame(0));
+      await tester.pump();
+      final plate = tester.getRect(
+        find.byKey(const ValueKey('qr-plate-square')),
+      );
+      final slot = tester.getRect(
+        find.byKey(const ValueKey('account-qr-controls-slot')),
+      );
+      expect(find.textContaining('Part '), findsNothing);
+      expect(_playPause, findsNothing);
+      await tester.tap(find.text('Scan not working?'));
+      expect(helpTaps, 1);
+      await tester.pumpWidget(host(true));
+      expect(
+        tester.getRect(find.byKey(const ValueKey('qr-plate-square'))),
+        plate,
+      );
+      expect(
+        tester.getRect(find.byKey(const ValueKey('account-qr-controls-slot'))),
+        slot,
+      );
+      expect(find.text('Part 1 of 40'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
+      expect(source.calls.last.index, 39);
+      source.calls.last.completer.complete(_frame(39));
+      await tester.pump();
+      expect(find.text('Part 40 of 40'), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.qrPlay), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(source.calls, hasLength(2));
+      await tester.tap(_next);
+      expect(source.calls.last.index, 0);
+      source.calls.last.completer.complete(_frame(0));
+      await tester.pump();
+      expect(find.text('Part 1 of 40'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('single-part help retains its slot without playback controls', (
+    tester,
+  ) async {
+    final source = _FakeSource(1);
+    Widget host(bool open) => _host(
+      source,
+      onUnavailable: (_) => fail('source unavailable'),
+
+      helpOpen: open,
+      onHelp: () {},
+    );
+    await tester.pumpWidget(host(false));
+    source.calls.single.completer.complete(_frame(0));
+    await tester.pump();
+    final slot = tester.getRect(
+      find.byKey(const ValueKey('account-qr-controls-slot')),
+    );
+    await tester.pumpWidget(host(true));
+    expect(_playPause, findsNothing);
+    expect(find.textContaining('Part '), findsNothing);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('account-qr-controls-slot'))),
+      slot,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
@@ -192,26 +275,22 @@ void main() {
           findsNothing,
         );
         expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
-        expect(_tooltip('Pause'), findsOneWidget);
-        expect(_tooltip('Next'), findsNothing);
-        expect(find.text('Pause'), findsOneWidget);
+        expect(find.bySemanticsLabel('Pause QR'), findsOneWidget);
+        expect(find.bySemanticsLabel('Next frame'), findsOneWidget);
+        expect(find.text('Pause'), findsNothing);
         await tester.tap(_playPause);
         await tester.pump();
-        expect(find.text('Play'), findsOneWidget);
-        expect(find.text('Next'), findsOneWidget);
+        expect(find.text('Play'), findsNothing);
+        expect(find.text('Next'), findsNothing);
         await tester.tap(_next);
         await tester.pump();
         source.calls.last.completer.complete(_frame(1));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 140));
         expect(find.text('Part 2 of $count'), findsOneWidget);
-        expect(_tooltip('Play'), findsOneWidget);
+        expect(find.bySemanticsLabel('Play QR'), findsOneWidget);
         final playButton = tester.widget<TextButton>(_playPause);
         expect(playButton.style!.backgroundColor, isNull);
-        expect(
-          playButton.style!.foregroundColor!.resolve({}),
-          const Color(0xFF141818),
-        );
         expect(find.byKey(const ValueKey('response-position-1')), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
       },
@@ -245,11 +324,11 @@ void main() {
       expect(code.top - plate.top, padding);
       expect(painter.quietZoneOutside, padding);
       expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
-      expect(tester.getRect(_playPause).top - plate.bottom, -11);
-      expect(tester.getSize(_playPause).height, 44);
+      expect(tester.getRect(_playPause).top - plate.bottom, 8);
+      expect(tester.getSize(_playPause).height, 48);
       expect(
-        tester.getRect(_controls).right - tester.getRect(_playPause).right,
-        20,
+        tester.getRect(_next).right,
+        lessThanOrEqualTo(tester.getRect(_controls).right),
       );
       await tester.pumpWidget(const SizedBox.shrink());
     }
@@ -514,7 +593,7 @@ void main() {
     }
   });
 
-  testWidgets('one response frame keeps the existing response presentation', (
+  testWidgets('one response frame keeps the slot without playback controls', (
     tester,
   ) async {
     final source = _FakeSource(1);
@@ -526,7 +605,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(_controls, findsNothing);
+    expect(_controls, findsOneWidget);
+    expect(_playPause, findsNothing);
     expect(find.textContaining('Part '), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -693,7 +773,7 @@ void main() {
 
     await tester.tap(vaultControl(VaultSemanticIds.qrPause));
     await tester.pump();
-    expect(_tooltip('Play'), findsOneWidget);
+    expect(find.bySemanticsLabel('Play QR'), findsOneWidget);
     final late = _frame(1);
     source.calls[1].completer.complete(late);
     await tester.pump();
@@ -854,7 +934,7 @@ void main() {
     await tester.pump();
     expect(_paintedFrame(tester), same(manual));
     expect(find.text('Part 2 of 4'), findsOneWidget);
-    expect(_tooltip('Play'), findsOneWidget);
+    expect(find.bySemanticsLabel('Play QR'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1163,7 +1243,7 @@ void main() {
         expect(plate.height, 280);
         expect(controls.width, closeTo(plate.width, 1));
         expect(controls.top, greaterThanOrEqualTo(plate.bottom));
-        expect(_next, findsNothing);
+        expect(_next, findsOneWidget);
         await tester.tap(_playPause);
         await tester.pump();
         for (final target in [_playPause, _next]) {

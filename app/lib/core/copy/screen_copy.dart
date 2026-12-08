@@ -581,6 +581,8 @@ abstract final class ScreenCopy {
   static const reviewOneTimePayment = 'Review one-time payment';
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
+  static const signed = 'Signed';
+  static String signedOf(int index, int count) => 'Signed $index of $count';
   static String closesIn(int minutes, int seconds) =>
       'Closes in $minutes:${seconds.toString().padLeft(2, '0')}';
   static const signingRequest = 'Signing request';
