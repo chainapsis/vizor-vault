@@ -206,6 +206,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   final _viewportKey = GlobalKey();
   final _caretKey = GlobalKey();
   final _scroll = ScrollController(keepScrollOffset: false);
+  final _caretOpacity = ValueNotifier<double>(0);
+  Timer? _caretTimer;
+  bool _iosCaret = false;
+  bool _tickersEnabled = true;
+  int _caretFrame = 0;
   TextInputConnection? _connection;
   TextInputConnection? _preparingConnection, _preparedConnection;
   static const _keyboardChannel = MethodChannel(
@@ -227,6 +232,66 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     widget.controller.clear();
     widget.controller.addListener(_inputChanged);
     _focusNode.addListener(_focusChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _iosCaret = Theme.of(context).platform == TargetPlatform.iOS;
+    _tickersEnabled = TickerMode.valuesOf(context).enabled;
+    _restartCaretBlink();
+  }
+
+  // Flutter 3.50 EditableText's discrete iOS caret: hold for 500 ms,
+  // fade out in four 37.5 ms steps, hold for 200 ms, then fade back in.
+  // Android uses a 500 ms on/off interval. Like EditableText, reduced motion
+  // does not suppress caret feedback. Only this value-free painter repaints.
+  static const _iosCaretFrames = <(int, double)>[
+    (537500, .75),
+    (37500, .5),
+    (37500, .25),
+    (37500, 0),
+    (237500, .25),
+    (37500, .5),
+    (37500, .75),
+    (37500, 1),
+  ];
+
+  void _restartCaretBlink() {
+    _stopCaretBlink();
+    if (!_enabled ||
+        !_focusNode.hasFocus ||
+        !(_connection?.attached ?? false) ||
+        !_tickersEnabled ||
+        !widget.controller._value.selection.isCollapsed) {
+      return;
+    }
+    _caretOpacity.value = 1;
+    if (!EditableText.debugDeterministicCursor) _scheduleCaretTick();
+  }
+
+  void _scheduleCaretTick() {
+    _caretTimer = Timer(
+      _iosCaret
+          ? Duration(microseconds: _iosCaretFrames[_caretFrame].$1)
+          : const Duration(milliseconds: 500),
+      () {
+        if (_iosCaret) {
+          _caretOpacity.value = _iosCaretFrames[_caretFrame].$2;
+          _caretFrame = (_caretFrame + 1) % _iosCaretFrames.length;
+        } else {
+          _caretOpacity.value = 1 - _caretOpacity.value;
+        }
+        _scheduleCaretTick();
+      },
+    );
+  }
+
+  void _stopCaretBlink() {
+    _caretTimer?.cancel();
+    _caretTimer = null;
+    _caretFrame = 0;
+    _caretOpacity.value = 0;
   }
 
   @override
@@ -279,6 +344,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (_connection?.attached ?? false) {
       _connection!.setEditingState(widget.controller._value);
     }
+    _restartCaretBlink();
     setState(() {});
   }
 
@@ -326,6 +392,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     final connection = _connection!;
     if (!_preparesKeyboard || identical(_preparedConnection, connection)) {
       connection.show();
+      _restartCaretBlink();
     } else if (!identical(_preparingConnection, connection)) {
       _preparingConnection = connection;
       unawaited(_prepareKeyboardAndShow(connection));
@@ -362,9 +429,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     }
     _preparedConnection = connection;
     connection.show();
+    _restartCaretBlink();
   }
 
   void _closeInput() {
+    _stopCaretBlink();
     final connection = _connection;
     _connection = null;
     _preparingConnection = null;
@@ -538,6 +607,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     _focusNode.removeListener(_focusChanged);
     _ownedFocusNode.dispose();
     _scroll.dispose();
+    _caretOpacity.dispose();
     super.dispose();
   }
 
@@ -656,10 +726,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                                           key: _caretKey,
                                           width: 2,
                                           height: textSize.height,
-                                          child: ColoredBox(
-                                            color: focused
-                                                ? c.ink
-                                                : Colors.transparent,
+                                          child: RepaintBoundary(
+                                            child: CustomPaint(
+                                              painter: _SecretCaretPainter(
+                                                _caretOpacity,
+                                                c.ink,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -699,4 +772,24 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       ),
     );
   }
+}
+
+class _SecretCaretPainter extends CustomPainter {
+  _SecretCaretPainter(this.opacity, this.color) : super(repaint: opacity);
+
+  final ValueListenable<double> opacity;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (opacity.value == 0) return;
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = color.withValues(alpha: color.a * opacity.value),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SecretCaretPainter oldDelegate) =>
+      oldDelegate.opacity != opacity || oldDelegate.color != color;
 }

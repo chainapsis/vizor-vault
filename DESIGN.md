@@ -534,6 +534,12 @@ dot (approximately 7-point diameter and 10-point advance), inside the same
 the displayed style for caret placement and horizontal scrolling. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
+The caret becomes visible immediately after focus, input or selection changes.
+Match Flutter's platform caret timing: Android toggles every 500 ms; iOS holds
+then fades on a one-second cycle. As with Flutter text fields, Reduce Motion
+keeps this editing feedback. Blink updates repaint only the value-free caret,
+without rebuilding text or changing semantics. Stop and hide it on blur,
+inactive lifecycle, disabled tickers and disposal.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
