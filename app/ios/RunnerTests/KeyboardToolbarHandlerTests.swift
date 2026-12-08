@@ -6,6 +6,92 @@ import UIKit
 
 @MainActor
 final class VaultKeyboardToolbarHandlerTests: XCTestCase {
+  func testSecretInputIsPreparedBeforeBecomingFirstResponder() throws {
+    let fixture = KeyboardToolbarFixture()
+    let input = KeyboardToolbarSecretInput()
+    input.isSecureTextEntry = true
+    input.textContentType = .password
+    fixture.view.addSubview(input)
+    XCTAssertEqual(input.textContentType, .password)
+    fixture.messenger.prepareSecretInput()
+    XCTAssertEqual(input.textContentType, .oneTimeCode)
+    XCTAssertFalse(input.isFirstResponder)
+    input.simulatesFirstResponder = true
+    fixture.messenger.update(visible: false, hideAccessories: true)
+    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
+    XCTAssertEqual(input.textContentType, .oneTimeCode)
+    XCTAssertTrue(input.isSecureTextEntry)
+    XCTAssertNil(fixture.button)
+    fixture.messenger.update(visible: true, hideAccessories: true)
+    XCTAssertNil(fixture.button, "A stale show cannot add a control above a focused secure input")
+    XCTAssertEqual(input.reloads, 0, "Preparation must not reload an already visible keyboard")
+    fixture.messenger.prepareSecretInput()
+    fixture.notifications.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    XCTAssertEqual(input.reloads, 0)
+  }
+
+  func testPreparationIncludesUnfocusedSecureInputAndLeavesOrdinaryInputUnchanged() {
+    let fixture = KeyboardToolbarFixture()
+    let ordinary = KeyboardToolbarSecretInput(), inactive = KeyboardToolbarSecretInput()
+    ordinary.simulatesFirstResponder = true
+    ordinary.textContentType = .username
+    inactive.isSecureTextEntry = true
+    inactive.textContentType = .password
+    fixture.view.addSubview(ordinary); fixture.view.addSubview(inactive)
+    fixture.messenger.prepareSecretInput()
+    XCTAssertEqual(ordinary.textContentType, .username)
+    XCTAssertEqual(inactive.textContentType, .oneTimeCode)
+    XCTAssertEqual(ordinary.reloads + inactive.reloads, 0)
+    XCTAssertNil(fixture.button)
+  }
+
+  func testDefaultAppPasswordKeepsItsContentTypeAndDismissControl() throws {
+    let fixture = KeyboardToolbarFixture()
+    let input = KeyboardToolbarSecretInput()
+    input.isSecureTextEntry = true
+    input.textContentType = .password
+    input.simulatesFirstResponder = true
+    fixture.view.addSubview(input)
+    fixture.messenger.update(visible: true)
+    XCTAssertEqual(input.textContentType, .password)
+    XCTAssertEqual(input.reloads, 0)
+    XCTAssertFalse(try XCTUnwrap(fixture.button).isHidden)
+  }
+
+  func testReplacementClientIsPreparedWhileOutgoingResponderIsStillPresent() {
+    let fixture = KeyboardToolbarFixture()
+    let primary = KeyboardToolbarSecretInput(), confirmation = KeyboardToolbarSecretInput()
+    primary.isSecureTextEntry = true
+    confirmation.isSecureTextEntry = true
+    fixture.view.addSubview(primary)
+    fixture.messenger.prepareSecretInput()
+    primary.simulatesFirstResponder = true
+    fixture.messenger.update(visible: false, hideAccessories: true)
+    XCTAssertEqual(primary.textContentType, .oneTimeCode)
+    XCTAssertNotEqual(confirmation.textContentType, .oneTimeCode)
+    fixture.view.addSubview(confirmation)
+    fixture.messenger.prepareSecretInput()
+    XCTAssertEqual(confirmation.textContentType, .oneTimeCode)
+    XCTAssertFalse(confirmation.isFirstResponder)
+    XCTAssertTrue(primary.isFirstResponder)
+    fixture.messenger.update(visible: true, hideAccessories: true)
+    XCTAssertNil(fixture.button)
+  }
+
+  func testPreparationFailsClosedWithoutAHostOrSupportedSecureInput() {
+    let unavailable = KeyboardToolbarFixture(hostAvailable: { false })
+    XCTAssertFalse(unavailable.messenger.prepareSecretInput())
+    let fixture = KeyboardToolbarFixture()
+    XCTAssertFalse(fixture.messenger.prepareSecretInput())
+    let outgoing = KeyboardToolbarSecretInput(), incoming = KeyboardToolbarSecretInput()
+    outgoing.isSecureTextEntry = true; outgoing.textContentType = .oneTimeCode
+    incoming.isSecureTextEntry = true; incoming.allowsContentTypeSetter = false
+    fixture.view.addSubview(outgoing); fixture.view.addSubview(incoming)
+    XCTAssertFalse(fixture.messenger.prepareSecretInput(),
+      "An outgoing prepared view must not hide a replacement's failed preparation")
+    XCTAssertNotEqual(incoming.textContentType, .oneTimeCode)
+  }
+
   func testRequestWithoutKeyboard() {
     let fixture = KeyboardToolbarFixture(keyboardPresent: false)
     fixture.view.layoutIfNeeded()
@@ -350,8 +436,19 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
     handler?(codec.encode(FlutterMethodCall(methodName: "attachKeyboardFrame", arguments: nil)), { _ in replied() })
   }
 
-  func update(visible: Bool, dark: Bool = false) {
-    let call = FlutterMethodCall(methodName: "update", arguments: ["visible": visible, "dark": dark])
+  @discardableResult
+  func prepareSecretInput() -> Bool {
+    var accepted = false
+    handler?(codec.encode(FlutterMethodCall(methodName: "prepareSecretInput", arguments: nil)), {
+      // StandardMethodCodec's success envelope starts with zero.
+      accepted = $0?.first == 0
+    })
+    return accepted
+  }
+
+  func update(visible: Bool, dark: Bool = false, hideAccessories: Bool = false) {
+    let call = FlutterMethodCall(methodName: "update", arguments: [
+      "visible": visible, "dark": dark, "hideAccessories": hideAccessories])
     handler?(codec.encode(call), { _ in })
   }
 
@@ -374,6 +471,19 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
   func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {
     handler = nil
   }
+}
+
+@MainActor
+private final class KeyboardToolbarSecretInput: UITextField {
+  var simulatesFirstResponder = false
+  var allowsContentTypeSetter = true
+  var reloads = 0
+  override func responds(to selector: Selector!) -> Bool {
+    if selector == #selector(setter: UITextInputTraits.textContentType), !allowsContentTypeSetter { return false }
+    return super.responds(to: selector)
+  }
+  override var isFirstResponder: Bool { simulatesFirstResponder }
+  override func reloadInputViews() { reloads += 1 }
 }
 
 private final class KeyboardToolbarHostView: UIView {

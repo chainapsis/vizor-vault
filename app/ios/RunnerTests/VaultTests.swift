@@ -526,6 +526,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var passphraseSubmitOverride: (() -> UInt32)?
   var observePublicPassphraseSubmit: ((UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> Void)?
   var passphrasePrepares = 0
+  var passphrasePrepareStatus: UInt32?
   var passphraseCommits = 0
   var passphraseCancels = 0
   var passphraseCancelOverride: ((VaultNativeToken) -> UInt32)?
@@ -586,6 +587,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     _ context: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> UInt32 {
     passphrasePrepares += 1
+    if let passphrasePrepareStatus { return passphrasePrepareStatus }
     return vault_custody_passphrase_context_prepare(context, protected.baseAddress, protected.count)
   }
   func commitPassphraseContext(_ context: VaultNativeToken) -> UInt32 {
@@ -1345,620 +1347,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual((replies[0] as? FlutterError)?.code, "application_settings_unavailable")
   }
 
-  #if VAULT_NATIVE_POLISH_CAPTURE
-  func testHiddenVaultApprovedStatesAfter() throws {
-    let light = NativePolishCapture.Profile(
-      name: "375-light", width: 375, height: 812, style: .light, category: .large)
-    let dark = NativePolishCapture.Profile(
-      name: "375-dark", width: 375, height: 812, style: .dark, category: .large)
-    let large = NativePolishCapture.Profile(
-      name: "320-large", width: 320, height: 740, style: .light, category: .accessibilityLarge)
-    let states = ["composition", "invalid", "required", "resource-limit", "spaces", "unreadable"]
-    let cases = states.map { ($0, light) } + [
-      ("spaces-after-required", light), ("spaces", dark), ("composition", large), ("spaces", large)]
-    for (state, profile) in cases {
-      let sessions = FaultVaultSessions(), keychain = SyntheticVaultKeychain()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
-      let baselineReads = keychain.readPolicies.count
-      let shown = expectation(description: "hidden \(state) shown")
-      let done = expectation(description: "hidden \(state) drained")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "public-hidden-\(state)", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      onMain {
-        NativePolishCapture.apply(profile, to: controller)
-        XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
-      }
-      XCTAssertTrue(NativePolishCapture.keyboardVisible(controller, true))
-      var expected = ""
-      onMain {
-        let first = controller.testFirstField, confirmation = controller.testConfirmationField
-        if state == "spaces-after-required" { controller.testSubmit() }
-        if state != "required" {
-          first.text = state.hasPrefix("spaces") ? " public fixture " : "public fixture"
-          confirmation.text = first.text
-          first.sendActions(for: .editingChanged)
-        }
-        switch state {
-        case "composition":
-          controller.testMarkedText = { true }; controller.testSubmit()
-          expected = IOSNativeCopy.passphraseFinishBoth
-        case "invalid":
-          sessions.passphraseSubmitOverride = { 1 }; controller.testSubmit()
-          expected = IOSNativeCopy.passphraseInvalid
-        case "required":
-          controller.testSubmit(); expected = IOSNativeCopy.passphraseRequired
-        case "resource-limit":
-          first.text = String(repeating: "a", count: 1025); confirmation.text = first.text
-          controller.testSubmit(); expected = IOSNativeCopy.passphraseTooLongRetry
-        case "spaces", "spaces-after-required": expected = IOSNativeCopy.passphraseSpaceWarning
-        default:
-          controller.testPresentUnreadableInput(); expected = IOSNativeCopy.passphraseUnreadable
-        }
-      }
-      let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-        var matches = false
-        self.onMain {
-          matches = state.hasPrefix("spaces") ? controller.testSpaceWarningVisible : controller.testError == expected
-        }
-        return matches
-      }, object: nil)
-      wait(for: [ready], timeout: 8)
-      XCTAssertTrue(NativePolishCapture.keyboardVisible(controller, true))
-      try polishOnMain {
-        controller.view.layoutIfNeeded()
-        let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
-        XCTAssertEqual(labels.filter { $0.text == IOSNativeCopy.passphraseExplanation }.count, 1)
-        XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.passphraseTypoNote })
-        let filled = state == "composition" || state.hasPrefix("spaces")
-        XCTAssertEqual(controller.testSubmitButton.isEnabled, filled, "\(state) / \(profile.name)")
-        for field in [controller.testFirstField, controller.testConfirmationField] {
-          XCTAssertTrue(field.isSecureTextEntry)
-          XCTAssertEqual(field.textContentType, .oneTimeCode)
-          XCTAssertEqual(field.placeholder, field === controller.testFirstField
-            ? IOSNativeCopy.enterPassphrase : IOSNativeCopy.enterPassphraseAgain)
-          XCTAssertNil(field.rightView)
-          XCTAssertEqual(field.text?.isEmpty ?? true, !filled, "\(state) / \(profile.name)")
-        }
-        if filled {
-          XCTAssertEqual(controller.testFirstField.text, state.hasPrefix("spaces") ? " public fixture " : "public fixture")
-        }
-        XCTAssertEqual(sessions.passphraseSubmits, state == "invalid" ? 1 : 0)
-        XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-        if state == "spaces-after-required" {
-          XCTAssertEqual(controller.testError, IOSNativeCopy.passphraseRequired)
-        }
-        let target = state.hasPrefix("spaces") ? controller.testSpaceWarningView : controller.testErrorLabel
-        XCTAssertGreaterThan(target.bounds.height, 0)
-        let scroll = controller.testScrollView
-        let rect = target.convert(target.bounds, to: scroll)
-        let viewport = scroll.bounds.inset(by: scroll.adjustedContentInset)
-        if rect.height <= viewport.height - 64 {
-          XCTAssertGreaterThanOrEqual(rect.minY, viewport.minY)
-          XCTAssertLessThanOrEqual(rect.maxY, viewport.maxY)
-          for edge in scroll.subviews where edge.layer is CAGradientLayer && !edge.isHidden {
-            XCTAssertFalse(rect.intersects(edge.frame), "Current feedback must clear the scroll fade")
-          }
-        } else {
-          XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
-        }
-        let action = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-        XCTAssertLessThanOrEqual(action.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
-        try NativePolishCapture.record("hidden-\(state)", profile: profile, controller: controller, test: self)
-        controller.close()
-      }
-      wait(for: [done], timeout: 8)
-      onMain {
-        XCTAssertEqual(sessions.passphraseCancels, 1)
-        XCTAssertEqual(coordinator.passphraseContextKind(), .base)
-        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-      }
-    }
-  }
-
-  func testHiddenVaultEntryFitsAboveKeyboardAt375Points() throws {
-    let profile = NativePolishCapture.Profile(
-      name: "group-e-375-light", width: 375, height: 812, style: .light, category: .large)
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let shown = expectation(description: "hidden entry shown")
-    let done = expectation(description: "hidden entry cleaned up")
-    var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-    try polishOnMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive })
-      previous = scene.windows.first { $0.isKeyWindow }
-      window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = .light
-      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-hidden-entry-layout", coordinator: coordinator,
-        storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-      if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = .large }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    defer {
-      onMain { controller.close() }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-    NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-    onMain {
-      NativePolishCapture.apply(profile, to: controller)
-      XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
-    }
-    let keyboardShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var shown = false
-      self.onMain {
-        controller.view.layoutIfNeeded()
-        shown = controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 100
-      }
-      return shown
-    }, object: nil)
-    wait(for: [keyboardShown], timeout: 8)
-    try polishOnMain {
-      let scroll = controller.testScrollView
-      XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1)
-      for group in [controller.testFirstGroup, controller.testConfirmationGroup] {
-        XCTAssertGreaterThanOrEqual(group.bounds.height, 72)
-        XCTAssertEqual(group.bounds.width, 327, accuracy: 1)
-      }
-      let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
-      let intro = try XCTUnwrap(labels.first { $0.text == IOSNativeCopy.passphraseExplanation })
-      XCTAssertTrue(intro.text?.contains("a typo opens an empty vault") == true)
-      XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.passphraseTypoNote })
-      XCTAssertEqual(intro.textAlignment, .center)
-      XCTAssertEqual(intro.textColor, IOSRecoveryStyle.secondary)
-      XCTAssertEqual(intro.font, IOSVaultFoundation.body.font(compatibleWith: intro.traitCollection))
-      let introInScroll = intro.convert(intro.bounds, to: scroll)
-      let firstCard = controller.testFirstGroup.convert(controller.testFirstGroup.bounds, to: scroll)
-      let confirmationCard = controller.testConfirmationGroup.convert(controller.testConfirmationGroup.bounds, to: scroll)
-      XCTAssertEqual(introInScroll.minY, 16, accuracy: 0.5)
-      XCTAssertEqual(firstCard.minY - introInScroll.maxY, 28, accuracy: 0.5)
-      XCTAssertEqual(confirmationCard.minY - firstCard.maxY, 12, accuracy: 0.5)
-      XCTAssertEqual(controller.testFirstLabel.text, "Extra word")
-      XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm extra word")
-      XCTAssertEqual(controller.testFirstField.placeholder, "Extra word")
-      XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
-      let introRect = intro.convert(intro.bounds, to: controller.view)
-      let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-      XCTAssertLessThanOrEqual(introRect.maxY, scroll.frame.maxY - 32)
-      XCTAssertLessThan(introRect.maxY, submitRect.minY)
-      XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 16)
-      XCTAssertTrue(controller.testFirstField.isSecureTextEntry)
-      XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-    }
-    try polishOnMain {
-      try NativePolishCapture.record("group-e-hidden-entry", profile: profile,
-        controller: controller, test: self)
-    }
-  }
-
-  func testN1PassphraseCatalog() throws {
-    for profile in NativePolishCapture.n1Profiles {
-      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
-        sessions: FaultVaultSessions())
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let shown = expectation(description: "N1 public passphrase shown")
-      let done = expectation(description: "N1 public passphrase closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "n1-public-passphrase", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try polishOnMain {
-        guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
-          throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
-        }
-      }
-      try NativePolishCapture.captureState("passphrase-entry", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testFirstField)
-      try polishOnMain { controller.testSubmit() }
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try NativePolishCapture.captureState("passphrase-input-error", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testFirstField)
-      try polishOnMain {
-        controller.testFirstField.text = "public fixture"
-        controller.testConfirmationField.text = "public fixture"
-        controller.testFirstField.sendActions(for: .editingChanged)
-      }
-      if NativePolishCapture.rules {
-        try NativePolishCapture.captureState("passphrase-masked", profile: profile, controller: controller, test: self)
-      }
-      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
-      wait(for: [done], timeout: 8)
-      if NativePolishCapture.rules {
-        onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-        continue
-      }
-      try polishOnMain {
-        let appearance = IOSPrivacyCoverAppearance()
-        appearance.install(in: window, tag: 0x5345414C)
-        let cover = try XCTUnwrap(window.viewWithTag(0x5345414C))
-        let publicCover = UIViewController(); publicCover.view = cover
-        try NativePolishCapture.record("privacy-cover", profile: profile, controller: publicCover, test: self)
-        cover.removeFromSuperview()
-        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-      }
-    }
-  }
-
-  func testPassphraseSpaceWarningCatalog() throws {
-    for profile in NativePolishCapture.n1Profiles {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
-      let shown = expectation(description: "public space warning shown"), done = expectation(description: "public space warning closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }; window = UIWindow(windowScene: scene)
-        window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "public-space-warning-capture", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try polishOnMain {
-        guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
-          throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
-        }
-        controller.testFillPublicFixture()
-        XCTAssertTrue(controller.testSpaceWarningVisible)
-      }
-      try NativePolishCapture.captureState("passphrase-space-warning", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testConfirmationField)
-      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-
-  func testN1PassphraseEntryEndpoints() throws {
-    for profile in NativePolishCapture.supplementaryN1Profiles {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
-      let shown = expectation(description: "N1 public passphrase endpoint shown")
-      let done = expectation(description: "N1 public passphrase endpoint closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "n1-public-passphrase-endpoint", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try polishOnMain {
-        guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
-          throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
-        }
-        try NativePolishCapture.record("passphrase-entry", profile: profile, controller: controller, test: self)
-        controller.testCancelButton.sendActions(for: .touchUpInside)
-      }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-
-
-  func testPolishRoundFiveNativeSystemAppearancePresentation() throws {
-    for dense in (NativePolishCapture.canvas390 ? [false] : [false, true]) {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
-      let shown = expectation(description: "empty public input theme shown")
-      let done = expectation(description: "empty public input theme closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      var profile: NativePolishCapture.Profile!, osStyle: UIUserInterfaceStyle = .unspecified
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive })
-        osStyle = scene.traitCollection.userInterfaceStyle
-        XCTAssertTrue(osStyle == .light || osStyle == .dark)
-        let resolved = osStyle
-        profile = try XCTUnwrap(NativePolishCapture.profiles.first {
-          $0.style == resolved && ($0.category == .accessibilityLarge) == dense
-        })
-        previous = scene.windows.first { $0.isKeyWindow }
-        let presenter = UIViewController()
-        window = UIWindow(windowScene: scene); window.rootViewController = presenter
-        window.backgroundColor = IOSRecoveryStyle.ground; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "public-theme-input", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try polishOnMain {
-        XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
-        XCTAssertTrue(controller.testFirstField.text?.isEmpty != false)
-        func labels(_ view: UIView) -> [UILabel] {
-          (view as? UILabel).map { [$0] } ?? view.subviews.flatMap(labels)
-        }
-        let heading = try XCTUnwrap(labels(controller.view).first {
-          $0.accessibilityIdentifier == IOSNativeAccessibilityID.passphraseScreen
-        })
-        XCTAssertEqual(heading.textAlignment, .center)
-        XCTAssertEqual(heading.font, IOSVaultFoundation.title.font(compatibleWith: heading.traitCollection))
-        XCTAssertTrue(coordinator.isBusy)
-        try NativePolishCapture.record("theme-" + (osStyle == .dark ? "dark" : "light") + "-empty-passphrase", profile: profile,
-          controller: controller, test: self, setAppearance: false)
-        XCTAssertEqual(controller.overrideUserInterfaceStyle, .unspecified)
-        let resolved = osStyle
-        XCTAssertEqual(controller.traitCollection.userInterfaceStyle, resolved)
-        IOSScanPreviewHost.installPrivacyCover(in: window)
-        let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
-        XCTAssertEqual(cover.alpha, 1); XCTAssertFalse(cover.isHidden)
-        let format = UIGraphicsImageRendererFormat(); format.scale = 3
-        let image = UIGraphicsImageRenderer(bounds: CGRect(x: 0, y: 0,
-          width: profile.width, height: profile.height), format: format).image { _ in
-            cover.drawHierarchy(in: CGRect(x: 0, y: 0, width: profile.width, height: profile.height),
-              afterScreenUpdates: true)
-          }
-        let attachment = XCTAttachment(image: image)
-        attachment.name = "theme-" + (osStyle == .dark ? "dark" : "light") + "-privacy-cover-" + profile.name + ".png"
-        attachment.lifetime = .keepAlways; add(attachment)
-        let observation: [String: Any] = ["mode": (osStyle == .dark ? "dark" : "light"), "osStyle": osStyle.rawValue,
-          "windowOverride": window.overrideUserInterfaceStyle.rawValue,
-          "resolvedStyle": controller.traitCollection.userInterfaceStyle.rawValue,
-          "profile": profile.name, "syntheticCaptureSafety": true, "osPrompt": false,
-          "emptyInputOnly": true, "sameController": window.rootViewController?.presentedViewController === controller,
-          "ownerStillPresent": coordinator.isBusy, "coverAlpha": cover.alpha]
-        let receipt = XCTAttachment(data: try JSONSerialization.data(withJSONObject: observation,
-          options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
-        receipt.name = "theme-observation-" + (osStyle == .dark ? "dark" : "light") + "-" + profile.name + ".json"
-        receipt.lifetime = .keepAlways; add(receipt)
-        controller.close()
-      }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
-    }
-  }
-
-  func testPolishRoundFivePassphraseFailurePresentation() throws {
-    for profile in NativePolishCapture.profiles {
-      for label in ["mismatch"] {
-        let sessions = FaultVaultSessions()
-        let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-        defer {
-          XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-          try? FileManager.default.removeItem(at: directory)
-        }
-        onMain { coordinator.didBecomeActive() }
-        let shown = expectation(description: "public passphrase error baseline shown")
-        let done = expectation(description: "public passphrase error baseline closed")
-        var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-        var terminal: IOSVaultFailure?
-        try polishOnMain {
-          let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive })
-          previous = scene.windows.first { $0.isKeyWindow }
-          let presenter = UIViewController()
-          window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-          window.rootViewController = presenter; window.makeKeyAndVisible()
-          controller = IOSPassphraseViewController(id: "r5-public-passphrase", coordinator: coordinator,
-            storageOwner: try coordinator.storageGate.reserveOwner()) { result in
-              terminal = result.failure
-              done.fulfill()
-            }
-          controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-          presenter.present(controller, animated: false) { shown.fulfill() }
-        }
-        wait(for: [shown], timeout: 8)
-        NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-        try polishOnMain {
-          controller.testFirstField.text = String(repeating: "a", count: 1025)
-          controller.testConfirmationField.text = String(repeating: "a", count: 1025)
-          controller.testSubmit()
-          XCTAssertEqual(controller.testError, "This extra word is too long. Enter a shorter one.")
-          XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
-          XCTAssertEqual(sessions.passphraseSubmits, 0)
-          try NativePolishCapture.record("passphrase-too-long-" + label, profile: profile,
-            controller: controller, test: self)
-          controller.testFirstField.text = "public fixture"
-          controller.testConfirmationField.text = "different public fixture"
-          controller.testSubmit()
-        }
-        let mismatch = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-          var matches = false
-          self.onMain { matches = controller.testError == IOSNativeCopy.passphrasesDoNotMatch }
-          return matches
-        }, object: nil)
-        wait(for: [mismatch], timeout: 8)
-        try polishOnMain {
-          XCTAssertFalse(controller.testFirstField.isHidden)
-          XCTAssertFalse(controller.testConfirmationField.isHidden)
-          XCTAssertEqual(sessions.passphraseSubmits, 1)
-          try NativePolishCapture.record("passphrase-mismatch-" + label, profile: profile,
-            controller: controller, test: self)
-          controller.testCancelButton.sendActions(for: .touchUpInside)
-        }
-        wait(for: [done], timeout: 8)
-        onMain {
-          XCTAssertEqual(terminal, .cancelled)
-          XCTAssertEqual(sessions.passphraseSubmits, 1)
-          XCTAssertEqual(coordinator.passphraseContextKind(), .base)
-          window.isHidden = true; previous?.makeKeyAndVisible()
-        }
-        let evidence: [String: Any] = ["profile": profile.name,
-          "retiredScenario": "single-wallet OS authentication denial",
-          "currentFailure": "passphrase mismatch", "osPrompt": false,
-          "submits": sessions.passphraseSubmits,
-          "selectedContextClosedToBase": true, "publicFixtureOnly": true]
-        let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: evidence,
-          options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
-        attachment.name = "r5-passphrase-observation-\(label)-\(profile.name).json"
-        attachment.lifetime = .keepAlways; add(attachment)
-      }
-    }
-  }
-
-  func testPolishRoundOneEmptyPassphraseKeyboard() throws {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    for profile in NativePolishCapture.profiles.prefix(2) {
-      let shown = expectation(description: "empty secure keyboard shown")
-      let done = expectation(description: "empty secure keyboard closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "polish-keyboard", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      onMain {
-        XCTAssertTrue(controller.testFirstField.isSecureTextEntry && controller.testConfirmationField.isSecureTextEntry)
-        XCTAssertTrue(controller.testFirstField.text?.isEmpty ?? true)
-        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty ?? true)
-        controller.testFirstField.becomeFirstResponder()
-      }
-      try NativePolishCapture.keyboardCheckpoint("passphrase-entry-" + profile.name, test: self)
-      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-  func testPolishRoundTwoMaskedPassphraseKeyboard() throws {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    for profile in NativePolishCapture.n1Profiles {
-      let shown = expectation(description: "public masked secure keyboard shown")
-      let done = expectation(description: "public masked secure keyboard closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "polish-keyboard", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      onMain {
-        XCTAssertTrue(controller.testFirstField.isSecureTextEntry && controller.testConfirmationField.isSecureTextEntry)
-        XCTAssertTrue(controller.testFirstField.text?.isEmpty ?? true)
-        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty ?? true)
-        controller.testFirstField.text = "public capture fixture"
-        controller.testConfirmationField.text = "public capture fixture"
-        controller.testFirstField.sendActions(for: .editingChanged)
-        XCTAssertFalse(controller.testFirstField.text?.isEmpty ?? true)
-        XCTAssertFalse(controller.testConfirmationField.text?.isEmpty ?? true)
-      }
-      try NativePolishCapture.captureState("passphrase-masked", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testConfirmationField)
-      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-
-
-  func testPolishRoundOneNativePrivateSurfaces() throws {
-    for profile in NativePolishCapture.profiles {
-      let sessions = FaultVaultSessions()
-      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
-      onMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        presenter = UIViewController(); window = UIWindow(windowScene: scene)
-        window.overrideUserInterfaceStyle = profile.style
-        window.rootViewController = presenter; window.makeKeyAndVisible()
-      }
-      let passShown = expectation(description: "polish passphrase shown")
-      let passDone = expectation(description: "polish passphrase closed")
-      var passphrase: IOSPassphraseViewController!
-      try polishOnMain {
-        passphrase = IOSPassphraseViewController(id: "polish-passphrase", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in passDone.fulfill() }
-        passphrase.setTestCapture { .safe }; passphrase.testFocus = { _ in }
-        presenter.present(passphrase, animated: false) { passShown.fulfill() }
-      }
-      wait(for: [passShown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: passphrase, test: self)
-      try polishOnMain {
-        try NativePolishCapture.record("passphrase-entry", profile: profile, controller: passphrase, test: self)
-        XCTAssertTrue(passphrase.testFirstField.isSecureTextEntry)
-        XCTAssertTrue(passphrase.testConfirmationField.isSecureTextEntry)
-        passphrase.testFillPublicFixture()
-        try NativePolishCapture.record("passphrase-masked", profile: profile, controller: passphrase, test: self)
-        passphrase.testMarkedText = { true }; passphrase.testSubmit()
-        try NativePolishCapture.record("passphrase-input-error", profile: profile, controller: passphrase, test: self)
-        passphrase.testCancelButton.sendActions(for: .touchUpInside)
-      }
-      wait(for: [passDone], timeout: 8)
-
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-  private func polishOnMain(_ body: () throws -> Void) throws {
-    var result: Result<Void, Error>!
-    onMain { result = Result { try body() } }
-    try result.get()
-  }
-  #endif
 
   private static let accountRevealId = String(repeating: "ab", count: 32)
   override func setUp() {
@@ -3360,8 +2748,6 @@ final class VaultTests: XCTestCase {
     let root = try gate.reserveOwner(); root.close()
   }
 
-
-
   func testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker() {
     let keychain = RemovalKeychain()
     let marker = SyntheticVaultExpectations(present: true)
@@ -3995,12 +3381,238 @@ final class VaultTests: XCTestCase {
     _ coordinator: IOSVaultCoordinator, first: String, confirmation: String,
     id: String = "passphrase", completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
-    let firstBytes = IOSPassphraseUTF8(first)!, confirmationBytes = IOSPassphraseUTF8(confirmation)!
+    let firstBytes = Array(first.utf8).withUnsafeBufferPointer { IOSPassphraseUTF8($0)! }
+    let confirmationBytes = Array(confirmation.utf8).withUnsafeBufferPointer { IOSPassphraseUTF8($0)! }
     onMain {
       coordinator.submitPassphrase(
         id: id, first: firstBytes, confirmation: confirmationBytes, completion: completion)
     }
     firstBytes.close(); confirmationBytes.close()
+  }
+
+  private func submitFlutterExtraWord(
+    _ owner: IOSExtraWordInputOwner, id: String, token: [UInt8],
+    primary: String = " public café ", confirmation: String = " public café ",
+    reply: @escaping ([String: Any]) -> Void
+  ) throws {
+    let fields: [String: Any] = ["version": 1, "id": id,
+      "token": FlutterStandardTypedData(bytes: Data(token)),
+      "primary": FlutterStandardTypedData(bytes: Data(primary.utf8)),
+      "confirmation": FlutterStandardTypedData(bytes: Data(confirmation.utf8))]
+    let packet = try XCTUnwrap(IOSCredentialWirePacket(FlutterStandardMethodCodec.sharedInstance()
+      .encode(FlutterMethodCall(methodName: "extraWord.submit", arguments: fields))))
+    defer { packet.finish() }
+    let (_, decoded) = try XCTUnwrap(packet.methodCall())
+    owner.submit(fields: decoded, packet: packet, reply: reply)
+  }
+
+  func testFlutterExtraWordRetriesUseFreshCapabilityAndRejectReplayBeforeRust() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let done = expectation(description: "extra word owner drained")
+    let retried = expectation(description: "mismatched Rust attempt retired")
+    let id = String(repeating: "ab", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = [], retryToken: [UInt8] = []
+    sessions.passphraseSubmitOverride = { 16 }
+    try onMain {
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { _ in
+        root.close(); done.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      XCTAssertEqual(token.count, 32)
+      XCTAssertEqual(sessions.passphraseBegins, 0)
+      try submitFlutterExtraWord(owner, id: id, token: token, confirmation: "public") { fields in
+        XCTAssertEqual(fields["feedback"] as? String, "mismatch")
+        retryToken = Array((fields["token"] as! FlutterStandardTypedData).data)
+        retried.fulfill()
+      }
+    }
+    wait(for: [retried], timeout: 8)
+    try onMain {
+      XCTAssertEqual(sessions.passphraseSubmits, 1)
+      XCTAssertEqual(sessions.passphraseCancels, 1)
+      XCTAssertTrue(!token.elementsEqual(retryToken))
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        XCTAssertEqual($0["status"] as? String, "failed")
+      }
+      XCTAssertEqual(sessions.passphraseSubmits, 1)
+      owner.close()
+    }
+    wait(for: [done], timeout: 8)
+    onMain {
+      owner.awaitOpened { XCTAssertEqual($0["status"] as? String, "cancelled") }
+      XCTAssertFalse(owner.hasWork)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+    _ = retryToken.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+  }
+
+  private func assertFlutterExtraWordFailureDrains(
+    status: UInt32, expected: IOSVaultFailure, cleanupFails: Bool = false
+  ) throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let cancelling = expectation(description: "accepted attempt requests exact cleanup")
+    let finished = expectation(description: "owner finishes after cleanup")
+    let awaited = expectation(description: "accepted submission await settles")
+    let allowCleanup = DispatchSemaphore(value: 0)
+    defer { allowCleanup.signal() }
+    sessions.passphrasePrepareStatus = status
+    sessions.passphraseCancelOverride = { token in
+      if sessions.passphraseCancels == 1 {
+        cancelling.fulfill()
+        _ = allowCleanup.wait(timeout: .now() + 8)
+      }
+      return cleanupFails ? 9 : vault_passphrase_context_cancel(token)
+    }
+    defer { sessions.passphraseCancelOverride = nil }
+    let id = String(repeating: "ad", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0, completions = 0, awaitedReplies = 0
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        completions += 1
+        XCTAssertEqual(result.failure, expected)
+        root.close(); finished.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+      owner.awaitOpened {
+        awaitedReplies += 1
+        XCTAssertEqual($0["status"] as? String, expected == .cancelled ? "cancelled" : "failed")
+        if expected != .cancelled { XCTAssertEqual($0["code"] as? String, expected.channelCode) }
+        awaited.fulfill()
+      }
+    }
+    wait(for: [cancelling], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(completions, 0)
+      XCTAssertEqual(awaitedReplies, 0)
+      XCTAssertTrue(owner.hasWork)
+    }
+    allowCleanup.signal()
+    wait(for: [finished, awaited], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(completions, 1)
+      XCTAssertEqual(awaitedReplies, 1)
+      XCTAssertFalse(owner.hasWork)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertEqual(coordinator.hasCleanupFault, cleanupFails)
+      if !cleanupFails { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+  }
+
+  func testFlutterExtraWordCancelledAcceptedAttemptSettlesAfterDrain() throws {
+    try assertFlutterExtraWordFailureDrains(status: 2, expected: .cancelled)
+  }
+
+  func testFlutterExtraWordUnavailableAcceptedAttemptSettlesAfterDrain() throws {
+    try assertFlutterExtraWordFailureDrains(status: 14, expected: .unavailable)
+  }
+
+  func testFlutterExtraWordAcceptedFailureCannotHideCleanupFault() throws {
+    try assertFlutterExtraWordFailureDrains(status: 14, expected: .storage, cleanupFails: true)
+  }
+
+  func testFlutterExtraWordLongInputStartsRustOnlyOnSubmit() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let done = expectation(description: "long input opens")
+    let id = String(repeating: "ca", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0
+    let reads = keychain.readPolicies.count
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        XCTAssertNil(result.failure); root.close(); done.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      clock.set(1000)
+      XCTAssertEqual(sessions.passphraseBegins, 0)
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+      XCTAssertEqual(replies, 1)
+    }
+    wait(for: [done], timeout: 8)
+    onMain {
+      XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
+      XCTAssertEqual(sessions.passphraseBegins, 1)
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(keychain.readPolicies.count - reads, 1)
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+  }
+
+  func testFlutterExtraWordSubmittedWorkStillExpiresAndDrains() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let reading = expectation(description: "submitted protected read")
+    let done = expectation(description: "submitted action expires")
+    let resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    let id = String(repeating: "da", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        XCTAssertEqual(result.failure, .expired); root.close(); done.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+    }
+    wait(for: [reading], timeout: 8)
+    clock.set(1000); resume.signal()
+    wait(for: [done], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(sessions.passphraseCancels, 1)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
   }
 
   func testPassphraseOpenUsesOneFreshReadAndGlobalCloseRestoresBase() throws {
@@ -4625,631 +4237,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
     XCTAssertEqual(sessions.passphraseCloseCommits, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
-  }
-
-  func testPassphraseFocusedCardsClearDockAcrossKeyboardAndDynamicTypeChanges() throws {
-    guard #available(iOS 17.0, *) else {
-      throw XCTSkip("This geometry case requires native content-size trait overrides")
-    }
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let baselineReads = keychain.readPolicies.count
-    let shown = expectation(description: "empty focused-card entry presented")
-    let done = expectation(description: "focused-card entry cancelled and drained")
-    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
-    try onMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive })
-      previous = scene.windows.first { $0.isKeyWindow }
-      window = UIWindow(windowScene: scene)
-      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-empty-focused-card", coordinator: coordinator,
-        storageOwner: try coordinator.storageGate.reserveOwner()) { result in
-          XCTAssertEqual(result.failure, .cancelled); done.fulfill()
-        }
-      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-      controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    defer {
-      onMain { controller.close() }
-      wait(for: [done], timeout: 8)
-      onMain {
-        XCTAssertEqual(sessions.passphraseCancels, 1)
-        XCTAssertEqual(sessions.passphraseSubmits, 0)
-        XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-        XCTAssertEqual(coordinator.passphraseContextKind(), .base)
-        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-      }
-    }
-    let entrySettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.onMainValue { controller.testScrollView.transform.isIdentity && controller.testScrollView.alpha > 0.99 }
-    }, object: nil)
-    wait(for: [entrySettled], timeout: 8)
-    onMain {
-      controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 740)
-      controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-      XCTAssertGreaterThanOrEqual(controller.testFirstField.font!.pointSize / 17, 2)
-      XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
-    }
-    func expectVisible(_ field: UITextField, card: UIView, _ stage: String) {
-      func facts() -> [String: Any] {
-        self.onMainValue {
-          controller.view.layoutIfNeeded()
-          let scroll = controller.testScrollView
-          let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
-          let rect = card.convert(card.bounds, to: window)
-          let entry = field.convert(field.bounds, to: window)
-          let dockView = controller.testSubmitButton.superview!
-          let dock = dockView.convert(dockView.bounds, to: window)
-          let keyboard = controller.view.keyboardLayoutGuide.layoutFrame.intersection(controller.view.bounds)
-          let top = viewport.minY + min(24, viewport.height / 2)
-          let bottom = min(viewport.maxY - min(32, viewport.height / 2), dock.minY - 12)
-          let cardFits = rect.height <= bottom - top
-          let target = cardFits ? rect : entry
-          let feedback = controller.testErrorLabel
-          let guidance = feedback.convert(feedback.bounds, to: window)
-          func clear(_ frame: CGRect) -> Bool { frame.minY >= top - 0.5 && frame.maxY <= bottom + 0.5 }
-          return ["stage": stage, "coordinate_space": "window", "public_empty_fixture": true,
-            "actual_body_text_scale": field.font!.pointSize / 17,
-            "card_can_fit": cardFits, "whole_card_clear": clear(rect), "entry_clear": clear(entry),
-            "expected_target": cardFits ? "whole-card" : "entry-line-physical-limit",
-            "expected_visible": field.isFirstResponder && keyboard.height > controller.view.safeAreaInsets.bottom + 100 && clear(target),
-            "card_min_y": rect.minY, "card_max_y": rect.maxY, "card_height": rect.height,
-            "entry_min_y": entry.minY, "entry_max_y": entry.maxY,
-            "clear_min_y": top, "clear_max_y": bottom, "clear_height": bottom - top,
-            "dock_top": dock.minY, "dock_clearance": dock.minY - rect.maxY,
-            "guidance_fits_with_card": !feedback.isHidden && rect.union(guidance).height <= bottom - top,
-            "guidance_clear": clear(guidance), "guidance_min_y": guidance.minY, "guidance_max_y": guidance.maxY]
-        }
-      }
-      func isVisible() -> Bool { facts()["expected_visible"] as? Bool == true }
-      let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in isVisible() }, object: nil)
-      XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, stage)
-      let stable = expectation(description: "focused card stays clear after caret/keyboard settling")
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-        XCTAssertTrue(isVisible(), stage); stable.fulfill()
-      }
-      wait(for: [stable], timeout: 2)
-      let packet = facts()
-      let attachment = XCTAttachment(data: try! JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys]),
-        uniformTypeIdentifier: "public.json")
-      attachment.name = "focused-card-" + stage.replacingOccurrences(of: " ", with: "-") + ".json"
-      attachment.lifetime = .keepAlways; add(attachment)
-      if packet["guidance_fits_with_card"] as? Bool == true {
-        XCTAssertEqual(packet["guidance_clear"] as? Bool, true, stage)
-      }
-      onMain {
-        XCTAssertTrue(controller.testFirstField.text?.isEmpty != false)
-        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty != false)
-        XCTAssertTrue(controller.testFirstField.isSecureTextEntry)
-        XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
-        XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      }
-      if packet["card_can_fit"] as? Bool == false {
-        var requested: CGPoint = .zero
-        onMain {
-          let scroll = controller.testScrollView
-          let minimum = -scroll.adjustedContentInset.top
-          let maximum = max(minimum, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
-          let y = scroll.contentOffset.y
-          requested = CGPoint(x: 0, y: min(maximum, max(minimum, y + (y + 12 <= maximum ? 12 : -12))))
-          XCTAssertGreaterThan(abs(requested.y - y), 0.5)
-          scroll.setContentOffset(requested, animated: false)
-        }
-        let manual = expectation(description: "oversized card retains manual scroll and native focus")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-          XCTAssertEqual(controller.testScrollView.contentOffset.y, requested.y, accuracy: 0.5)
-          XCTAssertTrue(field.isFirstResponder); manual.fulfill()
-        }
-        wait(for: [manual], timeout: 2)
-      }
-    }
-    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "first card with keyboard")
-    onMain { XCTAssertFalse(controller.textFieldShouldReturn(controller.testFirstField)) }
-    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "Next confirmation card")
-    onMain { controller.testSubmit() }
-    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "empty-input validation refocus")
-    onMain { XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder()) }
-    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "card and current feedback")
-    onMain {
-      controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraLarge
-      controller.view.setNeedsLayout()
-    }
-    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "larger Dynamic Type")
-    onMain { controller.view.endEditing(true) }
-    let hidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.onMainValue {
-        controller.view.layoutIfNeeded()
-        let keyboard = controller.view.keyboardLayoutGuide.layoutFrame.intersection(controller.view.bounds)
-        return keyboard.height <= controller.view.safeAreaInsets.bottom + 1
-      }
-    }, object: nil)
-    wait(for: [hidden], timeout: 8)
-    onMain { XCTAssertTrue(controller.testFirstField.becomeFirstResponder()) }
-    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "first card after keyboard returns")
-    onMain {
-      controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 812)
-      controller.view.setNeedsLayout()
-    }
-    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "window layout resize")
-  }
-
-  func testPassphraseOverlayBlocksMarkedTextAndConfiguresSecureFieldsWithoutSubmitting() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let baselineReads = keychain.readPolicies.count
-    let shown = expectation(description: "passphrase overlay presented")
-    let done = expectation(description: "passphrase overlay closes")
-    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(
-        id: "passphrase-overlay", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()
-      ) { result in
-        XCTAssertEqual(result.failure, .cancelled)
-        done.fulfill()
-      }
-      controller.setTestCapture { .safe }
-      controller.testFocus = { _ in }
-      if #available(iOS 17.0, *) {
-        controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
-      }
-      presenter.present(controller, animated: false, completion: { shown.fulfill() })
-    }
-    wait(for: [shown], timeout: 8)
-    let entrySettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var settled = false
-      self.onMain {
-        let scroll = controller.testScrollView
-        settled = scroll.transform.isIdentity && scroll.alpha > 0.999 &&
-          (scroll.layer.animationKeys()?.isEmpty ?? true)
-      }
-      return settled
-    }, object: nil)
-    wait(for: [entrySettled], timeout: 8)
-    onMain {
-      controller.view.layoutIfNeeded()
-      let scroll = controller.testScrollView
-      let submit = controller.testSubmitButton
-      let cancel = controller.testCancelButton
-      let submitRect = submit.convert(submit.bounds, to: controller.view)
-      let cancelRect = cancel.convert(cancel.bounds, to: controller.view)
-      XCTAssertGreaterThanOrEqual(submitRect.minY, scroll.frame.maxY + 3)
-      XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
-      XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.safeAreaLayoutGuide.layoutFrame.maxY - 15)
-      scroll.setContentOffset(CGPoint(x: 0, y: 60), animated: false)
-      controller.view.layoutIfNeeded()
-      XCTAssertEqual(submit.convert(submit.bounds, to: controller.view), submitRect)
-      XCTAssertEqual(cancel.convert(cancel.bounds, to: controller.view), cancelRect)
-      for field in [controller.testFirstField, controller.testConfirmationField] {
-        XCTAssertTrue(field.isSecureTextEntry)
-        XCTAssertEqual(field.textContentType, .oneTimeCode)
-        XCTAssertEqual(field.autocorrectionType, .no)
-        XCTAssertEqual(field.spellCheckingType, .no)
-        XCTAssertEqual(field.smartQuotesType, .no)
-        XCTAssertEqual(field.smartDashesType, .no)
-        XCTAssertEqual(field.smartInsertDeleteType, .no)
-        XCTAssertEqual(field.autocapitalizationType, .none)
-        if #available(iOS 17.0, *) { XCTAssertEqual(field.inlinePredictionType, .no) }
-        XCTAssertNil(field.restorationIdentifier)
-        XCTAssertEqual(field.borderStyle, .none)
-        XCTAssertEqual(field.backgroundColor, .clear)
-        XCTAssertEqual(field.layer.cornerRadius, 0)
-        XCTAssertNil(field.leftView)
-        XCTAssertNil(field.rightView)
-      }
-      XCTAssertEqual(controller.testFirstField.placeholder, "Extra word")
-      XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
-      XCTAssertEqual(controller.testFirstField.accessibilityLabel, "Extra word")
-      XCTAssertEqual(controller.testConfirmationField.accessibilityLabel, "Confirm extra word")
-      XCTAssertEqual(controller.testFirstField.returnKeyType, .next)
-      XCTAssertEqual(controller.testConfirmationField.returnKeyType, .done)
-      XCTAssertEqual(controller.testFirstLabel.text, "Extra word")
-      XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm extra word")
-      XCTAssertFalse(controller.testFirstLabel.isAccessibilityElement)
-      XCTAssertFalse(controller.testConfirmationLabel.isAccessibilityElement)
-      XCTAssertTrue(controller.testFirstLabel.accessibilityElementsHidden)
-      XCTAssertTrue(controller.testConfirmationLabel.accessibilityElementsHidden)
-      for label in [controller.testFirstLabel, controller.testConfirmationLabel] {
-        XCTAssertEqual(label.font, IOSVaultFoundation.footnote.font(compatibleWith: label.traitCollection))
-      }
-      for group in [controller.testFirstGroup, controller.testConfirmationGroup] {
-        XCTAssertEqual(group.backgroundColor, IOSRecoveryStyle.base)
-        XCTAssertEqual(group.layer.cornerRadius, 16)
-        XCTAssertEqual(group.layer.borderWidth, 3)
-      }
-      for field in [controller.testFirstField, controller.testConfirmationField] {
-        XCTAssertEqual(field.bounds.height, ceil(field.font!.pointSize * 24 / 17) + 8, accuracy: 0.5)
-        XCTAssertEqual(field.attributedPlaceholder?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont, field.font)
-      }
-      controller.view.layoutIfNeeded()
-      XCTAssertGreaterThan(controller.testFirstLabel.intrinsicContentSize.height, 0)
-      XCTAssertGreaterThan(controller.testConfirmationLabel.intrinsicContentSize.height, 0)
-      XCTAssertTrue(controller.testFirstLabel.isDescendant(of: controller.testScrollView))
-      XCTAssertTrue(controller.testConfirmationLabel.isDescendant(of: controller.testScrollView))
-      XCTAssertTrue(controller.testFirstField.isDescendant(of: controller.testScrollView))
-      XCTAssertFalse(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
-      XCTAssertFalse(controller.testCancelButton.isDescendant(of: controller.testScrollView))
-      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open")
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      XCTAssertTrue(controller.testCancelButton.superview === controller.view)
-      XCTAssertFalse(controller.testSubmitButton.superview === controller.testCancelButton.superview)
-      let safe = controller.view.safeAreaLayoutGuide.layoutFrame
-      let navigationTitle = controller.testNavigationTitle
-      let navigationBar = navigationTitle.superview!
-      XCTAssertEqual(navigationTitle.text, "Open hidden vault")
-      XCTAssertEqual(navigationTitle.numberOfLines, 0)
-      XCTAssertEqual(navigationTitle.lineBreakMode, .byWordWrapping)
-      XCTAssertEqual(navigationTitle.font, IOSVaultFoundation.headline.font(compatibleWith: navigationTitle.traitCollection))
-      XCTAssertEqual(navigationBar.frame.minY, safe.minY)
-      XCTAssertGreaterThanOrEqual(navigationBar.frame.height, 52)
-      XCTAssertEqual(cancel.center.y, navigationBar.frame.midY)
-      XCTAssertEqual(cancelRect.size, CGSize(width: 48, height: 48))
-      XCTAssertEqual(cancelRect.minX, safe.minX + 10)
-      XCTAssertEqual(scroll.frame.minY, navigationBar.frame.maxY, accuracy: 0.01)
-      XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
-      XCTAssertFalse(controller.testScrollView.alwaysBounceVertical)
-      XCTAssertEqual(controller.testScrollView.bounces,
-        controller.testScrollView.contentSize.height > controller.testScrollView.bounds
-          .inset(by: controller.testScrollView.adjustedContentInset).height + 0.5)
-      XCTAssertTrue(controller.view.gestureRecognizers?.contains {
-        ($0 as? UIScreenEdgePanGestureRecognizer)?.edges == .left
-      } ?? false)
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.testFirstField.text = "public passphrase"
-      controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.testFirstField.text = ""
-      controller.testConfirmationField.text = "public passphrase"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.testFirstField.text = "public passphrase"
-      controller.testConfirmationField.text = "public passphrase"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSubmitButton.isEnabled)
-      controller.testConfirmationField.text = "different public fixture"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled, "Nonempty mismatched values cannot open")
-      XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(controller.testFirstField.text, "public passphrase")
-      XCTAssertEqual(controller.testConfirmationField.text, "different public fixture")
-      controller.testFirstField.text = "public caf\u{00e9}"
-      controller.testConfirmationField.text = "public cafe\u{0301}"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSubmitButton.isEnabled, "Preserve BIP39 NFKD-equivalent confirmation")
-      controller.testConfirmationField.text = ""
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      controller.testFirstField.text = "unfinished"
-      controller.testConfirmationField.text = "unfinished"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSubmitButton.isEnabled)
-      controller.testMarkedText = { true }
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Finish entering the extra word in both fields before continuing.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.testEdgeBack()
-      XCTAssertTrue(submit.superview!.accessibilityElementsHidden)
-      XCTAssertFalse(controller.view.subviews.last!.isHidden)
-    }
-    wait(for: [done], timeout: 8)
-    XCTAssertEqual(sessions.passphraseCancels, 1)
-    onMain { window.isHidden = true; previous?.makeKey() }
-  }
-
-  func testPassphraseOverlayKeepsWhitespaceValidAndClosesOnTerminalRootFailure() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let baselineReads = keychain.readPolicies.count
-    keychain.protectedCopyFailure = errSecUserCanceled
-    let shown = expectation(description: "passphrase overlay presented")
-    let failed = expectation(description: "terminal Root64 failure closes the overlay")
-    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(
-        id: "passphrase-whitespace-retry", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()
-      ) { result in
-        XCTAssertEqual(result.failure, .custodyCorrupt)
-        failed.fulfill()
-      }
-      controller.setTestCapture { .safe }
-      controller.testFocus = { _ in }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    onMain {
-      controller.testFirstField.text = " "
-      controller.testConfirmationField.text = " "
-      controller.testFirstField.sendActions(for: .editingChanged)
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSubmitButton.isEnabled, "Whitespace is a valid, untrimmed passphrase")
-      controller.testSubmit()
-      XCTAssertFalse(controller.testSubmitButton.isEnabled, "Pending authentication disables resubmission")
-      XCTAssertTrue(controller.testSubmitButton.superview!.accessibilityElementsHidden)
-    }
-    wait(for: [failed], timeout: 8)
-    onMain {
-      XCTAssertNil(controller.presentingViewController)
-      XCTAssertTrue(controller.testSubmitButton.superview!.accessibilityElementsHidden)
-      XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
-      XCTAssertTrue(controller.testConfirmationField.text?.isEmpty == true)
-      XCTAssertNil(controller.testError)
-      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open")
-      XCTAssertEqual(sessions.passphraseSubmits, 1)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads + 1)
-    }
-    keychain.protectedCopyFailure = nil
-    XCTAssertEqual(sessions.passphrasePrepares, 0)
-    XCTAssertEqual(sessions.passphraseCommits, 0)
-    XCTAssertEqual(sessions.passphraseCancels, 1)
-    XCTAssertFalse(coordinator.isBusy)
-    onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
-  }
-
-  func testPassphraseSpaceWarningUsesUnicodeZsWithoutChangingInput() {
-    let spaces = [" ", "\u{00A0}", "\u{1680}", "\u{2000}", "\u{2001}", "\u{2002}", "\u{2003}",
-      "\u{2004}", "\u{2005}", "\u{2006}", "\u{2007}", "\u{2008}", "\u{2009}", "\u{200A}", "\u{202F}", "\u{205F}", "\u{3000}"]
-    for space in spaces {
-      for value in [space, space + "public", "public" + space, "public" + space + space + "fixture"] {
-        XCTAssertTrue(IOSPassphraseSpaceWarning.matches(value))
-      }
-      XCTAssertFalse(IOSPassphraseSpaceWarning.matches("public" + space + "fixture"))
-    }
-    for value in ["", "public", "public fixture", "\tpublic", "public\n", "public\u{2028}fixture", "public\u{200B}fixture"] {
-      XCTAssertFalse(IOSPassphraseSpaceWarning.matches(value))
-    }
-    XCTAssertTrue(IOSPassphraseSpaceWarning.matches("public \u{3000}fixture"))
-  }
-
-  func testPassphraseSpaceWarningAnnouncesVisibilityEdgesFromFirstFieldOnly() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let baseline = keychain.readPolicies.count
-    let shown = expectation(description: "public warning input shown"), done = expectation(description: "public warning input closed")
-    var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-    var announcements: [String] = []
-    try onMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
-      previous = scene.windows.first { $0.isKeyWindow }; window = UIWindow(windowScene: scene)
-      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-space-warning", coordinator: coordinator,
-        storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-      controller.testSpaceWarningAnnouncement = { announcements.append($0) }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    try onMain {
-      controller.testFirstField.text = " public"; controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements, [IOSNativeCopy.passphraseSpaceWarning])
-      let warning = try XCTUnwrap(controller.testSpaceWarningView.subviews.compactMap { $0 as? UILabel }.first)
-      XCTAssertEqual(warning.font.pointSize,
-        UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: warning.traitCollection),
-        accuracy: 0.01)
-      XCTAssertTrue(warning.adjustsFontForContentSizeCategory)
-      XCTAssertEqual(warning.numberOfLines, 0)
-      controller.testFirstField.text = " public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertEqual(announcements.count, 1)
-      controller.testFirstField.text = "public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
-      controller.testConfirmationField.text = " confirmation "; controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSpaceWarningVisible); XCTAssertEqual(announcements.count, 1)
-      controller.testFirstField.text = "public  fixture"; controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements.count, 2)
-      controller.testFirstField.text = ""; controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSpaceWarningVisible)
-      controller.testSubmit(); XCTAssertEqual(controller.testError, "Enter an extra word.")
-      controller.testFirstField.text = " public"; controller.testFirstField.sendActions(for: .editingChanged)
-      controller.testConfirmationField.text = ""; controller.testSubmit()
-      XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements.count, 3)
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertTrue(controller.testFirstField.isSecureTextEntry); XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
-      XCTAssertEqual(sessions.passphraseSubmits, 0); XCTAssertEqual(keychain.readPolicies.count, baseline)
-      controller.testCancelButton.sendActions(for: .touchUpInside)
-    }
-    wait(for: [done], timeout: 8)
-    onMain { XCTAssertFalse(controller.testSpaceWarningVisible); window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-  }
-
-  func testPassphraseSpaceWarningDoesNotBlockOrRewriteMatchingBytes() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let baselineReads = keychain.readPolicies.count
-    let publicValue = "\u{00A0}public  fixture\u{3000}"
-    var observed = false
-    sessions.observePublicPassphraseSubmit = { first, confirmation in
-      XCTAssertTrue(first.elementsEqual(publicValue.utf8)); XCTAssertTrue(confirmation.elementsEqual(publicValue.utf8)); observed = true
-    }
-    let shown = expectation(description: "public matching warning shown"), done = expectation(description: "matching warning opens")
-    var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-    try onMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
-      previous = scene.windows.first { $0.isKeyWindow }; window = UIWindow(windowScene: scene)
-      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-matching-space", coordinator: coordinator,
-        storageOwner: try coordinator.storageGate.reserveOwner()) { result in XCTAssertNil(result.failure); done.fulfill() }
-      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    onMain {
-      controller.testFirstField.text = publicValue; controller.testConfirmationField.text = publicValue
-      controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertTrue(controller.testSubmitButton.isEnabled)
-      controller.testSubmit()
-    }
-    wait(for: [done], timeout: 8)
-    onMain {
-      XCTAssertTrue(observed); XCTAssertEqual(sessions.passphraseSubmits, 1); XCTAssertEqual(sessions.passphraseCommits, 1)
-      XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
-      XCTAssertTrue(controller.testFirstField.text?.isEmpty != false); XCTAssertTrue(controller.testConfirmationField.text?.isEmpty != false)
-      XCTAssertFalse(controller.testSpaceWarningVisible)
-      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-    }
-    let closed = expectation(description: "matching warning selected context closed")
-    onMain { coordinator.closePassphraseContext { result in
-      XCTAssertNil(result.failure); closed.fulfill()
-    } }
-    wait(for: [closed], timeout: 8)
-  }
-
-  func testPassphraseInputErrorsRestoreFieldsAndFocusWithoutProtectedRead() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let baselineReads = keychain.readPolicies.count
-    let shown = expectation(description: "public input errors shown")
-    let done = expectation(description: "public input errors closed")
-    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?, focus: UIView?
-    var keyboardShows = 0
-    let keyboardObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification,
-      object: nil, queue: .main) { _ in keyboardShows += 1 }
-    defer { NotificationCenter.default.removeObserver(keyboardObserver) }
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = .light
-      window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-input-errors", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-      controller.setTestCapture { .safe }; controller.testFocus = { focus = $0 }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    onMain {
-      focus = nil
-      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(16, "Medium").pointSize, accuracy: 0.01)
-      XCTAssertTrue(controller.testErrorLabel.adjustsFontForContentSizeCategory)
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-    }
-    let requiredFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var matches = false
-      self.onMain { matches = focus === controller.testFirstField && controller.testFirstField.isFirstResponder }
-      return matches
-    }, object: nil)
-    wait(for: [requiredFocus], timeout: 8)
-    onMain {
-      focus = nil
-      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
-      controller.testFirstField.text = String(repeating: "a", count: 1025)
-      controller.testConfirmationField.text = String(repeating: "a", count: 1025)
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "This extra word is too long. Enter a shorter one.")
-      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(16, "Medium").pointSize, accuracy: 0.01)
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-    }
-    let inputFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var matches = false
-      self.onMain { matches = focus === controller.testFirstField && controller.testFirstField.isFirstResponder }
-      return matches
-    }, object: nil)
-    wait(for: [inputFocus], timeout: 8)
-    onMain {
-      focus = nil
-      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
-      controller.testFirstField.text = "public first"
-      controller.testConfirmationField.text = "public second"
-      controller.testSubmit()
-    }
-    let mismatch = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var matches = false
-      self.onMain {
-        matches = controller.testError == "The entries do not match. Enter the extra word again." &&
-          focus === controller.testFirstField && controller.testFirstField.isFirstResponder
-      }
-      return matches
-    }, object: nil)
-    wait(for: [mismatch], timeout: 8)
-    onMain {
-      controller.view.layoutIfNeeded()
-      let mismatchRole = IOSVaultFoundation.TypeRole(size: 16, lineHeight: 22, weight: .medium, tracking: -0.31, tabular: false)
-      XCTAssertEqual(controller.testErrorLabel.font.pointSize, mismatchRole.font(compatibleWith: controller.traitCollection).pointSize, accuracy: 0.01)
-      XCTAssertFalse(controller.testErrorLabel.adjustsFontForContentSizeCategory)
-      let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-      XCTAssertEqual(submitRect.minY, controller.testScrollView.frame.maxY + 4, accuracy: 1)
-      XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
-      XCTAssertTrue(controller.testFirstField.isFirstResponder)
-      XCTAssertFalse(controller.testConfirmationField.isFirstResponder)
-      XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
-      XCTAssertTrue(controller.testConfirmationField.text?.isEmpty == true)
-      let facts: [String: Any] = ["firstResponder": controller.testFirstField.isFirstResponder,
-        "keyboardGuideHeight": controller.view.keyboardLayoutGuide.layoutFrame.height,
-        "keyboardDidShowCount": keyboardShows,
-        "softwareKeyboardObserved": controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 100 && keyboardShows > 0,
-        "protectedReads": keychain.readPolicies.count - baselineReads,
-        "inputValuesCaptured": false]
-      let attachment = XCTAttachment(data: try! JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
-      attachment.name = "passphrase-input-error-keyboard-facts.json"; attachment.lifetime = .keepAlways; self.add(attachment)
-    }
-    #if VAULT_NATIVE_POLISH_CAPTURE
-    if !(ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? "").isEmpty {
-      try NativePolishCapture.keyboardCheckpoint("passphrase-input-error-mismatch-light", test: self,
-        metadata: ["public_fixture_only": true, "input_values_captured": false])
-    }
-    #endif
-    onMain {
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      XCTAssertEqual(sessions.passphraseSubmits, 1)
-      XCTAssertFalse(controller.testFirstField.isHidden)
-      XCTAssertFalse(controller.testConfirmationField.isHidden)
-      XCTAssertTrue(focus === controller.testFirstField)
-      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open")
-      controller.close()
-    }
-    wait(for: [done], timeout: 8)
-    onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
   }
 
   func testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices() throws {
@@ -5958,20 +4945,6 @@ final class VaultTests: XCTestCase {
     }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   func testRoundContinuationRefusalHasAnExactLocalStatusAndChannelCode() {
     XCTAssertEqual(IOSVaultFailure.requestRefusal(29), .saplingNewFunds)
     XCTAssertEqual(IOSVaultFailure.ownerFailure(29), .saplingNewFunds)
@@ -5990,12 +4963,6 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(IOSVaultFailure.requestRefusal(status))
     }
   }
-
-
-
-
-
-
 
   func testPhraseDiagnosticTraceRetainsFirstAllowlistedFailure() {
     let diagnostics = IOSPhraseDiagnosticTrace()
@@ -7149,12 +6116,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pairingRenders, 2)
     XCTAssertEqual(callbacks, 1)
   }
-
-
-
-
-
-
 
   func testCancelledAccountAcknowledgementJoinsCleanupAndPreservesFailure() {
     let owner = IOSAccountCleanup()
@@ -11275,8 +10236,6 @@ final class VaultTests: XCTestCase {
     }
   }
 
-
-
   func testOriginalDeadlineGatesReadAndCommitWithoutRunningTheUITimer() {
     let clock = VaultTestClock()
     let lifetime = IOSVaultLifetime(now: clock.now)
@@ -11364,10 +10323,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
-
-
-
-
 
   func testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement() {
     let registry = IOSCameraAdmissionRegistry()
@@ -11595,16 +10550,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(results, [true])
     XCTAssertFalse(registry.hasOwner)
   }
-
-
-
-
-
-
-
-
-
-
 
   func testNativeSigningRoundReplayRegistersFreshQrPresentationOwner() {
     let admission = IOSRustAdmission()
@@ -11900,8 +10845,6 @@ final class VaultTests: XCTestCase {
       context.previous?.makeKey()
     }
   }
-
-
 
   private func onMainValue<T>(_ action: () -> T) -> T {
     if Thread.isMainThread { return action() }

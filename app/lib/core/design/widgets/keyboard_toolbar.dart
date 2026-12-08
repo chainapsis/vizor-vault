@@ -29,7 +29,9 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   bool _active = true;
   bool _updateScheduled = false;
   bool _inputFocused = false;
-  bool? _nativeVisible, _nativeDark;
+  bool _hideAccessories = false;
+  FocusNode? _accessoryFocus;
+  bool? _nativeVisible, _nativeDark, _nativeHideAccessories;
   Rect? _nativeControlRect;
 
   @override
@@ -128,13 +130,27 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
       final password = focusContext?.mounted == true
           ? focusContext!.findAncestorWidgetOfExactType<VaultSecretTextField>()
           : null;
+      final hideAccessories =
+          password?.enabled == true && !password!.showKeyboardDismissAction;
+      final accessoryFocus = hideAccessories
+          ? FocusManager.instance.primaryFocus
+          : null;
+      final focusChanged = !identical(_accessoryFocus, accessoryFocus);
       final inputFocused =
-          password?.enabled == true ||
-          (editable != null &&
-              !editable.readOnly &&
-              editable.keyboardType != TextInputType.none);
-      if (_inputFocused != inputFocused) {
-        setState(() => _inputFocused = inputFocused);
+          !hideAccessories &&
+          (password?.enabled == true ||
+              (editable != null &&
+                  !editable.readOnly &&
+                  editable.keyboardType != TextInputType.none));
+      if (_inputFocused != inputFocused ||
+          _hideAccessories != hideAccessories ||
+          focusChanged) {
+        setState(() {
+          _inputFocused = inputFocused;
+          _hideAccessories = hideAccessories;
+          _accessoryFocus = accessoryFocus;
+          if (focusChanged && hideAccessories) _nativeHideAccessories = null;
+        });
       }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -146,16 +162,24 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
       WidgetsBinding.instance.removeObserver(this);
       if (_usesNative) {
         FocusManager.instance.removeListener(_focusChanged);
-        _update(visible: false, dark: false);
+        _update(visible: false, dark: false, hideAccessories: false);
       }
       _channel.setMethodCallHandler(null);
     }
     super.dispose();
   }
 
-  void _update({required bool visible, required bool dark}) {
+  void _update({
+    required bool visible,
+    required bool dark,
+    required bool hideAccessories,
+  }) {
     unawaited(
-      _channel.invokeMethod<void>('update', {'visible': visible, 'dark': dark}),
+      _channel.invokeMethod<void>('update', {
+        'visible': visible,
+        'dark': dark,
+        'hideAccessories': hideAccessories,
+      }),
     );
   }
 
@@ -181,11 +205,15 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         (inset - _motion!.endInset).abs() < .5 &&
         _motion!.progressAt(inset) >= .999;
     final visible = _active && _inputFocused && settled;
+    final hideAccessories = _active && _hideAccessories;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    if (_nativeVisible != visible || _nativeDark != dark) {
+    if (_nativeVisible != visible ||
+        _nativeDark != dark ||
+        _nativeHideAccessories != hideAccessories) {
       _nativeVisible = visible;
       _nativeDark = dark;
-      _update(visible: visible, dark: dark);
+      _nativeHideAccessories = hideAccessories;
+      _update(visible: visible, dark: dark, hideAccessories: hideAccessories);
     }
     final rect = _nativeControlRect;
     final size = MediaQuery.sizeOf(context);

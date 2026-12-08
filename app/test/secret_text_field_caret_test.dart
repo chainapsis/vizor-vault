@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -54,6 +55,61 @@ void main() {
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} extra-word caret blinks after keyboard setup',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        const channel = MethodChannel('com.keplr.vizor.vault/keyboard_toolbar');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (_) async => null,
+        );
+        final input = VaultPasswordController.extraWord();
+        final focus = FocusNode();
+        final boundary = GlobalKey();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          input.dispose();
+          focus.dispose();
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          );
+          debugDefaultTargetPlatformOverride = null;
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light, platform: platform),
+            home: RepaintBoundary(
+              key: boundary,
+              child: Scaffold(
+                body: Center(
+                  child: VaultSecretTextField(
+                    label: 'Extra word',
+                    controller: input,
+                    enabled: true,
+                    focusNode: focus,
+                    showPasswordSuggestions: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final background = await _pixel(tester, boundary, beside: true);
+        focus.requestFocus();
+        await tester.pump();
+        await tester.pump();
+        final visible = await _pixel(tester, boundary);
+        expect(visible, isNot(background));
+        await tester.pump(const Duration(milliseconds: 650));
+        expect(await _pixel(tester, boundary), background);
+        focus.unfocus();
+        await tester.pump();
+        expect(await _pixel(tester, boundary), background);
+      },
+    );
+
     for (final reducedMotion in [false, true]) {
       testWidgets(
         '${platform.name} caret follows platform blink with reduced motion $reducedMotion',

@@ -151,7 +151,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     _credentials.addListener(_releaseInitialFrameWhenReady);
     _privacy = PrivacyCoverController(
       _secretClient,
-      clearInput: _credentials.clearForPrivacy,
+      clearInput: () {
+        _credentials.clearForPrivacy();
+        _appController.extraWords.clearForPrivacy();
+      },
       released: _credentials.restoreAfterPrivacy,
     );
     _privacy.addListener(_privacyChanged);

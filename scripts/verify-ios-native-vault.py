@@ -29,7 +29,7 @@ MINIMUM_SUITE_PASSES = {
     "MultiWalletTests": 120,
     "NativeWorkTests": 13,
     "OneTimeAddressVerificationPreferenceTests": 14,
-    "PassphraseTests": 7,
+    "PassphraseTests": 5,
     "PresentationPreferencesTests": 11,
     "PrivacyCoverAppearanceTests": 8,
     "QrAutoClosePreferenceTransactionTests": 12,
@@ -45,11 +45,14 @@ MINIMUM_SUITE_PASSES = {
     "UnifiedScanTests": 39,
     "VaultKeyboardToolbarHandlerTests": 15,
     "VaultStorageGateTests": 13,
-    "VaultTests": 276,
+    "VaultTests": 262,
     "WordDisplayTests": 8,
 }
 
 SELECTED_PIN_TESTS = [
+    "VaultTests/testFlutterExtraWordRetriesUseFreshCapabilityAndRejectReplayBeforeRust()",
+    "VaultTests/testFlutterExtraWordLongInputStartsRustOnlyOnSubmit()",
+    "VaultTests/testFlutterExtraWordSubmittedWorkStillExpiresAndDrains()",
     "QuizDisplayTests/testClosedQuizAndWordsAdvanceSchemasRetainBoundedInt64Identity()",
     "QuizDisplayTests/testFiveChoicePacketCopiesBeforeFullWipeAndContainsOnlyExactPublicFrame()",
     "QuizDisplayTests/testAdvanceWaitsForActualReadDrainBeforeInstallingSuccessor()",

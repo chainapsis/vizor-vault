@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -9,15 +10,66 @@ import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'pressable.dart';
 
+bool _validExtraWord(String value) {
+  if (value.length > 1024) return false;
+  for (var i = 0; i < value.length; i++) {
+    final unit = value.codeUnitAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (++i == value.length) return false;
+      final low = value.codeUnitAt(i);
+      if (low < 0xdc00 || low > 0xdfff) return false;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Current password input only: no restoration or editing history.
 /// The route owns this controller and disposes it when its native owner retires.
 class VaultPasswordController extends ChangeNotifier {
+  VaultPasswordController() : _extraWord = false;
+  VaultPasswordController.extraWord() : _extraWord = true;
+  final bool _extraWord;
   TextEditingValue _value = TextEditingValue.empty;
   bool _disposed = false;
   bool _sealed = false;
 
   int get length => _value.text.length;
   bool get isEmpty => length == 0;
+  bool get isComposing =>
+      _value.composing.isValid && !_value.composing.isCollapsed;
+  bool get extraWordWithinLimit =>
+      _value.text.runes.fold<int>(
+        0,
+        (count, rune) =>
+            count +
+            (rune <= 0x7f
+                ? 1
+                : rune <= 0x7ff
+                ? 2
+                : rune <= 0xffff
+                ? 3
+                : 4),
+      ) <=
+      256;
+  bool get hasSpaceWarning {
+    var first = true, previousSpace = false;
+    for (final rune in _value.text.runes) {
+      final space =
+          rune == 0x20 ||
+          rune == 0xa0 ||
+          rune == 0x1680 ||
+          (rune >= 0x2000 && rune <= 0x200a) ||
+          rune == 0x202f ||
+          rune == 0x205f ||
+          rune == 0x3000;
+      if (space && (first || previousSpace)) return true;
+      first = false;
+      previousSpace = space;
+    }
+    return previousSpace;
+  }
 
   /// Nonempty equality for live guidance, never native credential validation.
   bool matches(VaultPasswordController other) =>
@@ -52,6 +104,19 @@ class VaultPasswordController extends ChangeNotifier {
 
   /// Transfers one bounded submission. The receiver must wipe the byte buffer.
   Uint8List takeBytes() {
+    if (!_extraWord && (_disposed || _sealed)) return Uint8List(0);
+    if (_disposed ||
+        _sealed ||
+        isComposing ||
+        (_extraWord && !extraWordWithinLimit)) {
+      throw StateError('Secret input is not submittable');
+    }
+    if (_extraWord) {
+      final bytes = utf8.encode(_value.text);
+      _sealed = true;
+      clear();
+      return bytes;
+    }
     final bytes = Uint8List(length);
     for (var i = 0; i < bytes.length; i++) {
       bytes[i] = _value.text.codeUnitAt(i);
@@ -63,8 +128,16 @@ class VaultPasswordController extends ChangeNotifier {
 
   void clear() {
     if (_disposed) return;
+    final changed = _value != TextEditingValue.empty;
     _value = TextEditingValue.empty;
-    notifyListeners();
+    if (changed || _sealed) notifyListeners();
+  }
+
+  /// Clear and seal before an owner exits; attached input clients close too.
+  void retire() {
+    if (_disposed || _sealed) return;
+    _sealed = true;
+    clear();
   }
 
   void _replace(TextEditingValue value) {
@@ -97,6 +170,8 @@ class VaultSecretTextField extends StatefulWidget {
     this.focusNode,
     this.onChanged,
     this.onSubmitted,
+    this.showPasswordSuggestions = true,
+    this.showKeyboardDismissAction = true,
     this.textInputAction = TextInputAction.done,
   });
 
@@ -104,6 +179,12 @@ class VaultSecretTextField extends StatefulWidget {
   final VaultPasswordController controller;
   final bool enabled;
   final bool error;
+
+  /// iOS credential suggestions. Flutter autofill stays disabled in all cases.
+  final bool showPasswordSuggestions;
+
+  /// The floating keyboard-dismiss control, independent of suggestions.
+  final bool showKeyboardDismissAction;
 
   /// A static public control role, never an input or operation identity.
   final String? identifier;
@@ -131,6 +212,10 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   bool _tickersEnabled = true;
   int _caretFrame = 0;
   TextInputConnection? _connection;
+  TextInputConnection? _preparingConnection, _preparedConnection;
+  static const _keyboardChannel = MethodChannel(
+    'com.keplr.vizor.vault/keyboard_toolbar',
+  );
   bool _retired = false;
   bool _revealed = false;
   FocusNode get _focusNode => widget.focusNode ?? _ownedFocusNode;
@@ -229,11 +314,22 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!widget.enabled || oldWidget.label != widget.label) {
       _retire();
     }
-    if (oldWidget.textInputAction != widget.textInputAction &&
+    if ((oldWidget.textInputAction != widget.textInputAction ||
+            oldWidget.showPasswordSuggestions !=
+                widget.showPasswordSuggestions) &&
         _enabled &&
         _focusNode.hasFocus &&
         (_connection?.attached ?? false)) {
-      _connection!.updateConfig(_configuration);
+      if (_preparesKeyboard ||
+          (defaultTargetPlatform == TargetPlatform.iOS &&
+              !oldWidget.showPasswordSuggestions)) {
+        // Reconfiguration resets UIKit traits. Replace the client while the
+        // keyboard stays open, then prepare the new view before showing it.
+        _closeInput();
+        _openInput();
+      } else {
+        _connection!.updateConfig(_configuration);
+      }
     }
   }
 
@@ -293,7 +389,46 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       _connection = TextInput.attach(this, _configuration);
       _connection!.setEditingState(widget.controller._value);
     }
-    _connection!.show();
+    final connection = _connection!;
+    if (!_preparesKeyboard || identical(_preparedConnection, connection)) {
+      connection.show();
+      _restartCaretBlink();
+    } else if (!identical(_preparingConnection, connection)) {
+      _preparingConnection = connection;
+      unawaited(_prepareKeyboardAndShow(connection));
+    }
+  }
+
+  bool get _preparesKeyboard =>
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      !widget.showPasswordSuggestions;
+
+  Future<void> _prepareKeyboardAndShow(TextInputConnection connection) async {
+    try {
+      // attach() installs the secure UIKit input. Set its public content type
+      // before show() lets UIKit choose credential AutoFill accessories.
+      await _keyboardChannel.invokeMethod<void>('prepareSecretInput');
+    } on PlatformException {
+      if (identical(_connection, connection)) _closeInput();
+      return;
+    } on MissingPluginException {
+      if (identical(_connection, connection)) _closeInput();
+      return;
+    } finally {
+      if (identical(_preparingConnection, connection)) {
+        _preparingConnection = null;
+      }
+    }
+    if (!mounted ||
+        !_enabled ||
+        !_focusNode.hasFocus ||
+        !_preparesKeyboard ||
+        !identical(_connection, connection) ||
+        !connection.attached) {
+      return;
+    }
+    _preparedConnection = connection;
+    connection.show();
     _restartCaretBlink();
   }
 
@@ -301,6 +436,8 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     _stopCaretBlink();
     final connection = _connection;
     _connection = null;
+    _preparingConnection = null;
+    _preparedConnection = null;
     if (connection?.attached ?? false) {
       connection!.setEditingState(TextEditingValue.empty);
       connection.close();
@@ -333,8 +470,10 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!_enabled || !(_connection?.attached ?? false)) return;
     // Bound entry before retaining it. Native validates the complete credential,
     // including minimum length and character classes, without normalization.
-    if (value.text.length > 64 ||
-        value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
+    if (widget.controller._extraWord
+        ? !_validExtraWord(value.text)
+        : value.text.length > 64 ||
+              value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
       _connection?.setEditingState(widget.controller._value);
       return;
     }
@@ -348,7 +487,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
             value.text.length,
           ),
         ),
-        composing: TextRange.empty,
+        composing: widget.controller._extraWord
+            ? value.composing
+            : TextRange.empty,
       ),
     );
     if (changed) widget.onChanged?.call();
@@ -365,16 +506,22 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!selection.isValid) return;
     var start = selection.start;
     var end = selection.end;
+    final boundary = CharacterBoundary(value.text);
     if (selection.isCollapsed) {
       if (intent.forward) {
         if (end == value.text.length) return;
-        end++;
+        start = boundary.getLeadingTextBoundaryAt(start) ?? start;
+        end = boundary.getTrailingTextBoundaryAt(end) ?? value.text.length;
       } else {
         if (start == 0) return;
-        start--;
+        end = boundary.getTrailingTextBoundaryAt(end - 1) ?? end;
+        start = boundary.getLeadingTextBoundaryAt(start - 1) ?? 0;
       }
+    } else {
+      start = boundary.getLeadingTextBoundaryAt(start) ?? start;
+      end = boundary.getTrailingTextBoundaryAt(end - 1) ?? end;
     }
-    // Admitted visible ASCII has one code unit per password character.
+    // Preserve whole Unicode characters, including surrogate pairs and clusters.
     updateEditingValue(
       TextEditingValue(
         text: value.text.replaceRange(start, end, ''),
@@ -456,7 +603,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     WidgetsBinding.instance.removeObserver(this);
     _closeInput();
     widget.controller.removeListener(_inputChanged);
-    widget.controller.clear();
+    if (!widget.controller.isEmpty) widget.controller.clear();
     _focusNode.removeListener(_focusChanged);
     _ownedFocusNode.dispose();
     _scroll.dispose();

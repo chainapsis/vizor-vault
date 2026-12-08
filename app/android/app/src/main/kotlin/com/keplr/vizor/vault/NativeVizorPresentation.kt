@@ -75,7 +75,7 @@ internal fun refreshNativeAppearanceTree(view: View) {
     }
 }
 
-internal enum class NativeVizorGlyph { LOCK, SHIELD, WARNING }
+internal enum class NativeVizorGlyph { LOCK, SHIELD }
 
 /** Approved public fill geometry; no secret text, image acquisition or retained snapshots. */
 internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int, circled: Boolean = false): ImageView {
@@ -84,7 +84,6 @@ internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int
     val resource = when (kind) {
         NativeVizorGlyph.LOCK -> R.drawable.vault_icon_lock
         NativeVizorGlyph.SHIELD -> R.drawable.vault_icon_shield
-        NativeVizorGlyph.WARNING -> R.drawable.vault_icon_warning
     }
     return ImageView(context).apply {
         isSaveEnabled = false

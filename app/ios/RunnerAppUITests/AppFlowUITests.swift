@@ -1785,11 +1785,8 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.passphrase.entry")
     wait("Open hidden vault")
-    let fill = "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase"
-    let filled = DarwinSignal(test: self, name: fill + "-written")
-    DarwinSignal.post(fill)
-    wait(for: [filled.expectation], timeout: 10)
-    tap(identifier: "vault.native.passphrase.open")
+    fillFlutterExtraWordFixture(nfkd: true)
+    tap(identifier: "vault.extraWord.submit")
     wait("Close hidden vault")
     XCTAssertFalse(element("Hidden vault opened.").exists)
     wait(identifier: "vault.screen.settings")
@@ -4886,6 +4883,21 @@ final class AppFlowUITests: XCTestCase {
 
   // Public-fixture semantic audit only. Do not call restoreFixture: that helper
   // deliberately retains a word-grid screenshot, which this lane forbids.
+  private func fillFlutterExtraWordFixture(mismatch: Bool = false, nfkd: Bool = false) {
+    let prefix = nfkd ? "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase"
+      : "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture"
+    for (role, suffix) in [
+      ("vault.extraWord.primary", "primary"),
+      ("vault.extraWord.confirmation", mismatch ? "mismatch-confirmation" : "confirmation"),
+    ] {
+      tap(identifier: role)
+      let name = prefix + "-" + suffix
+      let written = DarwinSignal(test: self, name: name + "-written")
+      DarwinSignal.post(name)
+      wait(for: [written.expectation], timeout: 10)
+    }
+  }
+
   func testPassphraseWalletNativeFlowAccessibilityBaseline() throws {
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     launchRecoveryFromWelcome(
@@ -4910,12 +4922,10 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     openSettings()
     tap(identifier: "vault.passphrase.entry")
-    let first = element(identifier: "vault.native.passphrase.input")
-    let confirmation = element(identifier: "vault.native.passphrase.confirmation")
+    let first = element(identifier: "vault.extraWord.primary")
+    let confirmation = element(identifier: "vault.extraWord.confirmation")
     XCTAssertTrue(first.waitForExistence(timeout: 10) && confirmation.exists)
-    let filled = DarwinSignal(test: self, name: "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-written")
-    DarwinSignal.post("com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture")
-    wait(for: [filled.expectation], timeout: 10)
+    fillFlutterExtraWordFixture()
     let literal = " public café passphrase "
     let fieldsPublishPlain = [first, confirmation].contains { ($0.value as? String)?.contains(literal) == true }
     XCTAssertFalse(fieldsPublishPlain, "Neither secure passphrase field may publish the public probe as its value")
@@ -4926,7 +4936,7 @@ final class AppFlowUITests: XCTestCase {
       "securePassphrasePlaintext": fieldsPublishPlain, "rawValuesRetained": false,
       "screenshotsTaken": false, "productPolicyChanged": false,
     ]
-    tap(identifier: "vault.native.passphrase.cancel")
+    tap(identifier: "vault.action.back")
     wait("Open hidden vault")
     XCTAssertFalse(first.exists || confirmation.exists)
     let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: receipt),
@@ -4953,10 +4963,8 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.passphrase.entry")
     wait("Open hidden vault")
-    let filled = DarwinSignal(test: self, name: "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-written")
-    DarwinSignal.post("com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture")
-    wait(for: [filled.expectation], timeout: 10)
-    tap(identifier: "vault.native.passphrase.open")
+    fillFlutterExtraWordFixture()
+    tap(identifier: "vault.extraWord.submit")
     wait("Close hidden vault")
     XCTAssertFalse(element("Hidden vault opened.").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -5000,23 +5008,19 @@ final class AppFlowUITests: XCTestCase {
     wait("Open hidden vault")
     recordDesignScreen("passphrase-overlay-light.png")
 
-    let first = element(identifier: "vault.native.passphrase.input")
-    let confirmation = element(identifier: "vault.native.passphrase.confirmation")
+    let first = element(identifier: "vault.extraWord.primary")
+    let confirmation = element(identifier: "vault.extraWord.confirmation")
     XCTAssertTrue(first.waitForExistence(timeout: 10))
     XCTAssertTrue(confirmation.exists)
-    first.tap(); first.typeText(" public café passphrase ")
-    confirmation.tap(); confirmation.typeText(" public cafe passphrase ")
-    tap(identifier: "vault.native.passphrase.open")
+    fillFlutterExtraWordFixture(mismatch: true)
+    tap(identifier: "vault.extraWord.submit")
     wait("The entries do not match. Enter the extra word again.")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     capturePassphraseEvidence("mismatch")
 
     XCTAssertTrue(first.waitForExistence(timeout: 10))
-    let fill = "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture"
-    let filled = DarwinSignal(test: self, name: fill + "-written")
-    DarwinSignal.post(fill)
-    wait(for: [filled.expectation], timeout: 10)
-    tap(identifier: "vault.native.passphrase.open")
+    fillFlutterExtraWordFixture()
+    tap(identifier: "vault.extraWord.submit")
     wait("Close hidden vault")
     XCTAssertFalse(element("Hidden vault opened.").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -5084,11 +5088,11 @@ final class AppFlowUITests: XCTestCase {
       "syntheticOnly": true,
       "systemAuthenticationExercised": false,
       "passphraseFixture": "public Unicode fixture with preserved surrounding spaces",
-      "passphraseInput": "injected into the actual native secure fields by the excluded E2E adapter",
+      "passphraseInput": "committed through the actual focused Flutter UIKit input responder by the excluded public-fixture actor",
       "accountQrFrames": accountQrFrames,
       "viewportPoints": ["width": Double(app.frame.width), "height": Double(app.frame.height)],
       "cases": [
-        "mismatchBeforeAuthentication", "nativeFieldPublicFixtureInjection",
+        "mismatchBeforeAuthentication", "flutterInputConnectionPublicFixture",
         "openWithoutAuthentication", "selectedAccountQr", "firstReviewWithoutKeyAccess",
         "deniedSigningWithoutResponse", "secondReviewWithoutKeyAccess",
         "freshProtectedSigningRead", "signedResponseQr", "freshCorrelationClose",
@@ -5105,31 +5109,31 @@ final class AppFlowUITests: XCTestCase {
     wait("Open hidden vault")
     XCTAssertTrue(element("Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault.").exists)
     XCTAssertFalse(element("Any extra word opens a vault. A typo opens an empty one.").exists)
-    let first = element(identifier: "vault.native.passphrase.input")
+    let first = element(identifier: "vault.extraWord.primary")
     XCTAssertTrue(first.waitForExistence(timeout: 10))
-    let open = element(identifier: "vault.native.passphrase.open")
+    let open = element(identifier: "vault.extraWord.submit")
     XCTAssertFalse(open.isEnabled)
     recordDesignScreen("fidelity-passphrase-form.png")
     first.tap()
-    first.typeText("public probe")
+    app.typeText("public probe")
     XCTAssertFalse(open.isEnabled)
-    let confirmation = element(identifier: "vault.native.passphrase.confirmation")
+    let confirmation = element(identifier: "vault.extraWord.confirmation")
     confirmation.tap()
-    confirmation.typeText("public probe")
+    app.typeText("public probe")
     XCTAssertTrue(open.isEnabled)
     for _ in 0..<4 where !open.isHittable { app.swipeUp() }
     XCTAssertTrue(open.isHittable)
-    XCTAssertTrue(element(identifier: "vault.native.passphrase.cancel").exists)
+    XCTAssertTrue(element(identifier: "vault.action.back").exists)
     recordDesignScreen("passphrase-overlay-visual.png")
-    if !element(identifier: "vault.native.passphrase.cancel").isHittable { app.swipeUp() }
-    XCTAssertTrue(element(identifier: "vault.native.passphrase.cancel").isHittable)
-    element(identifier: "vault.native.passphrase.cancel").tap()
-    // Settings retains its scroll offset after the native modal leaves.
+    if !element(identifier: "vault.action.back").isHittable { app.swipeUp() }
+    XCTAssertTrue(element(identifier: "vault.action.back").isHittable)
+    element(identifier: "vault.action.back").tap()
+    // Ordinary Flutter Back restores the retained Settings page.
     wait(identifier: "vault.screen.settings")
     let entry = element(identifier: "vault.passphrase.entry")
     XCTAssertTrue(entry.waitForExistence(timeout: 10))
     XCTAssertTrue(entry.isHittable)
-    XCTAssertFalse(element(identifier: "vault.native.passphrase.input").exists)
+    XCTAssertFalse(element(identifier: "vault.extraWord.primary").exists)
     XCTAssertFalse(element("Hidden vault opened.").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
