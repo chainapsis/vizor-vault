@@ -3,6 +3,7 @@ package com.keplr.vizor.vault
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class SetupBackupPhase(val wire: String, val action: String?) {
+    RESTORE_INPUT("restoreInput", null),
     INTRODUCTION("backupIntroduction", "revealWords"),
     WORDS_READY("wordsReady", "beginQuiz"),
     QUIZ_READY("quizReady", null),
@@ -292,7 +293,7 @@ internal class SetupFlowOwner(
         if (phase != "nativeFlow" && !(phase == SetupBackupPhase.QUIZ_READY.wire && quizAdvancePending) &&
             !(phase == SetupBackupPhase.CONFIRMED.wire && actionInFlight && next == SetupBackupPhase.SAVING))
             throw VaultFailure(VaultFailureCode.CANCELLED)
-        if (mode != AndroidRecoverySession.Mode.CREATE)
+        if ((mode == AndroidRecoverySession.Mode.RESTORE) != (next == SetupBackupPhase.RESTORE_INPUT))
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         if (next == SetupBackupPhase.QUIZ_READY) {
             require(quizProtected && round != null && round in 1..24 && triesLeft != null && triesLeft in 1..3)

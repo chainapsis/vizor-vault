@@ -251,6 +251,18 @@ final class IOSRecoverySession {
     phase = .readyToProtect
   }
 
+  /// One synchronous channel borrow; Rust remains the checksum authority.
+  func adoptRestoreIndices(_ bytes: UnsafeBufferPointer<UInt8>) throws {
+    try requireLive()
+    guard mode == .restore, phase == .entering, selectedCount == 0, token == nil,
+          bytes.count == 48,
+          (0..<24).allSatisfy({ bytes[$0 * 2] < 8 }) else { throw IOSVaultFailure.invalidInput }
+    for index in 0..<48 { indices[index] = bytes[index] }
+    selectedCount = 24
+    try beginConfirmation()
+    indices.erase(); selectedCount = 0
+  }
+
   func beginQuiz() throws {
     try requireLive()
     guard mode == .create, phase == .revealing, let token else {

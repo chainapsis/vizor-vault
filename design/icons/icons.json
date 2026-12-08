@@ -16,8 +16,7 @@
     "flutter"
   ],
   "check": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "chevron_down": [
     "flutter"
@@ -70,8 +69,7 @@
     "flutter"
   ],
   "lock": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "pause": [
     "flutter"

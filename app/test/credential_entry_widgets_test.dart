@@ -1081,7 +1081,7 @@ void main() {
         expect(input.isEmpty, isTrue);
         expect(tester.testTextInput.editingState!['text'], isEmpty);
         expect(tester.testTextInput.editingState!['composingBase'], -1);
-        expect(tester.testTextInput.editingState!['selectionBase'], -1);
+        expect(tester.testTextInput.editingState!['selectionBase'], 0);
         expect(
           find.byWidgetPredicate(
             (widget) => widget is UndoHistory<TextEditingValue>,

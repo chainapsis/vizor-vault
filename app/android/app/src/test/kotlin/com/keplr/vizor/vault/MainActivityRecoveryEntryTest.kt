@@ -122,7 +122,7 @@ class MainActivityRecoveryEntryTest {
             AndroidVaultStorageGate.process.observationTicket(),
         )
         assertNull(
-            MainActivity::class.java.getDeclaredField("recoveryOverlay").apply {
+            MainActivity::class.java.getDeclaredField("recoveryOwner").apply {
                 isAccessible = true
             }.get(occupiedActivity),
         )
@@ -151,7 +151,7 @@ class MainActivityRecoveryEntryTest {
         assertEquals("vault_cancelled", reply.error)
         assertEquals(1, activity.claimCalls)
         assertNull(
-            MainActivity::class.java.getDeclaredField("recoveryOverlay").apply {
+            MainActivity::class.java.getDeclaredField("recoveryOwner").apply {
                 isAccessible = true
             }.get(activity),
         )

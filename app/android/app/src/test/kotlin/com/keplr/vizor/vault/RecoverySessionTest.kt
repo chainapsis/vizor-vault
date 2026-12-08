@@ -383,30 +383,6 @@ class RecoverySessionTest {
         f.session.close()
     }
 
-    @Test fun accessibilityFocusRequiresALiveVisibleForegroundRestoreSurface() {
-        fun allowed(closed: Boolean = false, phase: AndroidRecoverySession.Phase = AndroidRecoverySession.Phase.ENTERING,
-                    attached: Boolean = true, visible: Boolean = true, focused: Boolean = true,
-                    targetAttached: Boolean = true, targetShown: Boolean = true) =
-            NativeRecoveryAccessibility.canMoveFocus(closed, phase, AndroidRecoverySession.Phase.ENTERING,
-                attached, visible, focused,
-                targetAttached, targetShown)
-
-        assertTrue(allowed())
-        assertFalse(allowed(closed = true))
-        assertFalse(allowed(phase = AndroidRecoverySession.Phase.CONFIRMING))
-        assertFalse(allowed(attached = false))
-        assertFalse(allowed(visible = false))
-        assertFalse(allowed(focused = false))
-        assertFalse(allowed(targetAttached = false))
-        assertFalse(allowed(targetShown = false))
-        assertFalse(NativeRecoveryAccessibility.canMoveFocus(false,
-            AndroidRecoverySession.Phase.REVEALING, AndroidRecoverySession.Phase.ENTERING,
-            true, true, true, true, true))
-        assertTrue(NativeRecoveryAccessibility.canMoveFocus(false,
-            AndroidRecoverySession.Phase.REVEALING, AndroidRecoverySession.Phase.REVEALING,
-            true, true, true, true, true))
-    }
-
     @Test fun explicitCloseAfterLongRevealErasesTheDraft() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)

@@ -78,7 +78,8 @@
 		7D5345414C00000100000007 /* RecoverySession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000007 /* RecoverySession.swift */; };
 		7D5345414C00000100000008 /* RecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000008 /* RecoveryTests.swift */; };
 		7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000009 /* RecoverySubmission.swift */; };
-		7D5345414C0000010000000A /* RecoveryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000A /* RecoveryViewController.swift */; };
+		7D5253544F574E4552000001 /* RecoveryOwner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5253544F574E4552000002 /* RecoveryOwner.swift */; };
+		7D5345414C0000010000000A /* NativeSecretPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000A /* NativeSecretPresentation.swift */; };
 		7D5345414C0000010000000B /* CameraAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000B /* CameraAdmission.swift */; };
 		7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000020 /* VaultAddressVerification.swift */; };
 		2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */; };
@@ -215,7 +216,8 @@
 		7D5345414C00000200000007 /* RecoverySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySession.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000008 /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000009 /* RecoverySubmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySubmission.swift; sourceTree = "<group>"; };
-		7D5345414C0000020000000A /* RecoveryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryViewController.swift; sourceTree = "<group>"; };
+		7D5253544F574E4552000002 /* RecoveryOwner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryOwner.swift; sourceTree = "<group>"; };
+		7D5345414C0000020000000A /* NativeSecretPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSecretPresentation.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000000B /* CameraAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraAdmission.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000020 /* VaultAddressVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultAddressVerification.swift; sourceTree = "<group>"; };
 		01FFDF511171A56F4325DDBC /* review.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = review.json; path = "../../../fixtures/native-vault/review.json"; sourceTree = "<group>"; };
@@ -405,7 +407,8 @@
 				7D5345414C00000200000023 /* VaultPhrase.swift */,
 				7D5345414C00000200000020 /* VaultAddressVerification.swift */,
 				7D5345414C0000020000000B /* CameraAdmission.swift */,
-				7D5345414C0000020000000A /* RecoveryViewController.swift */,
+				7D5253544F574E4552000002 /* RecoveryOwner.swift */,
+				7D5345414C0000020000000A /* NativeSecretPresentation.swift */,
 				7D5345414C00000200000009 /* RecoverySubmission.swift */,
 				F202612030000000200000001 /* SetupFlow.swift */,
 				7D5345414C00000200000007 /* RecoverySession.swift */,
@@ -734,7 +737,8 @@
 				7D5345414C00000100000023 /* VaultPhrase.swift in Sources */,
 				7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */,
 				7D5345414C0000010000000B /* CameraAdmission.swift in Sources */,
-				7D5345414C0000010000000A /* RecoveryViewController.swift in Sources */,
+				7D5253544F574E4552000001 /* RecoveryOwner.swift in Sources */,
+				7D5345414C0000010000000A /* NativeSecretPresentation.swift in Sources */,
 				7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */,
 				F202612030000000100000001 /* SetupFlow.swift in Sources */,
 				7D5345414C00000100000007 /* RecoverySession.swift in Sources */,
