@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/liquid_metal.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
@@ -100,6 +101,17 @@ void main() {
           rig.app.continueAdditionIntroduction();
           await tester.pump();
           if (!early) {
+            // Pixel comparisons also run without capture defines. Settle the
+            // first asynchronous metal texture before recording the baseline.
+            await tester.runAsync(() async {
+              await ui.FragmentProgram.fromAsset(LiquidMetal.shaderAsset);
+              for (final element in find.byType(LiquidMetal).evaluate()) {
+                await precacheImage(
+                  (element.widget as LiquidMetal).image,
+                  element,
+                );
+              }
+            });
             await precacheVisibleImages(tester);
             await tester.pumpAndSettle();
           }
