@@ -100,6 +100,7 @@ class DeviceCheckGroups extends StatelessWidget {
 
   Widget _fact(ObservedDeviceCheck fact) {
     final safe = deviceCheckIsSafe(fact);
+    final reading = pending || fact.value == DeviceCheckValue.pending;
     final stage = switch (fact.id) {
       DeviceCheckId.phonePasscode => 1,
       DeviceCheckId.locationServices => 3,
@@ -108,15 +109,17 @@ class DeviceCheckGroups extends StatelessWidget {
     final row = StatusRow(
       currentUi: currentUi,
       label: deviceCheckLabel(fact.id, preparing: preparing),
-      value: pending || resolved < stage
+      key: ValueKey(fact.id),
+      value: reading || resolved < stage
           ? null
           : switch (fact.value) {
               DeviceCheckValue.on => 'On',
               DeviceCheckValue.off => 'Off',
               DeviceCheckValue.detected => 'Detected',
               DeviceCheckValue.notDetected => 'Not detected',
+              DeviceCheckValue.pending => null,
             },
-      state: pending || resolved < stage
+      state: reading || resolved < stage
           ? CheckState.pending
           : safe
           ? CheckState.ok

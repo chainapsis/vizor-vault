@@ -13,6 +13,8 @@ final class ConnectionStateController extends ChangeNotifier {
   final ConnectionStateClient service;
   ConnectionObservation _observation;
   ConnectionObservation get observation => _observation;
+  bool get hasObservation => _hasObservation;
+  bool _hasObservation = false;
   ControllerMessage? get settingsFailure => _settingsFailure;
   ControllerMessage? _settingsFailure;
   int _generation = 0;
@@ -38,6 +40,7 @@ final class ConnectionStateController extends ChangeNotifier {
     _pathUpdates = service.watchPath(++_nextPathGeneration).listen((result) {
       if (_disposed || !_foreground || generation != _generation) return;
       _observation = result;
+      _hasObservation = true;
       if (identical(_firstPathUpdate, first)) {
         _firstPathUpdate = null;
         first.complete();
@@ -64,6 +67,7 @@ final class ConnectionStateController extends ChangeNotifier {
         _observation = const ConnectionObservation.unknown(
           ConnectionSupport.iosPath,
         );
+        _hasObservation = false;
         notifyListeners();
       }
     } else if (_foreground && service.support == ConnectionSupport.observed) {
@@ -83,6 +87,7 @@ final class ConnectionStateController extends ChangeNotifier {
     }
     if (_disposed || !_foreground || generation != _generation) return;
     _observation = result;
+    _hasObservation = true;
     _settingsFailure = null;
     notifyListeners();
   }

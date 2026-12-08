@@ -663,7 +663,11 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                     horizontal: 16,
                                   ),
                                   decoration: ShapeDecoration(
-                                    color: pressed
+                                    color: suggestions.length == 1
+                                        ? pressed
+                                              ? context.colors.primaryPressed
+                                              : context.colors.primary
+                                        : pressed
                                         ? context.colors.surfacePressed
                                         : context.colors.surface,
                                     shape: const StadiumBorder(),
@@ -674,7 +678,13 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                   child: Text(
                                     recoveryDictionary[index],
                                     style: context.type.word.copyWith(
-                                      color: context.colors.ink,
+                                      color: suggestions.length == 1
+                                          ? pressed
+                                                ? context
+                                                      .colors
+                                                      .onPrimaryPressed
+                                                : context.colors.onPrimary
+                                          : context.colors.ink,
                                     ),
                                   ),
                                 ),

@@ -70,6 +70,7 @@ class _Preparation extends StatefulWidget {
 class _PreparationState extends State<_Preparation>
     with WidgetsBindingObserver {
   ScreenLockAdvice _lock = ScreenLockAdvice.unknown;
+  bool _lockResolved = false;
   int _epoch = 0;
   int _resolved = 0;
   Timer? _checkTimer;
@@ -89,6 +90,8 @@ class _PreparationState extends State<_Preparation>
       ScreenLockAdvice.notSet => ConnectionSetting.off,
       ScreenLockAdvice.unknown => ConnectionSetting.unknown,
     },
+    phonePasscodePending: !_lockResolved,
+    observationPending: !(widget.connections?.hasObservation ?? true),
     setup: true,
   );
 
@@ -240,6 +243,7 @@ class _PreparationState extends State<_Preparation>
     if (mounted && epoch == _epoch) {
       setState(() {
         _lock = lock;
+        _lockResolved = true;
       });
       _observationsChanged();
     }
@@ -265,7 +269,9 @@ class _PreparationState extends State<_Preparation>
       final data = widget.connections?.observation;
       final radioRisk = data?.homeBlockingCauses.isNotEmpty ?? false;
       final checks = _projection;
-      final confirmed = controller.setupConfirmationsComplete(checks.manual);
+      final confirmed =
+          !checks.pending &&
+          controller.setupConfirmationsComplete(checks.manual);
       final checking = widget.checking;
       final ready = controller.recoveryProfiles.isNotEmpty;
       final pending = controller.signer.busy;

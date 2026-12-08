@@ -534,6 +534,7 @@ void main() {
           final title = find.byType(CredentialTitle);
           final restingTitleTop = tester.getRect(title).top;
           await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
+          double? markTravel;
           for (final t in [0.0, .125, .25, .5, .75, .875, 1.0]) {
             tester.view.viewInsets = FakeViewPadding(bottom: 340 * t);
             await _paint(tester, settleKeyboard: false);
@@ -544,16 +545,20 @@ void main() {
               );
             }
             if (!setup) {
+              final mark = tester
+                  .widget<VaultLogoMetal>(
+                    find.descendant(
+                      of: find.byType(CredentialRouteForm),
+                      matching: find.byType(VaultLogoMetal),
+                    ),
+                  )
+                  .size;
+              if (t > 0) markTravel ??= (56 - mark) / t;
+              expect(mark, inInclusiveRange(36, 56));
               expect(
-                tester
-                    .widget<VaultLogoMetal>(
-                      find.descendant(
-                        of: find.byType(CredentialRouteForm),
-                        matching: find.byType(VaultLogoMetal),
-                      ),
-                    )
-                    .size,
-                closeTo(56 - 20 * t, .01),
+                mark,
+                closeTo(56 - (markTravel ?? 0) * t, .01),
+                reason: 'Fit-based compression follows the same IME progress.',
               );
             } else {
               expect(
