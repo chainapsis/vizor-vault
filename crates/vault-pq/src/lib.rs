@@ -2,7 +2,8 @@
 //! export of the public keys a wallet receives at.
 //!
 //! A transaction spends one post-quantum coin, or moves ordinary transparent coins
-//! of the account to its own post-quantum keys.
+//! of the account to its own post-quantum keys. A spent post-quantum coin can also move
+//! to the account's own transparent or shielded balance.
 //!
 //! Testnet only. Upstream key derivation is provisional and NU8 has no
 //! activation height, so Mainnet is refused on both the review and the signing
@@ -18,6 +19,7 @@
 mod keys;
 mod move_in;
 mod preflight;
+mod shielding;
 mod transparent_key;
 
 pub use keys::{derive_keys, review_keys};
@@ -112,6 +114,8 @@ pub struct PqAccount {
     pub seed_fingerprint: [u8; 32],
     /// The BIP 44 account public key: its chain code, then its compressed key.
     pub transparent_account: [u8; 65],
+    /// The raw Orchard full viewing key, which also views Ironwood.
+    pub orchard_viewing_key: [u8; 96],
 }
 
 /// What a request spends.
@@ -130,6 +134,8 @@ pub enum PqOutputKind {
     PqTransparent = 2,
     /// Returns to a transparent address that review proves ours.
     TransparentChange = 3,
+    /// Becomes a shielded note that review proves ours.
+    Shielded = 4,
 }
 
 /// One output, described only by what the transaction itself commits to.
@@ -146,7 +152,7 @@ impl PqReviewOutput {
         self.kind
     }
 
-    /// A transparent address, or the unified address of the single PQ receiver.
+    /// A transparent address, or the unified address of the single PQ or Orchard receiver.
     pub fn address(&self) -> &str {
         &self.address
     }
@@ -163,7 +169,11 @@ impl PqReviewOutput {
 
     /// Whether the account keeps the output: proven, or claimed as above.
     pub const fn stays_in_account(&self) -> bool {
-        self.claimed_change || matches!(self.kind, PqOutputKind::TransparentChange)
+        self.claimed_change
+            || matches!(
+                self.kind,
+                PqOutputKind::TransparentChange | PqOutputKind::Shielded
+            )
     }
 }
 
@@ -212,7 +222,11 @@ impl PqReview {
     /// Display-only; never refuses a request.
     pub fn fee_above_standard(&self) -> bool {
         let actions = match self.spend {
-            PqSpend::PqCoin => PQ_INPUT_ACTIONS,
+            PqSpend::PqCoin => {
+                let shields = |output: &PqReviewOutput| output.kind == PqOutputKind::Shielded;
+                let shielded = self.outputs.iter().any(shields);
+                PQ_INPUT_ACTIONS + if shielded { shielding::ACTIONS } else { 0 }
+            }
             PqSpend::MoveIn { inputs } => {
                 let output_bytes: usize = self
                     .outputs
@@ -222,6 +236,8 @@ impl PqReview {
                         PqOutputKind::Transparent | PqOutputKind::TransparentChange => {
                             P2PKH_STANDARD_OUTPUT_SIZE
                         }
+                        // A move-in shields nothing.
+                        PqOutputKind::Shielded => 0,
                     })
                     .sum();
                 inputs
@@ -410,7 +426,7 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
         claims,
         signing,
     } = if pczt.transparent().inputs().is_empty() {
-        check_pq_coin(account, request, &mut pczt)?
+        check_pq_coin(account, request, &mut pczt, preflight.ironwood.as_ref())?
     } else {
         move_in::check(account, request, &pczt)?
     };
@@ -447,6 +463,7 @@ fn check_pq_coin(
     account: &PqAccount,
     request: &PqTransparentRequest,
     pczt: &mut Pczt,
+    ironwood: Option<&[shielding::SealedNote<'_>; shielding::ACTIONS]>,
 ) -> Result<Spent, PqError> {
     let funding = funding(request)?;
     let [input] = pczt.pq_transparent().inputs() else {
@@ -466,8 +483,12 @@ fn check_pq_coin(
     let origin = input.key_origin().ok_or(PqError::KeyOrigin)?;
     let claim = claim(account, origin, *spent.commitment())?;
     let input_value = spent.value().into_u64();
-    let (outputs, change) = outputs(pczt, account, claim.key.index)?;
+    let (mut outputs, change) = outputs(pczt, account, claim.key.index)?;
+    if let Some(notes) = ironwood {
+        outputs.extend(shielding::check(account, pczt, notes)?);
+    }
 
+    // Covers the Ironwood bundle too, except what the wallet adds after signing.
     let message = signing_message(pczt, &funding)?;
     if commitment(&message.public_key)? != claim.commitment {
         return Err(PqError::NotOwned);

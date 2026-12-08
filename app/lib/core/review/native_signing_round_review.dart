@@ -133,6 +133,9 @@ enum NativePqTransparentOutputKind {
 
   /// Returns to a transparent address that native code proved ours.
   transparentChange,
+
+  /// Becomes a shielded note that native code proved ours.
+  shielded,
 }
 
 /// One output of an experimental post-quantum payment.
@@ -153,9 +156,13 @@ final class NativePqTransparentOutput {
 
   bool get isQuantumSafe => kind == NativePqTransparentOutputKind.quantumSafe;
 
+  bool get isShielded => kind == NativePqTransparentOutputKind.shielded;
+
   /// Stays in this account: proven, or claimed as above.
   bool get isOurs =>
-      claimedChange || kind == NativePqTransparentOutputKind.transparentChange;
+      claimedChange ||
+      isShielded ||
+      kind == NativePqTransparentOutputKind.transparentChange;
 }
 
 /// An experimental post-quantum payment. Native code sees an ordinary payment
@@ -193,6 +200,12 @@ final class NativePqTransparentContent {
   bool get isMoveOut =>
       !isMoveIn &&
       outputs.any((output) => output.isOurs && !output.isQuantumSafe);
+
+  /// Pays only this account, and all that leaves post-quantum keys is shielded.
+  bool get isShielding =>
+      isMove &&
+      isMoveOut &&
+      outputs.every((output) => output.isQuantumSafe || output.isShielded);
 
   /// What the request pays. When it pays nobody else, what it moves out of
   /// post-quantum keys, or to them.
@@ -906,6 +919,8 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
         NativePqTransparentOutputKind.transparent,
       'transparent_change' when !claimed =>
         NativePqTransparentOutputKind.transparentChange,
+      'shielded' when !claimed && !isMoveIn =>
+        NativePqTransparentOutputKind.shielded,
       _ => throw const FormatException(),
     };
     outputs.add(

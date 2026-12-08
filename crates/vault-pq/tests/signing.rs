@@ -25,6 +25,7 @@ fn account() -> PqAccount {
         commitment: COMMITMENT,
         seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
         transparent_account: wallet().account_public_key().unwrap(),
+        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
     }
 }
 
@@ -439,13 +440,16 @@ fn unknown_fields_and_trailing_bytes_are_refused() {
     let of = |pczt: &[u8]| refusal_for(account(), &request(pczt, &unsigned.funding[0]));
     let end = unsigned.pczt.len();
     assert_eq!(of(&[&unsigned.pczt, &[0][..]].concat()), PqError::Malformed);
-    // The last byte is the absent Ironwood bundle; before it is the empty
-    // proprietary map of the last post-quantum output.
-    for at in [end - 1, end - 2] {
+    // The last byte is the absent Ironwood bundle, none of which follows; before it is
+    // the empty proprietary map of the last post-quantum output.
+    for (at, expected) in [
+        (end - 1, PqError::Malformed),
+        (end - 2, PqError::Unsupported),
+    ] {
         let mut pczt = unsigned.pczt.clone();
         assert_eq!(pczt[at], 0);
         pczt[at] = 1;
-        assert_eq!(of(&pczt), PqError::Unsupported);
+        assert_eq!(of(&pczt), expected);
     }
     // The same height in a longer encoding is not the same request.
     let mut padded = varint(EXPIRY_HEIGHT);

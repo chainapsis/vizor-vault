@@ -765,6 +765,18 @@ So no signature exists for a review that showed a false label. A host can make t
 user approve a request that is then refused; it cannot make the vault sign one whose
 labels are false.
 
+A payment can shield value only to its own account. Review proves that without the
+seed, so a shielded output may be labeled as verified. The account's Orchard viewing key
+must open the encrypted note, as a wallet that scans the chain does. So the note is the
+account's, holds the value shown, and is found again after a restore. Every spend in the
+bundle must be proven to hold nothing.
+
+The post-quantum signature covers the fee and the whole Ironwood bundle except its
+anchor, proof and signatures. The wallet makes those; with wrong ones the network
+refuses the transaction, and no others can change what it pays. Review ignores
+outputs proven to hold nothing, which only pad the bundle. As upstream asks of signers,
+it refuses a request that still holds the key of a dummy spend.
+
 A move-in spends ordinary transparent coins without the checks of an ordinary
 payment, so this path cannot pay anyone else. Review proves from the account's public
 key that every input is ours and that every transparent output returns to the address

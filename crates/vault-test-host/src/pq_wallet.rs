@@ -12,6 +12,13 @@ use anyhow::{Context as _, Result, anyhow, ensure};
 use pq_keys::{
     PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
 };
+use pq_orchard::{
+    Address, Anchor, Note, Proof,
+    keys::{Diversifier, FullViewingKey, SpendingKey},
+    note::{NoteVersion, RandomSeed, Rho},
+    tree::{MerkleHashOrchard, MerklePath},
+    value::NoteValue,
+};
 use pq_pczt::v3::Pczt;
 use pq_primitives::transaction::{
     Authorized, Transaction, TransactionData, TxVersion,
@@ -37,15 +44,18 @@ use pq_transparent::{
 };
 use secp256k1::{PublicKey, SecretKey, ecdsa};
 use secrecy::{ExposeSecret as _, SecretVec};
-use zip32::{AccountId, fingerprint::SeedFingerprint};
+use zip32::{AccountId, Scope, fingerprint::SeedFingerprint};
 
 /// Where this wallet assumes NU8. Any height after NU7 works.
 pub const TARGET_HEIGHT: u32 = 5_000_000;
 pub const EXPIRY_HEIGHT: u32 = TARGET_HEIGHT + 100;
 pub const COIN_VALUE: u64 = 1_500_000;
 pub const SEND_VALUE: u64 = 500_000;
+/// The rho of the shielded note that a payment may spend.
+pub const NOTE_RHO: [u8; 32] = [2; 32];
 const FUNDS: u64 = 40_000_000;
 const HARDENED: u32 = 1 << 31;
+const TESTNET_COIN_TYPE: u32 = 1;
 
 /// A wallet schedule, independent of the signer's own parameters.
 #[derive(Clone, Copy, Debug)]
@@ -134,7 +144,9 @@ pub enum Receiver {
     PublicKeyHash([u8; 20]),
     P2sh,
     PqTransparent([u8; 32]),
+    /// Someone else's shielded address.
     Ironwood,
+    IronwoodAddress([u8; 43]),
 }
 
 #[derive(Clone, Debug)]
@@ -153,12 +165,18 @@ pub struct Payment {
     pub outputs: Vec<Output>,
     /// Keys claimed for transparent outputs, each by its position among them.
     pub paths: Vec<(usize, Derivation)>,
+    /// The memo of every shielded output, or empty for none.
+    pub memo: Vec<u8>,
+    /// Also spends a shielded note of this value, which a public key holds.
+    pub note: Option<u64>,
     pub expiry_height: u32,
 }
 
 /// What the wallet exports and retains.
 pub struct Unsigned {
     pub pczt: Vec<u8>,
+    /// The same before the wallet signed the dummy spends of its Ironwood bundle.
+    pub draft: Vec<u8>,
     pub funding: Vec<Vec<u8>>,
     pub fee: u64,
     network: NetworkType,
@@ -288,6 +306,43 @@ impl PqWallet {
         })
     }
 
+    fn orchard(&self) -> Result<FullViewingKey> {
+        let key = SpendingKey::from_zip32_seed(self.seed(), TESTNET_COIN_TYPE, AccountId::ZERO)
+            .map_err(|e| anyhow!("{e:?}"))?;
+        Ok(FullViewingKey::from(&key))
+    }
+
+    /// The Testnet account's Orchard viewing key, as viewing data holds it.
+    pub fn orchard_viewing_key(&self) -> Result<[u8; 96]> {
+        Ok(self.orchard()?.to_bytes())
+    }
+
+    /// The wallet's own shielded address at an index. The NU8 crates are built without
+    /// indexed addresses, so the others derive it from the same viewing key.
+    pub fn own_shielded(&self, scope: Scope, index: u32) -> Result<Receiver> {
+        let key = orchard::keys::FullViewingKey::from_bytes(&self.orchard_viewing_key()?)
+            .context("viewing key")?;
+        let address = key.address_at(index, scope);
+        Ok(Receiver::IronwoodAddress(address.to_raw_address_bytes()))
+    }
+
+    /// What a scan of this transaction finds for the wallet: each note's address, value
+    /// and memo.
+    pub fn received(&self, transaction: &[u8]) -> Result<Vec<(Receiver, u64, [u8; 512])>> {
+        let transaction = Transaction::read(transaction, BranchId::Nu8)?;
+        let bundle = transaction.ironwood_bundle().context("Ironwood bundle")?;
+        let key = self.orchard()?;
+        let keys = [Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope));
+        Ok((0..bundle.actions().len())
+            .flat_map(|index| keys.iter().map(move |key| (index, key)))
+            .filter_map(|(index, key)| bundle.decrypt_output_with_key(index, key))
+            .map(|(note, address, memo)| {
+                let address = Receiver::IronwoodAddress(address.to_raw_address_bytes());
+                (address, note.value().inner(), memo)
+            })
+            .collect())
+    }
+
     /// An ordinary coin at one of the wallet's own keys.
     pub fn coin(&self, scope: u32, child: u32) -> Result<Coin> {
         Ok(Coin {
@@ -314,6 +369,8 @@ impl PqWallet {
                 origin: Some(self.origin(0)?),
             }],
             paths: vec![],
+            memo: vec![],
+            note: None,
             expiry_height: EXPIRY_HEIGHT,
         })
     }
@@ -348,6 +405,8 @@ impl PqWallet {
                 },
             ],
             paths: vec![],
+            memo: vec![],
+            note: None,
             expiry_height: EXPIRY_HEIGHT,
         })
     }
@@ -361,6 +420,19 @@ impl PqWallet {
                 origin: None,
             }],
             paths: vec![(0, self.derivation(scope, child)?)],
+            ..self.payment()?
+        })
+    }
+
+    /// One coin, all of its value to the wallet's first internal shielded address. This
+    /// is what the wallet's own shielding does.
+    pub fn shield(&self) -> Result<Payment> {
+        Ok(Payment {
+            outputs: vec![Output {
+                to: self.own_shielded(Scope::Internal, 0)?,
+                value: None,
+                origin: None,
+            }],
             ..self.payment()?
         })
     }
@@ -384,12 +456,29 @@ impl PqWallet {
             Some(self.fund(network, payment, &mint)?)
         };
 
+        let memo = if payment.memo.is_empty() {
+            MemoBytes::empty()
+        } else {
+            MemoBytes::from_bytes(&payment.memo).map_err(|e| anyhow!("{e:?}"))?
+        };
+        let note = payment.note.map(public_note).transpose()?;
+        let shields = payment
+            .outputs
+            .iter()
+            .any(|output| matches!(output.to, Receiver::Ironwood | Receiver::IronwoodAddress(_)));
+        let anchor = match &note {
+            Some((_, note, path)) => Some(path.root(note.commitment().into())),
+            None => shields.then(Anchor::empty_tree),
+        };
+
         let add = |remainder: u64| -> Result<Builder<Schedule, ()>> {
-            let mut builder = builder(
-                network,
-                payment.outputs.iter().any(|o| o.to == Receiver::Ironwood),
-            )
-            .with_expiry_height(payment.expiry_height.into());
+            let mut builder =
+                builder(network, anchor).with_expiry_height(payment.expiry_height.into());
+            if let Some((key, note, path)) = &note {
+                builder
+                    .add_ironwood_spend::<Infallible>(key.clone(), *note, path.clone())
+                    .map_err(|e| anyhow!("{e:?}"))?;
+            }
             for (position, coin) in payment.coins.iter().enumerate() {
                 // The mint's first output funds post-quantum coins.
                 let (txid, index) = coin
@@ -429,7 +518,7 @@ impl PqWallet {
             }
             for output in &payment.outputs {
                 let value = zatoshis(output.value.unwrap_or(remainder))?;
-                add_output(&mut builder, output.to, value)?;
+                add_output(&mut builder, output.to, value, &memo)?;
             }
             Ok(builder)
         };
@@ -445,6 +534,7 @@ impl PqWallet {
                     .iter()
                     .map(|coin| coin.claimed_value.unwrap_or(coin.value)),
             )
+            .chain(payment.note)
             .sum::<u64>();
         let spent: u64 = payment.outputs.iter().filter_map(|o| o.value).sum();
         let remainder = available
@@ -497,8 +587,9 @@ impl PqWallet {
                 }
             }
         }
-        Ok(Unsigned {
-            pczt: envelope(parts)?.serialize(),
+        let mut unsigned = Unsigned {
+            pczt: vec![],
+            draft: envelope(parts)?.serialize(),
             funding: funding
                 .iter()
                 .map(transaction_bytes)
@@ -507,7 +598,12 @@ impl PqWallet {
             network,
             mint,
             coin_keys: payment.coins.iter().map(|coin| coin.key).collect(),
-        })
+        };
+        unsigned.pczt = match anchor {
+            Some(_) => unsigned.finalize(&unsigned.draft)?,
+            None => unsigned.draft.clone(),
+        };
+        Ok(unsigned)
     }
 
     /// What upstream's own signer makes of the ordinary coins: its signatures, and
@@ -546,7 +642,8 @@ impl PqWallet {
     ) -> Result<Transaction> {
         let key = legacy_key(1)?;
         let add = |remainder: u64| -> Result<Builder<Schedule, ()>> {
-            let mut builder = builder(network, false).with_expiry_height(EXPIRY_HEIGHT.into());
+            let mut builder = builder(network, None).with_expiry_height(EXPIRY_HEIGHT.into());
+            let memo = MemoBytes::empty();
             builder
                 .add_transparent_p2pkh_input(
                     PublicKey::from_secret_key(&key),
@@ -556,9 +653,9 @@ impl PqWallet {
                 .map_err(|e| anyhow!("{e}"))?;
             for input in &payment.inputs {
                 let to = Receiver::PqTransparent(key_commitment(&self.input_key(network, input)?)?);
-                add_output(&mut builder, to, zatoshis(COIN_VALUE)?)?;
+                add_output(&mut builder, to, zatoshis(COIN_VALUE)?, &memo)?;
             }
-            add_output(&mut builder, Receiver::P2pkh, zatoshis(remainder)?)?;
+            add_output(&mut builder, Receiver::P2pkh, zatoshis(remainder)?, &memo)?;
             Ok(builder)
         };
         let rule = FeeRule::standard();
@@ -611,8 +708,34 @@ impl PqWallet {
 
 impl Unsigned {
     fn parse(&self) -> Result<Pczt> {
-        Pczt::parse(&self.pczt, &Schedule(self.network), TARGET_HEIGHT.into())
+        self.parse_bytes(&self.pczt)
+    }
+
+    fn parse_bytes(&self, bytes: &[u8]) -> Result<Pczt> {
+        Pczt::parse(bytes, &Schedule(self.network), TARGET_HEIGHT.into())
             .map_err(|e| anyhow!("{e:?}"))
+    }
+
+    /// Signs the dummy spends of an Ironwood bundle, if there is one.
+    pub fn finalize(&self, draft: &[u8]) -> Result<Vec<u8>> {
+        let mut pczt = self.parse_bytes(draft)?;
+        pczt.finalize_io().map_err(|e| anyhow!("{e:?}"))?;
+        Ok(pczt.serialize())
+    }
+
+    /// Attaches zero bytes as the proof of an Ironwood bundle, if there is one. Upstream
+    /// leaves the proof to a node but checks every signature.
+    fn attach_proof(&self, pczt: Pczt) -> Result<Pczt> {
+        if pczt.ironwood_sighash(0).is_err() {
+            return Ok(pczt);
+        }
+        // The encoding ends with the absent proof and the 32-byte binding key.
+        let bytes = pczt.serialize();
+        let at = bytes.len() - 34;
+        ensure!(bytes[at..at + 2] == [0, 1], "proof field");
+        let proof = Some(vec![0u8; Proof::expected_proof_size(2)]);
+        let proof = postcard::to_allocvec(&proof).map_err(|e| anyhow!("{e:?}"))?;
+        self.parse_bytes(&[&bytes[..at], &proof, &bytes[at + 1..]].concat())
     }
 
     /// Attaches returned signatures to the retained request. Upstream verifies
@@ -714,7 +837,7 @@ impl Unsigned {
             .iter()
             .map(|bytes| Ok(Transaction::read(bytes.as_slice(), BranchId::Nu8)?))
             .collect::<Result<Vec<_>>>()?;
-        let mut pczt = self.parse()?;
+        let mut pczt = self.attach_proof(self.parse()?)?;
         pczt.sign_bonsai(&funding, sign)
             .map_err(|e| anyhow!("{e:?}"))?;
         let transaction = pczt
@@ -772,21 +895,56 @@ fn mint_output(mint: &Transaction, index: usize) -> Result<TxOut> {
     bundle.vout.get(index).cloned().context("mint output")
 }
 
-fn builder(network: NetworkType, ironwood: bool) -> Builder<Schedule, ()> {
+/// The viewing key of a public constant key that no network pays.
+fn public_viewing_key() -> Result<FullViewingKey> {
+    let key = SpendingKey::from_bytes([7; 32]).into_option();
+    Ok(FullViewingKey::from(&key.context("spending key")?))
+}
+
+fn public_shielded_address() -> Result<Address> {
+    let diversifier = Diversifier::from_bytes([0; 11]);
+    Ok(public_viewing_key()?.address(diversifier, Scope::External))
+}
+
+/// A shielded note of the public key, with a made-up path to it.
+fn public_note(value: u64) -> Result<(FullViewingKey, Note, MerklePath)> {
+    let rho = Rho::from_bytes(&NOTE_RHO).into_option().context("rho")?;
+    let seed = RandomSeed::from_bytes([3; 32], &rho).into_option();
+    let note = Note::from_parts(
+        public_shielded_address()?,
+        NoteValue::from_raw(value),
+        rho,
+        seed.context("random seed")?,
+        NoteVersion::V3,
+    );
+    let node = MerkleHashOrchard::from_bytes(&[0; 32]).into_option();
+    Ok((
+        public_viewing_key()?,
+        note.into_option().context("note")?,
+        MerklePath::from_parts(0, [node.context("node")?; 32]),
+    ))
+}
+
+fn builder(network: NetworkType, ironwood_anchor: Option<Anchor>) -> Builder<Schedule, ()> {
     Builder::new(
         Schedule(network),
         TARGET_HEIGHT.into(),
         BuildConfig::Standard {
             sapling_anchor: None,
             orchard_anchor: None,
-            ironwood_anchor: ironwood.then(pq_orchard::Anchor::empty_tree),
+            ironwood_anchor,
             orchard_padding: BundlePadding::DEFAULT,
             ironwood_padding: BundlePadding::DEFAULT,
         },
     )
 }
 
-fn add_output(builder: &mut Builder<Schedule, ()>, to: Receiver, value: Zatoshis) -> Result<()> {
+fn add_output(
+    builder: &mut Builder<Schedule, ()>,
+    to: Receiver,
+    value: Zatoshis,
+    memo: &MemoBytes,
+) -> Result<()> {
     match to {
         Receiver::P2pkh => builder
             .add_transparent_output(&legacy_address(2)?, value)
@@ -801,12 +959,14 @@ fn add_output(builder: &mut Builder<Schedule, ()>, to: Receiver, value: Zatoshis
             .add_transparent_pq_output::<Infallible>(ParameterSet::Bonsai, &commitment, value)
             .map_err(|e| anyhow!("{e:?}")),
         Receiver::Ironwood => {
-            use pq_orchard::keys::{Diversifier, FullViewingKey, Scope, SpendingKey};
-            let key = SpendingKey::from_bytes([7; 32]).into_option();
-            let key = FullViewingKey::from(&key.context("spending key")?);
-            let address = key.address(Diversifier::from_bytes([0; 11]), Scope::External);
+            let raw = public_shielded_address()?.to_raw_address_bytes();
+            add_output(builder, Receiver::IronwoodAddress(raw), value, memo)
+        }
+        Receiver::IronwoodAddress(raw) => {
+            let address = Address::from_raw_address_bytes(&raw).into_option();
+            let address = address.context("shielded address")?;
             builder
-                .add_ironwood_output::<Infallible>(None, address, value, MemoBytes::empty())
+                .add_ironwood_output::<Infallible>(None, address, value, memo.clone())
                 .map_err(|e| anyhow!("{e:?}"))
         }
     }

@@ -583,6 +583,7 @@ abstract final class ScreenCopy {
   static const thisAccount = 'This account';
   static const thisAccountQuantumSafe = 'This account · Quantum-Safe';
   static const thisAccountTransparent = 'This account · Transparent';
+  static const thisAccountShielded = 'This account · Shielded';
   static const stepTwoOfTwo = 'Step 2 of 2';
   static const continueVotingDelegation = 'Continue voting delegation';
   static const delegateVotingPower = 'Delegate voting power';

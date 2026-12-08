@@ -21,6 +21,8 @@ import 'support/shared_spend_fixture_service.dart';
 const _payee = 'tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd';
 // The length of a real post-quantum testnet address, with invented characters.
 final _change = 'tutest1${'q0z9x8w7y6' * 9}qp';
+// The length of a real shielded testnet address, with invented characters.
+final _shielded = 'utest1${'q0z9x8w7y6' * 10}qpzr';
 const _fee = 265000;
 const _sent = 500000;
 const _returned = 735000;
@@ -52,7 +54,8 @@ Map<String, dynamic> _review({
       ];
   bool ours(Map<String, dynamic> output) =>
       output['claimed_change'] == true ||
-      output['kind'] == 'transparent_change';
+      output['kind'] == 'transparent_change' ||
+      output['kind'] == 'shielded';
   int sum(bool kept) => shown
       .where((output) => ours(output) == kept)
       .fold(0, (total, output) => total + (output['amount_zat'] as int));
@@ -132,6 +135,14 @@ Map<String, dynamic> _moveOut({bool changeIndexUnusual = false}) => _review(
     _output('pq_transparent', _change, _returned, claimed: true),
   ],
   changeIndexUnusual: changeIndexUnusual,
+);
+
+/// A post-quantum coin to the account's shielded address, with change.
+Map<String, dynamic> _shielding() => _review(
+  outputs: [
+    _output('pq_transparent', _change, _returned, claimed: true),
+    _output('shielded', _shielded, _sent),
+  ],
 );
 
 NativeSigningRoundReview _parse(Map<String, dynamic> source) =>
@@ -271,18 +282,51 @@ void main() {
     }
   });
 
-  test('a claim on a proven address and a wrong total are refused', () {
-    for (final change in <void Function(Map<String, dynamic>)>[
-      (v) => _member(v)['outputs'][0]['claimed_change'] = true,
-      (v) => _member(v)['outputs'][0]['kind'] = 'transparent',
-      (v) => v['content']['total_leaving_zat'] = _sent + _fee,
-      (v) => v['content']['pools'][0]['external_output_zat'] = _sent,
-      (v) => v['content']['pools'][0]['owned_output_zat'] = _returned,
+  test('shielding moves what becomes shielded', () {
+    final shielding = _parse(_shielding()).pqTransparent!;
+    expect(shielding.isMove, isTrue);
+    expect(shielding.isMoveOut, isTrue);
+    expect(shielding.isShielding, isTrue);
+    expect(shielding.amountZat, _sent);
+    expect(shielding.totalLeavingZat, _fee);
+
+    // Not if some of it becomes transparent, or is paid to someone else.
+    final shielded = _output('shielded', _shielded, _sent);
+    for (final (kind, isMove, amount) in [
+      ('transparent_change', true, _sent + _returned),
+      ('transparent', false, _returned),
     ]) {
-      final source = _moveOut();
-      change(source);
-      expect(() => _parse(source), throwsFormatException);
+      final other = _parse(
+        _review(outputs: [_output(kind, _payee, _returned), shielded]),
+      ).pqTransparent!;
+      expect(other.isMove, isMove);
+      expect(other.isMoveOut, isTrue);
+      expect(other.isShielding, isFalse);
+      expect(other.amountZat, amount);
     }
+    for (final source in [_review(), _moveIn(), _moveOut()]) {
+      expect(_parse(source).pqTransparent!.isShielding, isFalse);
+    }
+  });
+
+  test('a claim on a proven address and a wrong total are refused', () {
+    for (final (source, index) in [(_moveOut, 0), (_shielding, 1)]) {
+      for (final change in <void Function(Map<String, dynamic>)>[
+        (v) => _member(v)['outputs'][index]['claimed_change'] = true,
+        (v) => _member(v)['outputs'][index]['kind'] = 'transparent',
+        (v) => v['content']['total_leaving_zat'] = _sent + _fee,
+        (v) => v['content']['pools'][0]['external_output_zat'] = _sent,
+        (v) => v['content']['pools'][0]['owned_output_zat'] = _returned,
+      ]) {
+        final changed = source();
+        change(changed);
+        expect(() => _parse(changed), throwsFormatException);
+      }
+    }
+    // A move-in shields nothing.
+    final moveIn = _shielding();
+    _member(moveIn)['kind'] = 'pq_move_in';
+    expect(() => _parse(moveIn), throwsFormatException);
   });
 
   test('a distant address is said once and never of a move-in', () {
@@ -487,6 +531,70 @@ void main() {
     });
   }
 
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('shielding verifies an address but not a claim at $scale', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, (
+        name: 'narrow',
+        size: const Size(320, 740),
+        textScale: scale,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: PqTransparentReview(
+                review: _parse(_shielding()).pqTransparent!,
+                walletName: 'Public vault',
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final headline = tester.widget<ReviewActionAmount>(
+        find.byType(ReviewActionAmount),
+      );
+      expect(headline.action, ScreenCopy.youShield);
+      expect(headline.amountZat, _sent);
+      expect(
+        tester
+            .widgetList<PayeeCard>(find.byType(PayeeCard))
+            .map(
+              (card) => (
+                card.address,
+                card.kind,
+                card.amount!.label,
+                card.transparent,
+              ),
+            ),
+        [
+          (
+            _change,
+            ScreenCopy.thisAccountQuantumSafe,
+            ScreenCopy.backToYou,
+            true,
+          ),
+          (
+            _shielded,
+            ScreenCopy.thisAccountShielded,
+            ScreenCopy.verifiedThisAccount,
+            false,
+          ),
+        ],
+      );
+      expect(find.text(ScreenCopy.retainedPublicInputPrivacy), findsOneWidget);
+      expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsNothing);
+      final leaving = tester
+          .widgetList<DetailRow>(find.byType(DetailRow))
+          .singleWhere((row) => row.label == 'Total leaving');
+      expect(leaving.value, startsWith('0.00265 '));
+    });
+  }
+
   testWidgets('a payment has no source row', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -562,8 +670,17 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final scale in [1.0, 2.0]) {
-    testWidgets('the request screen reviews and approves it at $scale', (
+  final requests = <String, (Map<String, dynamic> Function(), String)>{
+    'a payment': (_review, ScreenCopy.reviewPayment),
+    'a move-out': (_moveOut, ScreenCopy.reviewInternalMove),
+    'shielding': (_shielding, ScreenCopy.reviewShielding),
+  };
+  for (final (name, scale) in [
+    for (final name in requests.keys)
+      for (final scale in [1.0, 2.0]) (name, scale),
+  ]) {
+    final (source, title) = requests[name]!;
+    testWidgets('the request screen reviews and approves $name at $scale', (
       tester,
     ) async {
       configureCaptureViewport(tester, (
@@ -575,7 +692,7 @@ void main() {
       final service = RecordingSharedSpendService(
         canonicalRound: true,
         roundReviewBuilder: (id) => {
-          ..._review(),
+          ...source(),
           'operation_id': id,
           'review_binding': sharedSpendFixtureHandle,
         },
@@ -611,7 +728,7 @@ void main() {
       );
       await frames();
       expect(controller.phase, RequestPhase.reviewing);
-      expect(find.text(ScreenCopy.reviewPayment), findsOneWidget);
+      expect(find.text(title), findsOneWidget);
       expect(find.byType(PqTransparentReview), findsOneWidget);
       expect(find.byType(PayeeCard), findsNWidgets(2));
       await tester.scrollUntilVisible(

@@ -51,7 +51,7 @@ struct PqOutputJson<'a> {
     address: &'a str,
     amount_zat: u64,
     /// The host's claim, which signing enforces and this review does not prove.
-    /// An own transparent address is proven, so it carries none.
+    /// An own transparent or shielded output is proven, so it carries none.
     claimed_change: bool,
 }
 
@@ -126,6 +126,7 @@ pub(crate) fn encode_pq_transparent_review_json(
                                 PqOutputKind::Transparent => "transparent",
                                 PqOutputKind::PqTransparent => "pq_transparent",
                                 PqOutputKind::TransparentChange => "transparent_change",
+                                PqOutputKind::Shielded => "shielded",
                             },
                             address: output.address(),
                             amount_zat: output.value(),

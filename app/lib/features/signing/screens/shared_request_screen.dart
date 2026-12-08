@@ -733,7 +733,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
       final roundShielding = roundReview?.allMembersShielding ?? false;
-      final shielding = roundShielding;
+      final shielding = roundShielding || (pqTransparent?.isShielding ?? false);
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final internalMove =

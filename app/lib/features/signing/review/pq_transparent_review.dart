@@ -50,6 +50,8 @@ class PqTransparentReview extends StatelessWidget {
   /// Only a move between balances has kinds of address of ours to tell apart.
   String _kind(NativePqTransparentOutput output) => !output.isOurs
       ? ScreenCopy.transparentAddress
+      : output.isShielded
+      ? ScreenCopy.thisAccountShielded
       : !output.isQuantumSafe
       ? ScreenCopy.thisAccountTransparent
       : review.isMoveIn || review.isMoveOut
@@ -71,7 +73,11 @@ class PqTransparentReview extends StatelessWidget {
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewSource,
         child: ReviewActionAmount(
-          action: review.isMove ? ScreenCopy.youMove : ScreenCopy.youSend,
+          action: review.isShielding
+              ? ScreenCopy.youShield
+              : review.isMove
+              ? ScreenCopy.youMove
+              : ScreenCopy.youSend,
           amountZat: review.amountZat,
           centered: true,
         ),
@@ -94,7 +100,7 @@ class PqTransparentReview extends StatelessWidget {
           child: PayeeCard(
             kind: _kind(output),
             address: output.address,
-            transparent: true,
+            transparent: !output.isShielded,
             addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
             amount: DetailRow(
               label: _amountLabel(output),

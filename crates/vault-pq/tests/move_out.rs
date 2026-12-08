@@ -8,8 +8,9 @@ use vault_protocol::{
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 use vault_test_host::pq_wallet::{
-    COIN_VALUE, Derivation, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
+    COIN_VALUE, Derivation, NOTE_RHO, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
 };
+use zip32::Scope;
 
 const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
 const HARDENED: u32 = 1 << 31;
@@ -30,6 +31,7 @@ fn account() -> PqAccount {
         commitment: COMMITMENT,
         seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
         transparent_account: wallet().account_public_key().unwrap(),
+        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
     }
 }
 
@@ -89,6 +91,44 @@ fn pay(to: Receiver, value: Option<u64>) -> Output {
         value,
         origin: None,
     }
+}
+
+fn varint(mut value: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while value >= 0x80 {
+        bytes.push(value as u8 | 0x80);
+        value >>= 7;
+    }
+    bytes.push(value as u8);
+    bytes
+}
+
+fn find(bytes: &[u8], pattern: &[u8]) -> usize {
+    let mut at = bytes
+        .windows(pattern.len())
+        .enumerate()
+        .filter(|(_, window)| *window == pattern)
+        .map(|(position, _)| position);
+    let position = at.next().expect("pattern present");
+    assert_eq!(at.next(), None, "pattern is unique");
+    position
+}
+
+fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let at = find(bytes, from);
+    [&bytes[..at], to, &bytes[at + from.len()..]].concat()
+}
+
+/// The wallet's own shielding, and where its PCZT states the address it pays. The other
+/// fields of the action are at fixed distances from there.
+fn shielding() -> (Unsigned, usize) {
+    let payment = wallet().shield().unwrap();
+    let Receiver::IronwoodAddress(address) = payment.outputs[0].to else {
+        panic!("shielded");
+    };
+    let unsigned = wallet().build(&payment).unwrap();
+    let at = find(&unsigned.pczt, &address);
+    (unsigned, at)
 }
 
 #[test]
@@ -244,6 +284,262 @@ fn an_approval_covers_whose_address_it_is() {
         assert_eq!(
             sign(wallet.seed(), account(), signed, approved).unwrap_err(),
             PqError::ReviewChanged
+        );
+    }
+}
+
+#[test]
+fn an_own_shielded_address_is_proven_and_shown_as_ours() {
+    let wallet = wallet();
+    let mut no_memo = [0; 512];
+    no_memo[0] = 0xf6;
+    // The first is where the wallet's own shielding pays.
+    for (scope, index) in [
+        (Scope::Internal, 0),
+        (Scope::External, 0),
+        (Scope::Internal, 7),
+        (Scope::External, u32::MAX),
+    ] {
+        let to = wallet.own_shielded(scope, index).unwrap();
+        let mut payment = wallet.shield().unwrap();
+        payment.outputs[0].to = to;
+        let unsigned = wallet.build(&payment).unwrap();
+        let review = accept(&export(&unsigned));
+        assert_eq!(review.spend(), PqSpend::PqCoin);
+        // The coin, then two Ironwood actions.
+        assert_eq!(unsigned.fee, 275_000);
+        assert_eq!(review.fee(), unsigned.fee);
+        assert!(!review.fee_above_standard());
+        let [output] = review.outputs() else {
+            panic!("one output");
+        };
+        assert_eq!(output.kind(), PqOutputKind::Shielded);
+        assert!(output.stays_in_account() && !output.is_claimed_change());
+        assert!(output.address().starts_with("utest1"));
+        assert_eq!(output.value(), COIN_VALUE - unsigned.fee);
+
+        // Upstream accepts every signature, and a scan finds the note.
+        let transaction = completed(&unsigned);
+        assert_eq!(
+            wallet.received(&transaction).unwrap(),
+            [(to, output.value(), no_memo)]
+        );
+    }
+}
+
+#[test]
+fn shielding_beside_other_outputs_is_reviewed_in_full() {
+    let wallet = wallet();
+    let mut payment = wallet.payment().unwrap();
+    payment.outputs[1].value = Some(100_000);
+    let to = wallet.own_shielded(Scope::Internal, 0).unwrap();
+    payment.outputs.push(pay(to, None));
+    let unsigned = wallet.build(&payment).unwrap();
+    let shown = accept(&export(&unsigned));
+    let kinds: Vec<_> = shown
+        .outputs()
+        .iter()
+        .map(|output| (output.kind(), output.stays_in_account()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (PqOutputKind::Transparent, false),
+            (PqOutputKind::PqTransparent, true),
+            (PqOutputKind::Shielded, true),
+        ]
+    );
+    let shielded = shown.outputs()[2].value();
+    assert_eq!(shielded, COIN_VALUE - SEND_VALUE - 100_000 - unsigned.fee);
+    let received = wallet.received(&completed(&unsigned)).unwrap();
+    assert_eq!((received[0].0, received[0].1), (to, shielded));
+
+    // One more zatoshi of fee, out of the payment.
+    assert!(!shown.fee_above_standard());
+    let of = |value| [varint(value), vec![25, 0x76, 0xa9, 20]].concat();
+    let pczt = replace_once(&unsigned.pczt, &of(SEND_VALUE), &of(SEND_VALUE - 1));
+    let shown = accept(&request(&pczt, &unsigned.funding));
+    assert_eq!(shown.fee(), unsigned.fee + 1);
+    assert!(shown.fee_above_standard());
+}
+
+#[test]
+fn a_shielded_output_to_anyone_else_is_refused() {
+    let wallet = wallet();
+    let own = |index| wallet.own_shielded(Scope::External, index).unwrap();
+    let stranger = other_wallet();
+    for to in [
+        Receiver::Ironwood,
+        stranger.own_shielded(Scope::Internal, 0).unwrap(),
+        stranger.own_shielded(Scope::External, 0).unwrap(),
+    ] {
+        let mut payment = wallet.shield().unwrap();
+        payment.outputs[0].to = to;
+        assert_eq!(refusal(&payment), PqError::Unsupported);
+        // Beside one of ours.
+        payment.outputs[0].value = Some(SEND_VALUE);
+        payment.outputs.push(pay(own(0), None));
+        assert_eq!(refusal(&payment), PqError::Unsupported);
+    }
+    // Viewing data says whose it is.
+    let (unsigned, _) = shielding();
+    let other = PqAccount {
+        orchard_viewing_key: stranger.orchard_viewing_key().unwrap(),
+        ..account()
+    };
+    assert_eq!(
+        review(other, &export(&unsigned)).unwrap_err(),
+        PqError::Unsupported
+    );
+
+    // Two of ours fill the two actions.
+    let mut payment = wallet.shield().unwrap();
+    payment.outputs.push(pay(own(0), Some(SEND_VALUE)));
+    let unsigned = wallet.build(&payment).unwrap();
+    assert_eq!(accept(&export(&unsigned)).outputs().len(), 2);
+    assert_eq!(wallet.received(&completed(&unsigned)).unwrap().len(), 2);
+    payment.outputs.push(pay(own(1), Some(SEND_VALUE)));
+    assert_eq!(refusal(&payment), PqError::ResourceLimit);
+}
+
+#[test]
+fn a_bundle_that_does_not_only_shield_is_refused() {
+    let wallet = wallet();
+    // A memo that the review would not show, even an empty text.
+    for memo in [vec![0], b"hi".to_vec(), vec![0xf6, 1], vec![0xff; 512]] {
+        let mut payment = wallet.shield().unwrap();
+        payment.memo = memo;
+        assert_eq!(refusal(&payment), PqError::Unsupported);
+    }
+    // Nothing of value.
+    let own = wallet.own_shielded(Scope::Internal, 0).unwrap();
+    let mut payment = wallet.move_out(0, 0).unwrap();
+    payment.outputs.push(pay(own, Some(0)));
+    assert_eq!(refusal(&payment), PqError::Unsupported);
+    // A move-in.
+    let mut payment = wallet.move_in(1).unwrap();
+    payment.outputs.push(pay(own, Some(SEND_VALUE)));
+    assert_eq!(refusal(&payment), PqError::Unsupported);
+    // More outputs than a review lists.
+    let mut payment = wallet.shield().unwrap();
+    let small = pay(Receiver::P2pkh, Some(1_000));
+    payment.outputs.extend(vec![small.clone(); 14]);
+    accept(&export(&wallet.build(&payment).unwrap()));
+    payment.outputs.push(small);
+    assert_eq!(refusal(&payment), PqError::ResourceLimit);
+}
+
+#[test]
+fn a_funded_shielded_spend_is_refused_however_it_is_shown() {
+    const NOTE: u64 = 700_000;
+    let wallet = wallet();
+    let mut payment = wallet.shield().unwrap();
+    payment.note = Some(NOTE);
+    let unsigned = wallet.build(&payment).unwrap();
+    let of = |pczt: &[u8]| refusal_for(&request(pczt, &unsigned.funding));
+    // It lacks the signature that the wallet gives a dummy.
+    assert_eq!(of(&unsigned.pczt), PqError::Unsupported);
+
+    // Given one. Between it and the value is the address.
+    let spent = |value| [varint(value), vec![1], NOTE_RHO.to_vec()].concat();
+    let signature = find(&unsigned.pczt, &spent(NOTE)) - 1 - 44 - 1;
+    let (before, after) = unsigned.pczt.split_at(signature);
+    assert_eq!(after[0], 0);
+    let disguised = [before, &[1], &[7; 64], &after[1..]].concat();
+    assert_eq!(of(&disguised), PqError::InputCount);
+    // And stated to hold nothing, which its value commitment contradicts.
+    let hidden = replace_once(&disguised, &spent(NOTE), &spent(0));
+    assert_eq!(of(&hidden), PqError::Unsupported);
+}
+
+#[test]
+fn a_misstated_bundle_is_refused() {
+    let (unsigned, address) = shielding();
+    let of = |pczt: &[u8]| refusal_for(&request(pczt, &unsigned.funding));
+    let value = varint(COIN_VALUE - unsigned.fee).len();
+    let after_value = address + 44 + value;
+    let end = unsigned.pczt.len();
+    let cases = [
+        ("dummy key", address - 732),
+        ("commitment", address - 729),
+        ("ephemeral key", address - 697),
+        ("kind of ciphertext", address - 665),
+        ("note ciphertext", address - 662),
+        ("memo ciphertext", address - 610),
+        ("ciphertext tag", address - 83),
+        ("diversifier", address),
+        ("transmission key", address + 11),
+        ("value", address + 44),
+        ("random seed", after_value + 1),
+        ("trapdoor", after_value + 38),
+        ("flags", end - 70 - value),
+        ("note version", end - 35),
+        ("proof", end - 34),
+        ("binding key", end - 33),
+    ];
+    for (name, at) in cases {
+        let mut pczt = unsigned.pczt.clone();
+        pczt[at] ^= 1;
+        assert_eq!(of(&pczt), PqError::Unsupported, "{name}");
+    }
+    // The bundle's balance, then its sign: the fee would not be the one shown.
+    for at in [end - 69 - value, end - 69] {
+        let mut pczt = unsigned.pczt.clone();
+        pczt[at] ^= 1;
+        assert_eq!(of(&pczt), PqError::Amounts);
+    }
+}
+
+#[test]
+fn the_signature_covers_all_but_what_the_wallet_adds_later() {
+    let (mut unsigned, address) = shielding();
+    let wallet = wallet();
+    let request = export(&unsigned);
+    let approved = accept(&request).hash();
+    let response = sign(wallet.seed(), account(), &request, approved).unwrap();
+    let signed = [(0, response.signatures()[0].signature())];
+    unsigned.complete(&signed).unwrap();
+
+    let original = unsigned.pczt.clone();
+    let draft = unsigned.draft.clone();
+    let drafted = find(&draft, &original[address..address + 43]);
+    // Both ciphertexts, which upstream does not check when it completes a transaction.
+    for back in [662, 83, 81, 2] {
+        let mut draft = draft.clone();
+        draft[drafted - back] ^= 1;
+        unsigned.pczt = unsigned.finalize(&draft).unwrap();
+        assert!(unsigned.complete(&signed).is_err());
+        // It is the signature that is wrong.
+        wallet.sign_itself(&unsigned).unwrap();
+    }
+    // The anchor belongs to the proof, so it can change. No spend here depends on it.
+    let end = original.len();
+    unsigned.pczt = original;
+    unsigned.pczt[end - 67..end - 35].fill(0);
+    unsigned.complete(&signed).unwrap();
+}
+
+#[test]
+fn no_mutated_shielding_matches_the_original_approval() {
+    let (unsigned, _) = shielding();
+    let (wallet, account) = (wallet(), account());
+    let approved = accept(&export(&unsigned)).hash();
+    let pczt = &unsigned.pczt;
+    for length in (1..pczt.len()).step_by(16) {
+        let cut = request(&pczt[..length], &unsigned.funding);
+        assert!(review(account, &cut).is_err(), "{length}");
+    }
+    // Every long field, and every byte of the short ones after the actions.
+    for at in (0..pczt.len())
+        .step_by(16)
+        .chain(pczt.len() - 48..pczt.len())
+    {
+        let mut changed = pczt.clone();
+        changed[at] ^= 1;
+        let changed = request(&changed, &unsigned.funding);
+        assert!(
+            sign(wallet.seed(), account, &changed, approved).is_err(),
+            "{at}"
         );
     }
 }
