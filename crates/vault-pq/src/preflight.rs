@@ -2,8 +2,11 @@
 //!
 //! A short `postcard` input can claim very long collections. Upstream's wire
 //! types are private, so this reader walks the same fields in the same order
-//! over borrowed bytes. It admits only the one shape this crate reviews; every
-//! other collection, option and bundle must be absent.
+//! over borrowed bytes. It admits only the two shapes this crate reviews, which
+//! differ in their inputs; every other collection, option and bundle must be absent.
+
+use transparent::sighash::SIGHASH_ALL;
+use vault_protocol::pq_transparent::MAX_PQ_TRANSPARENT_INPUTS;
 
 use crate::PqError;
 
@@ -11,6 +14,10 @@ use crate::PqError;
 pub(crate) const MAX_OUTPUTS: usize = 16;
 // Standard P2PKH and P2SH scripts are 25 and 23 bytes.
 const MAX_SCRIPT_BYTES: usize = 25;
+const P2PKH_SCRIPT_BYTES: usize = 25;
+const PUBLIC_KEY_BYTES: usize = 33;
+// m / purpose' / coin type' / account' / scope / child.
+const BIP44_PATH_STEPS: u64 = 5;
 const MAX_USER_ADDRESS_BYTES: usize = 64;
 // A one-byte push, a 40-byte Bonsai key and OP_CHECKPQSIG.
 const SINGLE_KEY_BODY_BYTES: usize = 42;
@@ -51,7 +58,10 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight, PqError> {
     }
 
     // Transparent bundle.
-    r.absent_collection()?; // inputs
+    let transparent_inputs = r.count(MAX_PQ_TRANSPARENT_INPUTS)?;
+    for _ in 0..transparent_inputs {
+        r.transparent_input()?;
+    }
     let transparent_outputs = r.count(MAX_OUTPUTS)?;
     for _ in 0..transparent_outputs {
         r.varint()?; // value
@@ -64,28 +74,12 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight, PqError> {
         r.absent_collection()?; // proprietary
     }
 
-    // Post-quantum bundle.
-    if r.varint()? != 1 {
-        return Err(PqError::InputCount);
+    // Post-quantum bundle. One request spends one kind of coin.
+    match (transparent_inputs, r.varint()?) {
+        (0, 1) => r.pq_input()?,
+        (1.., 0) => (),
+        _ => return Err(PqError::InputCount),
     }
-    r.take(32)?; // prevout_txid
-    r.varint()?; // prevout_index
-    if r.option()? && r.varint()? != u64::from(u32::MAX) {
-        return Err(PqError::Unsupported); // sequence
-    }
-    r.varint()?; // value
-    r.take(2)?; // format, scheme
-    r.take(32)?; // commitment
-    if r.blob(SINGLE_KEY_BODY_BYTES)? != SINGLE_KEY_BODY_BYTES {
-        return Err(PqError::Unsupported);
-    }
-    if !r.option()? {
-        return Err(PqError::KeyOrigin);
-    }
-    r.key_origin()?;
-    r.absent_option()?; // signature
-    r.absent_option()?; // script_sig
-    r.absent_collection()?; // proprietary
     let pq_outputs = r.count(MAX_OUTPUTS - transparent_outputs)?;
     for _ in 0..pq_outputs {
         r.varint()?; // value
@@ -95,6 +89,10 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight, PqError> {
             r.key_origin()?;
         }
         r.absent_collection()?; // proprietary
+    }
+    // Ordinary coins move to post-quantum keys, so at least one output pays one.
+    if transparent_inputs > 0 && pq_outputs == 0 {
+        return Err(PqError::Unsupported);
     }
     if transparent_outputs + pq_outputs == 0 {
         return Err(PqError::Amounts);
@@ -177,6 +175,69 @@ impl<'a> Reader<'a> {
         Ok(length)
     }
 
+    fn final_sequence(&mut self) -> Result<(), PqError> {
+        if self.option()? && self.varint()? != u64::from(u32::MAX) {
+            return Err(PqError::Unsupported);
+        }
+        Ok(())
+    }
+
+    /// Skips one unsigned P2PKH coin and the one path of its key.
+    fn transparent_input(&mut self) -> Result<(), PqError> {
+        self.take(32)?; // prevout_txid
+        self.varint()?; // prevout_index
+        self.final_sequence()?;
+        self.absent_option()?; // required_time_lock_time
+        self.absent_option()?; // required_height_lock_time
+        self.absent_option()?; // script_sig
+        self.varint()?; // value
+        if self.varint()? != P2PKH_SCRIPT_BYTES as u64 {
+            return Err(PqError::Unsupported);
+        }
+        self.take(P2PKH_SCRIPT_BYTES)?; // script_pubkey
+        self.absent_option()?; // redeem_script
+        self.absent_collection()?; // partial_signatures
+        if self.byte()? != SIGHASH_ALL {
+            return Err(PqError::Unsupported);
+        }
+        if self.varint()? != 1 {
+            return Err(PqError::KeyOrigin); // bip32_derivation
+        }
+        self.take(PUBLIC_KEY_BYTES)?;
+        self.take(32)?; // seed_fingerprint
+        if self.varint()? != BIP44_PATH_STEPS {
+            return Err(PqError::KeyOrigin);
+        }
+        for _ in 0..BIP44_PATH_STEPS {
+            self.varint()?;
+        }
+        self.absent_collection()?; // ripemd160_preimages
+        self.absent_collection()?; // sha256_preimages
+        self.absent_collection()?; // hash160_preimages
+        self.absent_collection()?; // hash256_preimages
+        self.absent_collection() // proprietary
+    }
+
+    /// Skips one unsigned post-quantum coin.
+    fn pq_input(&mut self) -> Result<(), PqError> {
+        self.take(32)?; // prevout_txid
+        self.varint()?; // prevout_index
+        self.final_sequence()?;
+        self.varint()?; // value
+        self.take(2)?; // format, scheme
+        self.take(32)?; // commitment
+        if self.blob(SINGLE_KEY_BODY_BYTES)? != SINGLE_KEY_BODY_BYTES {
+            return Err(PqError::Unsupported);
+        }
+        if !self.option()? {
+            return Err(PqError::KeyOrigin);
+        }
+        self.key_origin()?;
+        self.absent_option()?; // signature
+        self.absent_option()?; // script_sig
+        self.absent_collection() // proprietary
+    }
+
     fn key_origin(&mut self) -> Result<(), PqError> {
         self.take(32)?; // seed_fingerprint
         self.varint()?; // account
@@ -193,16 +254,21 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    const HUGE: [u8; 5] = [0xff, 0xff, 0xff, 0xff, 0x0f];
+
+    /// A Testnet global with no lock time, then the rest of a PCZT.
+    fn testnet(tail: &[u8]) -> Vec<u8> {
+        let mut bytes = b"PCZT\x04\0\0\0".to_vec();
+        bytes.extend([7, 1, 1, 0, 9, 1, 0, 0, WIRE_TESTNET]);
+        bytes.extend(tail);
+        bytes
+    }
+
     #[test]
     fn claimed_lengths_are_refused_without_the_claimed_bytes() {
-        let head = |tail: &[u8]| {
-            // Global with no lock time, Testnet, no transparent inputs.
-            let mut bytes = b"PCZT\x04\0\0\0".to_vec();
-            bytes.extend([7, 1, 1, 0, 9, 1, 0, 0, WIRE_TESTNET, 0]);
-            bytes.extend(tail);
-            bytes
-        };
-        let huge = [0xff, 0xff, 0xff, 0xff, 0x0f];
+        // No transparent inputs.
+        let head = |tail: &[u8]| testnet(&[&[0][..], tail].concat());
+        let huge = HUGE;
         // Transparent outputs, then one output's script, then PQ inputs.
         assert_eq!(pczt(&head(&huge)), Err(PqError::ResourceLimit));
         let script = [&[1, 5][..], &huge].concat();
@@ -210,6 +276,98 @@ mod tests {
         let inputs = [&[0][..], &huge].concat();
         assert_eq!(pczt(&head(&inputs)), Err(PqError::InputCount));
         assert_eq!(pczt(&head(&[17])), Err(PqError::ResourceLimit));
+    }
+
+    /// The fields of one ordinary input, in wire order.
+    fn transparent_input() -> Vec<(&'static str, Vec<u8>)> {
+        let absent = |name| (name, vec![0]);
+        vec![
+            ("outpoint", [&[7; 32][..], &[1]].concat()),
+            absent("sequence"),
+            absent("time lock"),
+            absent("height lock"),
+            absent("script_sig"),
+            ("value", vec![9]),
+            ("script length", vec![25]),
+            ("script", vec![0x76; 25]),
+            absent("redeem script"),
+            absent("signatures"),
+            ("sighash", vec![SIGHASH_ALL]),
+            ("derivations", vec![1]),
+            ("key and seed", vec![2; 65]),
+            ("path length", vec![5]),
+            ("path", vec![44, 1, 0, 0, 3]),
+            absent("ripemd160"),
+            absent("sha256"),
+            absent("hash160"),
+            absent("hash256"),
+            absent("proprietary"),
+        ]
+    }
+
+    fn bytes_of(fields: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        fields.iter().flat_map(|(_, bytes)| bytes.clone()).collect()
+    }
+
+    #[test]
+    fn ordinary_inputs_are_walked_field_by_field() {
+        let one = bytes_of(&transparent_input());
+        // No transparent output, no PQ input, one unclaimed PQ output, no Ironwood.
+        let rest = [&[0, 0, 1, 5][..], &[0; 34], &[0, 0, 0]].concat();
+        let with = |count: usize| {
+            let inputs = one.repeat(count);
+            pczt(&testnet(&[&[count as u8][..], &inputs, &rest].concat()))
+        };
+        for count in [1, 20] {
+            assert_eq!(with(count), Ok(Preflight { expiry_height: 9 }));
+        }
+        assert_eq!(with(21), Err(PqError::ResourceLimit));
+        assert_eq!(with(0), Err(PqError::InputCount));
+
+        // Each field claims a long collection, and none of its bytes follow.
+        assert_eq!(pczt(&testnet(&HUGE)), Err(PqError::ResourceLimit));
+        let unsupported = PqError::Unsupported;
+        for (name, claim, expected) in [
+            ("sequence", vec![1, 0], unsupported),
+            ("time lock", vec![1], unsupported),
+            ("height lock", vec![1], unsupported),
+            ("script_sig", vec![1], unsupported),
+            ("script length", HUGE.to_vec(), unsupported),
+            ("script length", vec![23], unsupported),
+            ("redeem script", vec![1], unsupported),
+            ("signatures", HUGE.to_vec(), unsupported),
+            ("sighash", vec![2], unsupported),
+            ("sighash", vec![0x81], unsupported),
+            ("derivations", vec![0], PqError::KeyOrigin),
+            ("derivations", HUGE.to_vec(), PqError::KeyOrigin),
+            ("path length", vec![4], PqError::KeyOrigin),
+            ("path length", HUGE.to_vec(), PqError::KeyOrigin),
+            ("ripemd160", HUGE.to_vec(), unsupported),
+            ("sha256", HUGE.to_vec(), unsupported),
+            ("hash160", HUGE.to_vec(), unsupported),
+            ("hash256", HUGE.to_vec(), unsupported),
+            ("proprietary", HUGE.to_vec(), unsupported),
+        ] {
+            let mut fields = transparent_input();
+            let at = fields.iter().position(|(field, _)| *field == name).unwrap();
+            fields.truncate(at);
+            fields.push((name, claim));
+            let bytes = [&[1][..], &bytes_of(&fields)].concat();
+            assert_eq!(pczt(&testnet(&bytes)), Err(expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn one_request_spends_one_kind_of_coin() {
+        let one = bytes_of(&transparent_input());
+        // An ordinary input, no transparent output, then this many PQ inputs.
+        for pq_inputs in [vec![1], vec![2], HUGE.to_vec()] {
+            let bytes = [&[1][..], &one, &[0], &pq_inputs].concat();
+            assert_eq!(pczt(&testnet(&bytes)), Err(PqError::InputCount));
+        }
+        // An ordinary input and no PQ output.
+        let bytes = [&[1][..], &one, &[0, 0, 0, 0]].concat();
+        assert_eq!(pczt(&testnet(&bytes)), Err(PqError::Unsupported));
     }
 
     #[test]

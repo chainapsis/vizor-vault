@@ -127,50 +127,69 @@ final class NativeVotingRoundContent {
   final List<NativeVotingRoundMember> members;
 }
 
+enum NativePqTransparentOutputKind {
+  transparent,
+  quantumSafe,
+
+  /// Returns to the address of a coin that native code proved ours.
+  transparentChange,
+}
+
 /// One output of an experimental post-quantum payment.
 final class NativePqTransparentOutput {
   const NativePqTransparentOutput._({
+    required this.kind,
     required this.address,
     required this.amountZat,
     required this.claimedChange,
   });
+  final NativePqTransparentOutputKind kind;
   final String address;
   final int amountZat;
 
   /// The wallet says that this account owns the output. Review cannot prove it;
   /// signing refuses the whole request if it is false.
   final bool claimedChange;
+
+  bool get isQuantumSafe => kind == NativePqTransparentOutputKind.quantumSafe;
+
+  /// Stays in this account: proven, or claimed as above.
+  bool get isOurs =>
+      claimedChange || kind == NativePqTransparentOutputKind.transparentChange;
 }
 
 /// An experimental post-quantum payment. Native code sees an ordinary payment
 /// round of one member; only this member differs.
 final class NativePqTransparentContent {
   const NativePqTransparentContent._({
+    required this.isMoveIn,
     required this.feeZat,
     required this.feeAboveStandard,
     required this.totalLeavingZat,
     required this.expiryHeight,
     required this.outputs,
   });
+
+  /// Spends ordinary transparent coins, and every output stays in this account.
+  final bool isMoveIn;
   final int feeZat;
   final bool feeAboveStandard;
   final int totalLeavingZat;
   final int expiryHeight;
 
-  /// Every output, claimed change included.
+  /// Every output, change included.
   final List<NativePqTransparentOutput> outputs;
 
   Iterable<NativePqTransparentOutput> get payments =>
-      outputs.where((output) => !output.claimedChange);
+      outputs.where((output) => !output.isOurs);
 
-  /// Pays only keys that the wallet says are this account's.
+  /// Pays only this account.
   bool get isMove => payments.isEmpty;
 
-  /// What the request pays, or moves when it pays nobody else.
-  int get amountZat => (isMove ? outputs : payments).fold(
-    0,
-    (sum, output) => sum + output.amountZat,
-  );
+  /// What the request pays, or moves to post-quantum keys when it pays nobody else.
+  int get amountZat =>
+      (isMove ? outputs.where((output) => output.isQuantumSafe) : payments)
+          .fold(0, (sum, output) => sum + output.amountZat);
 }
 
 /// A request for post-quantum public keys. It is not a payment and has no amount.
@@ -825,7 +844,8 @@ bool _isPqTransparent(Map<String, dynamic> content) {
   if (members is! List || members.length != 1) return false;
   final envelope = members.single;
   final member = envelope is Map ? envelope['review'] : null;
-  return member is Map && member['kind'] == 'pq_transparent';
+  return member is Map &&
+      (member['kind'] == 'pq_transparent' || member['kind'] == 'pq_move_in');
 }
 
 _ParsedContent _pqTransparent(Map<String, dynamic> content) {
@@ -855,6 +875,7 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
     'opaque_zero_outputs',
     'outputs',
   });
+  final isMoveIn = member['kind'] == 'pq_move_in';
   final outputs = <NativePqTransparentOutput>[];
   for (final value in _list(member['outputs'], _maximumPqOutputs)) {
     final output = _object(value);
@@ -865,13 +886,20 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
         claimed is! bool) {
       throw const FormatException();
     }
-    // Only a post-quantum output can carry the claim that signing enforces.
-    if (output['kind'] != 'pq_transparent' &&
-        (output['kind'] != 'transparent' || claimed)) {
-      throw const FormatException();
-    }
+    // Only a post-quantum output can carry the claim that signing enforces, and
+    // a move-in has no output that is not ours.
+    final kind = switch (output['kind']) {
+      'pq_transparent' when claimed || !isMoveIn =>
+        NativePqTransparentOutputKind.quantumSafe,
+      'transparent' when !claimed && !isMoveIn =>
+        NativePqTransparentOutputKind.transparent,
+      'transparent_change' when !claimed && isMoveIn =>
+        NativePqTransparentOutputKind.transparentChange,
+      _ => throw const FormatException(),
+    };
     outputs.add(
       NativePqTransparentOutput._(
+        kind: kind,
         address: address,
         amountZat: _positiveMoney(output['amount_zat']),
         claimedChange: claimed,
@@ -891,8 +919,8 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
     'external_output_zat',
     'net_zat',
   });
-  int sum(bool claimed) => outputs
-      .where((output) => output.claimedChange == claimed)
+  int sum(bool ours) => outputs
+      .where((output) => output.isOurs == ours)
       .fold(0, (total, output) => total + output.amountZat);
   if (member['schema_version'] != 3 ||
       _network(member['network']) != SpendNetwork.testnet ||
@@ -904,6 +932,7 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
       _list(member['inputs'], 0).isNotEmpty ||
       _list(member['opaque_zero_outputs'], 0).isNotEmpty ||
       outputs.isEmpty ||
+      (isMoveIn && !outputs.any((output) => output.isQuantumSafe)) ||
       feeAboveStandard is! bool ||
       member['fee_above_standard'] != feeAboveStandard ||
       member['fee_zat'] != fee ||
@@ -918,6 +947,7 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
   }
   return _ParsedContent(
     pqTransparent: NativePqTransparentContent._(
+      isMoveIn: isMoveIn,
       feeZat: fee,
       feeAboveStandard: feeAboveStandard,
       totalLeavingZat: leaving,

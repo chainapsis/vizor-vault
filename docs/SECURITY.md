@@ -722,7 +722,7 @@ native publication follow the
 [one-time address verification](#experimental-one-time-address-verification)
 contract, with its own file, pending marker and native policy. Changing either
 setting never changes the other. Only a
-[post-quantum payment](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
+[post-quantum payment or move-in](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
 or
 [request for public keys](../crates/vault-protocol/PROTOCOL.md#vv-pq-keys-request-and-vv-pq-keys-response)
 uses this setting, and a fault reading it never refuses an ordinary request.
@@ -731,11 +731,11 @@ With the setting off, the first scanned frame is refused with
 before review and rechecks it at approval, before the seed is used and before
 returning a response, so turning it off refuses with `31` even after review.
 
-Both are limited to Testnet because upstream key derivation is provisional.
+All are limited to Testnet because upstream key derivation is provisional.
 Rust refuses Mainnet at scan, at review and when the seed is used. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
 cleanup and response rules are those of a signing round. Native code cannot tell a
-payment from one; a request for keys has its own purpose, which carries no
+payment or move-in from one; a request for keys has its own purpose, which carries no
 amount. Post-quantum types and dependencies stay inside `vault-pq`, `vault-store`
 and the post-quantum modules of `vault-mobile`.
 
@@ -744,7 +744,7 @@ and only public keys leave. They let the wallet make the account's addresses and
 see every payment to them, which the review says. Its approval is a hash in its
 own domain, so it cannot approve a payment, nor a payment's approval it.
 
-An ordinary review shows only ownership it has verified. A payment's cannot: no
+An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
 account data names a post-quantum key, so ownership needs the seed, and opening
 the seed before the review would mean authenticating twice. Instead:
 
@@ -755,12 +755,26 @@ the seed before the review would mean authenticating twice. Instead:
   verified.
 - The approved review hash commits to the whole request and to each label.
 - Signing, after authentication, repeats every check, requires the same hash,
-  and re-derives the key of the spent coin and of every claimed output. One
-  false claim refuses the request before any signature exists.
+  and re-derives the key of the spent post-quantum coin and of every claimed
+  output. One false claim refuses the request before any signature exists.
 
-So no signature exists for a review that showed something untrue. A host can
-make the user approve a request that is then refused; it cannot make the vault
-sign one whose labels are false.
+So no signature exists for a review that showed a false label. A host can make the
+user approve a request that is then refused; it cannot make the vault sign one whose
+labels are false.
+
+A move-in spends ordinary transparent coins without the checks of an ordinary
+payment, so this path cannot pay anyone else. Review proves from the account's public
+key that every input is ours and that every transparent output returns to the address
+of an input. Every post-quantum output must claim the account's first key, and signing
+proves each claim before it signs any input.
+
+Amounts are assured differently. A payment carries the transaction that created its
+coin, so the value and fee shown are true. A move-in carries none, as an ordinary
+payment carries none: requiring them would put a parser for every old transaction
+version before untrusted bytes. So a signature can exist for a move-in review that
+showed a false input value, and with it a false fee. It cannot be mined: each signature
+commits to the value and script of every ordinary coin spent and to the fee, so the
+network refuses it for the real coins.
 
 ### Receive-address verification
 

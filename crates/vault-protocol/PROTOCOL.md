@@ -320,24 +320,33 @@ unreviewed extra operation.
 
 ### `vv-pq-request` and `vv-pq-response`
 
-One experimental post-quantum transparent payment, behind its own
+One experimental post-quantum transparent transaction, behind its own
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+A *payment* spends one post-quantum coin. A *move-in* spends 1 to 20 ordinary
+transparent coins of the account and pays only the account itself.
 These families are separate from signing rounds and change none of their types
 or limits. A scanned header is classified for native code as the round message
 in the same role, so a request takes the round's native route and a response is
 refused as a round response is.
 
 Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:pczt bstr,
-6:funding [bstr]}`. `pczt` is an unsigned version 4 PCZT of at most 8 KiB. `funding`
-holds exactly one consensus-encoded transaction of at most 56 KiB, the one that
-created the spent coin. Every key is required.
+6:funding [bstr]}`. `pczt` is an unsigned version 4 PCZT of at most 8 KiB. For a
+payment, `funding` holds exactly one consensus-encoded transaction of at most
+56 KiB, the one that created the spent coin. For a move-in it is empty. Every key
+is required.
 
 Response: `{2:request_id b32, 3:request_hash b32,
-4:[[input_index u32, signature bstr]]}`, with exactly one entry, for input 0.
-A signature is exactly 7,812 bytes. The response never carries the PCZT. Its
-canonical body is 7,890 bytes: 20, 40 and 79 frames at the round response's
-400, 200 and 100-byte pieces. Two signatures would exceed the round response's
-12,800 bytes, which is why a request spends exactly one post-quantum coin.
+4?:[[input_index u32, signature b7812]],
+5?:[[pool u8, input_index u32, signature b64]]}`. It has key 4 for a payment or
+key 5 for a move-in, never both, and never carries the PCZT.
+
+- Key 4 has exactly one entry, for input 0. The canonical body is 7,890 bytes: 20,
+  40 and 79 frames at the round response's 400, 200 and 100-byte pieces. Two
+  signatures would exceed the round response's 12,800 bytes, which is why a payment
+  spends exactly one post-quantum coin.
+- Key 5 has one entry per input, in input order, as a round response would: pool 1
+  and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
+  bytes for one input and 1,453 bytes for 20: 4, 8 and 15 frames.
 
 Both families use the general message transport limits. A request keeps one
 fragment geometry for the entire scan.
@@ -345,16 +354,28 @@ fragment geometry for the entire scan.
 Review refuses, without the seed, and signing refuses again:
 
 - Mainnet, in the envelope, the selected account or the PCZT; any other account;
-- any other input count, a transparent input, an Ironwood or other bundle, a
-  proprietary or unknown field, an existing signature, a non-final sequence, a
-  nonstandard script, more than 16 outputs, or a zero output;
+- any other input or funding count, inputs of both kinds, an Ironwood or other
+  bundle, a proprietary or unknown field, an existing signature, a lock time, a
+  non-final sequence, a nonstandard script, more than 16 outputs, or a zero output;
 - an encoding that differs from upstream's own encoding of the parsed PCZT;
-- a null outpoint, or a coin that the funding transaction does not contain;
-- an input whose key origin is missing, or names another seed, an account or
+- a null or repeated outpoint, or a post-quantum coin that the funding transaction
+  does not contain;
+- a post-quantum input whose key origin is missing, or names another seed, an account or
   key scope other than 0, another profile or a derivation version other than 1;
 - an output whose key origin fails the same checks, or whose key index is above
   the spent key's;
 - expiry 0, above 499,999,999, or below Testnet's NU7 height.
+
+A move-in is also refused for:
+
+- an input that is not a nonzero P2PKH coin with `SIGHASH_ALL` and exactly one BIP 32
+  derivation, or whose derivation does not name the account's seed fingerprint and
+  one of its [transparent paths](#admission-refusal-and-response-handling);
+- an input whose script, or whose listed key, is not that of the key which the
+  account's public key gives at that path;
+- a post-quantum output without a key origin, or with a key index other than 0,
+  the only key that a restored wallet is sure to watch;
+- a transparent output to any address that is not an input's.
 
 A key origin claims that the account owns the coin or output it is on. Signing
 also re-derives each claimed key and refuses if one does not own what it is on.
@@ -430,10 +451,14 @@ information keys are never hash inputs.
   dcbor([request_id, network, account_id, exact_pczt, [funding, ...]]))`.
 - **Post-quantum review**:
   `SHA256("zcash-offline-signer/pq-transparent-review/v1" || NUL ||
-  request_hash || signature_digest || input_value_u64_be || fee_u64_be ||
-  expiry_u32_be || output_count_u32_be || outputs)`. Each output is
+  request_hash || spend_kind_u8 || digest_count_u32_be || signature_digests ||
+  input_value_u64_be || fee_u64_be ||
+  expiry_u32_be || output_count_u32_be || outputs)`. Spend kind is `1` for a
+  payment or `2` for a move-in, with one 32-byte signature digest per input, in
+  input order. Each output is
   `kind_u8 || claimed_u8 || value_u64_be || address_length_u32_be || address`,
-  with kind `1` transparent or `2` post-quantum. This hash stays on the device.
+  with kind `1` transparent, `2` post-quantum or `3` transparent change of a
+  move-in. This hash stays on the device.
 - **Post-quantum keys request hash**:
   `SHA256("zcash-offline-signer/pq-keys-request/v1" || NUL ||
   dcbor([request_id, network, account_id, start_index, count]))`.

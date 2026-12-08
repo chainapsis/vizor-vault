@@ -53,6 +53,7 @@ fn claimed_lengths_reserve_no_more_than_the_request_limit() {
         network: NetworkId::Testnet,
         commitment: AccountCommitment::new([7; 32]),
         seed_fingerprint: wallet.origin(0).unwrap().seed_fingerprint,
+        transparent_account: wallet.account_public_key().unwrap(),
     };
     let funding = &unsigned.funding[0];
     let review = |funding: &[u8]| {

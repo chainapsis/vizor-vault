@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use minicbor::Encoder;
 use vault_protocol::{
-    AccountCommitment, Error, Message, NetworkId, ReassemblyLifetime, RequestId, UrFragmentEncoder,
-    UrMessageType, UrReassembler,
+    AccountCommitment, ActionSignature, Error, Message, NetworkId, PoolId, ReassemblyLifetime,
+    RequestId, UrFragmentEncoder, UrMessageType, UrReassembler,
     pq_transparent::{
-        MAX_PQ_FUNDING_BYTES, MAX_PQ_PCZT_BYTES, PQ_SIGNATURE_BYTES, PqInputSignature,
-        PqTransparentReassembler, PqTransparentReceiveStatus, PqTransparentRequest,
-        PqTransparentResponse,
+        MAX_PQ_FUNDING_BYTES, MAX_PQ_PCZT_BYTES, MAX_PQ_TRANSPARENT_INPUTS, PQ_SIGNATURE_BYTES,
+        PqInputSignature, PqTransparentReassembler, PqTransparentReceiveStatus,
+        PqTransparentRequest, PqTransparentResponse,
     },
     signing_round::SigningRoundRequestReassembler,
     ur_message_type,
@@ -32,6 +32,26 @@ fn request() -> PqTransparentRequest {
 fn response() -> PqTransparentResponse {
     let signature = PqInputSignature::new(0, &[5; PQ_SIGNATURE_BYTES]).unwrap();
     PqTransparentResponse::new(&request(), vec![signature]).unwrap()
+}
+
+/// A request that spends ordinary coins, which needs no funding transaction.
+fn move_in_request() -> PqTransparentRequest {
+    request_of(&[3; 300], &[]).unwrap()
+}
+
+fn transparent_signatures(count: u32) -> Vec<ActionSignature> {
+    (0..count)
+        .map(|action_index| ActionSignature {
+            pool: PoolId::Transparent,
+            action_index,
+            signature: [5; 64],
+        })
+        .collect()
+}
+
+fn move_in_response(count: u32) -> Result<PqTransparentResponse, Error> {
+    let signatures = transparent_signatures(count);
+    PqTransparentResponse::for_transparent_inputs(&move_in_request(), signatures)
 }
 
 type Entry<'a> = (u8, &'a dyn Fn(&mut Encoder<&mut Vec<u8>>));
@@ -93,6 +113,55 @@ fn the_documented_maps_are_the_exact_encodings() {
     ]);
     assert_eq!(*response.encode().unwrap(), expected);
     assert_eq!(PqTransparentResponse::decode(&expected).unwrap(), response);
+}
+
+/// Writes `[[pool, input_index, signature], ...]`.
+fn pool_signatures<'a>(
+    entries: &'a [(u8, u32, usize)],
+) -> impl Fn(&mut Encoder<&mut Vec<u8>>) + 'a {
+    move |e| {
+        e.array(entries.len() as u64).unwrap();
+        for (pool, index, length) in entries {
+            e.array(3).unwrap().u8(*pool).unwrap().u32(*index).unwrap();
+            e.bytes(&vec![5; *length]).unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_documented_move_in_maps_are_the_exact_encodings() {
+    let request = move_in_request();
+    let expected = map(&[
+        (2, &byte_string(&[1; 32])),
+        (3, &number(2)),
+        (4, &byte_string(&[2; 32])),
+        (5, &byte_string(&[3; 300])),
+        (6, &byte_strings(&[])),
+    ]);
+    assert_eq!(*request.encode().unwrap(), expected);
+    assert_eq!(PqTransparentRequest::decode(&expected).unwrap(), request);
+
+    let response = move_in_response(2).unwrap();
+    let expected = map(&[
+        (2, &byte_string(&[1; 32])),
+        (3, &byte_string(request.request_digest().as_bytes())),
+        (5, &pool_signatures(&[(1, 0, 64), (1, 1, 64)])),
+    ]);
+    assert_eq!(*response.encode().unwrap(), expected);
+    assert_eq!(PqTransparentResponse::decode(&expected).unwrap(), response);
+    assert_eq!(response.transparent_signatures(), transparent_signatures(2));
+    assert!(response.signatures().is_empty());
+    response.verify_binding(&request).unwrap();
+    // The same request with a funding transaction is another request.
+    assert_eq!(
+        response.verify_binding(&self::request()),
+        Err(Error::RequestBindingMismatch)
+    );
+
+    for (count, bytes) in [(1, 142), (5, 418), (20, 1_453)] {
+        let response = move_in_response(count).unwrap();
+        assert_eq!(response.encode().unwrap().len(), bytes);
+    }
 }
 
 #[test]
@@ -242,7 +311,6 @@ fn sizes_and_counts_are_bounded() {
     assert_eq!(PqTransparentRequest::decode(&body).unwrap(), full);
 
     assert_eq!(request_of(&[], &[&[4]]), Err(Error::EmptyPczt));
-    assert_eq!(request_of(&[3], &[]), Err(Error::CborShape));
     assert_eq!(request_of(&[3], &[&[]]), Err(Error::CborShape));
     assert_eq!(
         request_of(&vec![3; MAX_PQ_PCZT_BYTES + 1], &[&[4]]),
@@ -268,7 +336,7 @@ fn sizes_and_counts_are_bounded() {
         decode(&vec![3; MAX_PQ_PCZT_BYTES + 1], &[&[4]]),
         Err(Error::PcztTooLarge(_))
     ));
-    assert_eq!(decode(&[3], &[]), Err(Error::CborShape));
+    assert_eq!(decode(&[3], &[&[]]), Err(Error::CborShape));
     assert_eq!(decode(&[3], &[&[4], &[4]]), Err(Error::ResourceLimit));
     assert_eq!(
         decode(&[3], &[&vec![4; MAX_PQ_FUNDING_BYTES + 1]]),
@@ -322,6 +390,73 @@ fn a_response_holds_exactly_one_exact_signature_for_input_zero() {
         Err(Error::ResourceLimit)
     );
     assert!(signatures(&[(0, 64)]).is_err());
+}
+
+#[test]
+fn a_response_signs_post_quantum_or_ordinary_inputs_but_not_both() {
+    let id = byte_string(&[1; 32]);
+    let digest = byte_string(&[6; 32]);
+    let pq: &dyn Fn(&mut Encoder<&mut Vec<u8>>) = &|e| {
+        e.array(1).unwrap().array(2).unwrap().u32(0).unwrap();
+        e.bytes(&[5; PQ_SIGNATURE_BYTES]).unwrap();
+    };
+    let ordinary = pool_signatures(&[(1, 0, 64)]);
+    let decode = |entries: &[Entry<'_>]| PqTransparentResponse::decode(&map(entries));
+    decode(&[(2, &id), (3, &digest), (4, pq)]).unwrap();
+    decode(&[(2, &id), (3, &digest), (5, &ordinary)]).unwrap();
+    let refused: [&[Entry<'_>]; 7] = [
+        &[(2, &id), (3, &digest)],
+        &[(2, &id), (3, &digest), (4, pq), (5, &ordinary)],
+        // One kind under the key of the other.
+        &[(2, &id), (3, &digest), (4, &ordinary)],
+        &[(2, &id), (3, &digest), (5, pq)],
+        // Undefined keys.
+        &[(1, &id), (2, &id), (3, &digest), (5, &ordinary)],
+        &[(2, &id), (3, &digest), (5, &ordinary), (6, &id)],
+        &[(2, &id), (3, &digest), (5, &ordinary), (20, &id)],
+    ];
+    for entries in refused {
+        assert_eq!(decode(entries), Err(Error::CborShape));
+    }
+}
+
+#[test]
+fn ordinary_signatures_are_one_per_input_in_order() {
+    assert_eq!(move_in_response(0), Err(Error::ActionSignatureCount(0)));
+    move_in_response(MAX_PQ_TRANSPARENT_INPUTS as u32).unwrap();
+    assert_eq!(move_in_response(21), Err(Error::ActionSignatureCount(21)));
+
+    let decode = |entries: &[(u8, u32, usize)]| {
+        PqTransparentResponse::decode(&map(&[
+            (2, &byte_string(&[1; 32])),
+            (3, &byte_string(&[6; 32])),
+            (5, &pool_signatures(entries)),
+        ]))
+    };
+    let count = |count: u32| (0..count).map(|index| (1, index, 64)).collect::<Vec<_>>();
+    decode(&count(20)).unwrap();
+    for (entries, expected) in [
+        (count(0), Error::ActionSignatureCount(0)),
+        (count(21), Error::ActionSignatureCount(21)),
+        (count(65), Error::ResourceLimit),
+        (vec![(0, 0, 64)], Error::UnsupportedPool(0)),
+        (vec![(3, 0, 64)], Error::UnsupportedPool(3)),
+        (vec![(1, 0, 64), (4, 1, 64)], Error::UnsupportedPool(4)),
+        (vec![(1, 1, 64)], Error::NonCanonicalActionOrder),
+        (vec![(1, 0, 64), (1, 2, 64)], Error::NonCanonicalActionOrder),
+        (vec![(1, 1, 64), (1, 0, 64)], Error::NonCanonicalActionOrder),
+        (
+            vec![(1, 0, 64), (1, 0, 64)],
+            Error::DuplicateActionSignature {
+                pool: PoolId::Transparent,
+                action_index: 0,
+            },
+        ),
+        (vec![(1, 0, 63)], Error::InvalidFixedLength { expected: 64 }),
+        (vec![(1, 0, 65)], Error::InvalidFixedLength { expected: 64 }),
+    ] {
+        assert_eq!(decode(&entries), Err(expected), "{entries:?}");
+    }
 }
 
 #[test]
@@ -397,4 +532,5 @@ fn diagnostics_hold_no_transaction_bytes() {
         "PqTransparentRequest { network: Testnet, .. }"
     );
     assert!(!format!("{:?}", response()).contains("5, 5"));
+    assert!(!format!("{:?}", move_in_response(2).unwrap()).contains("5, 5"));
 }

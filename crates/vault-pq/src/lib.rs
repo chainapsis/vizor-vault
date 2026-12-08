@@ -1,5 +1,8 @@
-//! Review and signing of one experimental post-quantum transparent payment, and
+//! Review and signing of one experimental post-quantum transparent transaction, and
 //! export of the public keys a wallet receives at.
+//!
+//! A transaction spends one post-quantum coin, or moves ordinary transparent coins
+//! of the account to its own post-quantum keys.
 //!
 //! Testnet only. Upstream key derivation is provisional and NU8 has no
 //! activation height, so Mainnet is refused on both the review and the signing
@@ -8,11 +11,12 @@
 //! Review and signing run the same checks over the same request bytes. A review
 //! commits to the whole request; signing recomputes it and refuses any difference.
 //!
-//! Review has no seed, so it cannot prove that a key belongs to this account. It
-//! reports such claims as claims. Signing proves every one of them before it
-//! signs, so no signature exists for a review that showed a false claim.
+//! Review has no seed, so it cannot prove that a post-quantum key belongs to this
+//! account. It reports such claims as claims. Signing proves every one of them
+//! before it signs, so no signature exists for a review that showed a false claim.
 
 mod keys;
+mod move_in;
 mod preflight;
 
 pub use keys::{derive_keys, review_keys};
@@ -37,7 +41,12 @@ use zcash_address::{
     ToAddress as _, ZcashAddress,
     unified::{PqReceiver, PqScheme, pq_lookup},
 };
-use zcash_primitives::transaction::{Transaction, pq::pczt::KeyOrigin};
+use zcash_primitives::transaction::{
+    Transaction,
+    fees::zip317::{GRACE_ACTIONS, P2PKH_STANDARD_OUTPUT_SIZE},
+    pq::pczt::KeyOrigin,
+    v7::PqTxOut,
+};
 use zcash_protocol::{
     consensus::{BlockHeight, BranchId, NetworkType, NetworkUpgrade, Parameters, TestNetwork},
     constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID},
@@ -50,9 +59,11 @@ const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v1\0";
 const MAX_EXPIRY_HEIGHT: u64 = 499_999_999;
 /// The wallet sends this constant; upstream derivation no longer reads it.
 const DERIVATION_VERSION: u8 = 1;
-/// ZIP-317's fee for the one input: 53 logical actions, the input's signed size
-/// in 150-byte units. The most outputs this crate admits cost less than that.
-const CONVENTIONAL_FEE: u64 = 53 * 5_000;
+/// ZIP-317's fee for one logical action.
+const MARGINAL_FEE: u64 = 5_000;
+/// The logical actions of a post-quantum input: its signed size in 150-byte units.
+/// The most outputs this crate admits are fewer than that.
+const PQ_INPUT_ACTIONS: usize = 53;
 
 /// Why a request was refused. Carries no request data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -67,7 +78,7 @@ pub enum PqError {
     ResourceLimit,
     #[error("the request contains something this signer does not review")]
     Unsupported,
-    #[error("a request must spend exactly one post-quantum coin")]
+    #[error("a request must spend one post-quantum coin or only ordinary coins")]
     InputCount,
     #[error("the spent outpoint is null or duplicated")]
     Outpoint,
@@ -95,6 +106,17 @@ pub struct PqAccount {
     pub network: NetworkId,
     pub commitment: AccountCommitment,
     pub seed_fingerprint: [u8; 32],
+    /// The BIP 44 account public key: its chain code, then its compressed key.
+    pub transparent_account: [u8; 65],
+}
+
+/// What a request spends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PqSpend {
+    /// One post-quantum coin.
+    PqCoin,
+    /// Ordinary coins of the account. Nothing but the fee leaves it.
+    MoveIn { inputs: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +124,8 @@ pub struct PqAccount {
 pub enum PqOutputKind {
     Transparent = 1,
     PqTransparent = 2,
+    /// Pays the address of a coin that the request spends and review proves ours.
+    TransparentChange = 3,
 }
 
 /// One output, described only by what the transaction itself commits to.
@@ -131,6 +155,11 @@ impl PqReviewOutput {
     pub const fn is_claimed_change(&self) -> bool {
         self.claimed_change
     }
+
+    /// Whether the account keeps the output: proven, or claimed as above.
+    pub const fn stays_in_account(&self) -> bool {
+        self.claimed_change || matches!(self.kind, PqOutputKind::TransparentChange)
+    }
 }
 
 impl Drop for PqReviewOutput {
@@ -141,6 +170,7 @@ impl Drop for PqReviewOutput {
 
 /// Everything the user approves. Amounts are in zatoshis.
 pub struct PqReview {
+    spend: PqSpend,
     input_value: u64,
     outputs: Vec<PqReviewOutput>,
     fee: u64,
@@ -156,11 +186,15 @@ impl std::fmt::Debug for PqReview {
 }
 
 impl PqReview {
+    pub const fn spend(&self) -> PqSpend {
+        self.spend
+    }
+
     pub const fn input_value(&self) -> u64 {
         self.input_value
     }
 
-    /// Every output in transaction order, claimed change included.
+    /// Every output in transaction order, change included.
     pub fn outputs(&self) -> &[PqReviewOutput] {
         &self.outputs
     }
@@ -171,8 +205,26 @@ impl PqReview {
     }
 
     /// Display-only; never refuses a request.
-    pub const fn fee_above_standard(&self) -> bool {
-        self.fee > CONVENTIONAL_FEE
+    pub fn fee_above_standard(&self) -> bool {
+        let actions = match self.spend {
+            PqSpend::PqCoin => PQ_INPUT_ACTIONS,
+            PqSpend::MoveIn { inputs } => {
+                let output_bytes: usize = self
+                    .outputs
+                    .iter()
+                    .map(|output| match output.kind {
+                        PqOutputKind::PqTransparent => PqTxOut::SERIALIZED_SIZE,
+                        PqOutputKind::Transparent | PqOutputKind::TransparentChange => {
+                            P2PKH_STANDARD_OUTPUT_SIZE
+                        }
+                    })
+                    .sum();
+                inputs
+                    .max(output_bytes.div_ceil(P2PKH_STANDARD_OUTPUT_SIZE))
+                    .max(GRACE_ACTIONS)
+            }
+        };
+        self.fee > MARGINAL_FEE * actions as u64
     }
 
     pub const fn expiry_height(&self) -> u32 {
@@ -191,7 +243,7 @@ pub fn review(account: PqAccount, request: &PqTransparentRequest) -> Result<PqRe
 }
 
 /// Repeats every check, requires the result to be the approved review, proves
-/// every ownership claim in it, then signs. The signature is verified before it
+/// every ownership claim in it, then signs. Every signature is verified before any
 /// is returned.
 pub fn sign(
     seed: &[u8],
@@ -204,12 +256,24 @@ pub fn sign(
         return Err(PqError::ReviewChanged);
     }
     let seed = SecretVec::new(seed.to_vec());
-    prove_ownership(&seed, &account, &checked)?;
-    let signed = signer(&seed)?
+    prove_ownership(&seed, &account, &checked.claims)?;
+    match checked.signing {
+        Signing::PqCoin { key, message } => sign_pq_coin(&seed, request, key, &message),
+        Signing::MoveIn(inputs) => move_in::sign(seed.expose_secret(), request, &inputs),
+    }
+}
+
+fn sign_pq_coin(
+    seed: &SecretVec<u8>,
+    request: &PqTransparentRequest,
+    key: PqKeyOrigin,
+    message: &SigningMessage,
+) -> Result<PqTransparentResponse, PqError> {
+    let signed = signer(seed)?
         .sign(&[PqSignRequest {
-            origin: checked.input.key,
-            message: checked.message.digest.to_vec(),
-            ctx: checked.message.context.to_vec(),
+            origin: key,
+            message: message.digest.to_vec(),
+            ctx: message.context.to_vec(),
         }])
         .map_err(|_| PqError::Signing)?;
     let signature = Zeroizing::new(
@@ -221,9 +285,9 @@ pub fn sign(
     );
     transparent::pq::verify(
         ParameterSet::Bonsai,
-        &checked.message.public_key,
-        &checked.message.digest,
-        checked.message.context,
+        &message.public_key,
+        &message.digest,
+        message.context,
         &signature,
     )
     .map_err(|_| PqError::Signing)?;
@@ -289,11 +353,28 @@ struct Claim {
     commitment: [u8; 32],
 }
 
+/// What signing needs from the kind of spend that was checked.
+enum Signing {
+    PqCoin {
+        key: PqKeyOrigin,
+        message: SigningMessage,
+    },
+    MoveIn(Vec<move_in::Input>),
+}
+
+/// One kind of spend, checked except for its fee.
+struct Spent {
+    input_value: u64,
+    outputs: Vec<PqReviewOutput>,
+    claims: Vec<Claim>,
+    signing: Signing,
+}
+
 struct Checked {
     review: PqReview,
-    input: Claim,
-    change: Vec<Claim>,
-    message: SigningMessage,
+    /// Every claim the review shows or relies on.
+    claims: Vec<Claim>,
+    signing: Signing,
 }
 
 fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked, PqError> {
@@ -311,8 +392,52 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     if *Zeroizing::new(pczt.serialize()) != request.pczt() {
         return Err(PqError::Malformed);
     }
-    let funding = funding(request)?;
+    // Preflight admits one post-quantum input or ordinary inputs, never both.
+    let Spent {
+        input_value,
+        outputs,
+        claims,
+        signing,
+    } = if pczt.transparent().inputs().is_empty() {
+        check_pq_coin(account, request, &mut pczt)?
+    } else {
+        move_in::check(account, request, &pczt)?
+    };
+    let fee = outputs
+        .iter()
+        .try_fold(input_value, |left, output| left.checked_sub(output.value))
+        .ok_or(PqError::Amounts)?;
+    if pczt.fee().map_err(|_| PqError::Amounts)?.into_u64() != fee {
+        return Err(PqError::Amounts);
+    }
+    let mut review = PqReview {
+        spend: match &signing {
+            Signing::PqCoin { .. } => PqSpend::PqCoin,
+            Signing::MoveIn(inputs) => PqSpend::MoveIn {
+                inputs: inputs.len(),
+            },
+        },
+        input_value,
+        outputs,
+        fee,
+        expiry_height: u32::from(pczt.expiry_height()),
+        hash: ReviewHash::new([0; 32]),
+    };
+    review.hash = review_hash(request, &review, &signing)?;
+    Ok(Checked {
+        review,
+        claims,
+        signing,
+    })
+}
 
+/// Checks the one post-quantum coin against the transaction that created it.
+fn check_pq_coin(
+    account: &PqAccount,
+    request: &PqTransparentRequest,
+    pczt: &mut Pczt,
+) -> Result<Spent, PqError> {
+    let funding = funding(request)?;
     let [input] = pczt.pq_transparent().inputs() else {
         return Err(PqError::InputCount);
     };
@@ -330,33 +455,18 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     let origin = input.key_origin().ok_or(PqError::KeyOrigin)?;
     let claim = claim(account, origin, *spent.commitment())?;
     let input_value = spent.value().into_u64();
-    let (outputs, change) = outputs(&pczt, account, claim.key.index)?;
-    let fee = outputs
-        .iter()
-        .try_fold(input_value, |left, output| left.checked_sub(output.value))
-        .ok_or(PqError::Amounts)?;
-    if pczt.fee().map_err(|_| PqError::Amounts)?.into_u64() != fee {
-        return Err(PqError::Amounts);
-    }
-    let expiry_height = u32::from(pczt.expiry_height());
+    let (outputs, change) = outputs(pczt, account, claim.key.index)?;
 
-    let message = signing_message(&mut pczt, &funding)?;
+    let message = signing_message(pczt, &funding)?;
     if commitment(&message.public_key)? != claim.commitment {
         return Err(PqError::NotOwned);
     }
-    let mut review = PqReview {
+    let key = claim.key;
+    Ok(Spent {
         input_value,
         outputs,
-        fee,
-        expiry_height,
-        hash: ReviewHash::new([0; 32]),
-    };
-    review.hash = review_hash(request, &review, &message)?;
-    Ok(Checked {
-        review,
-        input: claim,
-        change,
-        message,
+        claims: std::iter::once(claim).chain(change).collect(),
+        signing: Signing::PqCoin { key, message },
     })
 }
 
@@ -387,7 +497,7 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
 fn funding(request: &PqTransparentRequest) -> Result<Transaction, PqError> {
     let mut transactions = request.funding();
     let (Some(bytes), None) = (transactions.next(), transactions.next()) else {
-        return Err(PqError::InputCount);
+        return Err(PqError::Funding);
     };
     // Only a v7 transaction can create a post-quantum coin.
     let overwintered = (1 << 31) | V7_TX_VERSION;
@@ -443,7 +553,7 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
 fn prove_ownership(
     seed: &SecretVec<u8>,
     account: &PqAccount,
-    checked: &Checked,
+    claims: &[Claim],
 ) -> Result<(), PqError> {
     let fingerprint = SeedFingerprint::from_seed(seed.expose_secret()).ok_or(PqError::Signing)?;
     if fingerprint.to_bytes() != account.seed_fingerprint {
@@ -453,7 +563,7 @@ fn prove_ownership(
     for Claim {
         key,
         commitment: claimed,
-    } in std::iter::once(&checked.input).chain(&checked.change)
+    } in claims
     {
         let owned = match proven.iter().find(|(index, _)| *index == key.index) {
             Some((_, owned)) => *owned,
@@ -563,13 +673,21 @@ fn signing_message(pczt: &mut Pczt, funding: &[Transaction]) -> Result<SigningMe
 fn review_hash(
     request: &PqTransparentRequest,
     review: &PqReview,
-    message: &SigningMessage,
+    signing: &Signing,
 ) -> Result<ReviewHash, PqError> {
     let length = |value: usize| u32::try_from(value).map_err(|_| PqError::ResourceLimit);
     let mut hash = Sha256::new();
     hash.update(REVIEW_DOMAIN);
     hash.update(request.request_digest().as_bytes());
-    hash.update(message.digest);
+    let (spend_kind, digests) = match signing {
+        Signing::PqCoin { message, .. } => (1u8, vec![message.digest]),
+        Signing::MoveIn(inputs) => (2, inputs.iter().map(move_in::Input::digest).collect()),
+    };
+    hash.update([spend_kind]);
+    hash.update(length(digests.len())?.to_be_bytes());
+    for digest in &digests {
+        hash.update(digest);
+    }
     hash.update(review.input_value.to_be_bytes());
     hash.update(review.fee.to_be_bytes());
     hash.update(review.expiry_height.to_be_bytes());

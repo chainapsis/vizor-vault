@@ -9,7 +9,7 @@ use vault_protocol::{
     RequestDigest, RequestId, ReviewHash, pq_keys::PqKeysRequest,
     pq_transparent::PqTransparentRequest,
 };
-use vault_store::native_vault::pq_transparent::{PqOutputKind, PqReview};
+use vault_store::native_vault::pq_transparent::{PqOutputKind, PqReview, PqSpend};
 
 #[derive(Serialize)]
 struct PqContent<'a> {
@@ -51,6 +51,7 @@ struct PqOutputJson<'a> {
     address: &'a str,
     amount_zat: u64,
     /// The host's claim, which signing enforces and this review does not prove.
+    /// Transparent change is proven, so it carries none.
     claimed_change: bool,
 }
 
@@ -64,13 +65,13 @@ pub(crate) fn encode_pq_transparent_review_json(
     let external_zat = review
         .outputs()
         .iter()
-        .filter(|output| !output.is_claimed_change())
+        .filter(|output| !output.stays_in_account())
         .try_fold(0u64, |sum, output| sum.checked_add(output.value()))
         .ok_or(VaultNativeStatus::ResourceLimit)?;
     let total_leaving_zat = external_zat
         .checked_add(review.fee())
         .ok_or(VaultNativeStatus::ResourceLimit)?;
-    let claimed_zat = review
+    let kept_zat = review
         .input_value()
         .checked_sub(total_leaving_zat)
         .ok_or(VaultNativeStatus::InvalidInput)?;
@@ -94,7 +95,7 @@ pub(crate) fn encode_pq_transparent_review_json(
             pools: [RoundAggregatePoolJson {
                 pool: "transparent",
                 input_zat: review.input_value(),
-                owned_output_zat: claimed_zat,
+                owned_output_zat: kept_zat,
                 external_output_zat: external_zat,
                 net_zat: DecimalI128(i128::from(total_leaving_zat)),
             }],
@@ -104,7 +105,10 @@ pub(crate) fn encode_pq_transparent_review_json(
                 change_index_unusual: false,
                 review: PqMemberJson {
                     schema_version: 3,
-                    kind: "pq_transparent",
+                    kind: match review.spend() {
+                        PqSpend::PqCoin => "pq_transparent",
+                        PqSpend::MoveIn { .. } => "pq_move_in",
+                    },
                     network: testnet(request.network())?,
                     account_commitment: HexBytes(account.as_bytes()),
                     expiry_height: review.expiry_height(),
@@ -121,6 +125,7 @@ pub(crate) fn encode_pq_transparent_review_json(
                             kind: match output.kind() {
                                 PqOutputKind::Transparent => "transparent",
                                 PqOutputKind::PqTransparent => "pq_transparent",
+                                PqOutputKind::TransparentChange => "transparent_change",
                             },
                             address: output.address(),
                             amount_zat: output.value(),

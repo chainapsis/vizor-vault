@@ -15,6 +15,8 @@ license.workspace = true
 pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "a49699c91f099f2b8640a5ae56e294ecae96ecaf", default-features = false, features = ["v3"] }
 # Provisional Bonsai key derivation and signing. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
 zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "a49699c91f099f2b8640a5ae56e294ecae96ecaf", default-features = false }
+# ECDSA signing of ordinary inputs, with the key types that upstream derives. rust-bitcoin; CC0-1.0.
+secp256k1 = "=0.33.1"
 # Seed owner required by the signer's interface; clears on drop. Apache-2.0 OR MIT.
 secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
 # SHA-256 review digests. RustCrypto; MIT OR Apache-2.0.

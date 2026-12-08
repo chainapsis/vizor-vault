@@ -1,8 +1,8 @@
 //! Seed access for experimental post-quantum transparent signing and public keys.
 //!
 //! The review runs on the selected viewing identity alone. No account data names
-//! a post-quantum key, so the review reports ownership as the host's claim and
-//! signing re-derives each claimed key from the seed before it signs.
+//! a post-quantum key, so the review reports ownership of one as the host's claim
+//! and signing re-derives each claimed key from the seed before it signs.
 
 use super::{VaultError, VaultMaterial, VaultProcessViewingIdentity};
 use crate::passphrase::NativePassphrase;
@@ -12,7 +12,7 @@ use vault_protocol::{
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 
-pub use vault_pq::{PqError, PqOutputKind, PqReview, PqReviewOutput};
+pub use vault_pq::{PqError, PqOutputKind, PqReview, PqReviewOutput, PqSpend};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum VaultPqError {
@@ -41,6 +41,7 @@ impl VaultProcessViewingIdentity {
             network: self.binding.network,
             commitment: self.binding.account_commitment,
             seed_fingerprint: self.binding.seed_fingerprint,
+            transparent_account: self.binding.transparent_account_pubkey,
         }
     }
 }

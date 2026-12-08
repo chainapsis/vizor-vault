@@ -24,6 +24,7 @@ fn account() -> PqAccount {
         network: NetworkId::Testnet,
         commitment: COMMITMENT,
         seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
+        transparent_account: wallet().account_public_key().unwrap(),
     }
 }
 
@@ -323,9 +324,9 @@ fn unreviewed_bundles_and_inputs_are_refused() {
     ironwood.outputs[0].to = Receiver::Ironwood;
     assert_eq!(refusal(&ironwood), PqError::Unsupported);
 
-    let mut legacy = wallet.payment().unwrap();
-    legacy.legacy_input = true;
-    assert_eq!(refusal(&legacy), PqError::Unsupported);
+    let mut mixed = wallet.payment().unwrap();
+    mixed.coins.push(wallet.coin(0, 0).unwrap());
+    assert_eq!(refusal(&mixed), PqError::InputCount);
 
     let mut two = wallet.payment().unwrap();
     two.inputs.push(wallet.input(1).unwrap());

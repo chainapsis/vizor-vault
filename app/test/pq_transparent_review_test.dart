@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/features/signing/review/pq_transparent_review.dart';
+import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
@@ -38,6 +39,7 @@ Map<String, dynamic> _output(
 
 /// The JSON that Rust's post-quantum projection writes.
 Map<String, dynamic> _review({
+  String kind = 'pq_transparent',
   List<Map<String, dynamic>>? outputs,
   bool feeAboveStandard = false,
 }) {
@@ -47,8 +49,11 @@ Map<String, dynamic> _review({
         _output('transparent', _payee, _sent),
         _output('pq_transparent', _change, _returned, claimed: true),
       ];
-  int sum(bool claimed) => shown
-      .where((output) => output['claimed_change'] == claimed)
+  bool ours(Map<String, dynamic> output) =>
+      output['claimed_change'] == true ||
+      output['kind'] == 'transparent_change';
+  int sum(bool kept) => shown
+      .where((output) => ours(output) == kept)
       .fold(0, (total, output) => total + (output['amount_zat'] as int));
   final leaving = sum(false) + _fee;
   return {
@@ -92,7 +97,7 @@ Map<String, dynamic> _review({
           'change_index_unusual': false,
           'review': {
             'schema_version': 3,
-            'kind': 'pq_transparent',
+            'kind': kind,
             'network': 'testnet',
             'account_commitment': '54' * 32,
             'expiry_height': 5000100,
@@ -109,6 +114,15 @@ Map<String, dynamic> _review({
     },
   };
 }
+
+/// Ordinary coins to the account's post-quantum key, with transparent change.
+Map<String, dynamic> _moveIn() => _review(
+  kind: 'pq_move_in',
+  outputs: [
+    _output('transparent_change', _payee, _sent),
+    _output('pq_transparent', _change, _returned, claimed: true),
+  ],
+);
 
 NativeSigningRoundReview _parse(Map<String, dynamic> source) =>
     NativeSigningRoundReview.fromNative(source, expectedBinding: '53' * 32);
@@ -154,6 +168,71 @@ void main() {
     expect(payment.isMove, isTrue);
     expect(payment.amountZat, _returned + _sent);
     expect(payment.totalLeavingZat, _fee);
+  });
+
+  test('a move-in moves what reaches the post-quantum key', () {
+    final review = _parse(_moveIn());
+    final move = review.pqTransparent!;
+    expect(review.purpose, NativeSigningRoundPurpose.pqTransparent);
+    expect(review.isPayment, isFalse);
+    expect(move.isMoveIn, isTrue);
+    expect(move.isMove, isTrue);
+    expect(move.payments, isEmpty);
+    // Change is not moved, and only the fee leaves.
+    expect(move.amountZat, _returned);
+    expect(move.totalLeavingZat, _fee);
+    expect(review.totalLeavingZat, _fee);
+    expect(
+      move.outputs.map(
+        (output) => (output.kind, output.claimedChange, output.isOurs),
+      ),
+      [
+        (NativePqTransparentOutputKind.transparentChange, false, true),
+        (NativePqTransparentOutputKind.quantumSafe, true, true),
+      ],
+    );
+    expect(_parse(_review()).pqTransparent!.isMoveIn, isFalse);
+  });
+
+  test('a move-in with any output that is not ours is refused', () {
+    final ours = _output('pq_transparent', _change, _returned, claimed: true);
+    final returned = _output('transparent_change', _payee, _sent);
+    final cases = <String, (String, List<Map<String, dynamic>>)>{
+      'a recipient': (
+        'pq_move_in',
+        [_output('transparent', _payee, _sent), ours],
+      ),
+      'an unclaimed post-quantum output': (
+        'pq_move_in',
+        [ours, _output('pq_transparent', _change, _sent)],
+      ),
+      'a claim on proven change': (
+        'pq_move_in',
+        [_output('transparent_change', _payee, _sent, claimed: true), ours],
+      ),
+      'no post-quantum output': ('pq_move_in', [returned]),
+      'an unknown output': ('pq_move_in', [_output('other', _payee, 1), ours]),
+      'proven change in a payment': ('pq_transparent', [returned, ours]),
+    };
+    for (final MapEntry(:key, value: (kind, outputs)) in cases.entries) {
+      expect(
+        () => _parse(_review(kind: kind, outputs: outputs)),
+        throwsFormatException,
+        reason: key,
+      );
+    }
+    // The totals count change as ours, and nothing as leaving but the fee.
+    for (final change in <void Function(Map<String, dynamic>)>[
+      (v) => v['content']['total_leaving_zat'] = _sent + _fee,
+      (v) => v['content']['pools'][0]['external_output_zat'] = _sent,
+      (v) => v['content']['pools'][0]['owned_output_zat'] = _returned,
+      (v) => _member(v)['network'] = 'mainnet',
+      (v) => _member(v)['kind'] = 'pq_transparent',
+    ]) {
+      final source = _moveIn();
+      change(source);
+      expect(() => _parse(source), throwsFormatException);
+    }
   });
 
   test('anything the native projection would not write is refused', () {
@@ -235,6 +314,73 @@ void main() {
     );
     expect(find.text(ScreenCopy.pqTransparentSigningSetting), findsOneWidget);
     expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('a move-in says which address is which at $scale', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, (
+        name: 'narrow',
+        size: const Size(320, 740),
+        textScale: scale,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: PqTransparentReview(
+                review: _parse(_moveIn()).pqTransparent!,
+                walletName: 'Public vault',
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final headline = tester.widget<ReviewActionAmount>(
+        find.byType(ReviewActionAmount),
+      );
+      expect(headline.action, ScreenCopy.youMove);
+      expect(headline.amountZat, _returned);
+      final cards = tester
+          .widgetList<PayeeCard>(find.byType(PayeeCard))
+          .toList();
+      expect(cards.map((card) => (card.address, card.kind)), [
+        (_payee, ScreenCopy.thisAccountTransparent),
+        (_change, ScreenCopy.thisAccountQuantumSafe),
+      ]);
+      expect(cards.map((card) => card.amount!.label).toSet(), {
+        ScreenCopy.backToYou,
+      });
+      // A claim is not shown as verified: this review cannot verify it.
+      expect(find.text(ScreenCopy.verifiedThisAccount), findsNothing);
+      expect(find.text(ScreenCopy.retainedPublicInputPrivacy), findsOneWidget);
+      DetailRow row(String label) => tester
+          .widgetList<DetailRow>(find.byType(DetailRow))
+          .singleWhere((row) => row.label == label);
+      expect(row(ScreenCopy.from).value, ScreenCopy.transparent);
+      expect(row('Total leaving').value, startsWith('0.00265 '));
+    });
+  }
+
+  testWidgets('a payment has no source row', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: PqTransparentReview(
+              review: _parse(_review()).pqTransparent!,
+              walletName: 'Public vault',
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text(ScreenCopy.from), findsNothing);
   });
 
   testWidgets('signing names how many recipients it pays', (tester) async {

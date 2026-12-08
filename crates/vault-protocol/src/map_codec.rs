@@ -92,7 +92,7 @@ impl Drop for DecodedSignatures {
         }
     }
 }
-fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
+pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
     let values = array_values(bytes, MAX_ACTION_SIGNATURES)?;
     // Allocate once for the bounded count. Growing the vector would move the
     // inline signatures and free the old allocation without zeroizing it.

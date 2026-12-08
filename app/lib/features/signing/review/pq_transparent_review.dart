@@ -32,7 +32,7 @@ class _ExperimentalChip extends StatelessWidget {
 /// An experimental post-quantum payment, from immutable native facts.
 ///
 /// Every output has its own address here, unlike an ordinary payment's change:
-/// this review cannot prove which outputs are ours, so it hides none of them.
+/// this review cannot prove which post-quantum outputs are ours, so it hides none.
 class PqTransparentReview extends StatelessWidget {
   const PqTransparentReview({
     super.key,
@@ -46,6 +46,15 @@ class PqTransparentReview extends StatelessWidget {
   final String walletName;
   final bool isPassphraseWallet;
   final Widget? connectionWarning;
+
+  /// Only a move-in has two kinds of address of ours to tell apart.
+  String _kind(NativePqTransparentOutput output) => !output.isOurs
+      ? ScreenCopy.transparentAddress
+      : !review.isMoveIn
+      ? ScreenCopy.thisAccount
+      : output.isQuantumSafe
+      ? ScreenCopy.thisAccountQuantumSafe
+      : ScreenCopy.thisAccountTransparent;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -76,14 +85,12 @@ class PqTransparentReview extends StatelessWidget {
         VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewOutputSummary(index),
           child: PayeeCard(
-            kind: output.claimedChange
-                ? ScreenCopy.thisAccount
-                : ScreenCopy.transparentAddress,
+            kind: _kind(output),
             address: output.address,
             transparent: true,
             addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
             amount: DetailRow(
-              label: output.claimedChange
+              label: output.isOurs
                   ? ScreenCopy.backToYou
                   : ScreenCopy.toRecipient,
               value: formatZat(output.amountZat),
@@ -98,6 +105,11 @@ class PqTransparentReview extends StatelessWidget {
             ScreenCopy.pqTransparentSigningSetting,
             caveat: 'Experimental',
           ),
+          if (review.isMoveIn)
+            const DetailRow(
+              label: ScreenCopy.from,
+              value: ScreenCopy.transparent,
+            ),
           DetailRow(label: ScreenCopy.signingWith, value: walletName),
           const DetailRow(
             label: ScreenCopy.networkLabel,
