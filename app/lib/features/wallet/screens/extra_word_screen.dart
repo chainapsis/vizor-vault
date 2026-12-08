@@ -37,8 +37,32 @@ class ExtraWordScreen extends StatefulWidget {
   );
 }
 
-class _ExtraWordScreenState extends State<ExtraWordScreen> {
+class _ExtraWordScreenState extends State<ExtraWordScreen>
+    with WidgetsBindingObserver {
   PrivacyCoverController? _privacy;
+  _ExtraWordInputs? _inputs;
+  int _submittedLength = 0, _submittedConfirmationLength = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.controller.addListener(_routeChanged);
+    _syncInputs();
+  }
+
+  @override
+  void didUpdateWidget(ExtraWordScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_routeChanged);
+      _dropInputs();
+      _submittedLength = _submittedConfirmationLength = 0;
+      widget.controller.addListener(_routeChanged);
+      _syncInputs();
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -52,29 +76,171 @@ class _ExtraWordScreenState extends State<ExtraWordScreen> {
   }
 
   void _privacyChanged() {
-    if (_privacy?.covered == false) widget.controller.admit();
+    if (_privacy?.covered == true) {
+      _inputs?.retire();
+    } else if (_privacy?.covered == false) {
+      widget.controller.admit();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) return;
+    if (state != AppLifecycleState.inactive) _clearMasks();
+    _inputs?.retire();
+  }
+
+  void _clearMasks() {
+    if (_submittedLength == 0 && _submittedConfirmationLength == 0) return;
+    _submittedLength = _submittedConfirmationLength = 0;
+    if (mounted) setState(() {});
+  }
+
+  void _inputChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _routeChanged() {
+    _syncInputs();
+    if (mounted) setState(() {});
+  }
+
+  void _syncInputs() {
+    final controller = widget.controller;
+    if (controller.inputEnabled &&
+        (_privacy?.covered == true ||
+            const {
+              AppLifecycleState.inactive,
+              AppLifecycleState.hidden,
+              AppLifecycleState.paused,
+              AppLifecycleState.detached,
+            }.contains(WidgetsBinding.instance.lifecycleState))) {
+      // A retry can arrive after checking was covered. It must not create a
+      // new admitted editor or request a keyboard behind that cover.
+      _dropInputs();
+      _submittedLength = _submittedConfirmationLength = 0;
+      controller.clearForPrivacy();
+      return;
+    }
+    if (!controller.inputEnabled) {
+      _dropInputs();
+    } else if (_inputs == null || _inputs!.revision != controller.revision) {
+      _dropInputs();
+      final inputs = _ExtraWordInputs(controller.revision, _inputChanged);
+      _inputs = inputs;
+      inputs.unregister = controller.registerInputRetirement(
+        inputs.revision,
+        inputs.retire,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            identical(inputs, _inputs) &&
+            !inputs.retired &&
+            controller.inputEnabled) {
+          inputs.firstFocus.requestFocus();
+        }
+      });
+    }
+    if (!controller.submissionPending) {
+      _submittedLength = _submittedConfirmationLength = 0;
+    }
+  }
+
+  void _dropInputs() {
+    final inputs = _inputs;
+    _inputs = null;
+    inputs?.dispose();
+  }
+
+  void _submit() {
+    final inputs = _inputs;
+    if (inputs == null ||
+        !widget.controller.inputEnabled ||
+        !inputs.canSubmit) {
+      return;
+    }
+    // UI-only bounded counts survive the synchronous input erasure. No entered
+    // text is moved to the route controller or kept in the checking frame.
+    _submittedLength = inputs.first.length;
+    _submittedConfirmationLength = inputs.confirmation.length;
+    Uint8List? first, second;
+    try {
+      first = inputs.first.takeBytes();
+      second = inputs.confirmation.takeBytes();
+      final payload = ExtraWordPayload(first, second);
+      first = second = null;
+      unawaited(widget.controller.submit(payload));
+    } catch (_) {
+      _clearMasks();
+      rethrow;
+    } finally {
+      first?.fillRange(0, first.length, 0);
+      second?.fillRange(0, second.length, 0);
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.controller.removeListener(_routeChanged);
     _privacy?.removeListener(_privacyChanged);
+    _submittedLength = _submittedConfirmationLength = 0;
+    _dropInputs();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller,
-    builder: (context, _) => widget.controller.inputEnabled
-        ? _ExtraWordForm(
-            key: ValueKey(widget.controller.revision),
-            controller: widget.controller,
+  Widget build(BuildContext context) {
+    final inputs = _inputs;
+    final editing =
+        widget.controller.inputEnabled && inputs != null && !inputs.retired;
+    return frame(
+      context,
+      widget.controller,
+      [
+        if (editing)
+          VaultSecretTextField(
+            key: ValueKey((inputs.revision, 'primary')),
+            label: 'Extra word',
+            identifier: 'vault.extraWord.primary',
+            showPasswordSuggestions: false,
+            controller: inputs.first,
+            enabled: true,
+            focusNode: inputs.firstFocus,
+            textInputAction: TextInputAction.next,
+            onSubmitted: inputs.confirmationFocus.requestFocus,
           )
-        : frame(context, widget.controller, const [
-            VaultRetiredSecretField(label: 'Extra word'),
-            SizedBox(height: 10),
-            VaultRetiredSecretField(label: 'Confirm extra word'),
-          ]),
-  );
+        else
+          VaultRetiredSecretField(
+            label: 'Extra word',
+            obscuredLength: _submittedLength,
+          ),
+        const SizedBox(height: 10),
+        if (editing)
+          VaultSecretTextField(
+            key: ValueKey((inputs.revision, 'confirmation')),
+            label: 'Confirm extra word',
+            identifier: 'vault.extraWord.confirmation',
+            showPasswordSuggestions: false,
+            controller: inputs.confirmation,
+            enabled: true,
+            focusNode: inputs.confirmationFocus,
+            onSubmitted: _submit,
+          )
+        else
+          VaultRetiredSecretField(
+            label: 'Confirm extra word',
+            obscuredLength: _submittedConfirmationLength,
+          ),
+      ],
+      submit: editing && inputs.canSubmit ? _submit : null,
+      warning: editing && inputs.first.hasSpaceWarning,
+      tooLong:
+          editing &&
+          (!inputs.first.extraWordWithinLimit ||
+              !inputs.confirmation.extraWordWithinLimit),
+    );
+  }
 
   static Widget frame(
     BuildContext context,
@@ -153,114 +319,45 @@ class _ExtraWordScreenState extends State<ExtraWordScreen> {
   }
 }
 
-/// Exists only after native admission. Each retry owns fresh input objects.
-class _ExtraWordForm extends StatefulWidget {
-  const _ExtraWordForm({super.key, required this.controller});
-  final ExtraWordRouteController controller;
-  @override
-  State<_ExtraWordForm> createState() => _ExtraWordFormState();
-}
-
-class _ExtraWordFormState extends State<_ExtraWordForm> {
-  final _first = VaultPasswordController.extraWord();
-  final _confirmation = VaultPasswordController.extraWord();
-  final _firstFocus = FocusNode();
-  final _confirmationFocus = FocusNode();
-  late final VoidCallback _unregister;
-  bool _retired = false;
-  bool get _canSubmit =>
-      !_retired &&
-      widget.controller.inputEnabled &&
-      !_first.isEmpty &&
-      !_confirmation.isEmpty &&
-      !_first.isComposing &&
-      !_confirmation.isComposing &&
-      _first.extraWordWithinLimit &&
-      _confirmation.extraWordWithinLimit &&
-      _first.matches(_confirmation);
-
-  @override
-  void initState() {
-    super.initState();
-    _unregister = widget.controller.registerInputRetirement(
-      widget.controller.revision,
-      _retire,
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_retired && widget.controller.inputEnabled) {
-        _firstFocus.requestFocus();
-      }
-    });
+/// The admitted field slots, replaced on every retry while the page stays put.
+class _ExtraWordInputs {
+  _ExtraWordInputs(this.revision, this.changed) {
+    first.addListener(changed);
+    confirmation.addListener(changed);
+  }
+  final int revision;
+  final VoidCallback changed;
+  final first = VaultPasswordController.extraWord();
+  final confirmation = VaultPasswordController.extraWord();
+  final firstFocus = FocusNode(), confirmationFocus = FocusNode();
+  VoidCallback? unregister;
+  bool retired = false;
+  bool get canSubmit =>
+      !retired &&
+      !first.isEmpty &&
+      !confirmation.isEmpty &&
+      !first.isComposing &&
+      !confirmation.isComposing &&
+      first.extraWordWithinLimit &&
+      confirmation.extraWordWithinLimit &&
+      first.matches(confirmation);
+  void retire() {
+    if (retired) return;
+    retired = true;
+    first.retire();
+    confirmation.retire();
+    firstFocus.unfocus();
+    confirmationFocus.unfocus();
   }
 
-  void _retire() {
-    if (_retired) return;
-    _retired = true;
-    _first.retire();
-    _confirmation.retire();
-    _firstFocus.unfocus();
-    _confirmationFocus.unfocus();
-  }
-
-  void _submit() {
-    if (!_canSubmit) return;
-    Uint8List? first, second;
-    try {
-      first = _first.takeBytes();
-      second = _confirmation.takeBytes();
-      final payload = ExtraWordPayload(first, second);
-      first = second = null;
-      unawaited(widget.controller.submit(payload));
-    } finally {
-      first?.fillRange(0, first.length, 0);
-      second?.fillRange(0, second.length, 0);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_first, _confirmation]),
-    builder: (context, _) => ExtraWordScreen.frame(
-      context,
-      widget.controller,
-      [
-        VaultSecretTextField(
-          label: 'Extra word',
-          identifier: 'vault.extraWord.primary',
-          showPasswordSuggestions: false,
-          controller: _first,
-          enabled: !_retired,
-          focusNode: _firstFocus,
-          textInputAction: TextInputAction.next,
-          onSubmitted: () => _confirmationFocus.requestFocus(),
-        ),
-        const SizedBox(height: 10),
-        VaultSecretTextField(
-          label: 'Confirm extra word',
-          identifier: 'vault.extraWord.confirmation',
-          showPasswordSuggestions: false,
-          controller: _confirmation,
-          enabled: !_retired,
-          focusNode: _confirmationFocus,
-          onSubmitted: _submit,
-        ),
-      ],
-      submit: _canSubmit ? _submit : null,
-      warning: !_retired && _first.hasSpaceWarning,
-      tooLong:
-          !_retired &&
-          (!_first.extraWordWithinLimit || !_confirmation.extraWordWithinLimit),
-    ),
-  );
-
-  @override
   void dispose() {
-    _unregister();
-    _retire();
-    _first.dispose();
-    _confirmation.dispose();
-    _firstFocus.dispose();
-    _confirmationFocus.dispose();
-    super.dispose();
+    unregister?.call();
+    first.removeListener(changed);
+    confirmation.removeListener(changed);
+    retire();
+    first.dispose();
+    confirmation.dispose();
+    firstFocus.dispose();
+    confirmationFocus.dispose();
   }
 }
