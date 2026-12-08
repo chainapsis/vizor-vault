@@ -48,7 +48,9 @@ account display uses exactly 2, 4 and 8 source frames for its primary and two
 coarser cycles, with piece-size limit `ceil(body_bytes / frame_count)`.
 Actual counts and capacity must pass before disclosure. The optical limit is
 117 modules at EC M and the native display limit remains 96 KiB.
-UR fragments are at most 4096 bytes of text. Fragment
+UR fragments are at most 4096 bytes of text. A QR code may hold one in uppercase,
+which takes fewer modules, and Vault draws its own that way. A scanner converts text
+that starts with `UR:` to lowercase first. Fragment
 payload is normally 800 bytes and never more than 1536 bytes. General messages
 allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
 receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,

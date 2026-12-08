@@ -227,9 +227,16 @@ fn signing_round_encoder(
     Ok(encoder)
 }
 
+/// Draws a UR in uppercase, which a QR code stores in fewer modules. Scanners read it in
+/// lowercase.
+fn ur_qr_code(fragment: &str) -> Result<QrCode, StableError> {
+    let text = Zeroizing::new(fragment.to_ascii_uppercase());
+    QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M)
+        .map_err(|_| StableError::TransportLimit)
+}
+
 fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
-    let qr = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)
-        .map_err(|_| StableError::TransportLimit)?;
+    let qr = ur_qr_code(fragment)?;
     let side = qr.width();
     if side > MAX_SIDE {
         return Err(StableError::TransportLimit);
@@ -371,8 +378,7 @@ fn qr_frames_from_encoder(
                     .next_fragment()
                     .map_err(|_| StableError::TransportLimit)?,
             );
-            let qr = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
-                .map_err(|_| StableError::TransportLimit)?;
+            let qr = ur_qr_code(&frame)?;
             let size = qr.width();
             if size > MAX_SIDE {
                 return Err(StableError::TransportLimit);
@@ -626,11 +632,11 @@ mod tests {
                 UrFragmentEncoder::for_account_multipart(&message, piece_size).unwrap();
             assert_eq!(encoder.fragment_count(), expected_count);
             for frame in frames {
-                let qr = QrCode::with_error_correction_level(
-                    encoder.next_fragment().unwrap().as_bytes(),
-                    EcLevel::M,
-                )
-                .unwrap();
+                let fragment = encoder.next_fragment().unwrap();
+                let draw =
+                    |text: &str| QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
+                let qr = draw(&fragment.to_ascii_uppercase());
+                assert!(qr.width() < draw(&fragment).width());
                 assert!(qr.width() <= MAX_SIDE);
                 assert_eq!(frame["size"], qr.width());
                 let modules = frame["modules"].as_str().unwrap();
