@@ -263,6 +263,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   bool _tickersEnabled = true;
   int _caretFrame = 0;
   TextInputConnection? _connection;
+  TextEditingValue? _lastPlatformValue;
+  double? _floatingStartX, _floatingOriginX;
+  int? _floatingPreview;
   TextInputConnection? _preparingConnection, _preparedConnection;
   static const _keyboardChannel = MethodChannel(
     'com.keplr.vizor.vault/keyboard_toolbar',
@@ -393,11 +396,112 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       _closeInput();
       _focusNode.unfocus();
     }
-    if (_connection?.attached ?? false) {
-      _connection!.setEditingState(widget.controller._value);
-    }
+    _cancelFloatingCursor();
+    _sendEditingState(widget.controller._value);
     _restartCaretBlink();
     setState(() {});
+  }
+
+  void _sendEditingState(TextEditingValue value) {
+    if ((_connection?.attached ?? false) && value != _lastPlatformValue) {
+      _connection!.setEditingState(value);
+      _lastPlatformValue = value;
+    }
+  }
+
+  void _rejectEdit() {
+    final previous = widget.controller._value;
+    // The rejected platform edit may have ended composition. Do not restore a
+    // stale composing range while rolling its text back to the bounded value.
+    final rollback = previous.copyWith(composing: TextRange.empty);
+    if (rollback != previous) widget.controller._replace(rollback);
+    _sendEditingState(rollback);
+  }
+
+  ({String text, TextStyle style}) _paintedText() {
+    final recovery = widget.controller._recoveryWord;
+    final visible = _revealed || recovery;
+    final placeholder = recovery && widget.controller.isEmpty;
+    final text = placeholder
+        ? 'word ${widget.recoveryPosition ?? 1}'
+        : visible
+        ? widget.controller._value.text
+        : '•' * widget.controller.length;
+    final body =
+        (recovery
+                ? context.type.word.copyWith(
+                    fontSize: 22,
+                    height: 28 / 22,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -.3,
+                  )
+                : context.type.body)
+            .copyWith(
+              color: placeholder
+                  ? context.colors.inkTertiary
+                  : context.colors.ink,
+            );
+    return (
+      text: text,
+      style: !visible && Theme.of(context).platform == TargetPlatform.iOS
+          ? body.copyWith(fontSize: 34, height: 24 / 34, letterSpacing: -6)
+          : body,
+    );
+  }
+
+  TextPainter _layoutText() {
+    final painted = _paintedText();
+    return TextPainter(
+      text: TextSpan(text: painted.text, style: painted.style),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+  }
+
+  int _snapCaret(int offset) {
+    final text = widget.controller._value.text;
+    offset = offset.clamp(0, text.length);
+    if (offset == 0 || offset == text.length) return offset;
+    final boundary = CharacterBoundary(text);
+    final leading = boundary.getLeadingTextBoundaryAt(offset) ?? 0;
+    if (leading == offset) return offset;
+    final trailing = boundary.getTrailingTextBoundaryAt(offset) ?? text.length;
+    return offset - leading <= trailing - offset ? leading : trailing;
+  }
+
+  int _caretAtX(TextPainter painter, double x) => _snapCaret(
+    painter.getPositionForOffset(Offset(x, painter.height / 2)).offset,
+  );
+
+  void _moveCaret(int offset) {
+    final value = widget.controller._value;
+    widget.controller._replace(
+      value.copyWith(
+        selection: TextSelection.collapsed(offset: _snapCaret(offset)),
+        composing: TextRange.empty,
+      ),
+    );
+  }
+
+  void _placeCaret(Offset globalPosition) {
+    if (!_enabled) return;
+    _requestInput();
+    final viewport = _viewportKey.currentContext?.findRenderObject();
+    if (viewport is! RenderBox) return;
+    final painter = _layoutText();
+    try {
+      final x =
+          viewport.globalToLocal(globalPosition).dx +
+          (_scroll.hasClients ? _scroll.offset : 0);
+      _moveCaret(_caretAtX(painter, x));
+    } finally {
+      painter.dispose();
+    }
+  }
+
+  void _cancelFloatingCursor() {
+    _floatingStartX = _floatingOriginX = null;
+    _floatingPreview = null;
   }
 
   void _focusChanged() {
@@ -443,7 +547,8 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!_enabled) return;
     if (!(_connection?.attached ?? false)) {
       _connection = TextInput.attach(this, _configuration);
-      _connection!.setEditingState(widget.controller._value);
+      _lastPlatformValue = null;
+      _sendEditingState(widget.controller._value);
     }
     final connection = _connection!;
     if (!_preparesKeyboard || identical(_preparedConnection, connection)) {
@@ -491,12 +596,17 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void _closeInput() {
     _stopCaretBlink();
     final connection = _connection;
+    final lastValue = _lastPlatformValue;
     _connection = null;
+    _lastPlatformValue = null;
+    _cancelFloatingCursor();
     _preparingConnection = null;
     _preparedConnection = null;
     if (connection?.attached ?? false) {
-      connection!.setEditingState(TextEditingValue.empty);
-      connection.close();
+      if (lastValue != TextEditingValue.empty) {
+        connection!.setEditingState(TextEditingValue.empty);
+      }
+      connection!.close();
     }
   }
 
@@ -523,8 +633,12 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   AutofillScope? get currentAutofillScope => null;
 
   @override
-  void updateEditingValue(TextEditingValue value) {
+  void updateEditingValue(TextEditingValue value) =>
+      _applyEditingValue(value, fromPlatform: true);
+
+  void _applyEditingValue(TextEditingValue value, {bool fromPlatform = false}) {
     if (!_enabled || !(_connection?.attached ?? false)) return;
+    if (fromPlatform) _lastPlatformValue = value;
     if (widget.controller._recoveryWord) {
       final trailingSpace = value.text.endsWith(' ');
       final text = trailingSpace
@@ -533,7 +647,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       if (text.length > 8 ||
           text.codeUnits.any((v) => v < 0x61 || v > 0x7a) ||
           (trailingSpace && (text.isEmpty || !value.composing.isCollapsed))) {
-        _connection?.setEditingState(widget.controller._value);
+        _rejectEdit();
         return;
       }
       final previous = widget.controller._value;
@@ -560,7 +674,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         ? !_validExtraWord(value.text)
         : value.text.length > 64 ||
               value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
-      _connection?.setEditingState(widget.controller._value);
+      _rejectEdit();
       return;
     }
     final changed = value.text != widget.controller._value.text;
@@ -611,7 +725,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       end = boundary.getTrailingTextBoundaryAt(end - 1) ?? end;
     }
     // Preserve whole Unicode characters, including surrogate pairs and clusters.
-    updateEditingValue(
+    _applyEditingValue(
       TextEditingValue(
         text: value.text.replaceRange(start, end, ''),
         selection: TextSelection.collapsed(offset: start),
@@ -645,7 +759,58 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void performPrivateCommand(String action, Map<String, dynamic> data) {}
 
   @override
-  void updateFloatingCursor(RawFloatingCursorPoint point) {}
+  void updateFloatingCursor(RawFloatingCursorPoint point) {
+    if (!_enabled ||
+        !_focusNode.hasFocus ||
+        !(_connection?.attached ?? false)) {
+      return;
+    }
+    if (point.state == FloatingCursorDragState.End) {
+      final preview = _floatingPreview;
+      _cancelFloatingCursor();
+      if (preview != null) _moveCaret(preview);
+      return;
+    }
+    final painter = _layoutText();
+    try {
+      if (point.state == FloatingCursorDragState.Start) {
+        final offset = _snapCaret(
+          widget.controller._value.selection.extentOffset,
+        );
+        _floatingStartX = painter
+            .getOffsetForCaret(TextPosition(offset: offset), Rect.zero)
+            .dx;
+        _floatingOriginX = point.offset?.dx ?? 0;
+        _floatingPreview = offset;
+        _stopCaretBlink();
+        _caretOpacity.value = 1;
+      } else if (_floatingStartX != null &&
+          _floatingOriginX != null &&
+          point.offset != null) {
+        // The rightmost painted caret can precede the measured width (mask
+        // letter spacing), and need not be the last logical offset (RTL text).
+        final maximum = widget.controller.isEmpty
+            ? 0.0
+            : painter
+                  .getOffsetForCaret(
+                    TextPosition(offset: _caretAtX(painter, painter.width)),
+                    Rect.zero,
+                  )
+                  .dx;
+        final raw = _floatingStartX! + point.offset!.dx - _floatingOriginX!;
+        final bounded = raw.clamp(0.0, maximum);
+        if (raw != bounded) {
+          // Discard overshoot so reversing at either end responds immediately.
+          _floatingStartX = bounded;
+          _floatingOriginX = point.offset!.dx;
+        }
+        _floatingPreview = _caretAtX(painter, bounded);
+      }
+      setState(() {});
+    } finally {
+      painter.dispose();
+    }
+  }
 
   @override
   void showAutocorrectionPromptRect(int start, int end) {}
@@ -709,40 +874,14 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   Widget build(BuildContext context) {
     final c = context.colors;
     final length = widget.controller.length;
-    final caret = widget.controller._value.selection.extentOffset.clamp(
-      0,
-      length,
-    );
+    final caret =
+        (_floatingPreview ?? widget.controller._value.selection.extentOffset)
+            .clamp(0, length);
     final focused = _enabled && _focusNode.hasFocus;
-    final visible = _revealed || widget.controller._recoveryWord;
     final recovery = widget.controller._recoveryWord;
-    final placeholder = recovery && length == 0;
-    final display = placeholder
-        ? 'word ${widget.recoveryPosition ?? 1}'
-        : visible
-        ? widget.controller._value.text
-        : '•' * length;
-    final bodyStyle =
-        (recovery
-                ? context.type.word.copyWith(
-                    fontSize: 22,
-                    height: 28 / 22,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -.3,
-                  )
-                : context.type.body)
-            .copyWith(color: placeholder ? c.inkTertiary : c.ink);
-    // SF's body bullet is much smaller than UIKit's secure-entry dot. Match
-    // its approximately 7pt circle / 10pt advance within the same 24pt line.
-    // The same measured style drives painting, caret placement and scrolling.
-    final style = !visible && Theme.of(context).platform == TargetPlatform.iOS
-        ? bodyStyle.copyWith(fontSize: 34, height: 24 / 34, letterSpacing: -6)
-        : bodyStyle;
-    final painter = TextPainter(
-      text: TextSpan(text: display, style: style),
-      textDirection: TextDirection.ltr,
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
+    final painted = _paintedText();
+    final display = painted.text, style = painted.style;
+    final painter = _layoutText();
     final caretX = painter
         .getOffsetForCaret(TextPosition(offset: caret), Rect.zero)
         .dx;
@@ -751,7 +890,15 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateGeometry());
     final purpose = widget.semanticLabel ?? widget.label;
     return GestureDetector(
-      onTap: _enabled ? _requestInput : null,
+      onTapUp: _enabled
+          ? (details) => _placeCaret(details.globalPosition)
+          : null,
+      onLongPressStart: _enabled
+          ? (details) => _placeCaret(details.globalPosition)
+          : null,
+      onLongPressMoveUpdate: _enabled
+          ? (details) => _placeCaret(details.globalPosition)
+          : null,
       excludeFromSemantics: true,
       behavior: HitTestBehavior.opaque,
       child: Container(

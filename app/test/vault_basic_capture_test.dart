@@ -130,14 +130,22 @@ void main() {
             expect(recovery.calls.single.$1, RecoveryMode.restore);
             expect(app.recoveryBusy, isTrue);
             expect(app.nativePresentationCovered, isTrue);
-            // Native restore is pending. Keep the last safe public Lock
-            // frame, with choices and Continue disabled until it settles.
+            // Native restore retains the ordinary Lock paint. Its boundary
+            // blocks input without changing the controls' enabled appearance.
             final held = tester.widget<SetupLockScreen>(
               find.byType(SetupLockScreen),
             );
-            expect(held.onContinue, isNull);
-            expect(held.onMethodChanged, isNull);
-            expect(held.onUseBiometricsChanged, isNull);
+            expect(held.onContinue, isNotNull);
+            expect(held.onMethodChanged, isNotNull);
+            expect(held.onUseBiometricsChanged, isNotNull);
+            for (final id in [
+              VaultSemanticIds.setupLockContinue,
+              VaultSemanticIds.setupLockMethodPin,
+              VaultSemanticIds.setupLockMethodPassword,
+              VaultSemanticIds.setupLockBiometricsSwitch,
+            ]) {
+              expect(vaultControl(id).hitTestable(), findsNothing);
+            }
             expect(find.text('Restore vault'), findsNothing);
             expect(find.text('Create wallet'), findsNothing);
             for (final element in find.byType(Scrollable).evaluate()) {

@@ -121,7 +121,6 @@ EXPECTED_DEPENDENCIES = {
         # Importing CoreLocation for the foreground location-services check
         # links the public framework and retains its existing Swift overlay.
         "/System/Library/Frameworks/CoreLocation.framework/CoreLocation",
-        "/System/Library/Frameworks/CoreText.framework/CoreText",
         "/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication",
         # PresentationPreferences hashes its local, vault-bound alias records.
         "/System/Library/Frameworks/CryptoKit.framework/CryptoKit",

@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../qr_frame.dart';
 import '../../design/theme/app_theme.dart';
+import '../../design/theme/theme.dart';
 import '../../copy/screen_copy.dart';
 import '../../design/theme/design_tokens.dart';
 import '../../design/widgets/task_components.dart';
 import '../../design/accessibility/vault_identified_semantics.dart';
 import '../../design/accessibility/vault_semantic_ids.dart';
 import '../../design/widgets/vault_icon.dart';
+import '../../design/widgets/vault_icon_paths.g.dart' show vaultIconPath;
 
 class QrFramePlayer extends StatefulWidget {
   const QrFramePlayer({
@@ -27,6 +29,9 @@ class QrFramePlayer extends StatefulWidget {
     this.quietZoneInPlate = false,
     this.platePadding = VaultQrPlate.quietZonePadding,
     this.semanticsIdentifierForPosition,
+    this.frameOpacity = 1,
+    this.accountPlayback = false,
+    this.scanHelpOpen = false,
   });
   final List<QrFrame> frames;
   final bool Function() isClosed;
@@ -34,6 +39,8 @@ class QrFramePlayer extends StatefulWidget {
   final double maxSide;
   final double platePadding;
   final bool preparing;
+  final double frameOpacity;
+  final bool accountPlayback, scanHelpOpen;
 
   /// Counts the white plate padding toward the matrix quiet zone.
   final bool quietZoneInPlate;
@@ -101,13 +108,26 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     _index = (_index + 1) % _frameCount;
   });
 
+  void _showPrevious() => setState(() {
+    _playing = false;
+    _index = (_index - 1) % _frameCount;
+  });
+
   @override
   Widget build(BuildContext context) {
     final count = widget.frames.length;
     final showPlayback = widget.showControls ?? count > 1;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = math.min(widget.maxSide, constraints.maxWidth);
+        final controlExtent = widget.accountPlayback
+            ? QrHelpPlayback.extentFor(context, constraints.maxWidth)
+            : 48.0;
+        final side = math.min(
+          math.min(widget.maxSide, constraints.maxWidth),
+          widget.accountPlayback && constraints.hasBoundedHeight
+              ? math.max(0.0, constraints.maxHeight - controlExtent)
+              : double.infinity,
+        );
         if (widget.isClosed() || (count == 0 && !widget.preparing)) {
           return Center(
             heightFactor: 1,
@@ -133,18 +153,34 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                 padding: widget.platePadding,
                 child: widget.preparing
                     ? null
-                    : CustomPaint(
-                        painter: QrMatrixPainter(
-                          widget.frames[_index],
-                          quietZoneOutside: widget.quietZoneInPlate
-                              ? widget.platePadding
-                              : 0,
+                    : Opacity(
+                        opacity: widget.frameOpacity,
+                        child: CustomPaint(
+                          painter: QrMatrixPainter(
+                            widget.frames[_index],
+                            quietZoneOutside: widget.quietZoneInPlate
+                                ? widget.platePadding
+                                : 0,
+                          ),
                         ),
                       ),
               ),
             ),
           ),
         );
+        if (widget.accountPlayback) {
+          return QrHelpPlayback(
+            plate: plate,
+            index: _index,
+            count: count,
+            playing: _playing,
+            helpOpen: widget.scanHelpOpen,
+            onHelp: widget.preparing ? null : widget.onCoarserDensity,
+            onPrevious: widget.preparing ? null : _showPrevious,
+            onTogglePlaying: widget.preparing ? null : _togglePlaying,
+            onNext: widget.preparing ? null : _showNext,
+          );
+        }
         if (showPlayback && widget.integratedPlayback) {
           return Center(
             child: ResponseQrPresentation(
@@ -179,6 +215,230 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
       },
     );
   }
+}
+
+/// Shared help and playback chrome; callers retain frames, pacing and lifetime.
+class QrHelpPlayback extends StatelessWidget {
+  const QrHelpPlayback({
+    super.key,
+    required this.plate,
+    required this.index,
+    required this.count,
+    required this.playing,
+    required this.helpOpen,
+    required this.onHelp,
+    required this.onPrevious,
+    required this.onTogglePlaying,
+    required this.onNext,
+  });
+  final Widget plate;
+  final int index, count;
+  final bool playing, helpOpen;
+  final VoidCallback? onHelp, onPrevious, onTogglePlaying, onNext;
+
+  // Equal leading centers line boxes, but these labels' visible SF/Roboto ink
+  // still differs from the box center. Measured at 16pt; scale with the text.
+  static double _labelOffset(BuildContext context, {bool part = false}) {
+    final apple = switch (Theme.of(context).platform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => true,
+      _ => false,
+    };
+    final emScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return emScale * (part ? (apple ? 0 : 7 / 6) : (apple ? -4 / 3 : -2 / 3));
+  }
+
+  static TextStyle _helpStyle(BuildContext context) =>
+      context.type.callout.copyWith(
+        leadingDistribution: TextLeadingDistribution.even,
+        fontWeight: MediaQuery.boldTextOf(context)
+            ? FontWeight.bold
+            : FontWeight.w500,
+      );
+
+  /// Reserve the same readable row and plate separation at every density.
+  static double extentFor(BuildContext context, double width) {
+    final text = TextPainter(
+      text: TextSpan(
+        text: ScreenCopy.scanNotWorking,
+        style: _helpStyle(context),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: math.max(1, width - 16));
+    final height = 8.0 + math.max(48.0, text.height + 8);
+    text.dispose();
+    return height;
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        plate,
+        const SizedBox(height: 8),
+        SizedBox(
+          key: const ValueKey('account-qr-controls-slot'),
+          width: double.infinity,
+          height: extentFor(context, bounds.maxWidth) - 8,
+          child: helpOpen
+              ? count > 1
+                    ? _HelpPlaybackControls(
+                        index: index,
+                        count: count,
+                        playing: playing,
+                        onPrevious: onPrevious,
+                        onTogglePlaying: onTogglePlaying,
+                        onNext: onNext,
+                      )
+                    : const SizedBox.shrink()
+              : Center(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      textStyle: _helpStyle(context),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      minimumSize: const Size(0, 48),
+                    ),
+                    onPressed: onHelp,
+                    child: Transform.translate(
+                      offset: Offset(0, _labelOffset(context)),
+                      child: const Text(
+                        ScreenCopy.scanNotWorking,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _HelpPlaybackControls extends StatelessWidget {
+  const _HelpPlaybackControls({
+    required this.index,
+    required this.count,
+    required this.playing,
+    required this.onPrevious,
+    required this.onTogglePlaying,
+    required this.onNext,
+  });
+  final int index, count;
+  final bool playing;
+  final VoidCallback? onPrevious, onTogglePlaying, onNext;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final part = ScreenCopy.qrPart(index + 1, count);
+      final style = Theme.of(context).textTheme.bodySmall!.copyWith(
+        leadingDistribution: TextLeadingDistribution.even,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        fontWeight: MediaQuery.boldTextOf(context)
+            ? FontWeight.bold
+            : Theme.of(context).textTheme.bodySmall!.fontWeight,
+      );
+      final measure = TextPainter(
+        text: TextSpan(text: ScreenCopy.qrPart(count, count), style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final partWidth = measure.width;
+      // Balance the drawing's inset within Previous's 48pt target at the
+      // group's far end, rather than centering the invisible button padding.
+      final previousInset =
+          (48 - 22) / 2 +
+          (24 - vaultIconPath(VaultGlyph.skipNext).getBounds().right) * 22 / 24;
+      final trailingInkInset = style.fontFamily == 'CupertinoSystemText'
+          ? MediaQuery.textScalerOf(context).scale(16) / 24
+          : 0.0;
+      final showPart =
+          partWidth + 12 + 3 * 48 + previousInset <= bounds.maxWidth &&
+          measure.height <= 48;
+      measure.dispose();
+      Widget button(
+        String id,
+        Key key,
+        String label,
+        VaultGlyph icon,
+        VoidCallback? action, {
+        bool previous = false,
+      }) => VaultIdentifiedSemantics(
+        identifier: id,
+        child: TextButton(
+          key: key,
+          style: TextButton.styleFrom(
+            fixedSize: const Size.square(48),
+            minimumSize: const Size.square(48),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: action,
+          child: Semantics(
+            label: label,
+            child: Transform.flip(
+              flipX: previous,
+              child: VaultIcon(icon, size: 22),
+            ),
+          ),
+        ),
+      );
+      return Center(
+        child: Padding(
+          padding: EdgeInsets.only(
+            right: showPart ? previousInset - trailingInkInset : 0,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              button(
+                VaultSemanticIds.qrPreviousFrame,
+                const ValueKey('qr-frame-previous'),
+                'Previous frame',
+                VaultGlyph.skipNext,
+                onPrevious,
+                previous: true,
+              ),
+              button(
+                playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
+                const ValueKey('qr-frame-play-pause'),
+                playing ? ScreenCopy.pauseQr : ScreenCopy.playQr,
+                playing ? VaultGlyph.pause : VaultGlyph.play,
+                onTogglePlaying,
+              ),
+              button(
+                VaultSemanticIds.qrNextFrame,
+                const ValueKey('qr-frame-next'),
+                ScreenCopy.nextFrame,
+                VaultGlyph.skipNext,
+                onNext,
+              ),
+              if (showPart) ...[
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: partWidth,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Transform.translate(
+                      offset: Offset(
+                        0,
+                        QrHelpPlayback._labelOffset(context, part: true),
+                      ),
+                      child: Text(part, style: style),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 /// A rounded row of controls beneath a QR plate.
@@ -463,7 +723,7 @@ class ResponseQrPresentation extends StatelessWidget {
           if (bounds.hasBoundedHeight) Flexible(child: card) else card,
           if (timeLeft case final remaining?) ...[
             const SizedBox(height: 16),
-            _ResponseTimeLeft(remaining: remaining),
+            ResponseQrTimeLeft(remaining: remaining),
           ],
         ],
       );
@@ -695,8 +955,8 @@ class ResponseQrControls extends StatelessWidget {
   }
 }
 
-class _ResponseTimeLeft extends StatelessWidget {
-  const _ResponseTimeLeft({required this.remaining});
+class ResponseQrTimeLeft extends StatelessWidget {
+  const ResponseQrTimeLeft({super.key, required this.remaining});
   final Duration remaining;
   @override
   Widget build(BuildContext context) {

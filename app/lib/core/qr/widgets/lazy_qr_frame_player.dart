@@ -25,8 +25,8 @@ class LazyQrFramePlayer extends StatefulWidget {
     this.maximumFrameCount = 12,
     this.frameInterval = const Duration(milliseconds: 500),
     this.semanticsIdentifierForPosition,
-    this.timeLeft,
-    this.playbackLayoutCount,
+    this.helpOpen = false,
+    this.onHelp,
   });
 
   final QrFrameSource source;
@@ -37,8 +37,8 @@ class LazyQrFramePlayer extends StatefulWidget {
   final Key? plateKey;
   final bool preparing;
   final String Function(int position)? semanticsIdentifierForPosition;
-  final Duration? timeLeft;
-  final int? playbackLayoutCount;
+  final bool helpOpen;
+  final VoidCallback? onHelp;
 
   /// Admission limit from the already validated response profile.
   final int maximumFrameCount;
@@ -409,7 +409,10 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     _scheduleTick();
   }
 
-  void _showNext() {
+  void _showPrevious() => _showFrame(-1);
+  void _showNext() => _showFrame(1);
+
+  void _showFrame(int step) {
     _playing = false;
     _timer?.cancel();
     _timer = null;
@@ -424,7 +427,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       source: widget.source,
       sourceSerial: _sourceSerial,
       generation: _generation,
-      index: (_index + 1) % _frameCount,
+      index: (_index + step + _frameCount) % _frameCount,
       automatic: false,
     );
     _queueOrStart(request);
@@ -438,62 +441,74 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = math.min(widget.maxSide, constraints.maxWidth);
+        final controlsExtent = QrHelpPlayback.extentFor(
+          context,
+          constraints.maxWidth,
+        );
+        final side = math.min(
+          math.min(widget.maxSide, constraints.maxWidth),
+          constraints.hasBoundedHeight
+              ? math.max(0.0, constraints.maxHeight - controlsExtent)
+              : double.infinity,
+        );
         final frame = _frame;
         final visible =
             _eligible && !_failed && !_sourceClosed() && frame != null;
         if (!visible && !widget.preparing && (!_eligible || _failed)) {
-          return SizedBox.square(
+          return SizedBox(
             key: const ValueKey('lazy-qr-frame-hidden'),
-            dimension: side,
+            width: side,
+            height: side + controlsExtent,
           );
         }
         final showPreparing = _preparingLabelDelay == null;
-        return ResponseQrPresentation(
-          side: side,
-          playbackLayoutCount: widget.playbackLayoutCount,
-          index: _index,
-          count: _frameCount,
-          playing: _playing,
-          onTogglePlaying: visible ? _togglePlaying : null,
-          onNext: visible ? _showNext : null,
-          timeLeft: widget.timeLeft,
-          plate: Semantics(
-            identifier: visible || showPreparing
-                ? widget.semanticsIdentifierForPosition?.call(_index + 1)
-                : null,
-            container: true,
-            label: visible
-                ? ScreenCopy.qrFrameSemantics(
-                    widget.label,
-                    _index + 1,
-                    _frameCount,
-                  )
-                : showPreparing
-                ? ScreenCopy.preparingQr
-                : null,
-            image: visible,
-            child: ExcludeSemantics(
-              child: Center(
-                heightFactor: 1,
-                child: VaultQrPlate(
-                  key: widget.plateKey,
-                  size: side,
-                  padding: widget.platePadding,
-                  child: visible
-                      ? CustomPaint(
-                          painter: QrMatrixPainter(
-                            frame,
-                            quietZoneOutside: widget.platePadding,
-                          ),
-                        )
-                      : showPreparing
-                      ? null
-                      : const SizedBox.expand(),
-                ),
+        final plate = Semantics(
+          identifier: visible || showPreparing
+              ? widget.semanticsIdentifierForPosition?.call(_index + 1)
+              : null,
+          container: true,
+          label: visible
+              ? ScreenCopy.qrFrameSemantics(
+                  widget.label,
+                  _index + 1,
+                  _frameCount,
+                )
+              : showPreparing
+              ? ScreenCopy.preparingQr
+              : null,
+          image: visible,
+          child: ExcludeSemantics(
+            child: Center(
+              heightFactor: 1,
+              child: VaultQrPlate(
+                key: widget.plateKey,
+                size: side,
+                padding: widget.platePadding,
+                child: visible
+                    ? CustomPaint(
+                        painter: QrMatrixPainter(
+                          frame,
+                          quietZoneOutside: widget.platePadding,
+                        ),
+                      )
+                    : showPreparing
+                    ? null
+                    : const SizedBox.expand(),
               ),
             ),
           ),
+        );
+        return QrHelpPlayback(
+          key: const ValueKey('response-qr-card'),
+          plate: plate,
+          index: _index,
+          count: _frameCount,
+          playing: _playing,
+          helpOpen: widget.helpOpen,
+          onHelp: visible ? widget.onHelp : null,
+          onPrevious: visible ? _showPrevious : null,
+          onTogglePlaying: visible ? _togglePlaying : null,
+          onNext: visible ? _showNext : null,
         );
       },
     );

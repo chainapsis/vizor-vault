@@ -272,6 +272,19 @@ on restart, independently of Dart progress. Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
 Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
 
+Back from revealed words, the quiz, confirmed backup, or a nonempty restore
+draft first asks whether to discard setup. Keeping it preserves the same owner
+and content; OS/capture/lifecycle retirement bypasses this prompt. Confirmed
+Back retires the local word/quiz surface before requesting exact native cleanup.
+Repeated cancellation joins one native receipt and does not republish the retired
+surface during widget disposal. Setup shows public Welcome immediately with
+its actions disabled through cleanup and any required inventory observation.
+After three seconds it offers public restart instructions; this timer does not close
+an owner, release the OS privacy cover, or grant another private action. A late
+authoritative receipt resumes the normal return. A failed or malformed cleanup
+receipt keeps custody blocked and opens recovery guidance without another read
+against the unconfirmed native storage owner.
+
 After implementation, cutover requires paired native/Flutter accessibility,
 capture and keyboard comparisons on the same public fixture, device/OS,
 viewport/scale/locale, IME/provider and tool/non-tool observer configuration:
@@ -356,9 +369,15 @@ Begin only after the existing global privacy cover is released. Bind each
 submission to the current native-issued 32-byte one-use capability and existing
 operation ID. Encode the pair once through the bounded secret channel. Clear
 and seal both editors synchronously before async work; wipe owned source,
-packet and native direct buffers on every exit. Keep only a disabled, value-free
-field shape until native completion and selected-context adoption. A retry uses
-fresh editors and a fresh capability. Privacy interruption, cancellation, Lock
+packet and native direct buffers on every exit. Keep the same page frame and
+disabled field shapes while checking, retaining only the two bounded UTF-16
+mask counts in the UI, never submitted text or counts in the route controller.
+Keep the counts behind the existing opaque cover during temporary inactivity
+(such as system authentication), so checking resumes with the same masks.
+Clear them on result, retry, cancellation, real background (`hidden`/`paused`)
+or exit. Typed values still retire immediately on inactivity or cover. A retry
+replaces only the field slots with fresh editors and a fresh
+capability. Privacy interruption, cancellation, Lock
 and disposal retire the editors/capability and request existing verified native
 cleanup. Ambiguous cleanup blocks further input and wallet actions.
 
@@ -529,22 +548,43 @@ inventory alone grants no setup authority. Empty storage retains ordinary
 Create/Restore. No setup token crosses Dart.
 
 Before recovery claims that ticket, Back from preparation returns to Welcome
-within the same locked addition session. After a claimed recovery is explicitly
-cancelled and exact cleanup succeeds, show a public Welcome while the source
-vault stays locked. This page retains no native claim or retry authority; Back,
-Create or Import requires ordinary fresh credential entry. Failed or uncertain
-cleanup cannot publish this page and remains blocked.
-An explicit Create or Import may retain only that public mode and the local
-wallet epoch through fresh entry. After native `opened` proof, check capacity
-and perform a new native addition transfer before entering the chosen setup
-flow. Do not publish Home or reuse the cancelled claim. Failed/cancelled entry,
-unavailable context, actual background, selection retirement or the existing
-entry-presentation expiry discards the mode. A transferred result arriving after
-expiry or interruption must drain and revoke under its current owner.
-Only this successor reuses explicit Lock's `publicFramePainted` hint to retain
-the already-cleared, callback-free credential paint. The hint grants no native
-authority and cannot release an existing OS, capture, background or fault cover;
-native transfer admission, retirement, capacity and stale-result checks remain
+within the same locked addition session. Deliberate cancellation from credential
+setup, revealed words, the quiz, confirmed backup or restore input first drains
+the exact admitted native/Rust attempt. While cleanup is pending, public Welcome
+has no actionable setup authority. Only confirmed cancellation with no durable
+publication, unchanged selection/network activation and healthy storage/capacity
+may issue one fresh pending setup ticket for that same addition session. The
+consumed ticket is never revived; duplicate or stale completion cannot issue
+another ticket. Keep going retains the current attempt and issues no ticket.
+Errors, malformed receipts or uncertain cleanup issue no successor.
+
+The retry permission lives only in native/Rust and holds no key or permission
+to open, read, sign with or modify the existing vault. No ticket or retry
+capability crosses Dart. After exact cleanup, an explicit Create or Import
+from the same Welcome may consume the new ticket without asking for the
+existing vault's credential. Recheck capacity at admission and final add. The
+source vault remains locked throughout all retries; cancellation never opens
+Home or reuses a consumed claim.
+
+Exiting the addition through Welcome Back or another route, actual background,
+device lock or the existing auto-lock retirement, selection or network
+replacement, storage/capacity failure, uncertain cleanup or process death
+revokes all remaining retry permission. Forward navigation from Welcome into
+its setup flow is not an exit from this addition session. A completion arriving
+after retirement must drain without issuing a successor. Return to the existing
+vault uses ordinary fresh credential entry and its normal Home proof. After
+revocation, another addition requires fresh authorization; public inventory or
+a remembered Dart mode never restores permission. Temporary OS credential
+prompt inactivity follows the existing lifecycle classification and cannot
+extend or revive a retired session.
+
+An addition transfer may reuse explicit Lock's `publicFramePainted` hint only
+after Flutter has painted its opaque, callback-free public Welcome.
+The initial Welcome drops any outgoing private page before that frame and waits
+at most 100ms; absent current paint proof, the transfer uses the required cover.
+The hint omits only the transfer's transient logo plate, grants no native
+authority and cannot release an existing OS, capture, background or fault cover.
+Native transfer admission, retirement, capacity and stale-result checks remain
 mandatory. Transfer failure restores the required cover.
 
 Setup confirms and checks the new credential before word display or optional

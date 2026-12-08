@@ -112,24 +112,19 @@ void main() {
       expect(primary.isClosed, isTrue);
       expect(issued.isClosed, isTrue);
       expect(medium.frameCount, 4);
-      final superseded = expectLater(
-        medium.load(0),
-        throwsA(isA<NativeFailure>()),
-      );
-      final low = medium.advanceDensity()!;
-      final ready = low.load(0);
+      final ready = medium.load(0);
 
       expect(requestedSlots, [0, 1]);
-      expect(low.frameCount, 8);
-      expect(low.advanceDensity(), isNull);
+      expect(medium.canAdvanceDensity, isFalse);
+      expect(medium.advanceDensity(), isNull);
+      expect(medium.response.coarserFrameCounts, [4, 8]);
       heldFrame = null;
       hold.complete(frame(1));
       await retired;
-      await superseded;
       final finalFrame = await ready;
-      expect(requestedSlots, [0, 1, 6]);
-      expect(identical(low.response, primary.response), isTrue);
-      low.close();
+      expect(requestedSlots, [0, 1, 2]);
+      expect(identical(medium.response, primary.response), isTrue);
+      medium.close();
       expect(finalFrame.isClosed, isTrue);
     },
   );

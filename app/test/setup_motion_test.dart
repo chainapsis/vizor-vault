@@ -8,9 +8,14 @@ import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/credential_operation_actor.dart';
 
 double firstSegment(WidgetTester tester) => tester
     .widget<FractionallySizedBox>(
@@ -24,6 +29,72 @@ double firstSegment(WidgetTester tester) => tester
     .widthFactor!;
 
 void main() {
+  testWidgets(
+    'setup progress continues into the credential overlay and returns',
+    (tester) async {
+      final native = CredentialOperationActor();
+      final credentials = CredentialRouteController(
+        native,
+        contextFor: (_) => const CredentialContext(CredentialFlow.setupCreate),
+      );
+      final changes = ValueNotifier(0);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        credentials.dispose();
+        changes.dispose();
+        await native.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SetupProgressScope(
+            listenable: changes,
+            shouldReset: () => false,
+            builder: (_) => CredentialRoutePresenter(
+              credentials: credentials,
+              child: StepScaffold(
+                progress: SetupStage.lock.at(SetupLockProgress.unlockMethod),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      List<double> foregroundSegments() => tester
+          .widgetList<FractionallySizedBox>(
+            find.descendant(
+              of: find.byType(StepProgress).last,
+              matching: find.byType(FractionallySizedBox),
+            ),
+          )
+          .map((box) => box.widthFactor!)
+          .toList();
+      expect(foregroundSegments(), [1, .25, 0]);
+      final pending = credentials.run(
+        '1'.padLeft(64, '0'),
+        CredentialFlow.setupCreate,
+        () async => native.need(
+          '1'.padLeft(64, '0'),
+          purpose: CredentialPurpose.set,
+          method: CredentialMethod.password,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(foregroundSegments(), [
+        1,
+        .25,
+        0,
+      ], reason: 'The form starts at the already rendered Lock position');
+      await tester.pump(const Duration(milliseconds: 520));
+      expect(foregroundSegments(), [1, closeTo(.6, .0001), 0]);
+      await credentials.perform(CredentialAction.back);
+      await pending;
+      await tester.pump();
+      expect(foregroundSegments(), [1, .25, 0]);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('a fresh setup bar never inherits another flow’s final step', (
     tester,
   ) async {
@@ -61,13 +132,19 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         app.dispose();
         signer.dispose();
+        // Let an in-flight bounded public advice read finish after unmount.
+        await tester.pump(const Duration(milliseconds: 1500));
       });
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
           home: MediaQuery(
             data: MediaQueryData(disableAnimations: reduced),
-            child: ProductShell(controller: app),
+            child: SetupProgressScope(
+              listenable: app,
+              shouldReset: () => app.stage == AppStage.welcome,
+              builder: (_) => ProductShell(controller: app),
+            ),
           ),
         ),
       );

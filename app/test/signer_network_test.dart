@@ -158,7 +158,12 @@ void main() {
 
   testWidgets('Home omits Testnet chrome for a fixture', (tester) async {
     final signer = VaultController(CustodyObservationNative());
-    addTearDown(signer.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      // Startup may have briefly mounted Prepare and started public advice.
+      await tester.pump(const Duration(milliseconds: 1500));
+      signer.dispose();
+    });
     await tester.pumpWidget(
       VaultApp(
         credentialClient: appCredentialClient(),

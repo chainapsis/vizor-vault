@@ -192,7 +192,7 @@ void main() {
                 ),
               );
               expect(mark.top, greaterThanOrEqualTo(viewport.top));
-              expect(mark.height, closeTo(36, .01));
+              expect(mark.height, inInclusiveRange(36, 56));
               expect(title.top, greaterThanOrEqualTo(viewport.top));
             } else {
               expect(

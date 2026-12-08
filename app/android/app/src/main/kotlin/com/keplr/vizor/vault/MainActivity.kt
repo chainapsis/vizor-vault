@@ -688,6 +688,8 @@ open class MainActivity : FlutterActivity() {
         WalletNative.beginAdditionTransfer(current)
     internal open fun claimNativeWalletAdditionRecovery() =
         WalletNative.claimAdditionRecovery()
+    internal open fun renewNativeWalletAddition(attempt: ByteArray, owner: AndroidVaultStorageGate.Owner) =
+        AndroidMultiWalletStore.renewAdditionRecovery(applicationContext, owner, attempt)
     internal open fun revokeNativeWalletAddition(current: () -> Boolean = { true }) =
         WalletNative.lockUntilSettled(current)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
@@ -1481,6 +1483,7 @@ open class MainActivity : FlutterActivity() {
         var reported = false
         var presentationFailure: Result<Unit>? = null
         var entryAuthorization: RecoveryEntryAuthorization? = null
+        var additionAttempt: ByteArray? = null
         fun finish(outcome: Result<Unit>) {
             val verified = verifiedCustodyCleanup(outcome, recoveryCustodyFault())
             val actual = if (verified) outcome else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
@@ -1515,8 +1518,14 @@ open class MainActivity : FlutterActivity() {
                 finish(outcome)
                 return
             }
+            val mayRetry = owner?.cancellationAllowsAdditionRetry == true
             probeExecutor.execute {
-                val revoked = runCatching { revokeNativeWalletAddition { scope.owner.isCurrent } }
+                val revoked = runCatching {
+                    if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED &&
+                        isForeground && scope.owner.isCurrent && mayRetry) {
+                        renewNativeWalletAddition(checkNotNull(additionAttempt), scope.owner)
+                    } else revokeNativeWalletAddition { scope.owner.isCurrent }
+                }.onFailure { runCatching { revokeNativeWalletAddition { scope.owner.isCurrent } } }
                 runOnUiThread {
                     finish(if (revoked.isSuccess) outcome else Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
                 }
@@ -1534,7 +1543,7 @@ open class MainActivity : FlutterActivity() {
                         entryAuthorization = RecoveryEntryAuthorization.EMPTY_STORE
                     }
                     VaultInventoryState.LOCKED -> {
-                        claimNativeWalletAdditionRecovery()
+                        additionAttempt = claimNativeWalletAdditionRecovery()
                         entryAuthorization = RecoveryEntryAuthorization.CLAIMED_ADDITION
                         if (!resetNativeOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
                     }

@@ -397,8 +397,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     BuildContext context,
     double width, {
     double markOpacity = 1,
+    double? compressionProgress,
   }) {
-    final progress = KeyboardInsetScope.progressOf(context);
+    final progress =
+        compressionProgress ?? KeyboardInsetScope.progressOf(context);
     final markSize = VaultLogoMetal.promptSize - 20 * progress;
     Widget mark() => SizedBox(
       key: _passwordMark,
@@ -538,16 +540,19 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   ];
 
   List<({String label, bool satisfied})> get _passwordChecks {
+    // Submission requires every rule. Retain that constant public verdict
+    // with the submitted mask, without reading the synchronously wiped input.
+    final submitted = _checking && _submittedPasswordLength > 0;
     final rules = _password.rules;
     return [
-      (label: '8–64 characters', satisfied: rules.length),
+      (label: '8–64 characters', satisfied: submitted || rules.length),
       (
         label: 'English letters, numbers and symbols',
-        satisfied: rules.letter && rules.digit && rules.symbol,
+        satisfied: submitted || (rules.letter && rules.digit && rules.symbol),
       ),
       (
         label: 'Both entries match',
-        satisfied: _password.matches(_confirmation),
+        satisfied: submitted || _password.matches(_confirmation),
       ),
     ];
   }
@@ -699,6 +704,60 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       painter.dispose();
     }
     return height;
+  }
+
+  double _unlockPasswordCompression(
+    BuildContext context,
+    double width,
+    double height,
+    double progress,
+  ) {
+    if (frame.purpose != CredentialPurpose.unlock) return progress;
+    double textHeight(String text, TextStyle style, double maxWidth) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: math.max(1, maxWidth));
+      final result = painter.height;
+      painter.dispose();
+      return result;
+    }
+
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final endpoint = KeyboardInsetScope.shownInsetOf(context);
+    final footerTravel = Dock.restingBottomFor(context) - 12;
+    // The scaffold has already removed the dock and current IME. Predict its
+    // final body, including the existing 52pt unlock top-bar overlap, before
+    // deciding how much of the old 52pt mark/gap compression is necessary.
+    final endpointHeight =
+        height + inset - endpoint + (footerTravel + 52) * (1 - progress);
+    final fieldHeight = math.max(
+      76.0,
+      23 +
+          math.max(
+            48.0,
+            textHeight('Password', context.type.footnote, width - 72) +
+                8 +
+                textHeight(' ', context.type.body, double.infinity),
+          ),
+    );
+    final detail = _detail;
+    final required =
+        16 +
+        VaultLogoMetal.promptSize +
+        28 +
+        textHeight(_prompt, context.type.title, width) +
+        (detail == null
+            ? 0
+            : 10 + textHeight(detail, context.type.body, width)) +
+        28 +
+        fieldHeight +
+        12 +
+        _passwordStatusHeight(context, width) +
+        16;
+    final compression = ((required - endpointHeight) / 52).clamp(0.0, 1.0);
+    return progress * compression;
   }
 
   ({
@@ -1249,11 +1308,17 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                 520.0,
                 math.max(0.0, bounds.maxWidth - 48),
               );
-              final spacing = _pairedPasswordSpacing(
+              final compressionProgress = _unlockPasswordCompression(
                 context,
                 width,
                 bounds.maxHeight,
                 progress,
+              );
+              final spacing = _pairedPasswordSpacing(
+                context,
+                width,
+                bounds.maxHeight,
+                frame.combinedPassword ? progress : compressionProgress,
               );
               // A pinned title must leave room for one complete growing card
               // plus its bottom clearance. Otherwise scroll the whole heading.
@@ -1285,6 +1350,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                                   _heading(
                                     context,
                                     width,
+                                    compressionProgress: compressionProgress,
                                     markOpacity: (1 - sliver.scrollOffset / 16)
                                         .clamp(0.0, 1.0),
                                   ),

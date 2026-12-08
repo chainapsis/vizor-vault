@@ -25,6 +25,10 @@ final class ExtraWordRouteController extends ChangeNotifier {
 
   ExtraWordPhase get phase => _phase;
   int get revision => _revision;
+  bool get submissionPending =>
+      _phase == ExtraWordPhase.checking &&
+      !_revoked &&
+      _terminal?.isCompleted == false;
   bool get presented => _phase != ExtraWordPhase.absent;
   bool get inputEnabled => _phase == ExtraWordPhase.input && !_revoked;
   bool get cleanupUncertain => _cleanupUncertain;
@@ -132,8 +136,8 @@ final class ExtraWordRouteController extends ChangeNotifier {
       payload.dispose();
       return;
     }
-    // Transfer this capability before retiring editors; all subsequent paint is
-    // an empty field shape. No typed value or submitted length is retained.
+    // Transfer this capability before retiring editors. The stable UI frame
+    // may retain bounded mask counts, never text; this owner retains neither.
     _input = null;
     _phase = ExtraWordPhase.checking;
     try {
