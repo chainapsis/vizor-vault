@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../qr_frame.dart';
 import '../../design/theme/app_theme.dart';
+import '../../design/theme/theme.dart';
 import '../../copy/screen_copy.dart';
 import '../../design/theme/design_tokens.dart';
 import '../../design/widgets/task_components.dart';
@@ -13,6 +14,28 @@ import '../../design/accessibility/vault_semantic_ids.dart';
 import '../../design/widgets/vault_icon.dart';
 
 class QrFramePlayer extends StatefulWidget {
+  static TextStyle _accountHelpStyle(BuildContext context) =>
+      context.type.callout.copyWith(
+        fontWeight: MediaQuery.boldTextOf(context)
+            ? FontWeight.bold
+            : FontWeight.w500,
+      );
+
+  /// Reserve the same readable help/control row at every account density.
+  static double accountControlsExtent(BuildContext context, double width) {
+    final text = TextPainter(
+      text: TextSpan(
+        text: ScreenCopy.scanNotWorking,
+        style: _accountHelpStyle(context),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: math.max(1, width - 16));
+    final height = math.max(48.0, text.height + 8);
+    text.dispose();
+    return height;
+  }
+
   const QrFramePlayer({
     super.key,
     required this.frames,
@@ -28,6 +51,8 @@ class QrFramePlayer extends StatefulWidget {
     this.platePadding = VaultQrPlate.quietZonePadding,
     this.semanticsIdentifierForPosition,
     this.frameOpacity = 1,
+    this.accountPlayback = false,
+    this.scanHelpOpen = false,
   });
   final List<QrFrame> frames;
   final bool Function() isClosed;
@@ -36,6 +61,7 @@ class QrFramePlayer extends StatefulWidget {
   final double platePadding;
   final bool preparing;
   final double frameOpacity;
+  final bool accountPlayback, scanHelpOpen;
 
   /// Counts the white plate padding toward the matrix quiet zone.
   final bool quietZoneInPlate;
@@ -103,13 +129,26 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     _index = (_index + 1) % _frameCount;
   });
 
+  void _showPrevious() => setState(() {
+    _playing = false;
+    _index = (_index - 1) % _frameCount;
+  });
+
   @override
   Widget build(BuildContext context) {
     final count = widget.frames.length;
     final showPlayback = widget.showControls ?? count > 1;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = math.min(widget.maxSide, constraints.maxWidth);
+        final controlExtent = widget.accountPlayback
+            ? QrFramePlayer.accountControlsExtent(context, constraints.maxWidth)
+            : 48.0;
+        final side = math.min(
+          math.min(widget.maxSide, constraints.maxWidth),
+          widget.accountPlayback && constraints.hasBoundedHeight
+              ? math.max(0.0, constraints.maxHeight - controlExtent)
+              : double.infinity,
+        );
         if (widget.isClosed() || (count == 0 && !widget.preparing)) {
           return Center(
             heightFactor: 1,
@@ -150,6 +189,45 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
             ),
           ),
         );
+        if (widget.accountPlayback) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              plate,
+              SizedBox(
+                key: const ValueKey('account-qr-controls-slot'),
+                height: controlExtent,
+                child: widget.scanHelpOpen
+                    ? _AccountPlaybackControls(
+                        index: _index,
+                        count: count,
+                        playing: _playing,
+                        onPrevious: widget.preparing ? null : _showPrevious,
+                        onTogglePlaying: widget.preparing
+                            ? null
+                            : _togglePlaying,
+                        onNext: widget.preparing ? null : _showNext,
+                      )
+                    : Center(
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            textStyle: QrFramePlayer._accountHelpStyle(context),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: const Size(0, 48),
+                          ),
+                          onPressed: widget.preparing
+                              ? null
+                              : widget.onCoarserDensity,
+                          child: const Text(ScreenCopy.scanNotWorking),
+                        ),
+                      ),
+              ),
+            ],
+          );
+        }
         if (showPlayback && widget.integratedPlayback) {
           return Center(
             child: ResponseQrPresentation(
@@ -184,6 +262,100 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
       },
     );
   }
+}
+
+class _AccountPlaybackControls extends StatelessWidget {
+  const _AccountPlaybackControls({
+    required this.index,
+    required this.count,
+    required this.playing,
+    required this.onPrevious,
+    required this.onTogglePlaying,
+    required this.onNext,
+  });
+  final int index, count;
+  final bool playing;
+  final VoidCallback? onPrevious, onTogglePlaying, onNext;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final part = ScreenCopy.qrPart(index + 1, count);
+      final style = Theme.of(context).textTheme.bodySmall!.copyWith(
+        fontFeatures: const [FontFeature.tabularFigures()],
+        fontWeight: MediaQuery.boldTextOf(context)
+            ? FontWeight.bold
+            : Theme.of(context).textTheme.bodySmall!.fontWeight,
+      );
+      final measure = TextPainter(
+        text: TextSpan(text: part, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final showPart =
+          measure.width + 3 * 48 + 12 <= bounds.maxWidth &&
+          measure.height <= 48;
+      measure.dispose();
+      Widget button(
+        String id,
+        Key key,
+        String label,
+        VaultGlyph icon,
+        VoidCallback? action, {
+        bool previous = false,
+      }) => VaultIdentifiedSemantics(
+        identifier: id,
+        child: TextButton(
+          key: key,
+          style: TextButton.styleFrom(
+            fixedSize: const Size.square(48),
+            minimumSize: const Size.square(48),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: action,
+          child: Semantics(
+            label: label,
+            child: Transform.flip(
+              flipX: previous,
+              child: VaultIcon(icon, size: 22),
+            ),
+          ),
+        ),
+      );
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          button(
+            VaultSemanticIds.qrPreviousFrame,
+            const ValueKey('qr-frame-previous'),
+            'Previous frame',
+            VaultGlyph.skipNext,
+            onPrevious,
+            previous: true,
+          ),
+          button(
+            playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
+            const ValueKey('qr-frame-play-pause'),
+            playing ? ScreenCopy.pauseQr : ScreenCopy.playQr,
+            playing ? VaultGlyph.pause : VaultGlyph.play,
+            onTogglePlaying,
+          ),
+          button(
+            VaultSemanticIds.qrNextFrame,
+            const ValueKey('qr-frame-next'),
+            ScreenCopy.nextFrame,
+            VaultGlyph.skipNext,
+            onNext,
+          ),
+          if (showPart) ...[
+            const SizedBox(width: 12),
+            Text(part, style: style),
+          ],
+        ],
+      );
+    },
+  );
 }
 
 /// A rounded row of controls beneath a QR plate.

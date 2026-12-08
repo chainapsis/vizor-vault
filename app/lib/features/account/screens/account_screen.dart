@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +20,7 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
+import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart' show DetailRow;
 import '../../../core/design/widgets/step_scaffold.dart';
@@ -45,7 +49,7 @@ class AccountScreen extends StatefulWidget {
 
 class _AccountScreenState extends State<AccountScreen> {
   static final _platformPresentation = PlatformQrPresentationClient();
-  static const _preferredPlateSide = 272.0;
+  static const _preferredPlateSide = 327.0;
 
   AppController get controller => widget.controller;
   AccountDisplay? _currentDisplay;
@@ -87,8 +91,8 @@ class _AccountScreenState extends State<AccountScreen> {
     final frames = _density == 0
         ? display.frames
         : display.coarserFrames[_density - 1];
-    final changeDensity = _density < display.coarserFrames.length
-        ? () => setState(() => _density++)
+    final changeDensity = _density == 0 && offersCoarserDensity
+        ? () => setState(() => _density = 1)
         : null;
     final hidden = controller.hasPassphraseWallet;
     final walletName = hidden
@@ -116,9 +120,11 @@ class _AccountScreenState extends State<AccountScreen> {
               semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
               maxSide: _preferredPlateSide,
               quietZoneInPlate: true,
-              platePadding: 20,
+              platePadding: 16,
               showControls: frames.length > 1,
-              integratedPlayback: true,
+              accountPlayback: true,
+              scanHelpOpen: _density > 0,
+              onCoarserDensity: changeDensity,
             ),
             onUnavailable: (_) {
               if (controller.accountDisplayId == displayId &&
@@ -137,9 +143,11 @@ class _AccountScreenState extends State<AccountScreen> {
               label: ScreenCopy.accountQr,
               maxSide: _preferredPlateSide,
               quietZoneInPlate: true,
-              platePadding: 20,
+              platePadding: 16,
               showControls: frames.length > 1,
-              integratedPlayback: true,
+              accountPlayback: true,
+              scanHelpOpen: _density > 0,
+              onCoarserDensity: changeDensity,
               semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
             ),
           );
@@ -154,83 +162,86 @@ class _AccountScreenState extends State<AccountScreen> {
           handlesSystemBack: false,
           navigationTitle: ScreenCopy.vaultQrCode,
           animateContent: false,
-          content: [
-            ?qr,
-            if (controller.hasTimedAccountDisplay) ...[
-              const SizedBox(height: 8),
-              Center(child: _AccountQrTimeLeft(controller: controller)),
-            ],
-            if (offersCoarserDensity)
-              Visibility(
-                visible: changeDensity != null,
-                maintainState: true,
-                maintainAnimation: true,
-                maintainSize: true,
-                child: Center(
-                  child: TextButton(
-                    onPressed: changeDensity,
-                    child: const Text(ScreenCopy.scanNotWorking),
-                  ),
+          body: LayoutBuilder(
+            builder: (context, room) => SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+              child: _AccountQrContent(
+                viewportHeight: math.max(0, room.maxHeight - 12),
+                controlsHeight: QrFramePlayer.accountControlsExtent(
+                  context,
+                  math.max(1, room.maxWidth - 48),
                 ),
-              ),
-            SizedBox(height: controller.hasTimedAccountDisplay ? 12 : 20),
-            GroupCard(
-              key: const ValueKey('account-share-metadata'),
-              dividerIndent: 18,
-              children: [
-                DetailRow(
-                  label: ScreenCopy.walletLabel,
-                  value: walletName,
-                  verticalPadding: 8,
-                ),
-                DetailRow(
-                  label: ScreenCopy.networkLabel,
-                  value: signerNetworkState.signerNetworkLabel,
-                  verticalPadding: 8,
-                  valueColor: kSignerNetwork == 'testnet'
-                      ? context.colors.warnInk
-                      : null,
-                ),
-                if (birthdate != null)
-                  DetailRow(
-                    key: const ValueKey('account-birthdate'),
-                    label: ScreenCopy.walletStarted,
-                    value: birthdate,
-                    verticalPadding: 8,
-                  )
-                else if (!hidden)
-                  Padding(
-                    key: const ValueKey('account-wallet-start'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
+                qr: qr ?? const SizedBox.shrink(),
+                details: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (controller.hasTimedAccountDisplay) ...[
+                      const SizedBox(height: 8),
+                      Center(child: _AccountQrTimeLeft(controller: controller)),
+                    ],
+                    const SizedBox(height: 8),
+                    GroupCard(
+                      key: const ValueKey('account-share-metadata'),
+                      dividerIndent: 18,
+                      children: [
+                        DetailRow(
+                          label: ScreenCopy.walletLabel,
+                          value: walletName,
+                          verticalPadding: 8,
+                        ),
+                        if (kSignerNetwork != 'mainnet')
+                          DetailRow(
+                            label: ScreenCopy.networkLabel,
+                            value: signerNetworkState.signerNetworkLabel,
+                            verticalPadding: 8,
+                            valueColor: kSignerNetwork == 'testnet'
+                                ? context.colors.warnInk
+                                : null,
+                          ),
+                        if (birthdate != null)
+                          DetailRow(
+                            key: const ValueKey('account-birthdate'),
+                            label: 'Start date to pick',
+                            value: birthdate,
+                            verticalPadding: 8,
+                          )
+                        else if (!hidden)
+                          Padding(
+                            key: const ValueKey('account-wallet-start'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            child: _WalletStartLine(
+                              metadata: controller.accountStartMetadata,
+                              height: display.walletStartHeight,
+                            ),
+                          ),
+                      ],
                     ),
-                    child: _WalletStartLine(
-                      metadata: controller.accountStartMetadata,
-                      height: display.walletStartHeight,
+                    if (hidden) ...[
+                      const SizedBox(height: 14),
+                      BalancedText(
+                        ScreenCopy.pickWalletStartOnVizor,
+                        textAlign: TextAlign.center,
+                        style: context.type.callout.copyWith(
+                          color: context.secondaryText,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Semantics(
+                      liveRegion: true,
+                      child: const BadgeNote(
+                        mark: WarnMark(),
+                        text: ScreenCopy.accountQrAccessCaution,
+                      ),
                     ),
-                  ),
-              ],
-            ),
-            if (hidden) ...[
-              const SizedBox(height: 14),
-              BalancedText(
-                ScreenCopy.pickWalletStartOnVizor,
-                textAlign: TextAlign.center,
-                style: context.type.callout.copyWith(
-                  color: context.secondaryText,
+                  ],
                 ),
               ),
-            ],
-            const SizedBox(height: 12),
-            Semantics(
-              liveRegion: true,
-              child: const BadgeNote(
-                mark: WarnMark(),
-                text: ScreenCopy.accountQrAccessCaution,
-              ),
             ),
-          ],
+          ),
           actions: [
             foundation.VaultButton(
               key: const ValueKey('account-primary-action-dock'),
@@ -246,13 +257,111 @@ class _AccountScreenState extends State<AccountScreen> {
 }
 
 String? _birthdateMonth(BuildContext context, VaultSetupMetadata? metadata) {
-  if (kSignerNetwork != 'mainnet' || metadata == null) return null;
+  if (kSignerNetwork != 'mainnet' ||
+      metadata == null ||
+      metadata.origin == VaultSetupOrigin.restored) {
+    return null;
+  }
   if (metadata.startKind == VaultWalletStartKind.month) {
     return _setupMonth(context, metadata, chosen: true);
   }
   return metadata.origin == VaultSetupOrigin.created
       ? _setupMonth(context, metadata)
       : null;
+}
+
+/// Measures the real metadata/note first so density changes cannot move the
+/// plate. A constrained viewport spends room on readable guidance and scrolls
+/// the remaining content with the existing canonical compact plate size.
+class _AccountQrContent extends MultiChildRenderObjectWidget {
+  _AccountQrContent({
+    required this.viewportHeight,
+    required this.controlsHeight,
+    required Widget qr,
+    required Widget details,
+  }) : super(children: [qr, details]);
+  final double viewportHeight;
+  final double controlsHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _AccountQrContentBox(viewportHeight, controlsHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _AccountQrContentBox renderObject,
+  ) {
+    renderObject.viewportHeight = viewportHeight;
+    renderObject.controlsHeight = controlsHeight;
+  }
+}
+
+class _AccountQrParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _AccountQrContentBox extends RenderBox
+    with
+        ContainerRenderObjectMixin<
+          RenderBox,
+          ContainerBoxParentData<RenderBox>
+        >,
+        RenderBoxContainerDefaultsMixin<
+          RenderBox,
+          ContainerBoxParentData<RenderBox>
+        > {
+  _AccountQrContentBox(this._viewportHeight, this._controlsHeight);
+  double _viewportHeight;
+  double _controlsHeight;
+  set controlsHeight(double value) {
+    if (value == _controlsHeight) return;
+    _controlsHeight = value;
+    markNeedsLayout();
+  }
+
+  set viewportHeight(double value) {
+    if (value == _viewportHeight) return;
+    _viewportHeight = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! ContainerBoxParentData<RenderBox>) {
+      child.parentData = _AccountQrParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final qr = firstChild!;
+    final details = lastChild!;
+    final width = constraints.maxWidth;
+    details.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
+    final largest = math.min(_AccountScreenState._preferredPlateSide, width);
+    final smallest = math.min(VaultQrPlate.responseSide, largest);
+    final side = (_viewportHeight - details.size.height - _controlsHeight)
+        .clamp(smallest, largest);
+    qr.layout(
+      BoxConstraints.tightFor(width: width, height: side + _controlsHeight),
+      parentUsesSize: true,
+    );
+    (qr.parentData! as ContainerBoxParentData<RenderBox>).offset = Offset.zero;
+    (details.parentData! as ContainerBoxParentData<RenderBox>).offset = Offset(
+      0,
+      qr.size.height,
+    );
+    size = constraints.constrain(
+      Size(width, qr.size.height + details.size.height),
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }
 
 class _AccountQrTimeLeft extends StatefulWidget {
@@ -333,7 +442,12 @@ class _WalletStartLine extends StatelessWidget {
     final month = height != null
         ? selectedMonth
         : _setupMonth(context, metadata);
-    final summary = height != null
+    final importedDate =
+        metadata?.origin == VaultSetupOrigin.restored &&
+        metadata?.startKind != VaultWalletStartKind.height;
+    final summary = importedDate
+        ? 'Pick when you first created this vault.'
+        : height != null
         ? month != null &&
                   (metadata?.origin == VaultSetupOrigin.created ||
                       metadata?.startKind == VaultWalletStartKind.month)

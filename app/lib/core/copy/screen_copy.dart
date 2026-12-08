@@ -216,9 +216,8 @@ abstract final class ScreenCopy {
   static const verifyingReceiveAddress = 'Checking this address…';
   static const addressCheckUnavailable = 'Address check unavailable';
   static const scanAddressAgain = 'Return home and scan the address again.';
-  static const scanReceiveAddressInVizor =
-      'Scan the receive address QR in Vizor Wallet.';
-  static const addressQrOnly = 'QR scan only (no text OCR).';
+  static const scanReceiveAddressInVizor = 'Scan an address';
+  static const addressQrOnly = 'Open Receive in Vizor Wallet.';
   static const addressResultType = 'Type';
   static const addressResultShielded = 'Shielded';
   static const addressResultWallet = 'Vault';

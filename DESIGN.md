@@ -366,10 +366,15 @@ radius and a 3-point stroke.
   return wording names the actual review or batch-summary parent. This page
   grants no approval and owns no native request or transaction policy.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
-  across density changes. For multipart displays, expose the visible part
-  and playback controls. A coarser level is available through **Scan not
-  working?** when more levels exist. Preserve the receipt and time controls
-  that apply to the current QR.
+  across density changes. Account QR uses a 327pt white square when space
+  permits, shrinking toward the canonical compact plate on constrained layouts.
+  Its reserved row initially shows **Scan not working?** only. That action
+  selects the first coarser level once and replaces the row with Previous,
+  Pause/Play and Next icons; Previous and Next pause and wrap. Show a small
+  part label only when it fits the same row. Keep the row height stable across
+  this transition, including at large text. Other multipart displays retain
+  their visible part and playback controls. Preserve applicable receipt and
+  time controls.
 
 ### Motion
 
@@ -1012,8 +1017,8 @@ design and keep their recovery presentation.
   blocking connection facts and security-log history.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
-  on transaction and account QR screens where it identifies what is reviewed
-  or disclosed.
+  on transaction screens where it identifies what is reviewed. Account QR omits
+  the mainnet Network row; testnet keeps its warning-colored network fact.
 - Connection gating and its explicit ignore choice follow the
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.

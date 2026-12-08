@@ -163,6 +163,7 @@ abstract final class VaultSemanticIds {
   static const qrPause = 'vault.qr.pause';
   static const qrPlay = 'vault.qr.play';
   static const qrNextFrame = 'vault.qr.next_frame';
+  static const qrPreviousFrame = 'vault.qr.previous_frame';
 
   static const passphraseEntry = 'vault.passphrase.entry';
   static const passphraseClose = 'vault.passphrase.close';

@@ -231,6 +231,13 @@ void main() {
       final accountInset = await firstBlackPixel(21, 20, side: 318);
       final accountModuleWidth = (318 - 2 * accountInset) / 21;
       expect(accountInset + 20, greaterThanOrEqualTo(4 * accountModuleWidth));
+      for (final side in [240, 295]) {
+        for (final modules in [21, 73, 97, 117]) {
+          final inset = await firstBlackPixel(modules, 16, side: side);
+          final step = (side - 2 * inset) / modules;
+          expect(inset + 16, greaterThanOrEqualTo(4 * step));
+        }
+      }
       expect(await firstBlackPixel(85, 0), greaterThan(0));
       final inset = await firstBlackPixel(21, 28);
       final moduleWidth = (244 - 2 * inset) / 21;

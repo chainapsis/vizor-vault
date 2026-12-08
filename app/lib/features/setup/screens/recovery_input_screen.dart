@@ -15,6 +15,8 @@ import '../../../core/design/motion/shaker.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
@@ -404,9 +406,28 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _draft,
     builder: (context, _) {
-      final count = _submitted || _invalidWords ? 24 : _draft.count;
-      final complete = _submitted || _invalidWords || _draft.complete;
-      final enabled = _editable && !_invalidWords && !_viewEntered;
+      if (_invalidWords) {
+        return ResultScaffold(
+          hero: const ResultBadge(tone: ResultTone.warn),
+          title: "These words don't work",
+          detail: 'A word may be wrong or out of order. Enter all 24 again.',
+          announceTitle: false,
+          progress: SetupStage.backup.at(1),
+          showBack: widget.onBack != null,
+          onBack: widget.onBack,
+          handlesSystemBack: false,
+          actions: [
+            VaultButton(
+              identifier: 'vault.recovery.input.restart',
+              label: 'Start over',
+              onPressed: _current ? _restart : null,
+            ),
+          ],
+        );
+      }
+      final count = _submitted ? 24 : _draft.count;
+      final complete = _submitted || _draft.complete;
+      final enabled = _editable && !_viewEntered;
       final suggestions = enabled && !complete
           ? _draft.suggestions
           : const <int>[];
@@ -566,15 +587,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                             ),
                             height: 44,
                             child: Center(
-                              child: _invalidWords
-                                  ? Text(
-                                      "These words don't form a valid secret passphrase.",
-                                      textAlign: TextAlign.center,
-                                      style: context.type.callout.copyWith(
-                                        color: context.colors.danger,
-                                      ),
-                                    )
-                                  : live && count > 0
+                              child: live && count > 0
                                   ? Pressable(
                                       identifier:
                                           'vault.recovery.input.viewEntered',
@@ -612,16 +625,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           SizedBox(
             key: const ValueKey('vault.recovery.input.actionSlot'),
             height: 54,
-            child: _invalidWords
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: VaultButton(
-                      identifier: 'vault.recovery.input.restart',
-                      label: 'Start over',
-                      onPressed: _current ? _restart : null,
-                    ),
-                  )
-                : suggestions.isNotEmpty
+            child: suggestions.isNotEmpty
                 ? ShaderMask(
                     key: const ValueKey(
                       'vault.recovery.input.suggestionViewport',
