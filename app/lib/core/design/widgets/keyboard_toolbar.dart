@@ -28,6 +28,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   bool _active = true;
   bool _updateScheduled = false;
   bool _inputFocused = false;
+  bool _dismissPresented = false;
 
   @override
   void initState() {
@@ -123,8 +124,16 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         _motion!.endInset > 0 &&
         (inset - _motion!.endInset).abs() < .5 &&
         _motion!.progressAt(inset) >= .999;
+    // Accessory rows may resize during an ordinary field transfer. Only the
+    // initial entrance waits for settling; a shown control stays in place
+    // until focus leaves eligible input or the keyboard actually closes.
+    if (!_active || !_inputFocused || inset <= 0 || _motion?.endInset == 0) {
+      _dismissPresented = false;
+    } else if (settled) {
+      _dismissPresented = true;
+    }
     return KeyboardDismissMotion(
-      show: _usesDismiss && _inputFocused && settled,
+      show: _usesDismiss && _dismissPresented,
       active: _active,
       onDismiss: () => FocusManager.instance.primaryFocus?.unfocus(),
       child: KeyboardInsetScope(

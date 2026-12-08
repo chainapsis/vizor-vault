@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
-import '../theme/vault_icons.dart';
 import 'pressable.dart';
 
 /// Public keyboard UI state only; it never receives an editor or input value.
@@ -201,15 +200,42 @@ class _KeyboardDismissButton extends StatelessWidget {
         decoration: BoxDecoration(
           color: pressed ? colors.surfaceSunken : colors.surface,
           shape: BoxShape.circle,
+          border: Border.all(
+            color: colors.ink.withValues(alpha: .32),
+            width: .5,
+          ),
           boxShadow: VaultShadows.raised(colors),
         ),
-        child: const Icon(
-          VaultIcons.check,
-          size: 19,
-          weight: 600,
-          color: Color(0xff0088ff),
+        child: const CustomPaint(
+          size: Size.square(24),
+          painter: _KeyboardDismissCheckPainter(),
         ),
       ),
     );
   }
+}
+
+/// Retains the tall, round-ended system check's ink bounds in Flutter.
+class _KeyboardDismissCheckPainter extends CustomPainter {
+  const _KeyboardDismissCheckPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(2.75, 13.1)
+      ..lineTo(9.25, 20.5)
+      ..lineTo(21.15, 2.9);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xff0088ff)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.7
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_KeyboardDismissCheckPainter oldDelegate) => false;
 }

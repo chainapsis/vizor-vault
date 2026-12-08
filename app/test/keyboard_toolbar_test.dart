@@ -101,6 +101,71 @@ void main() {
     );
   });
 
+  testWidgets(
+    'shown dismiss stays steady through an open keyboard resize and field switch',
+    (tester) async {
+      final first = FocusNode(), second = FocusNode();
+      final primary = VaultPasswordController(),
+          confirmation = VaultPasswordController();
+      for (final value in [first, second, primary, confirmation]) {
+        addTearDown(value.dispose);
+      }
+      await _mount(
+        tester,
+        Column(
+          children: [
+            VaultSecretTextField(
+              label: 'Password',
+              controller: primary,
+              enabled: true,
+              focusNode: first,
+            ),
+            VaultSecretTextField(
+              label: 'Confirm password',
+              controller: confirmation,
+              enabled: true,
+              focusNode: second,
+            ),
+          ],
+        ),
+      );
+      first.requestFocus();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      void staysShown() {
+        final state = tester.widget<KeyboardDismissScope>(
+          find.byType(KeyboardDismissScope),
+        );
+        expect(state.progress, 1);
+        expect(state.enabled, isTrue);
+      }
+
+      staysShown();
+      second.requestFocus();
+      await announceKeyboardFrame(tester, startInset: 300, endInset: 273);
+      await tester.pump(const Duration(milliseconds: 16));
+      staysShown();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 273);
+      await tester.pump(const Duration(milliseconds: 16));
+      staysShown();
+      await announceKeyboardFrame(tester, startInset: 273, endInset: 300);
+      await tester.pump(const Duration(milliseconds: 16));
+      staysShown();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump(const Duration(milliseconds: 16));
+      staysShown();
+      await announceKeyboardFrame(tester, startInset: 300, endInset: 0);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        tester
+            .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
+            .progress,
+        lessThan(1),
+      );
+    },
+  );
+
   for (final exit in ['unfocused', 'disabled', 'replaced', 'backgrounded']) {
     testWidgets('pending secure keyboard never shows after $exit', (
       tester,

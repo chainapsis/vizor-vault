@@ -639,12 +639,14 @@ for focused Flutter password, extra-word or editable text input with a positive 
 inset that has settled at the announced endpoint. Keep actions full width during
 keyboard opening. Then `VaultKeyboardDismissDock` uses one reversible ease-out
 progress, at most 180ms, to reserve 64 points and fade/scale in the check together.
-Reverse from the current painted progress on dismissal or endpoint changes;
+Keep a shown check steady through positive-inset accessory resizes and field
+transfers. Reverse from the current painted progress on focus exit or closing;
 Reduce Motion and inactivity apply their destination immediately. The last
 action shares the row with the check; a secondary method switch keeps symmetric
 clearance while the primary action above remains full width. Use the app's
-raised 48-point round button and press feedback, with a 19-point semibold blue
-checkmark (`#0088FF`), 11 points from the trailing safe edge and 16 points above
+raised 48-point round button and press feedback, with a 0.5-point outline and
+the tall system check's approximately 21×20-point blue ink bounds (`#0088FF`)
+drawn with round caps and a 2.7-point stroke, 11 points from the trailing safe edge and 16 points above
 the keyboard. Its accessible name is **Done**. Enable pointer and accessibility
 actions only when fully shown. It requests Flutter unfocus only, without
 submission, validation or reading input. Native code reports keyboard frames and
