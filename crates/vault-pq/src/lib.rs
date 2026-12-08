@@ -31,7 +31,8 @@ use vault_protocol::{
     pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},
 };
 use zakura_pq_keys::{
-    PQ_KEY_WINDOW, PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqSignRequest, PqSigner as _, SeedPqSigner,
+    PQ_KEY_WINDOW, PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _,
+    SeedPqSigner,
 };
 use zcash_address::{
     ToAddress as _, ZcashAddress,
@@ -431,6 +432,8 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
             network: NetworkType::Test,
             account: AccountId::ZERO,
             policy,
+            // Preflight refuses every other scope.
+            scope: PqKeyScope::External,
             index,
         },
         commitment,

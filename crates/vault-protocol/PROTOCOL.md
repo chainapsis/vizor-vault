@@ -328,7 +328,7 @@ in the same role, so a request takes the round's native route and a response is
 refused as a round response is.
 
 Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:pczt bstr,
-6:funding [bstr]}`. `pczt` is an unsigned PCZT v3 of at most 8 KiB. `funding`
+6:funding [bstr]}`. `pczt` is an unsigned version 4 PCZT of at most 8 KiB. `funding`
 holds exactly one consensus-encoded transaction of at most 56 KiB, the one that
 created the spent coin. Every key is required.
 
@@ -350,8 +350,8 @@ Review refuses, without the seed, and signing refuses again:
   nonstandard script, more than 16 outputs, or a zero output;
 - an encoding that differs from upstream's own encoding of the parsed PCZT;
 - a null outpoint, or a coin that the funding transaction does not contain;
-- an input whose key origin is missing, or names another seed, an account other
-  than 0, another profile or a derivation version other than 1;
+- an input whose key origin is missing, or names another seed, an account or
+  key scope other than 0, another profile or a derivation version other than 1;
 - an output whose key origin fails the same checks, or whose key index is more
   than 10 above the spent key's;
 - expiry 0, above 499,999,999, or below Testnet's NU7 height.

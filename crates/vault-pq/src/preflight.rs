@@ -1,6 +1,6 @@
-//! Allocation-free structural pass before the upstream PCZT v3 parser.
+//! Allocation-free structural pass before the upstream PCZT version 4 parser.
 //!
-//! A short `postcard` input can claim very long collections. Upstream's v3 wire
+//! A short `postcard` input can claim very long collections. Upstream's wire
 //! types are private, so this reader walks the same fields in the same order
 //! over borrowed bytes. It admits only the one shape this crate reviews; every
 //! other collection, option and bundle must be absent.
@@ -16,6 +16,10 @@ const MAX_USER_ADDRESS_BYTES: usize = 64;
 const SINGLE_KEY_BODY_BYTES: usize = 42;
 const WIRE_TESTNET: u8 = 1;
 const TESTNET_COIN_TYPE: u64 = 1;
+// Version 3 had no key scope, so its bytes can name a different key.
+const PCZT_VERSION: u32 = 4;
+// The only key scope upstream derives.
+const EXTERNAL_SCOPE: u8 = 0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Preflight {
@@ -27,7 +31,7 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight, PqError> {
     if r.take(4)? != b"PCZT" {
         return Err(PqError::Malformed);
     }
-    if r.take(4)? != 3u32.to_le_bytes() {
+    if r.take(4)? != PCZT_VERSION.to_le_bytes() {
         return Err(PqError::Unsupported);
     }
 
@@ -176,6 +180,9 @@ impl<'a> Reader<'a> {
     fn key_origin(&mut self) -> Result<(), PqError> {
         self.take(32)?; // seed_fingerprint
         self.varint()?; // account
+        if self.byte()? != EXTERNAL_SCOPE {
+            return Err(PqError::KeyOrigin);
+        }
         self.varint()?; // key_index
         self.take(2)?; // profile, derivation_version
         Ok(())
@@ -190,7 +197,7 @@ mod tests {
     fn claimed_lengths_are_refused_without_the_claimed_bytes() {
         let head = |tail: &[u8]| {
             // Global with no lock time, Testnet, no transparent inputs.
-            let mut bytes = b"PCZT\x03\0\0\0".to_vec();
+            let mut bytes = b"PCZT\x04\0\0\0".to_vec();
             bytes.extend([7, 1, 1, 0, 9, 1, 0, 0, WIRE_TESTNET, 0]);
             bytes.extend(tail);
             bytes
@@ -208,12 +215,25 @@ mod tests {
     #[test]
     fn headers_and_overlong_integers_are_refused() {
         assert_eq!(pczt(b""), Err(PqError::Malformed));
-        assert_eq!(pczt(b"PCZX\x03\0\0\0"), Err(PqError::Malformed));
-        for version in [1u8, 2, 4] {
+        assert_eq!(pczt(b"PCZX\x04\0\0\0"), Err(PqError::Malformed));
+        for version in [1u8, 2, 3, 5] {
             let bytes = [b"PCZT", &[version, 0, 0, 0][..]].concat();
             assert_eq!(pczt(&bytes), Err(PqError::Unsupported));
         }
-        let overlong = [&b"PCZT\x03\0\0\0"[..], &[0xff; 10]].concat();
+        let overlong = [&b"PCZT\x04\0\0\0"[..], &[0xff; 10]].concat();
         assert_eq!(pczt(&overlong), Err(PqError::Malformed));
+    }
+
+    #[test]
+    fn only_the_external_key_scope_is_read() {
+        let origin = |scope| [&[7; 32][..], &[0, scope, 9, 0, 1]].concat();
+        let read = |bytes: &[u8]| {
+            let mut reader = Reader { bytes };
+            reader.key_origin().map(|()| reader.bytes.len())
+        };
+        assert_eq!(read(&origin(EXTERNAL_SCOPE)), Ok(0));
+        for scope in [1, 2, 0x80, 0xff] {
+            assert_eq!(read(&origin(scope)), Err(PqError::KeyOrigin), "{scope}");
+        }
     }
 }

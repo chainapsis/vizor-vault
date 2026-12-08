@@ -1,6 +1,6 @@
 //! Wallet side of a post-quantum transparent payment, for tests.
 //!
-//! It funds coins at post-quantum keys, writes the unsigned PCZT v3 a wallet
+//! It funds coins at post-quantum keys, writes the unsigned PCZT a wallet
 //! would export, and completes a transaction from returned signatures. Like the
 //! upstream wallet it sends change back to the key it spends from. Every field
 //! can be made wrong so that a signer can be shown to refuse it.
@@ -8,7 +8,9 @@
 use std::convert::Infallible;
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use pq_keys::{PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqSignRequest, PqSigner as _, SeedPqSigner};
+use pq_keys::{
+    PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
+};
 use pq_pczt::v3::Pczt;
 use pq_primitives::transaction::{
     Authorized, Transaction, TransactionData, TxVersion,
@@ -377,6 +379,7 @@ impl PqWallet {
                         network: unsigned.network,
                         account: AccountId::ZERO,
                         policy: PqKeyPolicy::first_slice(),
+                        scope: PqKeyScope::External,
                         index,
                     },
                     message: request.digest().to_vec(),
