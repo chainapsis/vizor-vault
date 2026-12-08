@@ -151,6 +151,35 @@ class SecurityLogSourceTest {
         assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
         assertNull(SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
     }
+    @Test fun autoLockRecordsOnlyAChangedExactNativeReadback() {
+        assertTrue("autoLockSet" in SecurityLogSource.methods)
+        assertFalse("autoLockRead" in SecurityLogSource.methods)
+        for (previous in listOf(0, 30, 60)) for (next in listOf(0, 30, 60)) {
+            val packet = mapOf("version" to 1, "delaySeconds" to next)
+            assertEquals(if (previous == next) null else SecurityEventKind.SETTINGS,
+                SecurityLogSource.event("autoLockSet", packet, packet, previousDelaySeconds = previous))
+            assertNull(SecurityLogSource.event("autoLockSet", packet, packet,
+                eligibleAtStart = false, previousDelaySeconds = previous))
+        }
+        val packet = mapOf("version" to 1, "delaySeconds" to 60)
+        assertNull(SecurityLogSource.event("autoLockSet", packet, packet))
+        assertNull(SecurityLogSource.event("autoLockSet", packet, packet, previousDelaySeconds = 45))
+        val invalid = listOf(null, emptyMap<String, Any>(), packet + ("extra" to 0),
+            packet + ("version" to 2), packet + ("version" to true), packet + ("version" to 1.0),
+            packet + ("version" to 1L), packet + ("delaySeconds" to true),
+            packet + ("delaySeconds" to 60.0), packet + ("delaySeconds" to 60L),
+            packet + ("delaySeconds" to 45), mapOf("code" to "auto_lock_unavailable"))
+        for (value in invalid) {
+            assertNull(SecurityLogSource.event("autoLockSet", value, packet, previousDelaySeconds = 30))
+            assertNull(SecurityLogSource.event("autoLockSet", packet, value, previousDelaySeconds = 30))
+        }
+        assertNull(SecurityLogSource.event("autoLockSet", packet,
+            mapOf("version" to 1, "delaySeconds" to 0), previousDelaySeconds = 30))
+        assertEquals("0100000000000000",
+            SecurityLogSource.completionSession("autoLockSet", "0100000000000000", packet))
+        assertNull(SecurityLogSource.completionSession("autoLockSet", null, packet))
+        assertEquals(9, SecurityEventKind.SETTINGS.tag)
+    }
     @Test fun mutationCompletionAcceptsOnlyItsExactSuccessorAndIgnoresNoOpMetadata() {
         val first = "0100000000000000"; val next = "0200000000000000"
         for (method in listOf("vaultPresentationWrite", "vaultAvatarWrite", "launchVaultPasscodeChange")) {
