@@ -132,6 +132,9 @@ final class IOSSetupFlowOwner {
   private var cancelling = false
   private var failure: IOSVaultFailure?
   private var interruptedFailure: IOSVaultFailure?
+  var cancellationAllowsAdditionRetry: Bool {
+    cancelling && (interruptedFailure == nil || interruptedFailure == .cancelled) && quizCleanup == "settled"
+  }
 
   init(id: String, generation: Int64, mode: IOSRecoverySession.Mode,
        capability: IOSVaultBiometrics.SetupCapability,

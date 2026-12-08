@@ -7981,6 +7981,33 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testRustBackedCancelledAdditionIssuesExactlyOneFreshClaimAndNeverOpensSource() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    try store.beginAdditionTransfer(current: { true })
+    let first = try store.claimAdditionRecovery()
+    XCTAssertEqual(first.count, 8)
+    try store.renewAdditionRecovery(first)
+    XCTAssertThrowsError(try store.selectedPresentation())
+    XCTAssertThrowsError(try store.renewAdditionRecovery(first))
+    let second = try store.claimAdditionRecovery()
+    XCTAssertNotEqual(first, second)
+    XCTAssertThrowsError(try store.claimAdditionRecovery())
+    XCTAssertThrowsError(try store.renewAdditionRecovery(first))
+    try store.renewAdditionRecovery(second)
+    let third = try store.claimAdditionRecovery()
+    let pin = IOSWalletPIN()
+    [UInt8(6), 5, 4, 3, 2, 1].forEach { XCTAssertTrue(pin.append($0)) }
+    let authorization = try store.authorizeDraftPIN(pin, interactiveSetup: true, current: { true })
+    XCTAssertEqual(authorization.outcome, .ok)
+    try store.releasePending(authorization.continuation)
+    try store.renewAdditionRecovery(third)
+    XCTAssertThrowsError(try store.selectedPresentation())
+    try store.lockUntilSettled()
+    XCTAssertThrowsError(try store.claimAdditionRecovery())
+    XCTAssertThrowsError(try store.renewAdditionRecovery(third))
+  }
+
   func testPublicAdditionPaintNeverReleasesAnExistingPrivacyCover() throws {
     for covered in [false, true] {
       let (store, _, directory) = try actualMultiWalletStore()

@@ -542,24 +542,38 @@ inventory alone grants no setup authority. Empty storage retains ordinary
 Create/Restore. No setup token crosses Dart.
 
 Before recovery claims that ticket, Back from preparation returns to Welcome
-within the same locked addition session. Confirmed cancellation after recovery
-claims it immediately paints public Welcome while native cleanup finishes,
-with Back, Create and Import disabled. This paint holds no secret, native claim
-or retry authority. Only exact cleanup enables those actions; the source vault
-stays locked and each requires ordinary fresh credential entry. A missing
-receipt retains the owner and disabled actions, with public restart guidance;
-a late authoritative receipt removes that guidance. Failed or uncertain cleanup
-remains blocked and offers recovery guidance.
-An explicit Create or Import may retain only that public mode and the local
-wallet epoch through fresh entry. After native `opened` proof, check capacity
-and perform a new native addition transfer before entering the chosen setup
-flow. Do not publish Home or reuse the cancelled claim. Failed/cancelled entry,
-unavailable context, actual background, selection retirement or the existing
-entry-presentation expiry discards the mode. A transferred result arriving after
-expiry or interruption must drain and revoke under its current owner.
+within the same locked addition session. Deliberate cancellation from credential
+setup, revealed words, the quiz, confirmed backup or restore input first drains
+the exact admitted native/Rust attempt. While cleanup is pending, public Welcome
+has no actionable setup authority. Only confirmed cancellation with no durable
+publication, unchanged selection/network activation and healthy storage/capacity
+may issue one fresh pending setup ticket for that same addition session. The
+consumed ticket is never revived; duplicate or stale completion cannot issue
+another ticket. Keep going retains the current attempt and issues no ticket.
+Errors, malformed receipts or uncertain cleanup issue no successor.
+
+The retry permission lives only in native/Rust and holds no key or permission
+to open, read, sign with or modify the existing vault. No ticket or retry
+capability crosses Dart. After exact cleanup, an explicit Create or Import
+from the same Welcome may consume the new ticket without asking for the
+existing vault's credential. Recheck capacity at admission and final add. The
+source vault remains locked throughout all retries; cancellation never opens
+Home or reuses a consumed claim.
+
+Exiting the addition through Welcome Back or another route, actual background,
+device lock or the existing auto-lock retirement, selection or network
+replacement, storage/capacity failure, uncertain cleanup or process death
+revokes all remaining retry permission. Forward navigation from Welcome into
+its setup flow is not an exit from this addition session. A completion arriving
+after retirement must drain without issuing a successor. Return to the existing
+vault uses ordinary fresh credential entry and its normal Home proof. After
+revocation, another addition requires fresh authorization; public inventory or
+a remembered Dart mode never restores permission. Temporary OS credential
+prompt inactivity follows the existing lifecycle classification and cannot
+extend or revive a retired session.
+
 An addition transfer may reuse explicit Lock's `publicFramePainted` hint only
-after Flutter has painted its opaque, callback-free public Welcome, or while
-the fresh-entry successor retains its already-cleared public credential paint.
+after Flutter has painted its opaque, callback-free public Welcome.
 The initial Welcome drops any outgoing private page before that frame and waits
 at most 100ms; absent current paint proof, the transfer uses the required cover.
 The hint omits only the transfer's transient logo plate, grants no native

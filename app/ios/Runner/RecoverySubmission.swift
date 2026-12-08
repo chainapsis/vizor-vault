@@ -59,7 +59,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private let worker: DispatchQueue
   private let presentPIN: PINPresenter
   private let prepareStore: () throws -> Void
-  private let cleanupLock: () throws -> Void
+  private let cleanupLock: (Data?) throws -> Void
   private let abortDraft: (VaultNativeToken) -> UInt32
   private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
   private let lifetime = Lifetime()
@@ -94,6 +94,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     store: IOSMultiWalletStore,
     storageOwner: IOSVaultStorageGate.Owner,
     worker: DispatchQueue,
+    preserveLockedAddition: Bool = false,
     presentPIN: @escaping PINPresenter
   ) {
     authorizePIN = { pin, current in
@@ -109,7 +110,11 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     self.worker = worker
     self.presentPIN = presentPIN
     prepareStore = store.prepareEmptyStoreForRecoveryEntry
-    cleanupLock = { try store.lockUntilSettled() }
+    cleanupLock = { authorization in
+      if preserveLockedAddition {
+        if let authorization { try store.releasePending(authorization) }
+      } else { try store.lockUntilSettled() }
+    }
     abortDraft = vault_custody_abort
     retireBiometricEnrollment = { try IOSVaultBiometrics.shared.retire($0) }
   }
@@ -140,7 +145,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     self.worker = worker
     self.presentPIN = presentPIN
     self.prepareStore = prepareStore
-    self.cleanupLock = cleanupLock
+    self.cleanupLock = { _ in try cleanupLock() }
     self.abortDraft = abortDraft
     self.stagedBiometricIdentity = stagedBiometricIdentity
     self.retireBiometricEnrollment = retireBiometricEnrollment
@@ -494,7 +499,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     pendingBiometricEnrollment = nil
     let use = use
     self.use = nil
-    authorization = nil
+    let authorization = authorization
+    self.authorization = nil
     let callback = terminal ?? setupReady
     terminal = nil
     setupReady = nil
@@ -507,7 +513,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         cleanupOK = [UInt32(0), 2, 15].contains(status)
       }
       if case .failure = result {
-        do { try cleanupLock() } catch { cleanupOK = false }
+        do { try cleanupLock(authorization) } catch { cleanupOK = false }
         if let stagedBiometricIdentity {
           do { try retireBiometricEnrollment(stagedBiometricIdentity) }
           catch { cleanupOK = false }

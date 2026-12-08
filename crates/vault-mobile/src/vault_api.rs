@@ -283,6 +283,20 @@ pub(super) fn has_draft(now: Instant) -> bool {
     .unwrap_or(true)
 }
 
+/// Keep draft admission excluded until the caller publishes its fresh setup ticket.
+/// Callers that also need Viewing must acquire it before this draft lock.
+pub(super) fn without_draft<T>(
+    f: impl FnOnce() -> Result<T, VaultNativeStatus>,
+) -> Result<T, VaultNativeStatus> {
+    with_draft(|draft| {
+        draft.expire(Instant::now());
+        if draft.pending.is_some() || draft.confirming.is_some() {
+            return Err(VaultNativeStatus::Pending);
+        }
+        f()
+    })?
+}
+
 /// Snapshot only an already-approved current draft. The bounded entropy copy
 /// belongs to this one storage operation; expensive account derivation holds no mutex.
 pub(super) fn prepare_wallet_storage(

@@ -1225,23 +1225,73 @@ fn addition_entry(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletErr
         (gate.epoch, worker)
     };
     let result = if command == 17 {
-        selection::begin_addition()
+        selection::begin_addition().map(|ready| (ready, Vec::new()))
     } else {
-        selection::claim_addition().map(|()| true)
+        selection::claim_addition().map(|epoch| (true, epoch.to_be_bytes().to_vec()))
     };
     clear_claim(epoch);
     match result {
-        Ok(ready) => Ok(response(
+        Ok((ready, attempt)) => Ok(response(
             if ready { OK } else { PENDING },
             0,
             EMPTY_TOKEN,
             &[],
             &[],
-            &[],
+            &attempt,
         )),
         Err(VaultNativeStatus::Internal) => Err(MultiWalletError::InvalidDocument),
         Err(_) => Err(MultiWalletError::StaleSelection),
     }
+}
+
+fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    let attempt = u64::from_be_bytes(
+        f[6].try_into()
+            .map_err(|_| MultiWalletError::InvalidInput)?,
+    );
+    if f.iter()
+        .enumerate()
+        .any(|(i, value)| ![1, 6].contains(&i) && !value.is_empty())
+    {
+        return Err(MultiWalletError::InvalidInput);
+    }
+    let (epoch, _worker) = {
+        let mut gate = gate()?;
+        if gate.busy
+            || gate.entry.is_some()
+            || gate.change.is_some()
+            || gate.addition.is_some()
+            || gate.read.is_some()
+            || workers_pending()
+        {
+            return Err(MultiWalletError::AttemptInProgress);
+        }
+        gate.busy = true;
+        (gate.epoch, Worker::begin())
+    };
+    let result = (|| {
+        if crate::vault_api::has_draft(Instant::now()) {
+            return Err(MultiWalletError::AttemptInProgress);
+        }
+        let capacity = match VaultDocument::capacity_reached_hint(f[1]) {
+            Ok(full) => !full,
+            Err(_) => {
+                selection::renew_addition_setup(attempt, false)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                return Err(MultiWalletError::InvalidDocument);
+            }
+        };
+        selection::renew_addition_setup(attempt, capacity).map_err(|status| match status {
+            VaultNativeStatus::Pending => MultiWalletError::AttemptInProgress,
+            _ => MultiWalletError::StaleSelection,
+        })?;
+        if !capacity {
+            return Err(MultiWalletError::Full);
+        }
+        Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+    })();
+    clear_claim(epoch);
+    result
 }
 
 fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str, WalletStart), MultiWalletError> {
@@ -1266,6 +1316,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     expire_pending(Instant::now())?;
     match command {
         17 | 18 => addition_entry(command, f),
+        26 => renew_addition(f),
         23..=25 => {
             if f[6].len() != 8
                 || f[7].len() != 16
@@ -3622,6 +3673,140 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_addition_yields_only_one_fresh_keyless_attempt() {
+        let _serial = crate::global_c_abi_test_guard();
+        for taken in [false, true] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            assert_eq!(call(17, [&[]; 8]).code, OK);
+            let attempt = call(18, [&[]; 8]);
+            assert_eq!(attempt.code, OK);
+            assert_eq!(attempt.extra.len(), 8);
+            if taken {
+                let now = clock();
+                let reserved = call(
+                    2,
+                    [
+                        &root,
+                        &added.doc,
+                        &added.counter,
+                        &[],
+                        &[],
+                        &now,
+                        &[],
+                        &[6, 1],
+                    ],
+                );
+                assert_eq!(reserved.code, OK);
+                assert_eq!(
+                    call(
+                        26,
+                        [&[], &added.doc, &[], &[], &[], &[], &attempt.extra, &[]]
+                    )
+                    .code,
+                    PENDING
+                );
+                assert_eq!(
+                    call(10, [&[], &[], &[], &[], &[], &[], &reserved.token, &[]]).code,
+                    OK
+                );
+            }
+            assert_eq!(
+                call(
+                    26,
+                    [&[], &added.doc, &[], &[], &[], &[], &attempt.extra, &[]]
+                )
+                .code,
+                OK
+            );
+            assert_eq!(
+                call(
+                    26,
+                    [&[], &added.doc, &[], &[], &[], &[], &attempt.extra, &[]]
+                )
+                .code,
+                STALE
+            );
+            assert_eq!(call(13, [&[]; 8]).code, STALE);
+            assert_eq!(call(15, [&[]; 8]).code, STALE);
+            let successor = call(18, [&[]; 8]);
+            assert_eq!(successor.code, OK);
+            assert_ne!(successor.extra, attempt.extra);
+            assert_eq!(
+                call(
+                    26,
+                    [&[], &added.doc, &[], &[], &[], &[], &attempt.extra, &[]]
+                )
+                .code,
+                STALE
+            );
+            assert_eq!(call(18, [&[]; 8]).code, STALE);
+            assert_eq!(
+                call(
+                    26,
+                    [&[], &added.doc, &[], &[], &[], &[], &successor.extra, &[]]
+                )
+                .code,
+                OK
+            );
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn addition_renewal_waits_for_draft_and_workers_and_cannot_survive_lock() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        let attempt = call(18, [&[]; 8]);
+        let renew = || {
+            call(
+                26,
+                [&[], &added.doc, &[], &[], &[], &[], &attempt.extra, &[]],
+            )
+            .code
+        };
+        let draft = crate::vault_api::vault_custody_create();
+        assert_eq!(draft.status, VaultNativeStatus::Ok);
+        assert_eq!(renew(), PENDING);
+        assert_eq!(
+            crate::vault_api::vault_custody_abort(draft.lease),
+            VaultNativeStatus::Ok
+        );
+        let worker = Worker::begin();
+        assert_eq!(renew(), PENDING);
+        drop(worker);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        assert_eq!(renew(), STALE);
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+    }
+
+    #[test]
+    fn invalid_document_revokes_only_its_exact_addition_retry() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        let attempt = call(18, [&[]; 8]);
+        assert_eq!(
+            call(26, [&[], &[], &[], &[], &[], &[], &attempt.extra, &[]]).code,
+            STORAGE
+        );
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
     fn addition_entry_is_untimed_but_lock_revokes_pending_and_claimed_permission() {
         let _serial = crate::global_c_abi_test_guard();
         call(6, [&[]; 8]);
@@ -3696,9 +3881,19 @@ mod tests {
             }
         }
         assert_eq!(call(17, [&[]; 8]).code, OK);
+        let attempt = call(18, [&[]; 8]);
+        assert_eq!(attempt.code, OK);
         let (_, reopened) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
         assert_eq!(reopened.code, OK);
         assert_eq!(call(18, [&[]; 8]).code, STALE);
+        assert_eq!(
+            call(
+                26,
+                [&[], &added.doc, &[], &[], &[], &[], &attempt.extra, &[]]
+            )
+            .code,
+            STALE
+        );
         assert_eq!(call(13, [&[]; 8]).code, OK);
         call(6, [&[]; 8]);
     }
@@ -4617,6 +4812,17 @@ mod tests {
             doc = added.doc;
             counter = added.counter;
         }
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        let attempt = call(18, [&[]; 8]);
+        assert_eq!(attempt.code, OK);
+        assert_eq!(
+            call(26, [&[], &doc, &[], &[], &[], &[], &attempt.extra, &[]]).code,
+            FULL
+        );
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+        let (opened, done) = round(&root, &doc, &counter, b"456789", &[], 1, &[]);
+        assert_eq!(done.code, OK);
+        counter = opened.counter;
         admit_next_addition();
         let mut words = [0; 48];
         words[47] = 102;

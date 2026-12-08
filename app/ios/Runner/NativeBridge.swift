@@ -1202,7 +1202,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private enum RecoveryEntryAuthorization {
     case emptyStore
-    case claimedAddition
+    case claimedAddition(Data)
+    var additionAttempt: Data? {
+      if case .claimedAddition(let attempt) = self { return attempt }
+      return nil
+    }
   }
 
   private func authorizeRecoveryEntry(
@@ -1213,8 +1217,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       try lockMultiWalletForRecoveryEntry()
       return .emptyStore
     case .locked:
-      try multiWallet.claimAdditionRecovery()
-      return .claimedAddition
+      return .claimedAddition(try multiWallet.claimAdditionRecovery())
     default:
       throw IOSVaultFailure.unavailable
     }
@@ -1277,6 +1280,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     weak var presented: IOSRecoveryOwner?
     let concreteCommitter = IOSMultiWalletRecoveryCommitter(
       store: multiWallet, storageOwner: root, worker: rustQueue,
+      preserveLockedAddition: entryAuthorization.additionAttempt != nil,
       presentPIN: { purpose, feedback, method, completion in
         guard let recovery = presented, recovery.isCurrent, root.isCurrent,
               presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
@@ -1314,18 +1318,24 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           root.close()
           completion(settled)
         }
-        guard case .claimedAddition = entryAuthorization,
+        guard case .claimedAddition(let attempt) = entryAuthorization,
               case .failure = result else {
           finish(result); return
         }
-        // Revoke the exact claimed permission before releasing its storage
+        // Settle the exact claimed permission before releasing its storage
         // owner. A stale cleanup cannot reach a successor owner.
+        let mayRetry = self.setupFlow?.cancellationAllowsAdditionRetry == true
         self.rustQueue.async {
           let revoked: Result<Void, IOSVaultFailure>
           do {
-            try self.multiWallet.lockUntilSettled()
+            if case .failure(.cancelled) = result,
+               root.isCurrent, self.lifecycleGate.ticketIfActive() != nil,
+               mayRetry {
+              try self.multiWallet.renewAdditionRecovery(attempt)
+            } else { try self.multiWallet.lockUntilSettled() }
             revoked = result
           } catch {
+            try? self.multiWallet.lockUntilSettled()
             revoked = .failure(.storage)
           }
           DispatchQueue.main.async { finish(revoked) }

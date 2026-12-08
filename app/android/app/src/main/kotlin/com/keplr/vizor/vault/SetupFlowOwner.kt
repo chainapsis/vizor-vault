@@ -90,6 +90,9 @@ internal class SetupFlowOwner(
     private var revision = 1L
     private var phase = "lockChoice"
     private var retiring = false
+    private var cancellationReason: VaultFailureCode? = null
+    val cancellationAllowsAdditionRetry get() = cancellationReason == VaultFailureCode.CANCELLED &&
+        (quizEnd == null || quizEnd == "cancelled") && quizCleanupCertain
     private var terminalCode: String? = null
     private val waiters = mutableListOf<(Map<String, Any>) -> Unit>()
     private var continuation: ((Map<String, Any>) -> Unit)? = null
@@ -328,6 +331,7 @@ internal class SetupFlowOwner(
 
     fun cancel(reason: VaultFailureCode, completion: ((Map<String, Any>) -> Unit)? = null) {
         if (isTerminal) { completion?.invoke(snapshot()); return }
+        if (cancellationReason == null || reason != VaultFailureCode.CANCELLED) cancellationReason = reason
         recordQuizFailure(reason)
         completion?.let(waiters::add)
         if (retiring) return
