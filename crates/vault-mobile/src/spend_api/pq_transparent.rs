@@ -51,7 +51,7 @@ struct PqOutputJson<'a> {
     address: &'a str,
     amount_zat: u64,
     /// The host's claim, which signing enforces and this review does not prove.
-    /// Transparent change is proven, so it carries none.
+    /// An own transparent address is proven, so it carries none.
     claimed_change: bool,
 }
 
@@ -90,7 +90,7 @@ pub(crate) fn encode_pq_transparent_review_json(
         PqContent {
             fee_zat: review.fee(),
             fee_above_standard: review.fee_above_standard(),
-            change_index_unusual: false,
+            change_index_unusual: review.change_index_unusual(),
             total_leaving_zat,
             pools: [RoundAggregatePoolJson {
                 pool: "transparent",
@@ -102,7 +102,7 @@ pub(crate) fn encode_pq_transparent_review_json(
             verified_intermediates: RoundIntermediates(&[]),
             members: [PqMemberEnvelope {
                 global_ordinal: 0,
-                change_index_unusual: false,
+                change_index_unusual: review.change_index_unusual(),
                 review: PqMemberJson {
                     schema_version: 3,
                     kind: match review.spend() {
@@ -115,7 +115,7 @@ pub(crate) fn encode_pq_transparent_review_json(
                     input_zat: review.input_value(),
                     fee_zat: review.fee(),
                     fee_above_standard: review.fee_above_standard(),
-                    change_index_unusual: false,
+                    change_index_unusual: review.change_index_unusual(),
                     inputs: RoundInputs(&[]),
                     opaque_zero_outputs: RoundOpaqueZeroOutputCounts(&[]),
                     outputs: review

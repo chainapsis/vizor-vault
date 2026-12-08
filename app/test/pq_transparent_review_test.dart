@@ -42,6 +42,7 @@ Map<String, dynamic> _review({
   String kind = 'pq_transparent',
   List<Map<String, dynamic>>? outputs,
   bool feeAboveStandard = false,
+  bool changeIndexUnusual = false,
 }) {
   final shown =
       outputs ??
@@ -79,7 +80,7 @@ Map<String, dynamic> _review({
     'content': {
       'fee_zat': _fee,
       'fee_above_standard': feeAboveStandard,
-      'change_index_unusual': false,
+      'change_index_unusual': changeIndexUnusual,
       'total_leaving_zat': leaving,
       'pools': [
         {
@@ -94,7 +95,7 @@ Map<String, dynamic> _review({
       'members': [
         {
           'global_ordinal': 0,
-          'change_index_unusual': false,
+          'change_index_unusual': changeIndexUnusual,
           'review': {
             'schema_version': 3,
             'kind': kind,
@@ -104,7 +105,7 @@ Map<String, dynamic> _review({
             'input_zat': leaving + sum(true),
             'fee_zat': _fee,
             'fee_above_standard': feeAboveStandard,
-            'change_index_unusual': false,
+            'change_index_unusual': changeIndexUnusual,
             'inputs': <Object>[],
             'opaque_zero_outputs': <Object>[],
             'outputs': shown,
@@ -122,6 +123,15 @@ Map<String, dynamic> _moveIn() => _review(
     _output('transparent_change', _payee, _sent),
     _output('pq_transparent', _change, _returned, claimed: true),
   ],
+);
+
+/// A post-quantum coin to the account's transparent address, with change.
+Map<String, dynamic> _moveOut({bool changeIndexUnusual = false}) => _review(
+  outputs: [
+    _output('transparent_change', _payee, _sent),
+    _output('pq_transparent', _change, _returned, claimed: true),
+  ],
+  changeIndexUnusual: changeIndexUnusual,
 );
 
 NativeSigningRoundReview _parse(Map<String, dynamic> source) =>
@@ -212,7 +222,6 @@ void main() {
       ),
       'no post-quantum output': ('pq_move_in', [returned]),
       'an unknown output': ('pq_move_in', [_output('other', _payee, 1), ours]),
-      'proven change in a payment': ('pq_transparent', [returned, ours]),
     };
     for (final MapEntry(:key, value: (kind, outputs)) in cases.entries) {
       expect(
@@ -227,9 +236,68 @@ void main() {
       (v) => v['content']['pools'][0]['external_output_zat'] = _sent,
       (v) => v['content']['pools'][0]['owned_output_zat'] = _returned,
       (v) => _member(v)['network'] = 'mainnet',
-      (v) => _member(v)['kind'] = 'pq_transparent',
     ]) {
       final source = _moveIn();
+      change(source);
+      expect(() => _parse(source), throwsFormatException);
+    }
+  });
+
+  test('a move-out moves what leaves post-quantum keys', () {
+    final move = _parse(_moveOut()).pqTransparent!;
+    expect(move.isMoveIn, isFalse);
+    expect(move.isMoveOut, isTrue);
+    expect(move.isMove, isTrue);
+    // Change is not moved, and only the fee leaves.
+    expect(move.amountZat, _sent);
+    expect(move.totalLeavingZat, _fee);
+
+    // Beside a payment, what is ours is neither paid nor leaving.
+    final payment = _parse(
+      _review(
+        outputs: [
+          _output('transparent', _payee, _sent),
+          _output('transparent_change', _payee, _returned),
+        ],
+      ),
+    ).pqTransparent!;
+    expect(payment.isMove, isFalse);
+    expect(payment.isMoveOut, isTrue);
+    expect(payment.amountZat, _sent);
+    expect(payment.totalLeavingZat, _sent + _fee);
+
+    for (final source in [_review(), _moveIn()]) {
+      expect(_parse(source).pqTransparent!.isMoveOut, isFalse);
+    }
+  });
+
+  test('a claim on a proven address and a wrong total are refused', () {
+    for (final change in <void Function(Map<String, dynamic>)>[
+      (v) => _member(v)['outputs'][0]['claimed_change'] = true,
+      (v) => _member(v)['outputs'][0]['kind'] = 'transparent',
+      (v) => v['content']['total_leaving_zat'] = _sent + _fee,
+      (v) => v['content']['pools'][0]['external_output_zat'] = _sent,
+      (v) => v['content']['pools'][0]['owned_output_zat'] = _returned,
+    ]) {
+      final source = _moveOut();
+      change(source);
+      expect(() => _parse(source), throwsFormatException);
+    }
+  });
+
+  test('a distant address is said once and never of a move-in', () {
+    bool unusual(Map<String, dynamic> source) =>
+        _parse(source).pqTransparent!.changeIndexUnusual;
+    expect(unusual(_moveOut()), isFalse);
+    expect(unusual(_moveOut(changeIndexUnusual: true)), isTrue);
+    for (final change in <void Function(Map<String, dynamic>)>[
+      (v) => v['content']['change_index_unusual'] = false,
+      (v) => v['content']['members'][0]['change_index_unusual'] = false,
+      (v) => _member(v)['change_index_unusual'] = false,
+      (v) => _member(v)['change_index_unusual'] = 0,
+      (v) => _member(v)['kind'] = 'pq_move_in',
+    ]) {
+      final source = _moveOut(changeIndexUnusual: true);
       change(source);
       expect(() => _parse(source), throwsFormatException);
     }
@@ -363,6 +431,59 @@ void main() {
           .singleWhere((row) => row.label == label);
       expect(row(ScreenCopy.from).value, ScreenCopy.transparent);
       expect(row('Total leaving').value, startsWith('0.00265 '));
+    });
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('a move-out verifies an address but not a claim at $scale', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, (
+        name: 'narrow',
+        size: const Size(320, 740),
+        textScale: scale,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: PqTransparentReview(
+                review: _parse(_moveOut(changeIndexUnusual: true))
+                    .pqTransparent!,
+                walletName: 'Public vault',
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final headline = tester.widget<ReviewActionAmount>(
+        find.byType(ReviewActionAmount),
+      );
+      expect(headline.action, ScreenCopy.youMove);
+      expect(headline.amountZat, _sent);
+      expect(
+        tester
+            .widgetList<PayeeCard>(find.byType(PayeeCard))
+            .map((card) => (card.address, card.kind, card.amount!.label)),
+        [
+          (
+            _payee,
+            ScreenCopy.thisAccountTransparent,
+            ScreenCopy.verifiedThisAccount,
+          ),
+          (_change, ScreenCopy.thisAccountQuantumSafe, ScreenCopy.backToYou),
+        ],
+      );
+      expect(find.text(ScreenCopy.retainedPublicInputPrivacy), findsOneWidget);
+      expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOneWidget);
+      expect(find.text(ScreenCopy.from), findsNothing);
+      final leaving = tester
+          .widgetList<DetailRow>(find.byType(DetailRow))
+          .singleWhere((row) => row.label == 'Total leaving');
+      expect(leaving.value, startsWith('0.00265 '));
     });
   }
 

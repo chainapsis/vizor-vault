@@ -1,5 +1,5 @@
-//! A post-quantum payment, or a move of ordinary coins to a post-quantum key, through
-//! the entry points that native code calls.
+//! A post-quantum payment, or a move of the account's own coins to or from a
+//! post-quantum key, through the entry points that native code calls.
 
 use super::fixture_tests::{InstalledSelection, public_bip39_vault};
 use super::tests::install_one_time_testnet_selection as install_testnet;
@@ -60,9 +60,14 @@ fn move_in(wallet: &PqWallet) -> Unsigned {
     wallet.build(&payment).unwrap()
 }
 
+/// A coin to the wallet's own transparent address.
+fn move_out(wallet: &PqWallet) -> Unsigned {
+    wallet.build(&wallet.move_out(0, 0).unwrap()).unwrap()
+}
+
 /// A good request of each kind.
-fn each_kind() -> [Unsigned; 2] {
-    [unsigned(), move_in(&wallet())]
+fn each_kind() -> [Unsigned; 3] {
+    [unsigned(), move_in(&wallet()), move_out(&wallet())]
 }
 
 pub(super) fn testnet_account(passphrase: Option<&str>) -> AccountCommitment {
@@ -507,6 +512,58 @@ fn a_scanned_move_in_is_reviewed_signed_and_shown() {
 }
 
 #[test]
+fn a_scanned_move_out_is_reviewed_signed_and_shown() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let wallet = wallet();
+    let unsigned = move_out(&wallet);
+    let good = request(0x51, &unsigned);
+    let reviewed = review(&good).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+
+    // The envelope is an ordinary payment round, so native code accepts it.
+    assert_eq!(shown["purpose"], "payment");
+    let content = &shown["content"];
+    // Only the fee leaves.
+    let kept = COIN_VALUE - unsigned.fee;
+    assert_eq!(content["total_leaving_zat"], unsigned.fee);
+    assert_eq!(content["change_index_unusual"], false);
+    assert_eq!(content["pools"][0]["owned_output_zat"], kept);
+    assert_eq!(content["pools"][0]["external_output_zat"], 0);
+    let member = &content["members"][0]["review"];
+    assert_eq!(member["kind"], "pq_transparent");
+    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0]["kind"], "transparent_change");
+    assert_eq!(outputs[0]["amount_zat"], kept);
+    assert_eq!(outputs[0]["claimed_change"], false);
+
+    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+    let (_, response) = displayed(handle);
+    response.verify_binding(&good).unwrap();
+    completes(&unsigned, &response, &wallet);
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+
+    // An address of ours that a restored wallet may not look for.
+    let distant = wallet.move_out(0, 1_001).unwrap();
+    let distant = review(&request(0x52, &wallet.build(&distant).unwrap())).unwrap();
+    let (shown, _) = distant.shown().unwrap();
+    let envelope = &shown["content"]["members"][0];
+    for facts in [&shown["content"], envelope, &envelope["review"]] {
+        assert_eq!(facts["change_index_unusual"], true);
+    }
+    assert_eq!(
+        crate::vault_round_terminal_cancel(distant.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
 fn a_shown_response_is_replayed_and_then_replaced_like_a_round() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
@@ -626,7 +683,7 @@ fn mainnet_is_refused_at_every_step() {
             PqError::WrongNetwork
         );
     }
-    let [testnet, _] = testnet;
+    let [testnet, ..] = testnet;
     let material: VaultMaterial = selection.material;
     assert_eq!(
         material
@@ -716,6 +773,9 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
     foreign_origin.inputs[0].origin = Some(PqWallet::public("other").unwrap().origin(0).unwrap());
     let mut unfunded = wallet.payment().unwrap();
     unfunded.inputs[0].claimed_value = Some(2_000_000);
+    // A stranger's address under a path of ours.
+    let mut false_path = wallet.move_out(0, 0).unwrap();
+    false_path.outputs[0].to = Receiver::P2pkh;
     for (request, expected) in [
         (
             request_for(
@@ -736,6 +796,10 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
         ),
         (
             request(0x51, &wallet.build(&unfunded).unwrap()),
+            VaultNativeStatus::BindingMismatch,
+        ),
+        (
+            request(0x51, &wallet.build(&false_path).unwrap()),
             VaultNativeStatus::BindingMismatch,
         ),
     ] {

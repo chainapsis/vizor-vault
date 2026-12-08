@@ -753,6 +753,9 @@ the seed before the review would mean authenticating twice. Instead:
   with its full address and amount, claimed or not; none is hidden or summed
   into change. A claimed one is labeled as returning to the account, never as
   verified.
+- A transparent output needs no claim. If it carries the path of its key, review
+  proves it from the account's public key, or refuses the request. It may then be
+  labeled as verified. Without a path it is a recipient.
 - The approved review hash commits to the whole request and to each label.
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of the spent post-quantum coin and of every claimed

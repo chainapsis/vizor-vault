@@ -67,7 +67,12 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight, PqError> {
         r.varint()?; // value
         r.blob(MAX_SCRIPT_BYTES)?; // script_pubkey
         r.absent_option()?; // redeem_script
-        r.absent_collection()?; // bip32_derivation
+        match r.varint()? {
+            0 => (),
+            // A move-in proves its change by its inputs instead.
+            1 if transparent_inputs == 0 => r.bip32_derivation()?,
+            _ => return Err(PqError::Unsupported),
+        }
         if r.option()? {
             r.blob(MAX_USER_ADDRESS_BYTES)?; // user_address
         }
@@ -201,8 +206,18 @@ impl<'a> Reader<'a> {
             return Err(PqError::Unsupported);
         }
         if self.varint()? != 1 {
-            return Err(PqError::KeyOrigin); // bip32_derivation
+            return Err(PqError::KeyOrigin);
         }
+        self.bip32_derivation()?;
+        self.absent_collection()?; // ripemd160_preimages
+        self.absent_collection()?; // sha256_preimages
+        self.absent_collection()?; // hash160_preimages
+        self.absent_collection()?; // hash256_preimages
+        self.absent_collection() // proprietary
+    }
+
+    /// Skips a transparent key and its path.
+    fn bip32_derivation(&mut self) -> Result<(), PqError> {
         self.take(PUBLIC_KEY_BYTES)?;
         self.take(32)?; // seed_fingerprint
         if self.varint()? != BIP44_PATH_STEPS {
@@ -211,11 +226,7 @@ impl<'a> Reader<'a> {
         for _ in 0..BIP44_PATH_STEPS {
             self.varint()?;
         }
-        self.absent_collection()?; // ripemd160_preimages
-        self.absent_collection()?; // sha256_preimages
-        self.absent_collection()?; // hash160_preimages
-        self.absent_collection()?; // hash256_preimages
-        self.absent_collection() // proprietary
+        Ok(())
     }
 
     /// Skips one unsigned post-quantum coin.
@@ -355,6 +366,29 @@ mod tests {
             let bytes = [&[1][..], &bytes_of(&fields)].concat();
             assert_eq!(pczt(&testnet(&bytes)), Err(expected), "{name}");
         }
+    }
+
+    #[test]
+    fn a_transparent_output_has_at_most_one_path() {
+        // No PQ input follows, which is refused only once the output is read.
+        let read = |inputs: &[u8], paths: &[u8]| {
+            let output = [&[1, 5, 1, 0x51, 0][..], paths, &[0, 0]].concat();
+            pczt(&testnet(&[inputs, &output, &[0]].concat())).map(|_| ())
+        };
+        let path = |steps: u8| [&[1][..], &[2; 65], &[steps], &[0; 5]].concat();
+        for paths in [vec![0], path(5)] {
+            assert_eq!(read(&[0], &paths), Err(PqError::InputCount));
+        }
+        for paths in [vec![2], HUGE.to_vec()] {
+            assert_eq!(read(&[0], &paths), Err(PqError::Unsupported));
+        }
+        let long = [&[1][..], &[2; 65], &HUGE].concat();
+        for paths in [path(4), path(6), long] {
+            assert_eq!(read(&[0], &paths), Err(PqError::KeyOrigin));
+        }
+        // Not beside ordinary inputs.
+        let input = [&[1][..], &bytes_of(&transparent_input())].concat();
+        assert_eq!(read(&input, &path(5)), Err(PqError::Unsupported));
     }
 
     #[test]

@@ -364,6 +364,9 @@ Review refuses, without the seed, and signing refuses again:
   key scope other than 0, another profile or a derivation version other than 1;
 - an output whose key origin fails the same checks, or whose key index is above
   the spent key's;
+- a transparent output with BIP 32 derivations, unless the request is a payment and
+  the output has exactly one, which proves the address the account's own as a
+  move-in's input is proven below;
 - expiry 0, above 499,999,999, or below Testnet's NU7 height.
 
 A move-in is also refused for:
@@ -379,8 +382,8 @@ A move-in is also refused for:
 
 A key origin claims that the account owns the coin or output it is on. Signing
 also re-derives each claimed key and refuses if one does not own what it is on.
-Every output is reviewed with its address and amount, and a claimed one as
-returning to the account; see
+Every output is reviewed with its address and amount, and a claimed or proven one
+as staying in the account; see
 [why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing). A
 post-quantum output is shown as the unified address of its one receiver. The
 fee is the spent value less every output.
@@ -457,8 +460,8 @@ information keys are never hash inputs.
   payment or `2` for a move-in, with one 32-byte signature digest per input, in
   input order. Each output is
   `kind_u8 || claimed_u8 || value_u64_be || address_length_u32_be || address`,
-  with kind `1` transparent, `2` post-quantum or `3` transparent change of a
-  move-in. This hash stays on the device.
+  with kind `1` transparent, `2` post-quantum or `3` a transparent address proven
+  the account's own. This hash stays on the device.
 - **Post-quantum keys request hash**:
   `SHA256("zcash-offline-signer/pq-keys-request/v1" || NUL ||
   dcbor([request_id, network, account_id, start_index, count]))`.

@@ -18,6 +18,7 @@
 mod keys;
 mod move_in;
 mod preflight;
+mod transparent_key;
 
 pub use keys::{derive_keys, review_keys};
 
@@ -27,7 +28,7 @@ use pczt::v3::Pczt;
 use secrecy::{ExposeSecret as _, SecretVec};
 use sha2::{Digest as _, Sha256};
 use transparent::{
-    address::TransparentAddress,
+    address::{Script, TransparentAddress},
     pq::{ParameterSet, single_key},
 };
 use vault_protocol::{
@@ -64,6 +65,9 @@ const MARGINAL_FEE: u64 = 5_000;
 /// The logical actions of a post-quantum input: its signed size in 150-byte units.
 /// The most outputs this crate admits are fewer than that.
 const PQ_INPUT_ACTIONS: usize = 53;
+/// An own transparent address past this child index gets the warning that an ordinary
+/// review gives distant change.
+const USUAL_CHILD_INDEX: u32 = 1_000;
 
 /// Why a request was refused. Carries no request data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -124,7 +128,7 @@ pub enum PqSpend {
 pub enum PqOutputKind {
     Transparent = 1,
     PqTransparent = 2,
-    /// Pays the address of a coin that the request spends and review proves ours.
+    /// Returns to a transparent address that review proves ours.
     TransparentChange = 3,
 }
 
@@ -134,6 +138,7 @@ pub struct PqReviewOutput {
     address: String,
     value: u64,
     claimed_change: bool,
+    unusual_index: bool,
 }
 
 impl PqReviewOutput {
@@ -225,6 +230,12 @@ impl PqReview {
             }
         };
         self.fee > MARGINAL_FEE * actions as u64
+    }
+
+    /// Display-only: an own transparent address is so far along that a restored wallet
+    /// may not look there.
+    pub fn change_index_unusual(&self) -> bool {
+        self.outputs.iter().any(|output| output.unusual_index)
     }
 
     pub const fn expiry_height(&self) -> u32 {
@@ -615,11 +626,26 @@ fn outputs(
         {
             return Err(PqError::Unsupported);
         }
+        // Without a path it is a recipient. With one, the account's key must prove it.
+        let own_key = if output.bip32_derivation().is_empty() {
+            None
+        } else {
+            let script = Script::from(output.script_pubkey());
+            Some(transparent_key::prove(
+                account,
+                output.bip32_derivation(),
+                &script,
+            )?)
+        };
         reviewed.push(PqReviewOutput {
-            kind: PqOutputKind::Transparent,
+            kind: match own_key {
+                Some(_) => PqOutputKind::TransparentChange,
+                None => PqOutputKind::Transparent,
+            },
             address,
             value: output.value().into_u64(),
             claimed_change: false,
+            unusual_index: own_key.is_some_and(|key| key.child.index() > USUAL_CHILD_INDEX),
         });
     }
     for output in pczt.pq_transparent().outputs() {
@@ -642,6 +668,7 @@ fn outputs(
             ),
             value: paid.value().into_u64(),
             claimed_change: output.key_origin().is_some(),
+            unusual_index: false,
         });
     }
     if reviewed.iter().any(|output| output.value == 0) {

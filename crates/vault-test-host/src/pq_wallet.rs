@@ -108,6 +108,13 @@ pub struct Derivation {
     pub path: Vec<u32>,
 }
 
+impl Derivation {
+    fn parse(&self) -> Result<ordinary::Bip32Derivation> {
+        ordinary::Bip32Derivation::parse(self.seed_fingerprint, self.path.clone())
+            .map_err(|e| anyhow!("{e:?}"))
+    }
+}
+
 /// An ordinary transparent coin.
 #[derive(Clone, Debug)]
 pub struct Coin {
@@ -144,6 +151,8 @@ pub struct Payment {
     pub inputs: Vec<Input>,
     pub coins: Vec<Coin>,
     pub outputs: Vec<Output>,
+    /// Keys claimed for transparent outputs, each by its position among them.
+    pub paths: Vec<(usize, Derivation)>,
     pub expiry_height: u32,
 }
 
@@ -269,17 +278,22 @@ impl PqWallet {
         }
     }
 
+    /// Where the wallet's own Testnet key at a scope and child comes from.
+    pub fn derivation(&self, scope: u32, child: u32) -> Result<Derivation> {
+        let key = self.transparent_key(NetworkType::Test, (scope, child))?;
+        Ok(Derivation {
+            public_key: key.public_key().serialize(),
+            seed_fingerprint: self.origin(0)?.seed_fingerprint,
+            path: vec![44 | HARDENED, 1 | HARDENED, HARDENED, scope, child],
+        })
+    }
+
     /// An ordinary coin at one of the wallet's own keys.
     pub fn coin(&self, scope: u32, child: u32) -> Result<Coin> {
-        let key = self.transparent_key(NetworkType::Test, (scope, child))?;
         Ok(Coin {
             key: (scope, child),
             value: COIN_VALUE,
-            derivations: vec![Derivation {
-                public_key: key.public_key().serialize(),
-                seed_fingerprint: self.origin(0)?.seed_fingerprint,
-                path: vec![44 | HARDENED, 1 | HARDENED, HARDENED, scope, child],
-            }],
+            derivations: vec![self.derivation(scope, child)?],
             claimed_value: None,
             claimed_outpoint: None,
         })
@@ -299,6 +313,7 @@ impl PqWallet {
                 value: None,
                 origin: Some(self.origin(0)?),
             }],
+            paths: vec![],
             expiry_height: EXPIRY_HEIGHT,
         })
     }
@@ -332,7 +347,21 @@ impl PqWallet {
                     origin: Some(self.origin(0)?),
                 },
             ],
+            paths: vec![],
             expiry_height: EXPIRY_HEIGHT,
+        })
+    }
+
+    /// One coin, all of its value to the wallet's own transparent address.
+    pub fn move_out(&self, scope: u32, child: u32) -> Result<Payment> {
+        Ok(Payment {
+            outputs: vec![Output {
+                to: self.own_address(scope, child)?,
+                value: None,
+                origin: None,
+            }],
+            paths: vec![(0, self.derivation(scope, child)?)],
+            ..self.payment()?
         })
     }
 
@@ -429,11 +458,7 @@ impl PqWallet {
         if let Some(bundle) = parts.transparent.as_mut() {
             for (position, coin) in payment.coins.iter().enumerate() {
                 for derivation in &coin.derivations {
-                    let parsed = ordinary::Bip32Derivation::parse(
-                        derivation.seed_fingerprint,
-                        derivation.path.clone(),
-                    )
-                    .map_err(|e| anyhow!("{e:?}"))?;
+                    let parsed = derivation.parse()?;
                     bundle
                         .update_with(|mut bundle| {
                             bundle.update_input_with(position, |mut input| {
@@ -443,6 +468,17 @@ impl PqWallet {
                         })
                         .map_err(|e| anyhow!("{e:?}"))?;
                 }
+            }
+            for (position, derivation) in &payment.paths {
+                let parsed = derivation.parse()?;
+                bundle
+                    .update_with(|mut bundle| {
+                        bundle.update_output_with(*position, |mut output| {
+                            output.set_bip32_derivation(derivation.public_key, parsed);
+                            Ok(())
+                        })
+                    })
+                    .map_err(|e| anyhow!("{e:?}"))?;
             }
         }
         if let Some(section) = parts.pq_transparent.as_mut() {

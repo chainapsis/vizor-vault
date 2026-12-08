@@ -47,14 +47,21 @@ class PqTransparentReview extends StatelessWidget {
   final bool isPassphraseWallet;
   final Widget? connectionWarning;
 
-  /// Only a move-in has two kinds of address of ours to tell apart.
+  /// Only a move between balances has kinds of address of ours to tell apart.
   String _kind(NativePqTransparentOutput output) => !output.isOurs
       ? ScreenCopy.transparentAddress
-      : !review.isMoveIn
-      ? ScreenCopy.thisAccount
-      : output.isQuantumSafe
+      : !output.isQuantumSafe
+      ? ScreenCopy.thisAccountTransparent
+      : review.isMoveIn || review.isMoveOut
       ? ScreenCopy.thisAccountQuantumSafe
-      : ScreenCopy.thisAccountTransparent;
+      : ScreenCopy.thisAccount;
+
+  /// Says that an output is verified as ours only where that tells it from a claim.
+  String _amountLabel(NativePqTransparentOutput output) => !output.isOurs
+      ? ScreenCopy.toRecipient
+      : review.isMoveOut && !output.isQuantumSafe
+      ? ScreenCopy.verifiedThisAccount
+      : ScreenCopy.backToYou;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -90,9 +97,7 @@ class PqTransparentReview extends StatelessWidget {
             transparent: true,
             addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
             amount: DetailRow(
-              label: output.isOurs
-                  ? ScreenCopy.backToYou
-                  : ScreenCopy.toRecipient,
+              label: _amountLabel(output),
               value: formatZat(output.amountZat),
             ),
           ),
@@ -131,6 +136,7 @@ class PqTransparentReview extends StatelessWidget {
           ),
         ],
       ),
+      if (review.changeIndexUnusual) const ChangeIndexUnusualWarning(),
     ],
   );
 }

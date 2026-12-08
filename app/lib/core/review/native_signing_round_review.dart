@@ -131,7 +131,7 @@ enum NativePqTransparentOutputKind {
   transparent,
   quantumSafe,
 
-  /// Returns to the address of a coin that native code proved ours.
+  /// Returns to a transparent address that native code proved ours.
   transparentChange,
 }
 
@@ -165,6 +165,7 @@ final class NativePqTransparentContent {
     required this.isMoveIn,
     required this.feeZat,
     required this.feeAboveStandard,
+    required this.changeIndexUnusual,
     required this.totalLeavingZat,
     required this.expiryHeight,
     required this.outputs,
@@ -174,6 +175,7 @@ final class NativePqTransparentContent {
   final bool isMoveIn;
   final int feeZat;
   final bool feeAboveStandard;
+  final bool changeIndexUnusual;
   final int totalLeavingZat;
   final int expiryHeight;
 
@@ -186,9 +188,18 @@ final class NativePqTransparentContent {
   /// Pays only this account.
   bool get isMove => payments.isEmpty;
 
-  /// What the request pays, or moves to post-quantum keys when it pays nobody else.
+  /// Spends a post-quantum coin, and some of it leaves post-quantum keys but not
+  /// this account.
+  bool get isMoveOut =>
+      !isMoveIn &&
+      outputs.any((output) => output.isOurs && !output.isQuantumSafe);
+
+  /// What the request pays. When it pays nobody else, what it moves out of
+  /// post-quantum keys, or to them.
   int get amountZat =>
-      (isMove ? outputs.where((output) => output.isQuantumSafe) : payments)
+      (isMove
+              ? outputs.where((output) => output.isQuantumSafe != isMoveOut)
+              : payments)
           .fold(0, (sum, output) => sum + output.amountZat);
 }
 
@@ -886,14 +897,14 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
         claimed is! bool) {
       throw const FormatException();
     }
-    // Only a post-quantum output can carry the claim that signing enforces, and
-    // a move-in has no output that is not ours.
+    // Only a post-quantum output can carry the claim that signing enforces. Native
+    // code proved every other output of ours. A move-in pays nobody else.
     final kind = switch (output['kind']) {
       'pq_transparent' when claimed || !isMoveIn =>
         NativePqTransparentOutputKind.quantumSafe,
       'transparent' when !claimed && !isMoveIn =>
         NativePqTransparentOutputKind.transparent,
-      'transparent_change' when !claimed && isMoveIn =>
+      'transparent_change' when !claimed =>
         NativePqTransparentOutputKind.transparentChange,
       _ => throw const FormatException(),
     };
@@ -908,6 +919,7 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
   }
   final fee = _uint(content['fee_zat'], _maximumMoney);
   final feeAboveStandard = content['fee_above_standard'];
+  final changeIndexUnusual = content['change_index_unusual'];
   final expiry = _positiveUint(member['expiry_height'], 0xffffffff);
   final input = _positiveMoney(member['input_zat']);
   final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
@@ -925,9 +937,10 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
   if (member['schema_version'] != 3 ||
       _network(member['network']) != SpendNetwork.testnet ||
       envelope['global_ordinal'] != 0 ||
-      content['change_index_unusual'] != false ||
-      envelope['change_index_unusual'] != false ||
-      member['change_index_unusual'] != false ||
+      changeIndexUnusual is! bool ||
+      envelope['change_index_unusual'] != changeIndexUnusual ||
+      member['change_index_unusual'] != changeIndexUnusual ||
+      (changeIndexUnusual && isMoveIn) ||
       _list(content['verified_intermediates'], 0).isNotEmpty ||
       _list(member['inputs'], 0).isNotEmpty ||
       _list(member['opaque_zero_outputs'], 0).isNotEmpty ||
@@ -950,6 +963,7 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
       isMoveIn: isMoveIn,
       feeZat: fee,
       feeAboveStandard: feeAboveStandard,
+      changeIndexUnusual: changeIndexUnusual,
       totalLeavingZat: leaving,
       expiryHeight: expiry,
       outputs: List.unmodifiable(outputs),
