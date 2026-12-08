@@ -10,9 +10,7 @@ void main() {
     ) as Map<String, dynamic>;
     final android = File('android/app/src/main/res/values/strings.xml')
         .readAsStringSync();
-    const keys = [
-      'native_recovery_protecting_title',
-    ];
+    const keys = ['native_recovery_protecting_title'];
     for (final (iosKey, androidKey, text) in [
       (
         'native_multi_wallet_pin_delete_prompt',
