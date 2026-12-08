@@ -610,6 +610,8 @@ ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Platform replacement edits and focused Backspace/Delete share the same bounded
 current value and selection; key repeats never add editing history.
+An empty editor starts and clears with a collapsed cursor at zero; publish a
+valid selection to the platform before accepting hardware character input.
 For every purpose, enable password submission only when each submitted field
 meets the native password format. Native still compares confirmation and
 credentials under the existing attempt policy.
