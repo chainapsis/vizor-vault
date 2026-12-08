@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
@@ -44,6 +45,7 @@ void main() {
         rig.app.continueSetupIntroduction();
         await rig.app.inspectProtection();
         final terminal = Completer<Map<String, Object>>();
+        final advance = Completer<Map<String, Object>>();
         final commands = <String>[];
         late String id;
         Map? terminationArguments;
@@ -82,7 +84,7 @@ void main() {
           if (call.method == 'continueSetupFlow') {
             expect(arguments['method'], 'password');
             expect(arguments['useBiometrics'], true);
-            return terminal.future;
+            return advance.future;
           }
           if (call.method == 'cancelSetupFlow') {
             expect(arguments, {'version': 1, 'id': id, 'generation': 9});
@@ -109,6 +111,8 @@ void main() {
         expect(rig.app.recoveryBusy, isTrue);
         expect(rig.app.nativePresentationCovered, isFalse);
         expect(commands, ['beginSetupFlow', 'awaitSetupTermination']);
+        final lockElement = tester.element(find.byType(SetupLockScreen));
+        final scaffoldElement = tester.element(find.byType(StepScaffold));
         if (interrupted) {
           terminal.complete(frame(phase: 'failed', revision: 2));
           await tester.pumpAndSettle();
@@ -135,22 +139,69 @@ void main() {
             vaultControl(VaultSemanticIds.setupLockBiometricsSwitch),
           );
           await tester.pump();
+          expect(
+            tester.element(find.byType(SetupLockScreen)),
+            same(lockElement),
+            reason: 'Choice edits retain the page',
+          );
           await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
         }
         await tester.pump();
         // Native admission/cancellation keeps safe public paint, but no local
         // choice can be changed or submitted again while its owner drains.
         expect(find.byType(SetupLockScreen), findsOneWidget);
+        if (!back) {
+          expect(
+            tester.element(find.byType(SetupLockScreen)),
+            same(lockElement),
+            reason: 'Pending native work retains the page',
+          );
+        }
         final held = tester.widget<SetupLockScreen>(
           find.byType(SetupLockScreen),
         );
-        expect(held.onContinue, isNull);
-        expect(held.onMethodChanged, isNull);
-        expect(held.onUseBiometricsChanged, isNull);
+        expect(held.onContinue, isNotNull);
+        expect(held.onMethodChanged, isNotNull);
+        expect(held.onUseBiometricsChanged, isNotNull);
+        expect(
+          vaultControl(VaultSemanticIds.setupLockContinue).hitTestable(),
+          findsNothing,
+        );
+        if (!back) {
+          expect(
+            tester
+                .widgetList<Opacity>(
+                  find.ancestor(
+                    of: find.text('Password'),
+                    matching: find.byType(Opacity),
+                  ),
+                )
+                .map((opacity) => opacity.opacity),
+            everyElement(1),
+            reason: 'Native waiting blocks taps while retaining opaque choices',
+          );
+        }
         expect(rig.app.recoveryBusy, isTrue);
         expect(rig.app.nativePresentationCovered, isTrue);
         expect(commands.last, back ? 'cancelSetupFlow' : 'continueSetupFlow');
-        terminal.complete(frame(phase: 'cancelled', revision: back ? 2 : 3));
+        if (!back) {
+          advance.complete(frame(revision: 3));
+          await tester.pumpAndSettle();
+          expect(
+            tester.element(find.byType(SetupLockScreen)),
+            same(lockElement),
+          );
+          expect(
+            tester.element(find.byType(StepScaffold)),
+            same(scaffoldElement),
+          );
+          expect(
+            vaultControl(VaultSemanticIds.setupLockContinue).hitTestable(),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        }
+        terminal.complete(frame(phase: 'cancelled', revision: back ? 2 : 4));
         await tester.pumpAndSettle();
         await launched;
         expect(rig.app.recoveryBusy, isFalse);
