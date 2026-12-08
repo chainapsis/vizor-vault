@@ -364,7 +364,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(rig.vault.unlockSettingsReads, reads + 1);
     expect(
-      find.descendant(of: unlock, matching: find.text('Password')),
+      find.descendant(
+        of: unlock,
+        matching: find.text('Password, then Face ID'),
+      ),
       findsOneWidget,
     );
   });

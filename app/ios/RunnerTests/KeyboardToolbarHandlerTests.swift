@@ -321,8 +321,12 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
     await fixture.drain()
     window.layoutIfNeeded(); fixture.view.layoutIfNeeded()
-    fixture.geometry.frame = CGRect(x: 0, y: fixture.view.bounds.maxY - 300,
-      width: fixture.view.bounds.width, height: 300)
+    // The window sizes its root view to the actual Simulator screen. Keep the
+    // synthetic docked keyboard in that host's coordinates after attachment.
+    let bounds = fixture.view.bounds, keyboardHeight = fixture.geometry.frame.height
+    fixture.geometry.frame = CGRect(
+      x: bounds.minX, y: bounds.maxY - keyboardHeight,
+      width: bounds.width, height: keyboardHeight)
     fixture.messenger.update(visible: true)
     let fields = try XCTUnwrap(fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])
     XCTAssertEqual(Set(fields.keys), ["visible", "left", "top", "width", "height"])
