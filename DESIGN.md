@@ -272,6 +272,13 @@ radius and a 3-point stroke.
   danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
   pressed Offline value. Against the sunken fill, these pairs are respectively
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
+- **Unavailable Settings rows.** Keep hidden-vault restrictions in place at
+  40% opacity, including danger ink. A tap explains Close the hidden vault first.
+  Do not load or display base-vault security values while hidden. Network-blocked
+  Open uses the connection notice and ignored-risk policy; Close stays available.
+  A full five-slot inventory dims Add. Temporary busy states retain resting ink.
+  Unlock method and Ask before signing share the same wrapping value layout and
+  credential/biometric step wording; the inner credential-change value stays plain.
 - **Hidden vault identity.** Home and Settings retain the confirmed base vault
   name and picture as display-only identity while the hidden context is open.
   Home uses the non-interactive Hidden vault badge with the solid keyhole-safe

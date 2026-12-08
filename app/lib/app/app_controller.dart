@@ -1706,6 +1706,7 @@ class AppController extends ChangeNotifier {
       (_establishedProfile == null ||
           inventory?.profile == _establishedProfile);
   bool get canViewRecoveryWords =>
+      !hasPassphraseWallet &&
       !homeConnectionBlocked &&
       _walletEntryState == WalletEntryState.opened &&
       _networkVerified &&
@@ -3048,10 +3049,18 @@ class AppController extends ChangeNotifier {
   Future<void> closePassphraseWallet() => _changePassphraseWallet(close: true);
 
   Future<void> _changePassphraseWallet({required bool close}) async {
-    if (!canManagePassphraseWallet || close != hasPassphraseWallet) return;
+    if (!canManagePassphraseWallet ||
+        close != hasPassphraseWallet ||
+        (!close && homeConnectionBlocked)) {
+      return;
+    }
     if (requests.hasOwner) {
       await requests.close(terminal: true);
-      if (!canManagePassphraseWallet || close != hasPassphraseWallet) return;
+      if (!canManagePassphraseWallet ||
+          close != hasPassphraseWallet ||
+          (!close && homeConnectionBlocked)) {
+        return;
+      }
     }
     final lease = _beginOperation(PrivateOperationKind.passphrase);
     if (lease == null) return;
