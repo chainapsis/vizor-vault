@@ -770,41 +770,45 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
-  Widget _welcome({bool inert = false}) => ScanPresentationCommit(
-    binding: controller.setupInterruptionReceipt,
-    onRendered: controller.acknowledgeSetupInterruption,
-    child: ExcludeSemantics(
-      excluding: inert,
-      child: ExcludeFocus(
+  Widget _welcome({bool inert = false}) {
+    inert = inert || controller.preparingAdditionFromWelcome;
+    return ScanPresentationCommit(
+      binding: controller.setupInterruptionReceipt,
+      onRendered: controller.acknowledgeSetupInterruption,
+      child: ExcludeSemantics(
         excluding: inert,
-        child: IgnorePointer(
-          ignoring: inert,
-          child: WelcomeScreen(
-            onBack: controller.hasWalletAdditionRoute
-                ? () => unawaited(_goBack())
-                : null,
-            onCreate: controller.busy
-                ? null
-                : () => _begin(RecoveryMode.create),
-            onRestore: controller.busy
-                ? null
-                : () => _begin(RecoveryMode.restore),
-            notice: controller.hasWalletAdditionRoute
-                ? null
-                : AppCopy.optional(
-                    controller.recoveryMessage ?? controller.retirementMessage,
-                  ),
-            onReviewExposure:
-                controller.recoveryMessage ==
-                        AppMessage.recoveryScreenshotExposure &&
-                    controller.canOpenRecoveryGuide
-                ? () => unawaited(controller.reviewRecoveryWordExposure())
-                : null,
+        child: ExcludeFocus(
+          excluding: inert,
+          child: IgnorePointer(
+            ignoring: inert,
+            child: WelcomeScreen(
+              onBack: controller.hasWalletAdditionRoute
+                  ? () => unawaited(_goBack())
+                  : null,
+              onCreate: controller.busy && !inert
+                  ? null
+                  : () => _begin(RecoveryMode.create),
+              onRestore: controller.busy && !inert
+                  ? null
+                  : () => _begin(RecoveryMode.restore),
+              notice: controller.hasWalletAdditionRoute
+                  ? null
+                  : AppCopy.optional(
+                      controller.recoveryMessage ??
+                          controller.retirementMessage,
+                    ),
+              onReviewExposure:
+                  controller.recoveryMessage ==
+                          AppMessage.recoveryScreenshotExposure &&
+                      controller.canOpenRecoveryGuide
+                  ? () => unawaited(controller.reviewRecoveryWordExposure())
+                  : null,
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _preparation({bool inert = false}) => ExcludeSemantics(
     excluding: inert,
@@ -847,7 +851,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           // before the native cover is released.
           instant:
               !controller.extraWords.presented &&
-              (controller.stage == AppStage.phraseView ||
+              ((controller.hasWalletAdditionRoute &&
+                      controller.stage == AppStage.welcome &&
+                      !controller.showingAdditionIntroduction) ||
+                  controller.stage == AppStage.phraseView ||
                   controller.setupFlow.active ||
                   (controller.stage == AppStage.shell && _entrySerial != 0) ||
                   _pageIdentity == 'shared-scan' ||
