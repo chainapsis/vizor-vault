@@ -474,11 +474,13 @@ final class AutoLockTests: XCTestCase {
       let initial = try XCTUnwrap(try call("autoLockRead", ["version": 1]) as? [String: Any])
       XCTAssertEqual(Set(initial.keys), ["version", "delaySeconds"])
       XCTAssertEqual(initial["delaySeconds"] as? Int, 30)
+      XCTAssertEqual(bridge.securityLogAutoLockDelay(), 30)
       for value in [0, 30, 60] {
         let result = try XCTUnwrap(try call("autoLockSet", ["version": 1, "delaySeconds": value]) as? [String: Any])
         XCTAssertEqual(Set(result.keys), ["version", "delaySeconds"])
         XCTAssertEqual(result["delaySeconds"] as? Int, value)
         XCTAssertEqual(try bridge.testAutoLockStore?.readAutoLockDelay(), value)
+        XCTAssertEqual(bridge.securityLogAutoLockDelay(), value)
       }
       for arguments: [String: Any] in [
         ["version": 1, "delaySeconds": true], ["version": 1, "delaySeconds": 30.0],
@@ -1067,6 +1069,40 @@ final class SecurityLogTests: XCTestCase {
     }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: false), .settings)
     XCTAssertNil(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: true))
+  }
+  func testAutoLockRecordsOnlyAChangedExactNativeReadback() {
+    XCTAssertTrue(IOSSecurityLogSource.methods.contains("autoLockSet"))
+    XCTAssertFalse(IOSSecurityLogSource.methods.contains("autoLockRead"))
+    let codec = FlutterStandardMessageCodec.sharedInstance()
+    func event(_ arguments: Any?, _ response: Any?, previous: Int? = 30,
+               eligible: Bool = true) -> IOSSecurityEventKind? {
+      IOSSecurityLogSource.event(method: "autoLockSet",
+        arguments: codec.decode(codec.encode(arguments)), response: codec.decode(codec.encode(response)),
+        eligibleAtStart: eligible, previousDelaySeconds: previous)
+    }
+    for previous in [0, 30, 60] { for next in [0, 30, 60] {
+      let packet: [String: Any] = ["version": 1, "delaySeconds": next]
+      XCTAssertEqual(event(packet, packet, previous: previous), previous == next ? nil : .settings)
+      XCTAssertNil(event(packet, packet, previous: previous, eligible: false))
+    } }
+    let packet: [String: Any] = ["version": 1, "delaySeconds": 60]
+    XCTAssertNil(event(packet, packet, previous: nil))
+    XCTAssertNil(event(packet, packet, previous: 45))
+    let invalid: [Any?] = [nil, [:] as [String: Any],
+      ["version": 1, "delaySeconds": 60, "extra": 0],
+      ["version": 2, "delaySeconds": 60], ["version": true, "delaySeconds": 60],
+      ["version": 1.0, "delaySeconds": 60], ["version": 1, "delaySeconds": true],
+      ["version": 1, "delaySeconds": 60.0], ["version": 1, "delaySeconds": 45],
+      ["code": "auto_lock_unavailable"]]
+    for value in invalid {
+      XCTAssertNil(event(value, packet)); XCTAssertNil(event(packet, value))
+    }
+    XCTAssertNil(event(packet, ["version": 1, "delaySeconds": 0]))
+    XCTAssertEqual(IOSSecurityLogSource.completionSession(
+      method: "autoLockSet", initial: session, response: packet), session)
+    XCTAssertNil(IOSSecurityLogSource.completionSession(
+      method: "autoLockSet", initial: nil, response: packet))
+    XCTAssertEqual(IOSSecurityEventKind.settings.rawValue, 9)
   }
   func testMutationCompletionCannotAdoptAnotherUnlockedSessionOrNoOpMetadata() {
     let first = "0100000000000000", next = "0200000000000000"

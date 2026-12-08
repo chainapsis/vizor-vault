@@ -3498,6 +3498,8 @@ open class MainActivity : FlutterActivity() {
         isForeground && WalletSecurityLog.isCurrent(ticket.session, ticket.walletId)
     internal fun securityLogOneTimeAddressVerification(): Boolean? =
         runCatching { oneTimeVerification.read() }.getOrNull()
+    internal fun securityLogAutoLockDelay(): Int? =
+        runCatching { AndroidAutoLock.read(presentationStore) }.getOrNull()
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
 

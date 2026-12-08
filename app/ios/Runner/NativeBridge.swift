@@ -4565,6 +4565,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     return try? oneTimeAddressVerification.read().get()
   }
 
+  func securityLogAutoLockDelay() -> Int? { try? readAutoLockDelay() }
+
   private func avatarContext() -> IOSAvatarContext? {
     guard case .ready(let foreground) = vaultObservationAvailability else { return nil }
     let ticket = rustAdmission.ticket()
