@@ -74,7 +74,39 @@ final class SetupFlowController extends ChangeNotifier {
       _publicFrame!.phase != SetupFlowPhase.saving &&
       !_cancelRequested;
   bool get canActOnBackup =>
-      canGoBack && _publicFrame!.phase != SetupFlowPhase.lockChoice;
+      canGoBack &&
+      !const {
+        SetupFlowPhase.lockChoice,
+        SetupFlowPhase.restoreInput,
+      }.contains(_publicFrame!.phase);
+
+  bool ownsRestoreInput(SetupFlowSnapshot frame) =>
+      active &&
+      !_terminal!.isCompleted &&
+      !_cancelRequested &&
+      _mode == RecoveryMode.restore &&
+      identical(_publicFrame, frame) &&
+      frame.phase == SetupFlowPhase.restoreInput;
+
+  bool beginRestoreSubmission(SetupFlowSnapshot frame) {
+    if (!ownsRestoreInput(frame) || saving) return false;
+    _saveRequested = true;
+    _notify();
+    return true;
+  }
+
+  void rejectRestoreSubmission(SetupFlowSnapshot frame) {
+    if (!ownsRestoreInput(frame)) return;
+    _saveRequested = false;
+    _notify();
+  }
+
+  Future<void> failRestoreInput(
+    SetupFlowSnapshot frame,
+    NativeFailure failure,
+  ) async {
+    if (ownsRestoreInput(frame)) await _failAfterCleanup(failure);
+  }
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -398,6 +430,13 @@ final class SetupFlowController extends ChangeNotifier {
       );
       return;
     }
+    if (_mode != RecoveryMode.restore &&
+        frame.phase == SetupFlowPhase.restoreInput) {
+      unawaited(
+        _failAfterCleanup(const NativeFailure('invalid_recovery_result')),
+      );
+      return;
+    }
     if (frame.quizCleanupUncertain == true) cleanupUncertain = true;
     _owner = frame;
     if (const {
@@ -444,6 +483,7 @@ final class SetupFlowController extends ChangeNotifier {
         useBiometrics = frame.useBiometrics!;
         _notify();
       case SetupFlowPhase.backupIntroduction:
+      case SetupFlowPhase.restoreInput:
       case SetupFlowPhase.wordsReady:
       case SetupFlowPhase.quizReady:
       case SetupFlowPhase.backupExhausted:

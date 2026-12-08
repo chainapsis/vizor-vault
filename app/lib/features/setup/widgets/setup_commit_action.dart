@@ -10,17 +10,26 @@ class SetupCommitAction extends StatelessWidget {
     super.key,
     required this.busy,
     required this.onPressed,
-  });
+  }) : _label = 'Save vault',
+       _identifier = VaultSemanticIds.setupBackupSave;
+
+  const SetupCommitAction.restore({
+    super.key,
+    required this.busy,
+    required this.onPressed,
+  }) : _label = 'Continue',
+       _identifier = 'vault.recovery.input.continue';
 
   final bool busy;
   final VoidCallback? onPressed;
-  static const _label = 'Save vault';
+  final String _label;
+  final String _identifier;
 
   @override
   Widget build(BuildContext context) {
     if (!busy) {
       return VaultButton(
-        identifier: VaultSemanticIds.setupBackupSave,
+        identifier: _identifier,
         label: _label,
         onPressed: onPressed,
       );

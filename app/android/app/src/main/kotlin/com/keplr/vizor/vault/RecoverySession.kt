@@ -190,6 +190,17 @@ internal class AndroidRecoverySession(
         phase = Phase.READY_TO_PROTECT
     }
 
+    /** One borrowed Flutter submission; Rust remains the checksum authority. */
+    fun adoptRestoreIndices(ownedByChannel: ByteArray) {
+        requireLive()
+        if (mode != Mode.RESTORE || phase != Phase.ENTERING || selectedCount != 0 || token != null ||
+            ownedByChannel.size != 48 || (0 until 24).any { readIndex(ownedByChannel, it) >= 2048 })
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        ownedByChannel.copyInto(indices)
+        selectedCount = 24
+        beginConfirmation()
+    }
+
     fun startQuiz() {
         requireLive()
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)

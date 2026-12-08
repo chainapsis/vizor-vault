@@ -34,10 +34,9 @@ Native production code is limited to these six responsibilities:
    Use one cover for the whole app, not a cover per screen.
 4. **Lifecycle authority.** Observe actual background, device-lock and capture
    state, enforce Auto-lock timing, and revoke tokens when locking.
-5. **Remaining native secret-word surfaces.** Recovery-word entry, including
-   View entered (R), remain native. Extra-word entry (E) uses the Flutter input
-   exception in Security. The 24-word display
-   (W) and backup quiz (Q) follow the Flutter display-word exception in Security.
+5. **Flutter secret presentation.** Recovery input and indexed review,
+   extra-word input, word display and backup quiz use their separate
+   bounded Flutter exceptions in Security. Native owns their authority.
 6. **Minimal glue** required for the five responsibilities above.
 
 Native code must not own screen selection, transitions, copy, layout, error
@@ -113,8 +112,9 @@ the security phase machine, candidate/confirmation comparison, durable attempts,
 biometrics, storage, original deadlines and actual worker drain. The security
 exception in [SECURITY.md](SECURITY.md#flutter-credential-entry) remains bounded to
 whole PIN/app-password input. Individual recovery display words have the separate
-W exception below. Extra-word input has the separate transient exception below;
-roots, seed bytes, dictionary indices and Rust read grants never cross.
+W exception below. Recovery input has a separate one-way index submission;
+extra-word input has its bounded transient exception. Roots, seed bytes
+and Rust read grants never cross this boundary.
 
 Use the existing `com.keplr.vizor.vault/secret` channel and StandardMethodCodec.
 Cap every request, reply and incoming event at 4 KiB **before decoding**. Reject
@@ -292,11 +292,43 @@ renewal. Public waiting/Home/failure/Welcome derive from operation/inventory fac
 selection-retirement events retain native authority but return no rendered ACK.
 Only the global privacyReady handshake can acknowledge the app privacy frame.
 
+### Recovery-word input boundary
+
+Flutter owns the restore editor and indexed editing sheet under the existing
+app-wide privacy cover. Its public BIP39 English dictionary contains 2,048 words;
+the route owns 24 mutable indices and a current lowercase ASCII prefix of at
+most eight letters. It never joins a phrase. The value-free input button retains
+one system input connection as its public ordinal changes. Word 24 closes and
+seals that input; a separate Continue submits without another confirmation page.
+Closing the sheet preserves an unfinished prefix. Selecting an entered position
+erases that prefix and the selected word and tail, without prefilling old input.
+Suggestion and entered-word accessibility labels contain only public ordinals.
+
+`recoveryInput.begin|submit|cancel` reuse the existing 4 KiB secret channel.
+Every command has the exact setup `id/generation/revision` plus a fresh random
+64-hex `operation`; submit adds the one-use 32-byte token and exactly 48 bytes
+of big-endian indices below 2,048. Native checks the current restore parent,
+engine, foreground/global-cover safety and token before synchronously adopting
+the borrowed indices. Decoded fields, reply tokens and encoder allocations have
+the same wipe ownership as credential transport. Replies contain identities and
+closed statuses only, never words or indices.
+
+The native recovery owner retains credential authorization, Rust checksum,
+storage, OS biometrics, wake ownership and actual terminal cleanup. A checksum
+failure consumes the token and erases both drafts; Start over opens fresh empty
+input with a new operation/token. Accepted submission retires Dart buffers before
+awaiting native and keeps constant public paint until the existing setup terminal
+reaches Home or failure. Background, capture or the global cover retires local
+input immediately and cancels the exact parent. Screenshot interruption is generic;
+there is no secret-progress RPC, route presentation ticket or render ACK.
+See [Security](SECURITY.md#flutter-recovery-word-entry) for accepted framework
+residue and the independent Android accessibility/keyboard runtime checks.
+
 ### Recovery-word display boundary
 
 The W cutover builds on the credential stage and the individual display-word
-exception in [Security](SECURITY.md#flutter-recovery-word-display). R (including
-View entered) and E remain native; W and Q use the accepted display-word boundary.
+exception in [Security](SECURITY.md#flutter-recovery-word-display). Recovery input
+uses the separate one-way boundary above; extra-word entry is a separate cutover.
 W replaces the native viewing renderer;
 its purpose terminal observation is separate from the credential child.
 
@@ -378,7 +410,8 @@ native/signing gates remain cutover requirements, not host-test claims.
 
 ### Backup quiz boundary
 
-Q uses W's accepted display-word/residue exception; R/E remain native.
+Q uses W's accepted display-word/residue exception. Recovery input uses its
+separate boundary above; extra-word entry is a separate cutover.
 Native/Rust owns the exact create draft, RNG/exclusions, challenge generation,
 slot verification, three shared mistakes across 24 rounds, completion proof
 and erase. Flutter owns presentation, feedback and reference retirement.

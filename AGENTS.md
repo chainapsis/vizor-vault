@@ -49,7 +49,7 @@ through QR only. Run `bash scripts/verify.sh host` as the everyday gate.
 
 ## Secret transport
 
-- Keep secrets out of retained Dart state, logs, exceptions, analytics, crash reports, clipboard, snapshots, fixtures, cloud backups, and device transfer. Only the bounded [credential-entry](docs/SECURITY.md#flutter-credential-entry), [recovery-word display and backup quiz](docs/SECURITY.md#flutter-recovery-word-display), and [extra-word entry](docs/SECURITY.md#flutter-extra-word-entry) exceptions may cross into transient Flutter UI. Validate Android backup exclusions and iOS Keychain/backup/migration behavior separately.
+- Keep secrets out of retained Dart state, logs, exceptions, analytics, crash reports, clipboard, snapshots, fixtures, cloud backups, and device transfer. Only the bounded [credential-entry](docs/SECURITY.md#flutter-credential-entry), [recovery-word input](docs/SECURITY.md#flutter-recovery-word-entry), [recovery-word display and backup quiz](docs/SECURITY.md#flutter-recovery-word-display), and [extra-word entry](docs/SECURITY.md#flutter-extra-word-entry) exceptions may cross into transient Flutter UI. Validate Android backup exclusions and iOS Keychain/backup/migration behavior separately.
 
 - Kotlin/native on Android passes secret bytes through JNI/direct native ABI to Rust. Swift/native on iOS uses a direct C ABI. Do not route plaintext seeds through MethodChannel, Dart strings/typed lists, or Dart FRB serialization. Outside those explicit exceptions, Dart receives opaque handles and non-secret review/results only. Both bridges must address the same native request/session owner.
 

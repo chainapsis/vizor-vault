@@ -86,7 +86,7 @@ class MainActivitySecretLockTest {
             receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
         }
         fun showWindow() { controller.visible() }
-        fun showRecovery(overlay: AndroidRecoveryOverlay, checkedSetup: CheckedRecoverySetup) {
+        fun showRecovery(overlay: AndroidRecoveryOwner, checkedSetup: CheckedRecoverySetup) {
             // Credential transitions wait for a drawn frame on an attached window.
             controller.visible()
             checkedSetup.present(overlay, parent)
@@ -102,29 +102,17 @@ class MainActivitySecretLockTest {
         assertEquals(visible, decor.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()))
     }
 
-    @Test fun overlaySystemBackHidesImeBeforeDispatchingExistingNavigation() {
-        val f = Fixture()
-        f.showWindow()
-        ReflectionHelpers.callInstanceMethod<Void>(f.activity.applicationInfo, "setEnableOnBackInvokedCallback",
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
-        val owner = MainActivity::class.java.declaredClasses.single { it.simpleName == "RecoveryBack" }
-        val instance = owner.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
-        val register = owner.declaredMethods.single { it.name == "register" }.apply { isAccessible = true }
-        var dispatched = 0
-        val close: () -> Unit = { dispatched++ }
-        val lease = register.invoke(instance, f.activity, close) as AutoCloseable
-        try {
-            // Robolectric retains Activity callbacks on its unattached proxy.
-            val callbacks = ReflectionHelpers.getField<List<android.util.Pair<android.window.OnBackInvokedCallback, Int>>>(
-                f.activity.onBackInvokedDispatcher, "mCallbacks")
-            val callback = callbacks.single { it.second == android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY }.first
-            setImeVisible(f.activity, true)
-            callback.onBackInvoked()
-            assertEquals("The visible IME must consume Back before the native owner", 0, dispatched)
-            setImeVisible(f.activity, false)
-            callback.onBackInvoked()
-            assertEquals("Once the IME is hidden, retain the existing owner navigation", 1, dispatched)
-        } finally { lease.close() }
+    @Test @Config(sdk = [32], shadows = [RecoveryFlutterBackShadow::class])
+    @Suppress("DEPRECATION")
+    fun recoveryBackHidesImeBeforeForwardingToFlutter() {
+        val f = Fixture(); f.showWindow()
+        RecoveryFlutterBackShadow.forwarded = 0
+        setImeVisible(f.activity, true)
+        f.activity.onBackPressed()
+        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
+        setImeVisible(f.activity, false)
+        f.activity.onBackPressed()
+        assertEquals(1, RecoveryFlutterBackShadow.forwarded)
     }
 
 
@@ -205,16 +193,16 @@ class MainActivitySecretLockTest {
                     }
                 }
             }
-            lateinit var overlay: AndroidRecoveryOverlay
-            overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-                mode = AndroidRecoverySession.Mode.CREATE,
+            lateinit var overlay: AndroidRecoveryOwner
+            overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+                mode = AndroidRecoverySession.Mode.CREATE, safe = { true },
                 publicPhase = { actual, _ ->
                     assertEquals(phase, actual)
                     assertTrue(overlay.detachForPublic())
                 }) {}
             try {
                 f.showRecovery(overlay, checkedSetup)
-                set(f.activity, "recoveryOverlay", overlay)
+                set(f.activity, "recoveryOwner", overlay)
                 assertTrue(overlay.isPubliclyDetached)
                 RecoveryFlutterBackShadow.forwarded = 0
                 f.activity.onBackPressed()
@@ -261,17 +249,17 @@ class MainActivitySecretLockTest {
         val native = SyntheticRecoveryNative()
         val checkedSetup = CheckedRecoverySetup()
         val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
-        val overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-            mode = AndroidRecoverySession.Mode.RESTORE,
-            publicPhase = { _, _ -> fail("Restore must stay native") }) {}
+        val overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            mode = AndroidRecoverySession.Mode.RESTORE, safe = { true },
+            publicPhase = { phase, _ -> assertEquals(SetupBackupPhase.RESTORE_INPUT, phase) }) {}
         f.showRecovery(overlay, checkedSetup)
-        set(f.activity, "recoveryOverlay", overlay)
+        set(f.activity, "recoveryOwner", overlay)
         f.activity.onBackPressed()
-        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
-        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+        assertEquals(1, RecoveryFlutterBackShadow.forwarded)
+        assertEquals(AndroidRecoverySession.Phase.ENTERING, session.phase)
         assertEquals(0, native.creates)
         assertEquals("An empty restore editor has no custody token to abort", 0, native.aborts)
-        assertNull(overlay.parent)
+        overlay.close()
         checkedSetup.close()
     }
 
@@ -833,19 +821,20 @@ class MainActivitySecretLockTest {
         val checkedSetup = CheckedRecoverySetup()
         val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
         var completions = 0
-        val overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-            mode = AndroidRecoverySession.Mode.RESTORE, publicPhase = { _, _ -> }) {
+        val overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            mode = AndroidRecoverySession.Mode.RESTORE, safe = { true }, publicPhase = { _, _ -> }) {
             assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
             completions++
         }
         f.showRecovery(overlay, checkedSetup)
-        set(f.activity, "recoveryOverlay", overlay)
-        val input = descendants(overlay).filterIsInstance<EditText>().single()
-        input.setText("aaaa")
+        set(f.activity, "recoveryOwner", overlay)
+        val token = overlay.beginInput("9".repeat(64))
         f.lock()
-        assertEquals("", input.text.toString())
+        assertFalse(overlay.restoreInputActive)
+        assertFalse(overlay.cancelInput("9".repeat(64)))
+        token.fill(0)
         assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
-        assertNull(overlay.parent)
+        assertFalse(overlay.isPubliclyDetached)
         f.lock()
         assertEquals(1, completions)
         checkedSetup.close()

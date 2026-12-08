@@ -69,7 +69,8 @@ internal class EntryWaitingCapture(
             !gate.hasForeignOwner(null) && !gate.removalPending && !gate.hasCleanupFault &&
             !mainFlag("getCustodyBusy") && !mainFlag("getCustodyFault") &&
             !privacy().held && (mainField("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork != true &&
-            views().none { it is AndroidRecoveryOverlay || it is NativeSecretWordCell }
+            mainField("recoveryOwner") == null && !RecoveryInputUi(actor, activity).isVisible() &&
+            !ExtraWordUi(actor, activity).isVisible()
     }
 
     private fun publicSnapshot(): Snapshot? {

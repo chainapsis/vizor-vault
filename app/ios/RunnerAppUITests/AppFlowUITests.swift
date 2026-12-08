@@ -90,6 +90,7 @@ final class AppFlowUITests: XCTestCase {
 
   private var welcomeFlow: Bool {
     ["testWelcomeEntryCopy", "testSuccessfulCreationModeRestartAndRestore",
+     "testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures",
      "testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning",
      "testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval",
      "testUnifiedScanAddressOwnershipAndUnknownCancellation",
@@ -808,7 +809,8 @@ final class AppFlowUITests: XCTestCase {
         ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_RUN_ID"] != nil,
         "Requires the explicitly selected public flow-review recording harness")
     }
-    if name.contains("testPassphraseWalletNativeFlowAccessibilityBaseline"),
+    if (name.contains("testPassphraseWalletNativeFlowAccessibilityBaseline") ||
+        name.contains("testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures")),
        ProcessInfo.processInfo.environment["VAULT_SENSITIVE_AX_AUDIT"] != "1" {
       throw NSError(domain: "SensitiveAccessibilityAudit", code: 1, userInfo: [
         NSLocalizedDescriptionKey: "Prepare the capture-disabled audit xctestrun before launching this test",
@@ -4881,6 +4883,31 @@ final class AppFlowUITests: XCTestCase {
     try runNativeRecoveryAccountAddressPhraseAndRetirement(includeExpandedSigning: false)
   }
 
+  func testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures() throws {
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    launchRecoveryFromWelcome(entryIdentifier: "vault.setup.restore", expectedAction: "Import Wallet")
+    let input = element(identifier: "vault.recovery.input.word")
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    input.tap(); app.typeText("aban")
+    XCTAssertFalse((input.value as? String)?.contains("aban") == true)
+    app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    for position in 1...24 {
+      wait("Word \(position) of 24")
+      enterRecoveryWord(position == 24 ? "art" : "abandon")
+    }
+    wait("All 24 words entered.")
+    let keyboardHidden = expectation(for: NSPredicate { _, _ in
+      !self.app.keyboards.firstMatch.exists
+    }, evaluatedWith: nil)
+    wait(for: [keyboardHidden], timeout: 10)
+    XCTAssertFalse(element(identifier: "vault.native.recovery.word.24").exists)
+    XCTAssertTrue(element(identifier: "vault.recovery.input.continue").isEnabled)
+    tap(identifier: "vault.recovery.input.continue")
+    waitForLockedHome()
+    XCTAssertFalse(element(identifier: "vault.recovery.input.screen").exists)
+  }
+
   // Public-fixture semantic audit only. Do not call restoreFixture: that helper
   // deliberately retains a word-grid screenshot, which this lane forbids.
   private func fillFlutterExtraWordFixture(mismatch: Bool = false, nfkd: Bool = false) {
@@ -4904,21 +4931,21 @@ final class AppFlowUITests: XCTestCase {
       entryIdentifier: "vault.setup.restore",
       expectedAction: "Import Wallet"
     )
-    let input = element(identifier: "vault.native.recovery.word_input")
+    let input = element(identifier: "vault.recovery.input.word")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
-    input.typeText("aban")
+    app.typeText("aban")
     let prefixIsPlain = (input.value as? String)?.contains("aban") == true
     XCTAssertFalse(prefixIsPlain, "Secure recovery input must not publish its typed prefix as its value")
-    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
     for position in 0..<24 { enterRecoveryWord(position == 23 ? "art" : "abandon") }
     wait("All 24 words entered.")
     let exposed = (1...24).filter {
       element(identifier: "vault.native.recovery.word.\($0)").exists
     }
-    XCTAssertEqual(exposed, [24])
-    XCTAssertEqual(element(identifier: "vault.native.recovery.word.24").value as? String, "art")
-    tap(identifier: "vault.native.recovery.confirm")
+    XCTAssertTrue(exposed.isEmpty)
+    XCTAssertFalse(element(identifier: "vault.recovery.input.word").exists)
+    tap(identifier: "vault.recovery.input.continue")
     waitForLockedHome()
     openSettings()
     tap(identifier: "vault.passphrase.entry")
@@ -5810,7 +5837,7 @@ final class AppFlowUITests: XCTestCase {
     )
     wait("Enter your secret passphrase")
     flowMotionEvent("addition-native-restore-ready")
-    tap(identifier: "vault.native.recovery.cancel")
+    tap(identifier: "vault.action.back")
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
     flowMotionEvent("addition-restore-cancel-welcome")
@@ -5868,9 +5895,9 @@ final class AppFlowUITests: XCTestCase {
     wait("Enter your secret passphrase")
     for position in 0..<24 { enterRecoveryWord(position == 23 ? "art" : "abandon") }
     wait("All 24 words entered.")
-    XCTAssertEqual(element(identifier: "vault.native.recovery.word.24").value as? String, "art")
+    XCTAssertFalse(element(identifier: "vault.recovery.input.word").exists)
     if recordEvents { flowMotionEvent("second-restore-confirm-action-start") }
-    tap(identifier: "vault.native.recovery.confirm")
+    tap(identifier: "vault.recovery.input.continue")
     waitForFlowMotionHome()
     if selectTestnet { selectFixtureNetworkAfterWalletReady() }
   }
@@ -6250,47 +6277,38 @@ final class AppFlowUITests: XCTestCase {
     if let setupPassword { enterSetupPassword(setupPassword, restoring: true) }
     else { enterSetupPIN("123456", capture: captureDesign) }
     wait("Enter your secret passphrase")
-    if captureDesign {
-      let progress = element(identifier: "vault.native.setup.progress")
-      XCTAssertEqual(progress.label, "Step 3 of 3: Back up")
-      XCTAssertEqual(progress.value as? String, "0 of 24 words entered · Word 1")
-      XCTAssertFalse(app.staticTexts["0 of 24 words entered · Word 1"].exists)
-      recordDesignScreen("vault-native-restore.png")
-    }
+    if captureDesign { recordDesignScreen("vault-flutter-restore.png") }
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
     if exerciseChecksumRestart {
       for _ in 0..<24 { enterRecoveryWord("abandon") }
       wait("All 24 words entered.")
-      tap(identifier: "vault.native.recovery.confirm")
+      tap(identifier: "vault.recovery.input.continue")
       wait("These words don't form a valid secret passphrase.")
       XCTAssertFalse(app.keyboards.firstMatch.exists)
-      XCTAssertEqual(element(identifier: "vault.native.recovery.word.24").value as? String, "abandon")
-      recordDesignScreen("restore-checksum-error")
-      XCTAssertEqual(element(identifier: "vault.native.recovery.confirm").label, "Start over")
-      tap(identifier: "vault.native.recovery.confirm")
+      XCTAssertFalse(element(identifier: "vault.recovery.input.word").exists)
+      if captureDesign { recordDesignScreen("restore-checksum-error") }
+      XCTAssertEqual(element(identifier: "vault.recovery.input.restart").label, "Start over")
+      tap(identifier: "vault.recovery.input.restart")
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-      XCTAssertEqual(element(identifier: "vault.native.setup.progress").value as? String,
-        "0 of 24 words entered · Word 1")
-      XCTAssertFalse(element(identifier: "vault.native.recovery.confirm").isEnabled)
-      XCTAssertFalse(element(identifier: "vault.native.recovery.word.24").exists)
+      wait("Word 1 of 24")
+      XCTAssertTrue(element(identifier: "vault.recovery.input.word").exists)
     }
     for position in 0..<24 {
       if position == 23 { XCTAssertTrue(app.keyboards.firstMatch.exists, "The actual keyboard was visible before word 24") }
       enterRecoveryWord(position == 23 ? "art" : "abandon")
     }
     wait("All 24 words entered.")
-    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
-    XCTAssertEqual(element(identifier: "vault.native.recovery.word.24").value as? String, "art")
+    XCTAssertFalse(element(identifier: "vault.recovery.input.word").exists)
     let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       !self.app.keyboards.firstMatch.exists
     }, object: nil)
     wait(for: [keyboardHidden], timeout: 10)
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
-    let restore = element(identifier: "vault.native.recovery.confirm")
+    let restore = element(identifier: "vault.recovery.input.continue")
     XCTAssertTrue(restore.isHittable && restore.isEnabled)
     XCTAssertEqual(restore.label, "Continue")
     if captureDesign { recordDesignScreen("restore-all-entered") }
-    tap(identifier: "vault.native.recovery.confirm")
+    tap(identifier: "vault.recovery.input.continue")
     if captureDesign {
       wait(identifier: "vault.screen.home")
       recordDesignScreen("restore-first-home")
@@ -6364,10 +6382,10 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func enterRecoveryWord(_ word: String) {
-    let input = element(identifier: "vault.native.recovery.word_input")
+    let input = element(identifier: "vault.recovery.input.word")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
-    input.typeText(word + "\n")
+    app.typeText(word + "\n")
   }
   private func authenticate(_ action: String, timeout: TimeInterval = 15) {
     if welcomeFlow {

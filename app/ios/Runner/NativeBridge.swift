@@ -450,7 +450,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
   private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
   private let recoveryAdmission = IOSRecoveryAdmission()
-  private var recoveryPresenter: IOSRecoveryViewController?
+  private var recoveryPresenter: IOSRecoveryOwner?
   private var setupFlow: IOSSetupFlowOwner?
   private static var setupFlowGeneration: Int64 = 0
   #if DEBUG
@@ -829,6 +829,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasRecoveryInput: Bool { recoveryPresenter?.restoreInputActive == true }
+  func recoveryInputScreenshotTaken() {
+    guard hasRecoveryInput else { return }
+    privacyCover.require()
+    if let setupFlow, !setupFlow.isTerminal { setupFlow.interrupt(.recoveryInterrupted) }
+    else { recoveryPresenter?.interrupt() }
+  }
   var requiresPrivacyCover: Bool {
     privacyCover.requiresCover || blocksPrivacyCoverRemoval
   }
@@ -1014,6 +1021,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   var testRecoveryAdmissionHasFault: Bool { recoveryAdmission.hasFault }
+  var testRecoveryOwner: IOSRecoveryOwner? { recoveryPresenter }
 
   func testBeginRestoredMultiWalletRecovery(
     token: @escaping () -> VaultNativeToken,
@@ -1223,7 +1231,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func prepareRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
                        storageOwner suppliedOwner: IOSVaultStorageGate.Owner? = nil,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
-    -> (IOSRecoveryViewController, IOSMultiWalletRecoveryCommitter)? {
+    -> (IOSRecoveryOwner, IOSMultiWalletRecoveryCommitter)? {
     precondition(Thread.isMainThread)
     let root: IOSVaultStorageGate.Owner
     do {
@@ -1266,18 +1274,19 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     #else
     let native: IOSRecoveryNative = directNative
     #endif
-    weak var presented: IOSRecoveryViewController?
+    weak var presented: IOSRecoveryOwner?
     let concreteCommitter = IOSMultiWalletRecoveryCommitter(
       store: multiWallet, storageOwner: root, worker: rustQueue,
       presentPIN: { purpose, feedback, method, completion in
-        guard let recovery = presented, recovery.viewIfLoaded?.window != nil,
-              recovery.presentedViewController == nil, !recovery.isBeingDismissed else {
+        guard let recovery = presented, recovery.isCurrent, root.isCurrent,
+              presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+              !presenter.isBeingDismissed, !presenter.isBeingPresented else {
           throw IOSVaultFailure.inactive
         }
         let controller = IOSCredentialPrompt(
           purpose: purpose, feedback: feedback,
           credentialMethod: method, completion: completion)
-        try self.requestCredential(controller, from: recovery, current: { root.isCurrent })
+        try self.requestCredential(controller, from: presenter, current: { root.isCurrent && recovery.isCurrent })
         return controller
       })
     #if DEBUG
@@ -1288,8 +1297,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     #else
     let committer: IOSRecoveryCommitter = concreteCommitter
     #endif
-    let controller = IOSRecoveryViewController(mode: mode, native: native,
+    let controller = IOSRecoveryOwner(mode: mode, native: native,
       committer: committer,
+      safe: { [weak self, weak presenter] in
+        guard let self, let presenter else { return false }
+        return root.isCurrent && self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe &&
+          presenter.viewIfLoaded?.window != nil && presenter.presentedViewController == nil &&
+          !presenter.isBeingPresented && !presenter.isBeingDismissed
+      },
       cleanupFailure: { [recoveryAdmission] in root.block(); recoveryAdmission.latchFault() }) { [weak self] result in
         guard let self else { root.abandon(); completion(.failure(.storage)); return }
         let finish: (Result<Void, IOSVaultFailure>) -> Void = { settled in
@@ -1320,6 +1335,64 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     recoveryPresenter = controller
     presentedOwner = true
     return (controller, concreteCommitter)
+  }
+
+  private func handleRecoveryInput(_ method: String,
+      fields: [String: IOSCredentialWirePacket.Value], packet: IOSCredentialWirePacket,
+      engine: FlutterBinaryMessenger, reply: @escaping (Any?) -> Void) {
+    let keys: Set<String> = ["version", "id", "generation", "revision", "operation"]
+    let submit = method == "recoveryInput.submit"
+    guard ["recoveryInput.begin", "recoveryInput.submit", "recoveryInput.cancel"].contains(method),
+          Set(fields.keys) == (submit ? keys.union(["token", "indices"]) : keys),
+          case .integer(1)? = fields["version"],
+          let id = packet.string(fields["id"], maximum: 64), IOSCredentialOperationOwner.validID(id),
+          let operation = packet.string(fields["operation"], maximum: 64), IOSCredentialOperationOwner.validID(operation),
+          case .integer(let generation)? = fields["generation"], generation > 0,
+          case .integer(let revision)? = fields["revision"], revision > 0 else {
+      reply(nil); return
+    }
+    func response(_ status: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+      ["version": 1, "id": id, "generation": generation, "revision": revision,
+       "operation": operation, "status": status].merging(extra) { _, new in new }
+    }
+    func failure(_ error: IOSVaultFailure) {
+      let code = [IOSVaultFailure.busy, .inactive, .cancelled, .expired, .denied, .unavailable].contains(error)
+        ? error.channelCode : "vault_storage"
+      reply(response("failed", ["code": code]))
+    }
+    guard let parent = setupFlow, let owner = recoveryPresenter,
+          parent.id == id, parent.generation == generation else {
+      if method == "recoveryInput.cancel" { reply(response("absent")) }
+      else { failure(.cancelled) }
+      return
+    }
+    guard credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == ObjectIdentifier(engine as AnyObject),
+          !parent.isTerminal, parent.snapshot["phase"] as? String == "restoreInput",
+          parent.revision == revision else { failure(.cancelled); return }
+    if method == "recoveryInput.cancel" {
+      reply(response(owner.cancelInput(operation) ? "closed" : "absent")); return
+    }
+    guard !recoveryAdmission.hasFault, !vault.hasCleanupFault else { failure(.storage); return }
+    guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
+          !privacyCover.requiresCover else { failure(.inactive); return }
+    do {
+      if method == "recoveryInput.begin" {
+        let token = try owner.beginInput(operation)
+        defer { token.erase() }
+        reply(response("input", ["token": FlutterStandardTypedData(bytes: Data(bytes: token.pointer, count: token.count))]))
+      } else {
+        let outcome: Result<Bool, IOSVaultFailure>? = packet.withInput(fields["token"]) { token in
+          packet.withInput(fields["indices"]) { indices in
+            guard token.count == 32, indices.count == 48,
+                  stride(from: 0, to: indices.count, by: 2).allSatisfy({ indices[$0] < 8 }) else { return nil }
+            do { return .success(try owner.submitInput(operation, token: token, indices: indices)) }
+            catch { return .failure((error as? IOSVaultFailure) ?? .storage) }
+          }
+        }
+        guard let outcome else { failure(.storage); return }
+        reply(response(try outcome.get() ? "accepted" : "invalidWords"))
+      }
+    } catch { failure((error as? IOSVaultFailure) ?? .storage) }
   }
 
   private func setupCapability() -> IOSVaultBiometrics.SetupCapability {
@@ -1437,14 +1510,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             try committer.chooseSetupCredential(method, useBiometrics: useBiometrics) {
               controller.returnToSetupChoice(completion: returned)
             }
-            presenter.present(controller, animated: false)
+            try controller.start()
           },
           resumeCredential: { [weak self, weak presenter, weak window, weak scene] method, useBiometrics, returned in
             guard let self, let presenter, let window, let scene, root.isCurrent,
                   self.setupFlow?.id == request.id, self.setupFlow?.generation == generation,
                   presenter.viewIfLoaded?.window === window, window.windowScene === scene,
-                  presenter.presentedViewController === controller,
-                  !controller.isBeingDismissed, !controller.isBeingPresented,
+                  presenter.presentedViewController == nil, controller.isCurrent,
+                  !presenter.isBeingDismissed, !presenter.isBeingPresented,
                   self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe else {
               throw IOSVaultFailure.inactive
             }
@@ -1467,7 +1540,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           },
           cancel: { controller.close() })
         accepted = owner
-        controller.configurePublicBackup(from: presenter,
+        controller.configurePublicBackup(
           accepted: { [weak owner] in owner?.acceptCreateSave() },
           quizExposed: { [weak self, weak owner] in owner?.quizScopeActive == true && self?.privacyCover.requiresCover == false },
           transition: { [weak self, weak owner, weak presenter, weak window, weak scene] phase, later in
@@ -1618,9 +1691,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if presenter !== root {
       let local = try IOSCredentialNativeSurface(root: root, parent: presenter, rootIsCurrent: sameRoot)
       try local.suspend(); parent = local
-      if let recovery = presenter as? IOSRecoveryViewController {
-        recovery.credentialPublicHandoff = { [weak local] in local?.retireForPublicSuccessor() == true }
-      }
     } else { parent = nil }
     credentialPrompt = prompt
     do {
@@ -2328,6 +2398,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           self.handleSetupDisplay(method, fields: fields, packet: packet, reply: reply)
         } else if method.hasPrefix("wordDisplay.") {
           self.handleWordDisplay(method, fields: fields, packet: packet, reply: reply)
+        } else if method.hasPrefix("recoveryInput.") {
+          self.handleRecoveryInput(method, fields: fields, packet: packet, engine: messenger, reply: reply)
         } else if method == "privacyReady" {
           if self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizScopeActive == true { reply(["version": 1, "status": "unsafe"]) }
           else {
@@ -2741,6 +2813,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     connectionPath.didBecomeActive()
     lifecycleGate.didBecomeActive()
     credentialOperations.resume()
+    recoveryPresenter?.resume()
     guard !multiWalletBackgroundLockPending, !autoLock.requiresCover else {
       multiWalletForegroundResumePending = true
       startMultiWalletBackgroundLockAttemptIfIdle()

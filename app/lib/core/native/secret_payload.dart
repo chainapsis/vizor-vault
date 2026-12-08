@@ -2,6 +2,43 @@ import 'dart:typed_data';
 
 import 'credential_operation_contract.dart';
 
+/// One submitted set of 24 big-endian BIP39 indices. Rust validates its checksum.
+/// This allocation is wiped; Dart/engine copies have no erasure guarantee.
+final class RecoveryWordsPayload {
+  RecoveryWordsPayload(Uint8List owned) : _bytes = owned {
+    if (owned.length != 48 ||
+        Iterable.generate(24).any((i) => owned[i * 2] >= 8)) {
+      dispose();
+      throw const CredentialFailure(CredentialFailureCode.invalidPayload);
+    }
+  }
+
+  Uint8List? _bytes;
+  bool _consumed = false;
+
+  ByteData encodeOnce(ByteData Function(Uint8List indices) encode) {
+    final bytes = _bytes;
+    if (_consumed || bytes == null) {
+      throw const CredentialFailure(CredentialFailureCode.payloadConsumed);
+    }
+    _consumed = true;
+    try {
+      return encode(bytes);
+    } finally {
+      dispose();
+    }
+  }
+
+  void dispose() {
+    final bytes = _bytes;
+    _bytes = null;
+    bytes?.fillRange(0, bytes.length, 0);
+  }
+
+  @override
+  String toString() => 'RecoveryWordsPayload';
+}
+
 /// Takes ownership of mutable input, exposing it only for one synchronous encode.
 /// Clearing this allocation does not erase prior Dart/engine/codec copies.
 final class SecretPayload extends _OwnedSecretPair {

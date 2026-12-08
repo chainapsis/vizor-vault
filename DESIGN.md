@@ -556,6 +556,13 @@ then fades on a one-second cycle. As with Flutter text fields, Reduce Motion
 keeps this editing feedback. Blink updates repaint only the value-free caret,
 without rebuilding text or changing semantics. Stop and hide it on blur,
 inactive lifecycle, disabled tickers and disposal.
+The recovery-word variant paints the current lowercase ASCII prefix visibly,
+without an eye control or an accessible value. Bound that prefix to eight
+letters; Space or Next accepts an exact dictionary word or a unique completion,
+while ambiguous prefixes remain editable. Keep the same input connection when
+the public word ordinal changes. Previous removes the last accepted index.
+Only an explicit final Continue transfers the 24 indices; retiring the input
+clears and seals the field before any asynchronous work.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
@@ -820,15 +827,38 @@ failure and retry states without a separate full-page committing screen.
 again. Restore uses one numbered field with suggestions and a pinned
 continuation. Frame it as a 68-point front card over two 15-point peeks, with
 20-point corners and a fixed 3-point focus ring. Animate the public stack
-position with a critically damped 0.5-second spring; keep the native word owner
+position with a critically damped 0.5-second spring, retargeted from its current
+position and velocity; reduced motion settles immediately. Keep input retirement
 and mandatory concealment independent of that motion. Display only the typed
-prefix in the field. Previous uses the existing native previous-selection
-operation, and **View entered** opens the native indexed review sheet.
-After word 24 the keyboard closes. Show **All 24 words entered.**
-on the same screen, with **Continue** to check the checksum and commit. If
-the checksum fails, show the invalid-phrase message in that status line and
-replace Continue with **Start over**, which clears the native word buffer and
-returns to word 1. Restoring does not collect a wallet start.
+prefix beside its public ordinal. Previous removes the last local index and
+clears the current prefix; **View entered** opens an indexed editing sheet
+without replacing the unfinished input client. Closing preserves its prefix;
+selecting an entered word clears the prefix and the selected word and tail,
+without prefilling an old word. Suggestions replace the disabled Continue dock;
+the input accepts a complete word through the keyboard's Next action or Space.
+Suggestion and entered-word accessibility labels expose only public ordinals.
+On iOS this field explicitly hides keyboard accessories so the Passwords strip
+and floating Done control cannot occupy or cover its continuation dock.
+Reserve one 54-point bottom slot for either 44-point raised word-style
+suggestions or the horizontal Previous/Continue row. Previous is a 54-point
+round left-arrow button that grows in after the first word, with an ordinal-free
+**Previous word** accessibility label. Center the card and its fixed 24-point
+status and 44-point **View entered** row between the heading and keyboard.
+On short viewports, shrink only the 40-point heading clearance as needed to
+keep the entire View entered target above the dock; larger layouts retain it.
+Suggestions scroll to the screen edges with a 24-point fade and content inset.
+The scaffold's dock padding defaults to the page margin; full-bleed actions can
+own their content insets without putting visible controls outside hit-test bounds.
+Refused input shakes the card, respecting reduced motion. The entered-word
+sheet uses ruled 48-point rows and can expand from half to 92% of the screen.
+After word 24 the keyboard closes. Retain the live word-24 card and show green
+**All 24 words entered.** on the same screen, with **Continue** to check the
+checksum and commit. Submission immediately removes the live card along with
+the erased draft, preserving only inert public layout. If
+the checksum fails, show the invalid-phrase message in the reserved review row and
+replace Continue with **Start over**, which returns to word 1 under a fresh
+input capability after both drafts have been erased. Restoring does not collect
+a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its Flutter entry has two obscured fields and a leading Back
