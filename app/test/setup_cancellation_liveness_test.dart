@@ -32,7 +32,7 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
-  for (final path in [
+  for (final variant in [
     'cancel',
     'consume',
     'inventory',
@@ -40,13 +40,19 @@ void main() {
     'confirmed',
     'throws',
     'nonterminal',
+    'addition-cancel',
+    'addition-quiz',
+    'addition-confirmed',
   ]) {
+    final addition = variant.startsWith('addition-');
+    final path = addition ? variant.substring('addition-'.length) : variant;
     testWidgets(
-      '$path setup cancellation keeps public help usable without releasing custody early',
+      '$variant setup cancellation keeps public help usable without releasing custody early',
       (tester) async {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         final native = BackupClient()..pendingCancellation = Completer();
-        final rig = RetirementRig(recoveryClient: native)..empty();
+        final rig = RetirementRig(recoveryClient: native);
+        if (!addition) rig.empty();
         final words = const {'quiz', 'confirmed'}.contains(path)
             ? QuizDisplayActor()
             : WordDisplayActor();
@@ -58,6 +64,10 @@ void main() {
           await words.dispose();
         });
         await rig.app.refreshInventory();
+        if (addition) {
+          await rig.app.addWallet();
+          rig.app.continueAdditionIntroduction();
+        }
         await rig.app.begin();
         rig.app.continueSetupIntroduction();
         await rig.app.inspectProtection();
@@ -241,9 +251,19 @@ void main() {
           findsNothing,
         );
         expect(find.byType(SetupWordDisplayScreen), findsNothing);
+        if (addition) {
+          expect(rig.app.walletEntryState, WalletEntryState.adding);
+          expect(rig.app.hasViewingContext, isFalse);
+          rig.vault.onEntry = () =>
+              throw StateError('Discard retry must stay keyless');
+        }
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
         await paint(tester);
         expect(rig.app.stage, AppStage.checklist);
+        if (addition) {
+          expect(rig.vault.authenticatedInspections, inspections);
+          expect(rig.vault.walletAdditions, 1);
+        }
         expect(tester.takeException(), isNull);
       },
     );

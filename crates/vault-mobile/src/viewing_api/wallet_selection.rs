@@ -23,6 +23,11 @@ pub(super) enum AdditionSetup {
     },
     Pending(SetupTicket),
     Active(SetupTicket),
+    Taken {
+        epoch: u64,
+        network: NetworkId,
+        activation: u64,
+    },
 }
 
 /// Transfer an exact open selection into keyless setup authority after its drain.
@@ -92,13 +97,19 @@ fn addition_setup_is_current(owner: &ViewingOwner, ticket: &SetupTicket) -> bool
 }
 
 /// A second entry cannot claim an already admitted recovery flow.
-pub(crate) fn claim_addition() -> Result<(), VaultNativeStatus> {
+pub(crate) fn claim_addition() -> Result<u64, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let mut owner = healthy_lock()?;
     match owner.wallet_addition.take() {
-        Some(AdditionSetup::Pending(ticket)) if addition_setup_is_current(&owner, &ticket) => {
+        Some(AdditionSetup::Pending(mut ticket)) if addition_setup_is_current(&owner, &ticket) => {
+            let epoch = owner
+                .wallet_epoch
+                .checked_add(1)
+                .ok_or(VaultNativeStatus::Internal)?;
+            owner.wallet_epoch = epoch;
+            ticket.epoch = epoch;
             owner.wallet_addition = Some(AdditionSetup::Active(ticket));
-            Ok(())
+            Ok(epoch)
         }
         other => {
             owner.wallet_addition = other;
@@ -112,6 +123,11 @@ pub(crate) fn take_addition_setup() -> Result<SetupTicket, VaultNativeStatus> {
     let mut owner = healthy_lock()?;
     match owner.wallet_addition.take() {
         Some(AdditionSetup::Active(ticket)) if addition_setup_is_current(&owner, &ticket) => {
+            owner.wallet_addition = Some(AdditionSetup::Taken {
+                epoch: ticket.epoch,
+                network: ticket.network,
+                activation: ticket.activation,
+            });
             Ok(ticket)
         }
         other => {
@@ -125,11 +141,55 @@ pub(crate) fn take_addition_setup() -> Result<SetupTicket, VaultNativeStatus> {
 pub(crate) fn return_addition_setup(ticket: SetupTicket) -> Result<(), VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let mut owner = healthy_lock()?;
-    if !addition_setup_is_current(&owner, &ticket) || owner.wallet_addition.is_some() {
+    if !addition_setup_is_current(&owner, &ticket)
+        || !matches!(owner.wallet_addition, Some(AdditionSetup::Taken { epoch, network, activation })
+            if epoch == ticket.epoch && network == ticket.network && activation == ticket.activation)
+    {
         return Err(VaultNativeStatus::ViewingStale);
     }
     owner.wallet_addition = Some(AdditionSetup::Active(ticket));
     Ok(())
+}
+
+/// The exact drained attempt yields a fresh one-use ticket, never its consumed one.
+/// The caller holds the wallet ABI worker fence; issuance excludes draft admission.
+pub(crate) fn renew_addition_setup(epoch: u64, capacity: bool) -> Result<(), VaultNativeStatus> {
+    let _entry = crate::network_api::entry();
+    let mut owner = healthy_lock()?;
+    let (network, activation) = match owner.wallet_addition.as_ref() {
+        Some(AdditionSetup::Active(ticket)) if ticket.epoch == epoch => {
+            (ticket.network, ticket.activation)
+        }
+        Some(AdditionSetup::Taken {
+            epoch: current,
+            network,
+            activation,
+        }) if *current == epoch => (*network, *activation),
+        _ => return Err(VaultNativeStatus::ViewingStale),
+    };
+    if !addition_setup_is_current(
+        &owner,
+        &SetupTicket {
+            epoch,
+            network,
+            activation,
+        },
+    ) {
+        return Err(VaultNativeStatus::ViewingStale);
+    }
+    crate::vault_api::without_draft(|| {
+        let next = owner
+            .wallet_epoch
+            .checked_add(1)
+            .ok_or(VaultNativeStatus::Internal)?;
+        owner.wallet_epoch = next;
+        owner.wallet_addition = capacity.then_some(AdditionSetup::Pending(SetupTicket {
+            epoch: next,
+            network,
+            activation,
+        }));
+        Ok(())
+    })
 }
 
 pub(crate) fn begin_setup() -> Result<SetupTicket, VaultNativeStatus> {

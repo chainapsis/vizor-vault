@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SetupFlowOwnerTest {
+    @Test fun onlyDeliberateCancellationMayRenewAnAddition() {
+        for (reason in listOf(VaultFailureCode.CANCELLED, VaultFailureCode.INACTIVE,
+            VaultFailureCode.EXPIRED, VaultFailureCode.RECOVERY_INTERRUPTED, VaultFailureCode.STORAGE)) {
+            val flow = owner()
+            assertFalse(flow.cancellationAllowsAdditionRetry)
+            flow.cancel(reason)
+            assertEquals(reason == VaultFailureCode.CANCELLED, flow.cancellationAllowsAdditionRetry)
+            flow.cancel(VaultFailureCode.CANCELLED)
+            assertEquals(reason == VaultFailureCode.CANCELLED, flow.cancellationAllowsAdditionRetry)
+        }
+        val interrupted = owner()
+        interrupted.cancel(VaultFailureCode.CANCELLED)
+        interrupted.cancel(VaultFailureCode.INACTIVE)
+        assertFalse(interrupted.cancellationAllowsAdditionRetry)
+    }
+
     @Test fun confirmRewindKeepsParentAndChoicesWithIncreasingRevisionAndNoNewStart() {
         var starts = 0
         var resumes = 0

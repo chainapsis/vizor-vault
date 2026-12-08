@@ -109,7 +109,7 @@ void main() {
         rig.app.continueAdditionIntroduction();
         await restoreThroughPreparation(rig.app);
         expect(rig.app.stage, AppStage.welcome);
-        expect(rig.app.walletEntryState, WalletEntryState.closed);
+        expect(rig.app.walletEntryState, WalletEntryState.adding);
         expect(rig.app.showingAdditionIntroduction, isFalse);
         expect(rig.app.hasViewingContext, isFalse);
         expect(rig.vault.authenticatedInspections, inspections);
@@ -124,7 +124,10 @@ void main() {
           case 'back':
             await rig.app.goBack();
         }
-        expect(rig.vault.authenticatedInspections, inspections + 1);
+        expect(
+          rig.vault.authenticatedInspections,
+          inspections + (action == 'back' ? 1 : 0),
+        );
         expect(rig.vault.walletAdditions, 1);
         expect(rig.app.hasViewingContext, isFalse);
         expect(rig.app.stage, isNot(AppStage.welcome));
