@@ -273,6 +273,8 @@ radius and a 3-point stroke.
   the sunken surface and secondary ink, with activation removed. Fill, text
   and icon colors share one 120 ms ease-out interpolation on press and
   release; preserve the palette endpoints.
+  A temporary busy action may retain its resting paint while removing
+  pointer, keyboard and accessibility activation.
   Give each Pressable its own semantics boundary so its label and action do
   not become a page or sheet action. Preserve the visible name, identifier,
   enabled/tap state, checked/selected role and enclosing MergeSemantics group.
@@ -666,18 +668,22 @@ retired, unfocused or replaced client. The shared default remains `true` for
 app-password entry, preserving its existing keyboard accessories.
 
 On iOS, `VaultKeyboardToolbar` permits a Flutter keyboard-dismiss checkmark only
-for focused Flutter password, extra-word or editable text input with a positive keyboard
-inset that has settled at the announced endpoint. Keep actions full width during
-keyboard opening. Then `VaultKeyboardDismissDock` uses one reversible ease-out
-progress, at most 180ms, to reserve 64 points and fade/scale in the check together.
+for focused Flutter password, extra-word or editable text input. Use the OS
+keyboard's own progress to reserve 64 points and fade/scale in the check during
+opening, and release that space during closing. Do not add a second animation
+or wait for the keyboard to settle before changing the action width. The check
+becomes tappable only after the positive inset settles at its announced endpoint.
 Keep a shown check steady through positive-inset accessory resizes and field
 transfers. Hold the largest settled positive viewport inset during that eligible
 iOS keyboard session so the footer and check do not dip with a transient shorter
 accessory row. Clear that floor on window-size changes, closing, zero inset,
 focus exit or inactivity; accept a new settled floor only from keyboard geometry
 reported for the current window size;
-animation overshoot never sets it. Reverse from the current painted progress on focus exit or closing;
-Reduce Motion and inactivity apply their destination immediately. The last
+animation overshoot never sets it. Closing reverses from the current painted
+keyboard progress. A dismissal tap blocks further interaction immediately and
+keeps that closing geometry until the OS finishes. An opted-out recovery-word
+input or inactivity removes the check immediately. Other focus exits also remove
+the check. The last
 action shares the row with the check; a secondary method switch keeps symmetric
 clearance while the primary action above remains full width. Use the app's
 raised 48-point round button and press feedback, with a 0.5-point outline and

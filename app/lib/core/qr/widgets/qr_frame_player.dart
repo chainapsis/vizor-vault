@@ -27,6 +27,7 @@ class QrFramePlayer extends StatefulWidget {
     this.quietZoneInPlate = false,
     this.platePadding = VaultQrPlate.quietZonePadding,
     this.semanticsIdentifierForPosition,
+    this.frameOpacity = 1,
   });
   final List<QrFrame> frames;
   final bool Function() isClosed;
@@ -34,6 +35,7 @@ class QrFramePlayer extends StatefulWidget {
   final double maxSide;
   final double platePadding;
   final bool preparing;
+  final double frameOpacity;
 
   /// Counts the white plate padding toward the matrix quiet zone.
   final bool quietZoneInPlate;
@@ -133,12 +135,15 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                 padding: widget.platePadding,
                 child: widget.preparing
                     ? null
-                    : CustomPaint(
-                        painter: QrMatrixPainter(
-                          widget.frames[_index],
-                          quietZoneOutside: widget.quietZoneInPlate
-                              ? widget.platePadding
-                              : 0,
+                    : Opacity(
+                        opacity: widget.frameOpacity,
+                        child: CustomPaint(
+                          painter: QrMatrixPainter(
+                            widget.frames[_index],
+                            quietZoneOutside: widget.quietZoneInPlate
+                                ? widget.platePadding
+                                : 0,
+                          ),
                         ),
                       ),
               ),

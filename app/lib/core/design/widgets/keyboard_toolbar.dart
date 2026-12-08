@@ -29,6 +29,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   bool _active = true;
   bool _updateScheduled = false;
   bool _inputFocused = false;
+  bool _dismissing = false;
   bool _dismissPresented = false;
   double _settledInset = 0;
   Size? _settledWindowSize, _motionWindowSize;
@@ -103,8 +104,15 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
           : editable != null &&
                 !editable.readOnly &&
                 editable.keyboardType != TextInputType.none;
-      if (_inputFocused != inputFocused) {
-        setState(() => _inputFocused = inputFocused);
+      final dismissing =
+          inputFocused || password?.showKeyboardDismissAction == false
+          ? false
+          : _dismissing;
+      if (_inputFocused != inputFocused || _dismissing != dismissing) {
+        setState(() {
+          _inputFocused = inputFocused;
+          _dismissing = dismissing;
+        });
       }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -136,10 +144,13 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         _motion!.endInset > 0 &&
         (inset - _motion!.endInset).abs() < .5 &&
         _motion!.progressAt(inset) >= .999;
-    // Accessory rows may resize during an ordinary field transfer. Only the
-    // initial entrance waits for settling; a shown control stays in place
-    // until focus leaves eligible input or the keyboard actually closes.
-    if (!_active || !_inputFocused || inset <= 0 || _motion?.endInset == 0) {
+    // Accessory rows may resize during an ordinary field transfer. A settled
+    // control stays in place until focus exits or the keyboard starts closing.
+    if (!_active || inset <= 0) _dismissing = false;
+    if (!_active ||
+        (!_inputFocused && !_dismissing) ||
+        inset <= 0 ||
+        _motion?.endInset == 0) {
       _dismissPresented = false;
       _settledInset = 0;
     } else if (settled && _motionWindowSize == media.size) {
@@ -150,10 +161,17 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     // visible keyboard stays open. Keep the settled viewport until closing;
     // sample only endpoints so animation overshoot cannot become the floor.
     final viewportInset = _usesDismiss ? math.max(inset, _settledInset) : inset;
-    return KeyboardDismissMotion(
-      show: _usesDismiss && _dismissPresented,
-      active: _active,
-      onDismiss: () => FocusManager.instance.primaryFocus?.unfocus(),
+    final keyboardProgress = _motionWindowSize == media.size
+        ? _motion?.progressAt(inset) ?? 0.0
+        : 0.0;
+    final eligible = _usesDismiss && _active && (_inputFocused || _dismissing);
+    return KeyboardDismissScope(
+      progress: eligible ? (_dismissPresented ? 1.0 : keyboardProgress) : 0.0,
+      enabled: eligible && _inputFocused && !_dismissing && _dismissPresented,
+      onDismiss: () {
+        setState(() => _dismissing = true);
+        FocusManager.instance.primaryFocus?.unfocus();
+      },
       child: KeyboardInsetScope(
         targetInset: _motion?.endInset ?? 0,
         shownInset: _motion?.shownInset ?? 0,
