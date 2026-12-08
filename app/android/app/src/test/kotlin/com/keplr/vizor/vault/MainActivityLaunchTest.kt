@@ -136,8 +136,8 @@ class MainActivityLaunchTest {
         }
         val executor = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(activity, "probeExecutor")
         try {
-            MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", io.flutter.plugin.common.MethodChannel.Result::class.java)
-                .apply { isAccessible = true }.invoke(activity, reply)
+            MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", io.flutter.plugin.common.MethodChannel.Result::class.java, Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(activity, reply, false)
             executor.submit {}.get(1, java.util.concurrent.TimeUnit.SECONDS)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertEquals(listOf(mapOf("version" to 1, "status" to "locked")), values)

@@ -51,6 +51,12 @@
   "globe": [
     "flutter"
   ],
+  "hidden_vault_closed": [
+    "flutter"
+  ],
+  "hidden_vault_open": [
+    "flutter"
+  ],
   "hourglass": [
     "flutter"
   ],

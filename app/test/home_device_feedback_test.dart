@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/rendering.dart';
@@ -132,7 +130,6 @@ void main() {
                     autoShowWarning: false,
                     admittedWithRisk: ignored,
                     isHidden: hidden,
-                    passphraseClose: hidden ? () {} : null,
                   ),
                 ),
               ),
@@ -188,62 +185,36 @@ void main() {
       }
     }
 
-    testWidgets(
-      'Close now keeps Home stable through native settlement $brightness',
-      (tester) async {
-        final viewport = (
-          name: 'iOS-375-100-${brightness.name}',
-          size: const Size(375, 812),
-          textScale: 1.0,
-          brightness: brightness,
-        );
-        configureCaptureViewport(tester, viewport, safeArea: true);
-        // Exercise normal motion rather than certifying only reduced motion.
-        tester.platformDispatcher.accessibilityFeaturesTestValue =
-            const FakeAccessibilityFeatures(disableAnimations: false);
-        final rig = RetirementRig();
-        addTearDown(rig.dispose);
-        rig.passphrase.selected = WalletContextKind.passphrase;
-        await rig.app.refreshInventory();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(brightness, platform: TargetPlatform.iOS),
-            home: ProductShell(controller: rig.app),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final state = tester.state(find.byType(HomeContent));
-        final artwork = tester.getRect(_artwork);
-        final close = Completer<void>();
-        addTearDown(() {
-          if (!close.isCompleted) {
-            rig.passphrase.selected = WalletContextKind.base;
-            close.complete();
-          }
-        });
-        rig.passphrase.onClose = () => close.future;
-        await tester.tap(find.text('Close now'));
-        await tester.pump();
-        expect(rig.app.passphraseBusy, isTrue);
-        expect(rig.app.hasViewingContext, isFalse);
-        for (var frame = 0; frame < 12; frame++) {
-          await tester.pump(const Duration(milliseconds: 16));
-          expect(find.byType(HomeStatusContent), findsNothing);
-          expect(tester.state(find.byType(HomeContent)), same(state));
-          expect(tester.getRect(_artwork), artwork);
-        }
-        rig.passphrase.selected = WalletContextKind.base;
-        close.complete();
-        for (var frame = 0; frame < 40; frame++) {
-          await tester.pump(const Duration(milliseconds: 16));
-          expect(find.byType(HomeStatusContent), findsNothing);
-          expect(tester.getRect(_artwork), artwork);
-        }
-        expect(rig.app.hasViewingContext, isTrue);
-        expect(rig.app.passphraseBusy, isFalse);
-        expect(find.text('Close now').hitTestable(), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-    );
+    testWidgets('hidden Home badge has no close control $brightness', (
+      tester,
+    ) async {
+      final viewport = (
+        name: 'iOS-375-100-status',
+        size: const Size(375, 812),
+        textScale: 1.0,
+        brightness: brightness,
+      );
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      rig.passphrase.selected = WalletContextKind.passphrase;
+      await rig.app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness, platform: TargetPlatform.iOS),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final artwork = tester.getRect(_artwork);
+      expect(find.text('Close now'), findsNothing);
+      expect(find.textContaining('Closes when'), findsNothing);
+      await tester.tap(find.text('Hidden vault'));
+      await tester.pumpAndSettle();
+      expect(rig.passphrase.closures, isEmpty);
+      expect(rig.app.hasPassphraseWallet, isTrue);
+      expect(tester.getRect(_artwork), artwork);
+      expect(tester.takeException(), isNull);
+    });
   }
 }

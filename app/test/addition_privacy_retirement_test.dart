@@ -219,7 +219,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 160));
       }
       expect(find.byType(StorageScreen), findsNothing);
-      expect(find.byType(HowItWorksScreen), findsOneWidget);
+      expect(find.byType(HowItWorksScreen), findsNothing);
+      expect(rig.app.setupIntroductionPending, isFalse);
       expect(rig.app.recoveryPresentationCovered, isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(rig.app.stage, AppStage.checklist);

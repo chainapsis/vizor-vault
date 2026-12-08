@@ -66,6 +66,7 @@ void main() {
     expect(app.homeShowsPassphraseBadge, isFalse);
     expect(app.homeAccountLabel, 'Account 0');
     expect(passphrase.closures, hasLength(1));
+    expect(app.hiddenBaseProfile, isNull);
     expect(vault.authenticatedInspections, protectedReads);
   });
 
@@ -78,6 +79,7 @@ void main() {
     expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
     expect(app.homeAccountLabel, 'Account 0');
     expect(app.signingAccountLabel, 'Account 0');
+    expect(app.hiddenBaseProfile?.name, 'Daily spending');
     expect(app.homeShowsPassphraseBadge, isTrue);
     await app.closePassphraseWallet();
     expect(app.homeAccountLabel, 'Daily spending');

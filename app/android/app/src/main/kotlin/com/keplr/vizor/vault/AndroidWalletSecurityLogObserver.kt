@@ -34,6 +34,9 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
         val previous = if (call.method == "oneTimeAddressVerificationSet") {
             owner.securityLogOneTimeAddressVerification()
         } else null
+        val previousDelay = if (initial != null && call.method == "autoLockSet") {
+            owner.securityLogAutoLockDelay()
+        } else null
         val delivered = AtomicBoolean()
         return object : MethodChannel.Result {
             override fun success(value: Any?) {
@@ -42,6 +45,7 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
                     val kind = SecurityLogSource.event(
                         call.method, call.arguments, value, previous, metadataChanged,
                         eligibleAtStart = initial != null,
+                        previousDelaySeconds = previousDelay,
                     )
                     val current = if (kind == null || currentOwner == null) null
                     else if (call.method == "finishSharedSpend") {

@@ -1702,14 +1702,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
   }
 
-  private func publishMultiWalletRetirement(_ method: String) {
+  private func publishMultiWalletRetirement(_ method: String, publicFramePainted: Bool = false) {
     precondition(Thread.isMainThread)
     multiWalletMutationLock.lock()
     multiWalletMutationEpoch &+= 1
     let epoch = Int64(multiWalletMutationEpoch)
     multiWalletMutationLock.unlock()
-    privacyCover.require(selectionChanged: true)
-    NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+    if !publicFramePainted || !lifecycleGate.foregroundActive || privacyCover.requiresCover {
+      privacyCover.require(selectionChanged: true)
+      NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+    }
     channel?.invokeMethod(method, arguments: ["version": 1, "epoch": epoch])
   }
 
@@ -3980,7 +3982,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         catch { result(Self.flutterError(code: "invalid_argument", message: "Setup step was not admitted.")) }
       }
     case "beginWalletAddition":
-      guard IOSPresentationRequest.read(call.arguments) else {
+      guard let painted = IOSPresentationRequest.lockWallet(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
       }
       guard let ticket = lifecycleGate.ticketIfActive() else {
@@ -4030,9 +4032,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             result(Self.flutterError(code: failure.channelCode,
               message: "Wallet lock is unavailable now."))
           case .success(false):
-            // Conceal the selected wallet before Rust starts retiring it. The
-            // rendered callback is presentation evidence only, never setup authority.
-            self.publishMultiWalletRetirement("walletAdditionRetired")
+            // Fresh entry may already retain cleared public paint. A required
+            // OS/fault cover still wins; this hint grants no setup authority.
+            self.publishMultiWalletRetirement("walletAdditionRetired", publicFramePainted: painted)
             self.rustQueue.async {
               #if DEBUG
               self.testBeforeWalletAdditionTransfer?()
@@ -4086,11 +4088,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
                 use.close(); root.close()
                 switch transfer {
                 case .success where deliveredCurrent:
+                  self.privacyCover.observeOperationSettlement()
                   result(["version": 1, "status": "locked"])
                 case .success:
                   result(Self.flutterError(code: "vault_inactive",
                     message: "Recovery was interrupted."))
                 case .failure(let error):
+                  self.privacyCover.require(republish: true)
                   let failure = (error as? IOSVaultFailure) ?? .storage
                   result(Self.flutterError(code: failure.channelCode,
                     message: "Wallet lock did not complete."))
@@ -4549,6 +4553,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     guard oneTimeAddressVerification.isInitialized else { return nil }
     return try? oneTimeAddressVerification.read().get()
   }
+
+  func securityLogAutoLockDelay() -> Int? { try? readAutoLockDelay() }
 
   private func avatarContext() -> IOSAvatarContext? {
     guard case .ready(let foreground) = vaultObservationAvailability else { return nil }

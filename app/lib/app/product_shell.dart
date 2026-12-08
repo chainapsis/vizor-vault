@@ -185,6 +185,9 @@ class _ProductShellPage extends StatefulWidget {
 
 class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
+  // Reparent only the public frame; display owners remain purpose scoped.
+  final _setupWordSurfaceKey = GlobalKey();
+  final _phraseWordSurfaceKey = GlobalKey();
   final _scanCardKey = GlobalKey<ScanCardTransitionState>();
   bool _closingScan = false;
   final _responseExitKey = GlobalKey<ScanCardTransitionState>();
@@ -192,6 +195,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Rect? _responseExitPlateBounds;
   bool _closingResponse = false;
   bool _backRunning = false;
+  bool _settingsHasEntered = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
@@ -221,6 +225,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       oldWidget.controller.removeListener(_observeSetup);
       _seenSetupSerial = controller.setupCompletionSerial;
       _entrySerial = 0;
+      _settingsHasEntered = false;
       _showHomeIntroduction = controller.homeIntroductionPending;
       controller.addListener(_observeSetup);
     }
@@ -506,6 +511,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return ('setup-flow', frame);
     }
     return switch (controller.stage) {
+      AppStage.welcome => (
+        AppStage.welcome,
+        controller.showingAdditionIntroduction,
+      ),
       AppStage.checklist => (
         AppStage.checklist,
         controller.setupIntroductionPending,
@@ -618,6 +627,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.backupIntroduction => (
         VaultSemanticIds.screenSetupBackupIntroduction,
         SetupBackupIntroductionScreen(
+          surfaceKey: _setupWordSurfaceKey,
           showBiometricReminder:
               frame.biometricNotice == SetupBiometricNotice.later,
           onShowWords: action(SetupBackupAction.revealWords),
@@ -633,6 +643,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.wordsReady => (
         'vault.wordDisplay.setup',
         SetupWordDisplayScreen(
+          surfaceKey: _setupWordSurfaceKey,
           key: ValueKey((frame.id, frame.generation, frame.revision)),
           client: widget.wordClient!,
           registerWordRetirement: _registerWordRetirement,
@@ -671,6 +682,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       homeKey: _homeKey,
       controller: controller,
       connectionState: widget.connectionState,
+      revealSettings: !_settingsHasEntered,
+      onSettingsEntered: () => _settingsHasEntered = true,
       firstRun: _showHomeIntroduction,
       onDismissIntroduction: () {
         controller.acknowledgeHomeIntroduction();
@@ -804,7 +817,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           identity: _pageIdentity,
           fadePage:
               controller.stage != AppStage.checklist &&
-              controller.stage != AppStage.protection,
+              controller.stage != AppStage.protection &&
+              !controller.showingAdditionIntroduction &&
+              !(controller.section == AppSection.settings &&
+                  (controller.stage == AppStage.shell ||
+                      controller.stage == AppStage.offlineUpdate)),
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
@@ -837,6 +854,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               ),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),
+            AppStage.welcome when controller.showingAdditionIntroduction =>
+              HowItWorksScreen(
+                another: true,
+                onBack: () => unawaited(_goBack()),
+                onContinue: controller.busy
+                    ? null
+                    : controller.continueAdditionIntroduction,
+              ),
             AppStage.welcome => _welcome(),
             AppStage.checklist when controller.setupIntroductionPending =>
               HowItWorksScreen(
@@ -857,6 +882,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   ? ReceiveAddressScreen(controller: controller)
                   : AccountScreen(controller: controller),
             AppStage.phraseView => PhraseScreen(
+              surfaceKey: _phraseWordSurfaceKey,
               controller: controller,
               accountName: controller.accountDisplayName,
               preparing: _phraseGround(),
@@ -991,6 +1017,7 @@ class StorageScreen extends StatelessWidget {
     final explained =
         problem.isPasscodeCaptureRefusal ||
         problem.isPasscodeInactiveRefusal ||
+        problem.isEntryCancelled ||
         problem.kind == VaultProblemKind.networkMismatch ||
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
@@ -1064,10 +1091,14 @@ class MainShell extends StatelessWidget {
     this.firstRun = false,
     this.onDismissIntroduction,
     this.homeKey,
+    this.revealSettings = true,
+    this.onSettingsEntered,
   });
   final Key? homeKey;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
+  final bool revealSettings;
+  final VoidCallback? onSettingsEntered;
 
   final AppController controller;
   final ConnectionStateController? connectionState;
@@ -1078,6 +1109,7 @@ class MainShell extends StatelessWidget {
       color: Theme.of(context).scaffoldBackgroundColor,
       child: VaultSectionStack(
         index: controller.section.index,
+        fadePage: controller.section != AppSection.settings,
         children: [
           Scaffold(
             body: HomeScreen(
@@ -1091,6 +1123,8 @@ class MainShell extends StatelessWidget {
           SettingsScreen(
             controller: controller,
             connectionState: connectionState,
+            revealFirstEntry: revealSettings,
+            onFirstEntry: onSettingsEntered,
           ),
         ],
       ),
@@ -1513,13 +1547,14 @@ class _HomeScreenState extends State<HomeScreen> {
         ));
         final name = controller.homeAccessUnavailable
             ? AppCopy.walletUnavailable
-            : passphrase
-            ? AppCopy.passphraseWallet
-            : controller.homeWalletName;
-        final avatar = passphrase
-            ? const PassphraseWalletAvatar()
-            : controller.homeAvatarReady
-            ? AccountAvatarImage(avatar: controller.homeAvatar, size: 40)
+            : controller.hiddenBaseProfile?.name ?? controller.homeWalletName;
+        final avatar = passphrase || controller.homeAvatarReady
+            ? AccountAvatarImage(
+                avatar: passphrase
+                    ? controller.hiddenBaseProfile?.avatar
+                    : controller.homeAvatar,
+                size: 40,
+              )
             : const SizedBox.shrink();
         final VoidCallback? onSettings =
             controller.busy || _attentionShowing || attention != null
@@ -1530,9 +1565,6 @@ class _HomeScreenState extends State<HomeScreen> {
             : null;
         final VoidCallback? onAddress = enabled
             ? controller.openReceiveAddress
-            : null;
-        final VoidCallback? closePassphrase = passphrase && enabled
-            ? () => unawaited(controller.closePassphraseWallet())
             : null;
         final VoidCallback? warning = showsWarning
             ? () => unawaited(_showConnectionWarning())
@@ -1561,7 +1593,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       onConnect: onConnect,
                       onAddress: onAddress,
                       onScan: enabled ? controller.openUnifiedScan : null,
-                      passphraseClose: closePassphrase,
                       warning: warning,
                       autoShowWarning:
                           observation != null &&
@@ -1586,7 +1617,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   'home-status-scroll',
                   controller.walletPresentationEpoch,
                 )),
-                passphraseClose: closePassphrase,
+                isHidden: passphrase,
                 warning: warning,
                 admittedWithRisk: showsWarning && !connectionBlocked,
                 unavailable: controller.homeAccessUnavailable

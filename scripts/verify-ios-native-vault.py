@@ -38,7 +38,7 @@ MINIMUM_SUITE_PASSES = {
     "RecoveryTests": 77,
     "RunnerTests": 29,
     "ScanPreviewPresentationTests": 14,
-    "SecurityLogTests": 11,
+    "SecurityLogTests": 12,
     "SelectedScanStateTests": 15,
     "SetupFlowTests": 13,
     "SharedSpendTests": 40,
