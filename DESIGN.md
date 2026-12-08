@@ -272,6 +272,17 @@ radius and a 3-point stroke.
   danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
   pressed Offline value. Against the sunken fill, these pairs are respectively
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
+- **Hidden vault identity.** Home and Settings retain the confirmed base vault
+  name and picture as display-only identity while the hidden context is open.
+  Home uses the non-interactive Hidden vault badge with the solid keyhole-safe
+  glyph in its existing 44-point notice row. The Settings profile uses plain
+  Hidden vault text in the same place, size and secondary ink as Name and picture.
+  Keep its layout and height, with no chip, icon or special gap.
+  Settings alone closes the hidden vault. Its Open row uses the symmetric dashed keyhole safe; Close and
+  the badge use its solid form with a transparent keyhole cut-out. Use the
+  existing Swap motion. Both share a 19-point optical box on the 24-point grid,
+  with a 2-point dashed outline that centers one dash on every rounded corner.
+  Scale to the badge's 13-point mark and inherit the current theme's ink.
 - **Glyphs.** Use filled Material Symbols Rounded for matched shared glyphs.
   Use approved vectors for the brand and unmatched glyphs, including the
   scan flashlight. Store the vectors in `design/icons/` and declare their
@@ -855,10 +866,16 @@ design and keep their recovery presentation.
   a network**; admitted reviews put that one-line note directly below their
   amount. Corrective instructions stay in the connection sheet. Preserve
   blocking connection facts and security-log history.
-- The app runs on Zcash Mainnet. Settings has no network selector, and
-  Welcome and Home have no network badge. Keep the verified network fact
-  on transaction and account QR screens where it identifies what is reviewed
-  or disclosed.
+- The app starts on Zcash Mainnet. Settings > Experimental exposes a Testnet
+  switch for an open, idle base vault; disable it while a hidden vault or a
+  request/address/scan is open. State that restarting uses Mainnet while Lock
+  keeps the process choice. Never persist the choice or select it from QR data.
+  When Testnet is active, show a status-only Testnet pill in Home's existing
+  44-point notice row, alongside Hidden vault when both apply. Keep default-size
+  Home at 375×812 without scrolling. The verified network fact remains on review,
+  account QR and address screens.
+- Experimental row icons use the existing warning ink: Testnet uses science,
+  One-time address signing uses counter_1 and Quantum-Safe signing uses shield.
 - Connection gating and its explicit ignore choice follow the
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.

@@ -2015,10 +2015,23 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    internal open fun handleFixtureChannelCall(
+    private fun handleNetworkChannelCall(
         call: MethodCall,
         result: MethodChannel.Result,
-    ): Boolean = false
+    ): Boolean {
+        if (call.method != "networkSwitch") return false
+        val args = call.arguments as? Map<*, *>
+        val target = (args?.get("target") as? Int)?.let { runCatching { VaultNetwork.fromWire(it) }.getOrNull() }
+        val session = PresentationRequest.session(args, setOf("version", "target", "session"))
+            ?.let(PresentationRequest::sessionBytes)
+        if (target == null || session == null || target == VaultNetwork.selected()) {
+            session?.fill(0)
+            result.error("invalid_argument", "Invalid network selection.", null)
+        } else {
+            switchNetwork(target, session, result)
+        }
+        return true
+    }
 
     private var homePresentationEffects: HomePresentationEffects? = null
     private var keyboardFrame: KeyboardFrame? = null
@@ -2143,7 +2156,7 @@ open class MainActivity : FlutterActivity() {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
-                if (handleFixtureChannelCall(call, result)) return@setMethodCallHandler
+                if (handleNetworkChannelCall(call, result)) return@setMethodCallHandler
                 if (handleWalletAvatar(call, result)) return@setMethodCallHandler
                 if (handleQrPreferenceCall(call, result)) return@setMethodCallHandler
                 if (call.method == "readVaultUnlockSettings") {

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -127,7 +128,7 @@ void main() {
               );
               await t.pumpAndSettle();
               expect(
-                find.byType(PassphraseWalletAvatar),
+                find.byType(PassphraseWalletBadge).hitTestable(),
                 badge ? findsOneWidget : findsNothing,
               );
               final request = vaultControl(VaultSemanticIds.actionScanRequest);

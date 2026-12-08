@@ -581,9 +581,12 @@ has no key, deletion, migration, network or retirement authority.
 
 ## One custody record and derived networks
 
-Build one production app without a network build flag. It is Mainnet and has no
-network selector. Only isolated Android/iOS E2E builds may activate Testnet for
-public fixtures. One canonical Mainnet custody record derives both networks by
+Build one production app without a network build flag. It starts on Mainnet;
+Settings > Experimental may explicitly select Testnet for the same open vault.
+The choice is process-only and is never persisted. Disable the switch while a
+hidden vault is open: the current iOS selection gate refuses that context.
+The switch also requires an open, idle viewing session with no live request,
+address or scan owner. One canonical Mainnet custody record derives both networks by
 explicit native ZIP32 intent; QR bytes never select a network or custody
 namespace. Do not inspect, migrate or adopt old Testnet or single-record
 identities. An empty store cannot switch.

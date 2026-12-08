@@ -35,6 +35,7 @@ import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart'
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
@@ -811,7 +812,10 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.text('Testnet'), findsNothing);
+    expect(
+      find.text('Testnet'),
+      kSignerNetwork == 'testnet' ? findsOneWidget : findsNothing,
+    );
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
@@ -1811,7 +1815,10 @@ void main() {
         find.byKey(const ValueKey('home-lock-artwork')),
       );
       expect(account.bottom, lessThanOrEqualTo(hero.top));
-      expect(find.text('Testnet'), findsNothing);
+      expect(
+        find.text('Testnet'),
+        kSignerNetwork == 'testnet' ? findsOneWidget : findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
 
@@ -1976,7 +1983,7 @@ void main() {
       );
       expect(find.text('Network'), findsNothing);
       expect(find.text('Mainnet'), findsNothing);
-      expect(find.text('Testnet'), findsNothing);
+      expect(vaultControl(VaultSemanticIds.settingsTestnet), findsOneWidget);
       expect(
         tester.getRect(profile).bottom,
         lessThan(tester.getRect(about).top),
