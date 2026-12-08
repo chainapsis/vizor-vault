@@ -285,7 +285,7 @@ void main() {
           vault.onConfigureBiometrics = () async {
             confirm(nextEnabled);
           };
-          await _mount(
+          final boundary = await _mount(
             tester,
             (
               name: 'labels',
@@ -300,6 +300,38 @@ void main() {
               .widget<SettingsScreen>(find.byType(SettingsScreen))
               .controller;
           final credential = password ? 'Password' : 'PIN';
+          if (platform == TargetPlatform.android &&
+              const bool.fromEnvironment('VAULT_CAPTURE_UNLOCK_STEPS')) {
+            await Scrollable.ensureVisible(
+              tester.element(
+                vaultControl(VaultSemanticIds.settingsUnlockMethod),
+              ),
+              alignment: .3,
+            );
+            await tester.pumpAndSettle();
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario:
+                  'settings-unlock-${password ? 'password' : 'pin'}-$scale',
+              viewport: (
+                name: '375-android-light',
+                size: const Size(375, 812),
+                textScale: scale,
+                brightness: Brightness.light,
+              ),
+              primaryControls: [
+                VaultSemanticIds.settingsUnlockMethod,
+                VaultSemanticIds.settingsSigning,
+              ],
+              evidence: {'publicFixture': true, 'biometricEnabled': true},
+            );
+            if (const bool.fromEnvironment('VAULT_CAPTURE_ONLY')) {
+              await tester.pumpWidget(const SizedBox.shrink());
+              return;
+            }
+          }
+
           Future<void> expectLabels(String expected) async {
             for (final id in [
               VaultSemanticIds.settingsUnlockMethod,
