@@ -159,17 +159,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(QuizDisplayScreen), findsOneWidget);
       expect(rig.app.setupFlow.publicFrame!.phase, SetupFlowPhase.quizReady);
-      for (var round = 1; round <= 24; round++) {
-        expect(find.text('Select word $round'), findsOneWidget);
-        await tester.tap(vaultControl('vault.quizDisplay.option.1'));
-        await tester.pump();
-        expect(
-          rig.app.setupFlow.publicFrame!.phase,
-          SetupFlowPhase.quizReady,
-          reason: 'Answer feedback cannot enable Save before terminal advance',
-        );
-        await tester.pump(const Duration(milliseconds: 260));
-        await tester.pumpAndSettle();
+      final semantics = tester.ensureSemantics();
+      try {
+        for (var round = 1; round <= 24; round++) {
+          expect(find.bySemanticsLabel('Select word $round'), findsOneWidget);
+          await tester.tap(vaultControl('vault.quizDisplay.option.1'));
+          await tester.pump();
+          expect(
+            rig.app.setupFlow.publicFrame!.phase,
+            SetupFlowPhase.quizReady,
+            reason:
+                'Answer feedback cannot enable Save before terminal advance',
+          );
+          await tester.pump(const Duration(milliseconds: 260));
+          await tester.pumpAndSettle();
+        }
+      } finally {
+        semantics.dispose();
       }
       expect(words.answers, 24);
       expect(words.advances, 25);

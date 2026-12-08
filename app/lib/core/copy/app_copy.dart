@@ -38,6 +38,7 @@ abstract final class AppCopy {
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',
     AppMessage.passphraseExpired =>
       'Opening expired. Enter the passphrase again to start over.',
+    AppMessage.closeHiddenVaultFirst => 'Close the hidden vault first',
     AppMessage.passphraseUnavailable =>
       'Hidden vaults are unavailable on this phone.',
     AppMessage.walletChangeFailed => 'The wallet could not be changed. Close and reopen the app before continuing.',

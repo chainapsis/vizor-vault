@@ -214,12 +214,18 @@ struct IOSSecurityLogTicket {
 }
 enum IOSSecurityLogSource {
   static let methods: Set<String> = ["finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
-    "qrAutoCloseSet", "oneTimeAddressVerificationSet", "launchVaultPasscodeChange", "configureVaultBiometrics"]
-  static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true) -> IOSSecurityEventKind? {
+    "qrAutoCloseSet", "oneTimeAddressVerificationSet", "autoLockSet", "launchVaultPasscodeChange", "configureVaultBiometrics"]
+  static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true, previousDelaySeconds: Int? = nil) -> IOSSecurityEventKind? {
     guard eligibleAtStart else { return nil }
     guard let value = response as? [String: Any] else { return nil }
     let args = arguments as? [String: Any]
     switch method {
+    case "autoLockSet":
+      guard let previousDelaySeconds, [0, 30, 60].contains(previousDelaySeconds),
+            let requested = IOSPresentationRequest.autoLockSet(arguments),
+            IOSPresentationRequest.autoLockSet(response) == requested,
+            requested != previousDelaySeconds else { return nil }
+      return .settings
     case "finishSharedSpend": return value["phase"] as? String == "response" ? .signed : nil
     case "vaultPresentationWrite", "vaultAvatarWrite": return metadataChanged && value["version"] as? Int == 2 && value["session"] is String ? .settings : nil
     case "launchVaultPasscodeChange": return value["status"] as? String == "changed" ? .settings : nil

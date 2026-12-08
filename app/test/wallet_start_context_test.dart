@@ -68,9 +68,11 @@ void main() {
     );
     await app.refreshInventory();
     expect(app.setupMetadata, same(_base));
+    final readsBeforeOpen = metadata.reads;
     await app.openPassphraseWallet();
+    expect(metadata.reads, readsBeforeOpen);
     expect(app.hasPassphraseWallet, isTrue);
-    expect(app.setupMetadataKnown, isTrue);
+    expect(app.setupMetadataKnown, isFalse);
     expect(app.setupMetadata, isNull);
     final readsBeforeClose = metadata.reads;
     await app.closePassphraseWallet();
@@ -113,7 +115,7 @@ void main() {
       expect(app.hasPassphraseWallet, isTrue);
       delayed.complete(_base);
       await Future<void>.delayed(Duration.zero);
-      expect(app.setupMetadataKnown, isTrue);
+      expect(app.setupMetadataKnown, isFalse);
       expect(app.setupMetadata, isNull);
       await app.closePassphraseWallet();
       expect(app.setupMetadata, same(_base));

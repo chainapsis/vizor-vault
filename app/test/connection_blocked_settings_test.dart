@@ -1,4 +1,7 @@
 import 'dart:ui' show Tristate;
+import 'dart:async';
+
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +21,44 @@ import 'support/vault_semantic_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+  test(
+    'connection arrival does not cancel an already admitted hidden opening',
+    () async {
+      final service = ConnectionFake();
+      final connections = ConnectionStateController(service)
+        ..onLifecycle(AppLifecycleState.resumed);
+      final rig = RetirementRig(connections: connections);
+      addTearDown(() async {
+        await rig.dispose();
+        connections.dispose();
+      });
+      await connections.refresh();
+      await rig.app.refreshInventory();
+      final pending = Completer<PassphraseOutcome>();
+      rig.passphrase.onLaunch = () => pending.future;
+      final opening = rig.app.openPassphraseWallet();
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.passphrase.launches, hasLength(1));
+      service.result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.off,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      );
+      await connections.refresh();
+      expect(rig.app.homeConnectionBlocked, isTrue);
+      expect(rig.passphrase.cancellations, isEmpty);
+      rig.passphrase.selected = WalletContextKind.passphrase;
+      pending.complete(PassphraseOutcome.opened);
+      await opening;
+      expect(rig.app.hasPassphraseWallet, isTrue);
+      await rig.app.closePassphraseWallet();
+      expect(rig.app.hasPassphraseWallet, isFalse);
+      expect(rig.passphrase.closures, hasLength(1));
+    },
+  );
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
       '$platform blocked Settings rows explain without opening secrets',
@@ -59,6 +100,7 @@ void main() {
           for (final id in [
             VaultSemanticIds.settingsConnectWallet,
             VaultSemanticIds.phraseEntry,
+            VaultSemanticIds.passphraseEntry,
           ]) {
             final row = vaultControl(id);
             expect(row, findsOneWidget);
@@ -82,6 +124,39 @@ void main() {
             await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
             await tester.pumpAndSettle();
           }
+          await tester.runAsync(rig.app.openPassphraseWallet);
+          expect(rig.passphrase.launches, isEmpty);
+          service.result = quietConnections;
+          await connections.refresh();
+          await tester.runAsync(rig.app.openPassphraseWallet);
+          service.result = const ConnectionObservation(
+            support: ConnectionSupport.observed,
+            airplaneMode: ConnectionSetting.off,
+            wifi: ConnectionSetting.on,
+            bluetooth: ConnectionSetting.off,
+            locationServices: ConnectionSetting.off,
+            usbDebugging: UsbDebuggingSetting.unknown,
+          );
+          await connections.refresh();
+          await tester.pumpAndSettle();
+          expect(rig.app.homeConnectionBlocked, isTrue);
+          expect(rig.app.hasPassphraseWallet, isTrue);
+          final close = vaultControl(VaultSemanticIds.passphraseEntry);
+          await tester.ensureVisible(close);
+          await tester.pumpAndSettle();
+          expect(find.text('Close hidden vault'), findsOneWidget);
+          expect(
+            tester
+                .getSemantics(close)
+                .getSemanticsData()
+                .flagsCollection
+                .isEnabled,
+            Tristate.isTrue,
+          );
+          await tester.tap(close);
+          await tester.pumpAndSettle();
+          expect(rig.passphrase.closures, hasLength(1));
+          expect(rig.app.hasPassphraseWallet, isFalse);
           rig.app.ignoreHomeConnectionWarning(
             walletEpoch: rig.app.walletPresentationEpoch,
           );
@@ -89,6 +164,7 @@ void main() {
           for (final id in [
             VaultSemanticIds.settingsConnectWallet,
             VaultSemanticIds.phraseEntry,
+            VaultSemanticIds.passphraseEntry,
           ]) {
             final row = vaultControl(id);
             await tester.ensureVisible(row);

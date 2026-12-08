@@ -219,6 +219,12 @@ final class VaultUnlockSettings {
   final bool biometricAvailable;
 
   String get credentialLabel => usesPassword ? 'Password' : 'PIN';
+
+  String get methodLabel => _credentialSteps(
+    credentialLabel,
+    biometricName,
+    thenBiometrics: biometricEnabled,
+  );
 }
 
 enum VaultSigningPolicy { credential, credentialThenBiometrics }
@@ -242,10 +248,18 @@ final class VaultSigningSettings {
 
   String get credentialLabel => usesPassword ? 'Password' : 'PIN';
 
-  String get policyLabel => policy == VaultSigningPolicy.credential
-      ? credentialLabel
-      : '$credentialLabel, then $biometricName';
+  String get policyLabel => _credentialSteps(
+    credentialLabel,
+    biometricName,
+    thenBiometrics: policy == VaultSigningPolicy.credentialThenBiometrics,
+  );
 }
+
+String _credentialSteps(
+  String credential,
+  String biometric, {
+  required bool thenBiometrics,
+}) => thenBiometrics ? '$credential, then $biometric' : credential;
 
 abstract interface class VaultClient {
   Future<void> verifyNetwork();
@@ -253,7 +267,9 @@ abstract interface class VaultClient {
   Future<bool> capacityReached();
   Future<VaultEntryResult> inspect();
   Future<void> lockWallet({bool publicFramePainted = false});
-  Future<WalletAdditionResult> beginWalletAddition();
+  Future<WalletAdditionResult> beginWalletAddition({
+    bool publicFramePainted = false,
+  });
   Future<PasscodeChangeOutcome> changePasscode(String id);
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id);
   Future<VaultUnlockSettings> readUnlockSettings();
@@ -329,11 +345,13 @@ class PlatformVaultClient implements VaultClient {
   }
 
   @override
-  Future<WalletAdditionResult> beginWalletAddition() async {
+  Future<WalletAdditionResult> beginWalletAddition({
+    bool publicFramePainted = false,
+  }) async {
     try {
       final result = await _channel.invokeMapMethod<String, dynamic>(
         'beginWalletAddition',
-        const {'version': 1},
+        {'version': 1, if (publicFramePainted) 'publicFramePainted': true},
       );
       if (result == null ||
           result.length != 2 ||

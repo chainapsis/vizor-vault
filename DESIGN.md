@@ -272,6 +272,26 @@ radius and a 3-point stroke.
   danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
   pressed Offline value. Against the sunken fill, these pairs are respectively
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
+- **Unavailable Settings rows.** Keep hidden-vault restrictions in place at
+  40% opacity, including danger ink. A tap explains Close the hidden vault first.
+  Do not load or display base-vault security values while hidden. Network-blocked
+  Open uses the connection notice and ignored-risk policy; Close stays available.
+  A full five-slot inventory dims Add. Temporary busy states retain resting ink.
+  Unlock method and Ask before signing share the same wrapping value layout and
+  credential/biometric step wording. At standard text size reserve each full title
+  before wrapping its value; large text may stack the pair. The inner credential-change
+  value stays plain. Hidden contexts omit the base-vault removal footer.
+- **Hidden vault identity.** Home and Settings retain the confirmed base vault
+  name and picture as display-only identity while the hidden context is open.
+  Home uses the non-interactive Hidden vault badge with the solid keyhole-safe
+  glyph in its existing 44-point notice row. The Settings profile uses plain
+  Hidden vault text in the same place, size and secondary ink as Name and picture.
+  Keep its layout and height, with no chip, icon or special gap.
+  Settings alone closes the hidden vault. Its Open row uses the symmetric dashed keyhole safe; Close and
+  the badge use its solid form with a transparent keyhole cut-out. Use the
+  existing Swap motion. Both share a 19-point optical box on the 24-point grid,
+  with a 2-point dashed outline that centers one dash on every rounded corner.
+  Scale to the badge's 13-point mark and inherit the current theme's ink.
 - **Glyphs.** Use filled Material Symbols Rounded for matched shared glyphs.
   Use approved vectors for the brand and unmatched glyphs, including the
   scan flashlight. Store the vectors in `design/icons/` and declare their
@@ -356,7 +376,8 @@ curve is `(0.77, 0, 0.175, 1)`. The spring uses unit mass, damping ratio
 1 and a 0.4 s response. Use Reveal for entrance, Swap for sequential label
 changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
-the platform HapticFeedback API.
+the platform HapticFeedback API. StepScaffold can disable heading reveal
+separately from content reveal when a frame persists across an in-place update.
 
 ResultBadge keeps a fixed circle: its fill fades over Quick, a transient
 1.6-point perimeter draws over Base and fades away by Entrance, and its existing
@@ -453,6 +474,9 @@ masks in the same option geometry, without word labels or option action ids.
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.
+Keep Settings navigation chrome fully opaque on entry and return, including
+About and update pages. Reveal Settings content only on its first entry;
+returning from a pushed page or switching back does not replay that Reveal.
 Stagger separate header, body and action regions when the screen uses them.
 Keep the setup canvas opaque and the progress value continuous within the
 same setup. Reduce Motion removes travel and stagger, allowing a short fade
@@ -461,7 +485,7 @@ or an immediate change.
 Keep Home still and fully opaque when Scan opens and closes. Fade the scrim and
 card together using ease-in-out on entry and Flutter easeOut on remaining
 progress during return. Rebuilding the shell after concealment must not replay
-a Home fade; actual Home/Settings section switches retain their entrance.
+a Home fade; actual Home section switches retain their entrance.
 Request and address scanner chrome share one 800 ms entry clock: brackets settle from
 1.15 scale over 80–576 ms, the prompt fades and rises 6 points over 260–640 ms,
 and safety/Cancel fades and rises 12 points over 320–720 ms. Looking brackets
@@ -634,7 +658,7 @@ scaffold under the same native owner. Render only fixed decorative placeholders
 before Show words. Authorized W uses the shared Flutter scaffold and a read-only
 dark card with all 24 numbered cells, reflowing from three to one column with
 available width and text scale. Keep word styling and the full warning; expose
-only Word 1–24 semantics and the public accessibility privacy notice. Hide/Back
+only Word 1–24 semantics and the public accessibility privacy notice on the card. Hide/Back
 and Continue dispose before native cleanup or Q handoff, with no snapshot or
 outgoing reveal. Quiz choices use the same Security exception; draft authority and proof stay
 native. Restore keeps its
@@ -799,6 +823,11 @@ design and keep their recovery presentation.
   retaining the exact outcome text, setup actions and any exposure-guide row.
   Welcome with only an explicit Back action keeps its existing responsive
   artwork, text and action layout.
+  After cancelling a claimed additional-vault setup, Create or Import requires
+  fresh credential entry and then continues to the chosen Prepare flow without
+  showing Home. Keep the cleared submitted PIN/password presentation through
+  that transition, including filled public PIN dots; do not insert waiting or
+  logo pages. Preserve the existing entry-presentation timeout and failure UI.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading

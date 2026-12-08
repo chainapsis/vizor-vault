@@ -3,6 +3,7 @@ package com.keplr.vizor.vault
 import android.os.Looper
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -58,6 +59,75 @@ class CredentialWorkSecurityLogTest {
         var events: List<SecurityLogEvent>? = null
         log.readAsync(ByteArray(16) { 11 }, "0100000000000000") { events = it.getOrThrow() }
         return checkNotNull(events).map { it.kind }
+    }
+
+    private fun autoLockStore() = AndroidVaultPresentationStore(VaultNamespace.directory(
+        driver.activity.applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1"))
+
+    @Test fun autoLockChannelRecordsChangedPersistedValuesButNotReadsNoOpsOrInvalidWrites() {
+        AndroidAutoLock.write(autoLockStore(), 30)
+        val codec = StandardMethodCodec.INSTANCE
+        fun call(method: String, arguments: Any?): Any? {
+            var response: Any? = null
+            WorkDartExecutor.messenger.handlers.getValue("com.keplr.vizor.vault/native").onMessage(
+                codec.encodeMethodCall(MethodCall(method, arguments)).apply { flip() },
+            ) { encoded ->
+                response = try { codec.decodeEnvelope(checkNotNull(encoded).duplicate().apply { flip() }) }
+                    catch (error: io.flutter.plugin.common.FlutterException) { error.code }
+            }
+            return response
+        }
+        for (delay in listOf(60, 60, 0, 30)) {
+            val packet = mapOf("version" to 1, "delaySeconds" to delay)
+            assertEquals(packet, call("autoLockSet", packet))
+            assertEquals(delay, autoLockStore().readAutoLockDelay())
+        }
+        assertEquals(mapOf("version" to 1, "delaySeconds" to 30), call("autoLockRead", mapOf("version" to 1)))
+        assertEquals("invalid_argument", call("autoLockSet", mapOf("version" to 1, "delaySeconds" to true)))
+        assertEquals(List(3) { SecurityEventKind.SETTINGS }, events())
+    }
+
+    @Test fun autoLockObserverRejectsHiddenReplacedClosedBackgroundAndFailedCompletions() {
+        for (change in listOf("hiddenAtStart", "hiddenAtEnd", "wallet", "session", "closed", "background", "error")) {
+            WorkNativeBridge.context = 1; WorkNativeBridge.session = 1; WorkNativeBridge.wallet = 11
+            ReflectionHelpers.setField(driver.activity, "isForeground", true)
+            AndroidAutoLock.write(autoLockStore(), 30)
+            if (change == "hiddenAtStart") WorkNativeBridge.context = 2
+            val packet = mapOf("version" to 1, "delaySeconds" to 60)
+            var deliveries = 0
+            val reply = object : MethodChannel.Result {
+                override fun success(result: Any?) { deliveries++ }
+                override fun error(code: String, message: String?, details: Any?) { deliveries++ }
+                override fun notImplemented() = fail("Expected completion")
+            }
+            val wrapped = AndroidWalletSecurityLogObserver(driver.activity).wrap(MethodCall("autoLockSet", packet), reply)
+            AndroidAutoLock.write(autoLockStore(), 60)
+            when (change) {
+                "hiddenAtStart" -> WorkNativeBridge.context = 1
+                "hiddenAtEnd" -> WorkNativeBridge.context = 2
+                "wallet" -> WorkNativeBridge.wallet = 12
+                "session" -> WorkNativeBridge.session = 2
+                "closed" -> WorkNativeBridge.context = 0
+                "background" -> ReflectionHelpers.setField(driver.activity, "isForeground", false)
+            }
+            if (change == "error") wrapped.error("auto_lock_unavailable", null, null) else wrapped.success(packet)
+            assertEquals(1, deliveries)
+            assertTrue(change, events().isEmpty())
+        }
+    }
+
+    @Test fun autoLockObserverWritesOnlyOnceForDuplicateSuccess() {
+        AndroidAutoLock.write(autoLockStore(), 30)
+        val packet = mapOf("version" to 1, "delaySeconds" to 60)
+        val reply = object : MethodChannel.Result {
+            override fun success(result: Any?) {}
+            override fun error(code: String, message: String?, details: Any?) = fail(code)
+            override fun notImplemented() = fail("Expected completion")
+        }
+        val wrapped = AndroidWalletSecurityLogObserver(driver.activity).wrap(MethodCall("autoLockSet", packet), reply)
+        AndroidAutoLock.write(autoLockStore(), 60)
+        wrapped.success(packet); wrapped.success(packet)
+        assertEquals(listOf(SecurityEventKind.SETTINGS), events())
     }
 
     @Test fun directBiometricCompletionWritesExactlyOneSettingsEvent() {

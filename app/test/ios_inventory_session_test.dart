@@ -330,7 +330,12 @@ void main() {
         vault.onInspect = () async => throw NativeFailure(failure);
         await app.refreshInventory();
         expect(app.stage, AppStage.storageBlocked);
-        expect(app.storageProblem.title, 'Storage could not be checked');
+        expect(
+          app.storageProblem.title,
+          failure == 'vault_cancelled'
+              ? 'Enter this vault’s PIN or password'
+              : 'Storage could not be checked',
+        );
         expect(vault.authenticatedInspections, 1);
 
         app.onLifecycle(AppLifecycleState.inactive);
@@ -346,6 +351,20 @@ void main() {
       },
     );
   }
+
+  test('a cancelled entry cannot hide a later passive storage failure', () async {
+    vault.onInspect = () async => throw const NativeFailure('vault_cancelled');
+    await app.refreshInventory();
+    expect(app.storageProblem.isEntryCancelled, isTrue);
+    expect(app.storageProblem.entryInspectionCode, 'vault_cancelled');
+    expect(app.storageProblem.requiresRestart, isFalse);
+    vault.onInventory = () async => throw const NativeFailure('vault_storage');
+    await app.refreshInventory();
+    expect(app.storageProblem.entryInspectionCode, 'vault_cancelled');
+    expect(app.storageProblem.isEntryCancelled, isFalse);
+    expect(app.storageProblem.requiresRestart, isTrue);
+    expect(app.storageProblem.title, 'Storage could not be checked');
+  });
 
   test('cold prompt completion stays covered until the host resumes', () async {
     final result = Completer<VaultInventory>();
