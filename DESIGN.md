@@ -1092,7 +1092,10 @@ design and keep their recovery presentation.
   applicable. Signed labels use the existing positive ink in both themes.
   When timer and Sapling warning appear together at ordinary text sizes,
   measure all that chrome and let only the plate yield enough room to keep
-  it above Done without scrolling. Metadata remains scrollable on constrained layouts.
+  it above Done without scrolling. Preserve the 272pt compact minimum (or
+  the available width when narrower); when the complete chrome cannot fit
+  above that minimum, scroll the heading and metadata instead of collapsing
+  the code.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.

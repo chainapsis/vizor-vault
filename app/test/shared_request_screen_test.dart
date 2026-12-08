@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/design/widgets/badge_note.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/core/native/custody_fault.dart';
@@ -1396,6 +1397,88 @@ void main() {
         }
       },
     );
+  }
+
+  for (final size in [
+    const Size(600, 400),
+    const Size(375, 568),
+    const Size(375, 812),
+  ]) {
+    testWidgets('timed Sapling response keeps a compact QR at $size', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, (
+        name: 'compact-response',
+        size: size,
+        textScale: 1.0,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      final native = jsonDecode(
+        File(
+          '../fixtures/app/sapling-payment-external-ironwood-native-review.json',
+        ).readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ...native,
+          'operation_id': id,
+          'review_binding': sharedSpendFixtureHandle,
+        },
+      );
+      service.installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+        now: () => Duration.zero,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: controller.close,
+            cameraBuilder: _CameraPreview().build,
+            presentationService: _PresentationService(),
+          ),
+        ),
+      );
+      service.emitScanReady(controller.operationId!);
+      await _finishScanCompletion(tester);
+      await controller.approve();
+      await _pumpFrames(tester, count: 12);
+      expect(controller.phase, RequestPhase.responded);
+      final plate = find.byKey(const ValueKey('qr-plate-square'));
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      if (size.height < 812) {
+        expect(tester.getSize(plate).width, 272);
+        expect(scroll.position.maxScrollExtent, greaterThan(0));
+        await tester.ensureVisible(find.byType(BadgeNote));
+        await _pumpFrames(tester);
+      } else {
+        expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
+        expect(scroll.position.maxScrollExtent, 0);
+      }
+      final warning = tester.getRect(find.byType(BadgeNote));
+      final viewport = tester.getRect(find.byType(Scrollable).first);
+      expect(warning.bottom, lessThanOrEqualTo(viewport.bottom + 0.01));
+      expect(
+        find.text(ScreenCopy.saplingResponseViewingWarning),
+        findsOneWidget,
+      );
+      expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   }
 
   for (final kind in ['migration', 'shielding', 'internal']) {
@@ -4165,12 +4248,19 @@ void main() {
               findsOneWidget,
             );
             expect(find.text(instruction), findsOneWidget);
-            final plate = tester.getRect(
-              find.byKey(const ValueKey('qr-plate-square')),
-            );
+            final plateFinder = find.byKey(const ValueKey('qr-plate-square'));
+            var plate = tester.getRect(plateFinder);
             final scroll = tester.getRect(find.byType(Scrollable).first);
-            expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
-            expect(plate.top, greaterThanOrEqualTo(scroll.top));
+            if (plate.bottom > scroll.bottom || plate.top < scroll.top) {
+              await tester.ensureVisible(plateFinder);
+              await _pumpFrames(tester);
+              plate = tester.getRect(plateFinder);
+            }
+            expect(plate.width, greaterThanOrEqualTo(272));
+            if (plate.height <= scroll.height) {
+              expect(plate.bottom, lessThanOrEqualTo(scroll.bottom + 0.01));
+              expect(plate.top, greaterThanOrEqualTo(scroll.top - 0.01));
+            }
             final exitLabel = more ? ScreenCopy.signNextRound : ScreenCopy.done;
             expect(find.text(exitLabel).hitTestable(), findsOneWidget);
             expect(find.text(ScreenCopy.done).hitTestable(), findsOneWidget);

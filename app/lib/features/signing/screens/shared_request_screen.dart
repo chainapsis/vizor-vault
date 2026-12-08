@@ -1587,7 +1587,9 @@ class _ResponseQrContentBox extends RenderBox
         _availableHeight -
         heading.size.height -
         (_fitDetails ? _controlsHeight + details.size.height : 0);
-    final side = math.min(math.min(327.0, width), math.max(0.0, remaining));
+    final largest = math.min(327.0, width);
+    final minimum = math.min(VaultQrPlate.responseSide, largest);
+    final side = remaining.clamp(minimum, largest).toDouble();
     qr.layout(
       BoxConstraints.tightFor(width: width, height: side + _controlsHeight),
       parentUsesSize: true,
