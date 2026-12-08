@@ -11,8 +11,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
-    MAX_ENVELOPE_BYTES, NetworkId, PoolId, ReassemblyLifetime, RequestDigest, RequestId,
-    STANDARD_UR_ADMISSION, UrFragmentEncoder, UrMessageType, domain_hash,
+    MAX_ENVELOPE_BYTES, MAX_UR_FRAGMENT_BYTES, NetworkId, PoolId, ReassemblyLifetime,
+    RequestDigest, RequestId, STANDARD_UR_ADMISSION, UrFragmentEncoder, UrMessageType, domain_hash,
     map_cbor::{Schema, fields},
     map_codec::{
         array_values, bytes, digest, fixed, key, read_signatures, signatures as write_signatures,
@@ -462,6 +462,7 @@ pub enum PqTransparentReceiveStatus<T> {
 /// Reassembles one post-quantum family. Any error clears the pending session.
 pub struct PqTransparentReassembler<T> {
     inner: BoundedUrReassembler,
+    uppercase: bool,
     decode: fn(&[u8]) -> Result<T, Error>,
 }
 
@@ -493,6 +494,7 @@ impl<T> PqTransparentReassembler<T> {
     ) -> Self {
         Self {
             inner: BoundedUrReassembler::new(lifetime, STANDARD_UR_ADMISSION).with_family(family),
+            uppercase: family.is_uppercase(),
             decode,
         }
     }
@@ -508,6 +510,12 @@ impl<T> PqTransparentReassembler<T> {
         fragment: &str,
         now: Duration,
     ) -> Result<PqTransparentReceiveStatus<T>, Error> {
+        // A longer fragment is refused without a copy.
+        let lowercase = (self.uppercase
+            && fragment.starts_with("UR:")
+            && fragment.len() <= MAX_UR_FRAGMENT_BYTES)
+            .then(|| Zeroizing::new(fragment.to_ascii_lowercase()));
+        let fragment = lowercase.as_ref().map_or(fragment, |text| text.as_str());
         self.inner
             .receive(fragment, now, self.decode)
             .map(|status| match status {

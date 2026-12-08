@@ -20,6 +20,9 @@ const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 2;
 
 pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
 pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
+/// Post-quantum responses are uppercase, so 600 bytes take no more modules than
+/// 400 bytes of another response.
+pub(super) const PQ_RESPONSE_FRAGMENT_BYTES: usize = 600;
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
 pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
@@ -246,7 +249,7 @@ pub(crate) fn signing_round_response_geometry(
         .map_err(|_| StableError::TransportLimit)?;
     let canonical_bytes = canonical.len();
     drop(canonical);
-    response_geometry(canonical_bytes, &|size| {
+    response_geometry(canonical_bytes, SPEND_RESPONSE_FRAGMENT_BYTES, &|size| {
         UrFragmentEncoder::for_signing_round_response(response, size)
     })
 }
@@ -259,7 +262,7 @@ pub(crate) fn pq_transparent_response_geometry(
         .encode()
         .map_err(|_| StableError::TransportLimit)?
         .len();
-    response_geometry(canonical_bytes, &|size| {
+    response_geometry(canonical_bytes, PQ_RESPONSE_FRAGMENT_BYTES, &|size| {
         UrFragmentEncoder::for_pq_transparent_response(response, size)
     })
 }
@@ -272,17 +275,17 @@ pub(crate) fn pq_keys_response_geometry(
         .encode()
         .map_err(|_| StableError::TransportLimit)?
         .len();
-    response_geometry(canonical_bytes, &|size| {
+    response_geometry(canonical_bytes, PQ_RESPONSE_FRAGMENT_BYTES, &|size| {
         UrFragmentEncoder::for_pq_keys_response(response, size)
     })
 }
 
 fn response_geometry(
     canonical_bytes: usize,
+    fragment_bytes: usize,
     encoder: ResponseEncoder<'_>,
 ) -> Result<SigningRoundResponseGeometry, StableError> {
-    let mut encoder =
-        encoder(SPEND_RESPONSE_FRAGMENT_BYTES).map_err(|_| StableError::TransportLimit)?;
+    let mut encoder = encoder(fragment_bytes).map_err(|_| StableError::TransportLimit)?;
     let fragment_count = encoder.fragment_count();
     if fragment_count > MAX_SIGNING_ROUND_RESPONSE_FRAMES {
         return Err(StableError::TransportLimit);
@@ -367,10 +370,11 @@ pub(crate) fn pq_response_display(
 /// cycle's indices or the response handle. Equal-sized single cycles are omitted.
 pub(crate) fn signing_round_response_slot(
     canonical_bytes: usize,
+    fragment_bytes: usize,
     mut index: usize,
 ) -> Option<(usize, usize, usize)> {
     let mut previous_count = 0;
-    for piece_size in [SPEND_RESPONSE_FRAGMENT_BYTES, 200, 100] {
+    for piece_size in [fragment_bytes, 200, 100] {
         let count = canonical_bytes.div_ceil(piece_size);
         if count > vault_protocol::MAX_FRAGMENT_COUNT as usize {
             break;
@@ -391,7 +395,7 @@ pub(crate) fn signing_round_response_frame(
     expected: SigningRoundResponseGeometry,
     index: usize,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    response_frame(expected, index, &|size| {
+    response_frame(expected, SPEND_RESPONSE_FRAGMENT_BYTES, index, &|size| {
         UrFragmentEncoder::for_signing_round_response(response, size)
     })
 }
@@ -401,7 +405,7 @@ pub(crate) fn pq_transparent_response_frame(
     expected: SigningRoundResponseGeometry,
     index: usize,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    response_frame(expected, index, &|size| {
+    response_frame(expected, PQ_RESPONSE_FRAGMENT_BYTES, index, &|size| {
         UrFragmentEncoder::for_pq_transparent_response(response, size)
     })
 }
@@ -411,18 +415,20 @@ pub(crate) fn pq_keys_response_frame(
     expected: SigningRoundResponseGeometry,
     index: usize,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    response_frame(expected, index, &|size| {
+    response_frame(expected, PQ_RESPONSE_FRAGMENT_BYTES, index, &|size| {
         UrFragmentEncoder::for_pq_keys_response(response, size)
     })
 }
 
 fn response_frame(
     expected: SigningRoundResponseGeometry,
+    fragment_bytes: usize,
     index: usize,
     encoder: ResponseEncoder<'_>,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    let (piece_size, count, index) = signing_round_response_slot(expected.canonical_bytes, index)
-        .ok_or(StableError::InvalidInput)?;
+    let (piece_size, count, index) =
+        signing_round_response_slot(expected.canonical_bytes, fragment_bytes, index)
+            .ok_or(StableError::InvalidInput)?;
     let mut encoder = encoder(piece_size).map_err(|_| StableError::TransportLimit)?;
     if encoder.fragment_count() != count {
         return Err(StableError::TransportLimit);
@@ -435,7 +441,7 @@ fn response_frame(
         );
         if current == index {
             let frame = signing_round_qr_frame(&fragment)?;
-            if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
+            if piece_size == fragment_bytes && frame.side > expected.max_side {
                 return Err(StableError::TransportLimit);
             }
             return Ok(frame);
@@ -527,15 +533,22 @@ mod tests {
         let bytes = SPEND_RESPONSE_FRAGMENT_BYTES * MAX_SIGNING_ROUND_RESPONSE_FRAMES;
         for (start, size, count) in [(0, 400, 32), (32, 200, 64), (96, 100, 128)] {
             assert_eq!(
-                signing_round_response_slot(bytes, start),
+                signing_round_response_slot(bytes, SPEND_RESPONSE_FRAGMENT_BYTES, start),
                 Some((size, count, 0))
             );
             assert_eq!(
-                signing_round_response_slot(bytes, start + count - 1),
+                signing_round_response_slot(
+                    bytes,
+                    SPEND_RESPONSE_FRAGMENT_BYTES,
+                    start + count - 1
+                ),
                 Some((size, count, count - 1))
             );
         }
-        assert_eq!(signing_round_response_slot(bytes, 224), None);
+        assert_eq!(
+            signing_round_response_slot(bytes, SPEND_RESPONSE_FRAGMENT_BYTES, 224),
+            None
+        );
     }
 
     #[test]
@@ -558,14 +571,25 @@ mod tests {
             let response = PqTransparentResponse::new(&request, vec![signature]).unwrap();
             let geometry = pq_transparent_response_geometry(&response).unwrap();
             assert_eq!(geometry.canonical_bytes, 7_890);
-            assert_eq!(geometry.fragment_count, 20);
+            assert_eq!(geometry.fragment_count, 14);
             assert!(geometry.canonical_bytes <= MAX_SIGNING_ROUND_RESPONSE_BYTES);
             assert!(geometry.fragment_count <= MAX_SIGNING_ROUND_RESPONSE_FRAMES);
-            assert!(geometry.max_side > 0 && geometry.max_side <= MAX_SIDE);
+            // No denser than 400 bytes of the same text in lowercase.
+            let mut encoder = UrFragmentEncoder::for_pq_transparent_response(
+                &response,
+                SPEND_RESPONSE_FRAGMENT_BYTES,
+            )
+            .unwrap();
+            let lowercase = encoder.next_fragment().unwrap().to_ascii_lowercase();
+            assert!(geometry.max_side <= signing_round_qr_frame(&lowercase).unwrap().side);
             // Both coarser cycles remain available.
-            for (start, size, count) in [(0, 400, 20), (20, 200, 40), (60, 100, 79)] {
+            for (start, size, count) in [(0, 600, 14), (14, 200, 40), (54, 100, 79)] {
                 assert_eq!(
-                    signing_round_response_slot(geometry.canonical_bytes, start),
+                    signing_round_response_slot(
+                        geometry.canonical_bytes,
+                        PQ_RESPONSE_FRAGMENT_BYTES,
+                        start
+                    ),
                     Some((size, count, 0))
                 );
             }

@@ -496,6 +496,36 @@ fn both_families_cross_the_ur_transport_and_no_other_reader_takes_them() {
     }
     assert_eq!(received, Some(response));
 
+    // A response is uppercase, and a receiver takes either case.
+    assert!(
+        out.iter()
+            .all(|frame| frame.starts_with("ur:vv-pq-request/"))
+    );
+    assert!(back.iter().all(|frame| !frame.contains(char::is_lowercase)));
+    let lowercase: Vec<String> = back.iter().map(|frame| frame.to_lowercase()).collect();
+    let mut receiver = PqTransparentReassembler::responses(ReassemblyLifetime::Timed);
+    let complete = lowercase.iter().any(|frame| {
+        let status = receiver.receive(frame, Duration::ZERO).unwrap();
+        matches!(status, PqTransparentReceiveStatus::Complete(_))
+    });
+    assert!(complete);
+    assert_eq!(
+        receiver.receive(&"UR:VV-PQ-RESPONSE/".repeat(300), Duration::ZERO),
+        Err(Error::UrFragmentTooLarge(5_400))
+    );
+    let mut receiver = PqTransparentReassembler::requests(ReassemblyLifetime::Timed);
+    assert_eq!(
+        receiver.receive(&out[0].to_uppercase(), Duration::ZERO),
+        Err(Error::UnsupportedRequest)
+    );
+    for other in [
+        "UR:VV-PQ-REQUEST/A",
+        "UR:VV-ROUND-RESPONSE/A",
+        "Ur:vv-pq-response/a",
+    ] {
+        assert_eq!(ur_message_type(other), UrMessageType::Unknown);
+    }
+
     let mut requests = PqTransparentReassembler::requests(ReassemblyLifetime::Untimed);
     assert_eq!(
         requests.receive(&back[0], Duration::ZERO),

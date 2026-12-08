@@ -339,6 +339,14 @@ impl RoundResponse {
         }
     }
 
+    /// The largest piece of this response that one displayed frame carries.
+    pub(super) fn fragment_bytes(&self) -> usize {
+        match self {
+            Self::Round(_) => display::SPEND_RESPONSE_FRAGMENT_BYTES,
+            Self::Pq(_) | Self::PqKeys(_) => display::PQ_RESPONSE_FRAGMENT_BYTES,
+        }
+    }
+
     pub(super) fn geometry(
         &self,
     ) -> Result<display::SigningRoundResponseGeometry, crate::StableError> {

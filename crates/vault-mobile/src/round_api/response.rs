@@ -161,9 +161,12 @@ pub fn response_frame(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let (_, frame_count, _) =
-            display::signing_round_response_slot(value.response.geometry.canonical_bytes, index)
-                .ok_or(VaultNativeStatus::InvalidInput)?;
+        let (_, frame_count, _) = display::signing_round_response_slot(
+            value.response.geometry.canonical_bytes,
+            value.response.response.fragment_bytes(),
+            index,
+        )
+        .ok_or(VaultNativeStatus::InvalidInput)?;
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
         (response, claim, value.lifetime, frame_count)

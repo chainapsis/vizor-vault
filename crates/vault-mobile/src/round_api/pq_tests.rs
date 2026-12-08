@@ -306,7 +306,7 @@ pub(super) fn assert_frame_shows(
 /// Reads every displayed frame. The modules must be those of the response's own
 /// fragments, and the fragments must reassemble into a response.
 pub(super) fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
-    displayed_in(handle, [(400, 20), (200, 40), (100, 79)])
+    displayed_in(handle, [(600, 14), (200, 40), (100, 79)])
 }
 
 /// The same, in cycles of this fragment size and count.
@@ -324,7 +324,7 @@ fn displayed_in(
         let mut reassembled = None;
         for _ in 0..count {
             let fragment = encoder.next_fragment().unwrap();
-            assert!(fragment.starts_with("ur:vv-pq-response/"));
+            assert!(fragment.starts_with("UR:VV-PQ-RESPONSE/"));
             assert_frame_shows(handle, (slot, count), &fragment);
             if let PqTransparentReceiveStatus::Complete(value) =
                 reassembler.receive(&fragment, Duration::ZERO).unwrap()
@@ -356,7 +356,7 @@ pub(super) fn completes(unsigned: &Unsigned, response: &PqTransparentResponse, w
 
 /// The response to [`move_in`].
 fn displayed_move_in(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
-    displayed_in(handle, [(400, 1), (200, 2), (100, 3)])
+    displayed_in(handle, [(600, 1), (200, 2), (100, 3)])
 }
 
 /// The seed's own transparent keys, through upstream, make the same signatures.
@@ -413,7 +413,7 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
         shown["projected_response_geometry"]["canonical_bytes"],
         7_890
     );
-    assert_eq!(shown["projected_response_geometry"]["fragment_count"], 20);
+    assert_eq!(shown["projected_response_geometry"]["fragment_count"], 14);
     let content = &shown["content"];
     assert_eq!(content["fee_zat"], unsigned.fee);
     assert_eq!(content["total_leaving_zat"], SEND_VALUE + unsigned.fee);
@@ -441,7 +441,7 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     );
     assert_eq!(metadata["itemCount"], 1);
     assert_eq!(metadata["canonicalBytes"], 7_890);
-    assert_eq!(metadata["frameCount"], 20);
+    assert_eq!(metadata["frameCount"], 14);
     response.verify_binding(&request).unwrap();
     completes(&unsigned, &response, &wallet());
 

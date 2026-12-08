@@ -66,7 +66,7 @@ fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqKeysResponse) {
     let (metadata, canonical) = responded(handle);
     let response = PqKeysResponse::decode(&canonical).unwrap();
     let (mut slot, mut previous) = (0, 0);
-    for size in [400, 200, 100] {
+    for size in [600, 200, 100] {
         let mut encoder = UrFragmentEncoder::for_pq_keys_response(&response, size).unwrap();
         let count = encoder.fragment_count();
         if count <= previous {
@@ -77,7 +77,7 @@ fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqKeysResponse) {
         let mut reassembled = None;
         for _ in 0..count {
             let fragment = encoder.next_fragment().unwrap();
-            assert!(fragment.starts_with("ur:vv-pq-keys-response/"));
+            assert!(fragment.starts_with("UR:VV-PQ-KEYS-RESPONSE/"));
             assert_frame_shows(handle, (slot, count), &fragment);
             if let PqTransparentReceiveStatus::Complete(value) =
                 reassembler.receive(&fragment, Duration::ZERO).unwrap()
@@ -131,7 +131,7 @@ fn a_scanned_request_is_reviewed_and_answered_with_upstream_keys() {
             "review_binding": hex::encode(binding),
             "projected_response_geometry": {
                 "canonical_bytes": 571,
-                "fragment_count": 2,
+                "fragment_count": 1,
                 "max_qr_side": null,
                 "qr_payload_bytes": null,
             },
@@ -156,7 +156,7 @@ fn a_scanned_request_is_reviewed_and_answered_with_upstream_keys() {
     assert_eq!(metadata["aggregateReviewHash"], shown["review_binding"]);
     assert_eq!(metadata["acceptedPrefixDigest"], digest);
     assert_eq!(metadata["canonicalBytes"], 571);
-    assert_eq!(metadata["frameCount"], 2);
+    assert_eq!(metadata["frameCount"], 1);
     response.verify_binding(&request).unwrap();
     assert_eq!(response.public_keys(), wallet().public_keys(3, 10).unwrap());
     assert_eq!(

@@ -249,7 +249,8 @@ response bytes; raw CBOR stays native. EC M, square binary modules and explicit
 white quiet zone are mandatory.
 
 Round responses are lazy metadata plus one regenerated indexed frame: at most
-32 frames with 400-byte fragment data and 117-module sides. Protocol policy
+32 frames with 400-byte fragment data, or 600-byte for a post-quantum response, and
+117-module sides. Protocol policy
 caps the round at 40 members, 96 aggregate signatures, 64 signatures per child
 and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
 Actual encoder frame count is authoritative; not every maximum-member shape fits.

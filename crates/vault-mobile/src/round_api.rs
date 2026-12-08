@@ -1515,11 +1515,12 @@ fn validate_projected_response_fragment_count(
 
 fn validate_projected_response_geometry(
     bytes: usize,
+    fragment_bytes: usize,
     fragments: usize,
 ) -> Result<(), VaultNativeStatus> {
     if bytes == 0
         || bytes > display::MAX_SIGNING_ROUND_RESPONSE_BYTES
-        || fragments != bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES)
+        || fragments != bytes.div_ceil(fragment_bytes)
     {
         return Err(VaultNativeStatus::ResponseLimit);
     }

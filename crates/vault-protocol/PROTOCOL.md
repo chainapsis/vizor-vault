@@ -71,6 +71,11 @@ Optional coarser cycles use 200 and 100 bytes and allow at most 64 and 128
 frames respectively. A cycle that would exceed its frame cap is omitted.
 Projection of the original cycle must succeed before review.
 
+Post-quantum responses follow the same rules, except that their UR text is uppercase
+and they start with 600-byte pieces. A QR code stores uppercase text in fewer
+modules, so these are no denser than 400-byte pieces in lowercase. A receiver
+converts the scanned text to lowercase first. Every other family is lowercase.
+
 ## Message schemas
 
 Notation: `b32` and `b64` are byte strings of exactly 32 and 64 bytes. Network
@@ -340,13 +345,13 @@ Response: `{2:request_id b32, 3:request_hash b32,
 5?:[[pool u8, input_index u32, signature b64]]}`. It has key 4 for a payment or
 key 5 for a move-in, never both, and never carries the PCZT.
 
-- Key 4 has exactly one entry, for input 0. The canonical body is 7,890 bytes: 20,
-  40 and 79 frames at the round response's 400, 200 and 100-byte pieces. Two
+- Key 4 has exactly one entry, for input 0. The canonical body is 7,890 bytes: 14,
+  40 and 79 frames at 600, 200 and 100-byte pieces. Two
   signatures would exceed the round response's 12,800 bytes, which is why a payment
   spends exactly one post-quantum coin.
 - Key 5 has one entry per input, in input order, as a round response would: pool 1
   and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
-  bytes for one input and 1,453 bytes for 20: 4, 8 and 15 frames.
+  bytes for one input and 1,453 bytes for 20: 3, 8 and 15 frames.
 
 Both families use the general message transport limits. A request keeps one
 fragment geometry for the entire scan.
@@ -401,7 +406,7 @@ Response: `{2:request_id b32, 3:request_hash b32, 4:network u8,
 9:start_index u32, 10:[public_key b40]}`. It holds exactly `count` keys, in index
 order. `seed_fingerprint` is the ZIP 32 fingerprint of the seed the keys came
 from. `scheme` is `1`, Bonsai, and `profile` is `0`, regular, as in the key
-derivation. The canonical body is at most 575 bytes: 2, 3 and 6 frames.
+derivation. The canonical body is at most 575 bytes: 1, 3 and 6 frames.
 
 Review refuses, without the seed, and derivation refuses again, Mainnet in the
 request or the selected account, and any other account. The keys are those that

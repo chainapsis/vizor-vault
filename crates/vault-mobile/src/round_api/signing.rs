@@ -310,6 +310,7 @@ fn review_request(
         projected_response_geometry(projection.canonical_bytes(), projection.fragment_count());
     let geometry = review_geometry(
         projected_response_canonical_bytes,
+        display::SPEND_RESPONSE_FRAGMENT_BYTES,
         projected_response_fragment_count,
     )?;
     let payload = prepared
@@ -399,7 +400,8 @@ fn review_pq_request(
     let canonical_bytes = prepared.projected_response_bytes()?;
     let geometry = review_geometry(
         canonical_bytes,
-        canonical_bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES),
+        display::PQ_RESPONSE_FRAGMENT_BYTES,
+        canonical_bytes.div_ceil(display::PQ_RESPONSE_FRAGMENT_BYTES),
     )?;
     let (review_json, total_leaving_zat) = spend_api::encode_pq_transparent_review_json(
         prepared.request(),
@@ -440,7 +442,8 @@ fn review_pq_keys_request(
     let canonical_bytes = prepared.projected_response_bytes()?;
     let geometry = review_geometry(
         canonical_bytes,
-        canonical_bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES),
+        display::PQ_RESPONSE_FRAGMENT_BYTES,
+        canonical_bytes.div_ceil(display::PQ_RESPONSE_FRAGMENT_BYTES),
     )?;
     let review_json = spend_api::encode_pq_keys_review_json(
         prepared.request(),
@@ -475,9 +478,10 @@ fn review_pq_keys_request(
 /// The response a request will produce, refused here if it could not be shown.
 fn review_geometry(
     canonical_bytes: usize,
+    fragment_bytes: usize,
     fragment_count: usize,
 ) -> Result<RoundResponseGeometry, VaultNativeStatus> {
-    validate_projected_response_geometry(canonical_bytes, fragment_count)?;
+    validate_projected_response_geometry(canonical_bytes, fragment_bytes, fragment_count)?;
     Ok(RoundResponseGeometry {
         canonical_bytes,
         fragment_count,

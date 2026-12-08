@@ -151,7 +151,7 @@ fn the_largest_response_has_the_documented_size() {
     let request = request_of(PQ_KEY_INDEX_END - 10, 10).unwrap();
     let response = response_to(&request, &[[5; 40]; 10]).unwrap();
     assert_eq!(response.encode().unwrap().len(), 575);
-    for (size, frames) in [(400, 2), (200, 3), (100, 6)] {
+    for (size, frames) in [(600, 1), (200, 3), (100, 6)] {
         let encoder = UrFragmentEncoder::for_pq_keys_response(&response, size).unwrap();
         assert_eq!(encoder.fragment_count(), frames);
     }
@@ -256,7 +256,7 @@ fn both_families_cross_the_ur_transport_and_no_other_reader_takes_them() {
     let mut receiver = PqTransparentReassembler::key_responses(ReassemblyLifetime::Timed);
     let mut received = None;
     for frame in &back {
-        assert!(frame.starts_with("ur:vv-pq-keys-response/"));
+        assert!(frame.starts_with("UR:VV-PQ-KEYS-RESPONSE/"));
         assert_eq!(ur_message_type(frame), UrMessageType::PqKeysResponse);
         if let PqTransparentReceiveStatus::Complete(message) =
             receiver.receive(frame, Duration::ZERO).unwrap()

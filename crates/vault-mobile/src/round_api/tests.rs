@@ -462,17 +462,20 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() 
 
 #[test]
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
-    assert_eq!(validate_projected_response_geometry(12_800, 32), Ok(()));
     assert_eq!(
-        validate_projected_response_geometry(12_801, 33),
+        validate_projected_response_geometry(12_800, 400, 32),
+        Ok(())
+    );
+    assert_eq!(
+        validate_projected_response_geometry(12_801, 400, 33),
         Err(VaultNativeStatus::ResponseLimit)
     );
     assert_eq!(
-        validate_projected_response_geometry(12_801, 32),
+        validate_projected_response_geometry(12_801, 400, 32),
         Err(VaultNativeStatus::ResponseLimit)
     );
     assert_eq!(
-        validate_projected_response_geometry(0, 0),
+        validate_projected_response_geometry(0, 400, 0),
         Err(VaultNativeStatus::ResponseLimit)
     );
 }
@@ -1464,7 +1467,8 @@ fn response_frames_are_indexed_deterministic_and_not_retained_as_a_list() {
     drop(last);
     let bytes = value["canonicalBytes"].as_u64().unwrap() as usize;
     let mut index = count;
-    while let Some((_, cycle_count, position)) = display::signing_round_response_slot(bytes, index)
+    while let Some((_, cycle_count, position)) =
+        display::signing_round_response_slot(bytes, display::SPEND_RESPONSE_FRAGMENT_BYTES, index)
     {
         let coarse = response_frame(response, index).unwrap();
         assert_eq!(coarse.index(), index);

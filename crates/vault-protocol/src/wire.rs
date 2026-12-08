@@ -66,6 +66,11 @@ impl UrMessageType {
         )
     }
 
+    /// Families whose QR codes hold uppercase text, which needs fewer modules.
+    pub const fn is_uppercase(self) -> bool {
+        matches!(self, Self::PqResponse | Self::PqKeysResponse)
+    }
+
     pub const fn is_pq_transparent(self) -> bool {
         matches!(
             self,
@@ -82,8 +87,12 @@ pub fn ur_message_type(fragment: &str) -> UrMessageType {
 
 pub fn ur_message_type_bytes(fragment: &[u8]) -> UrMessageType {
     let header = &fragment[..fragment.len().min(MAX_UR_TYPE_HEADER_BYTES)];
-    let Some(rest) = header.strip_prefix(b"ur:") else {
-        return UrMessageType::Unknown;
+    let (rest, uppercase) = match header.strip_prefix(b"UR:") {
+        Some(rest) => (rest, true),
+        None => match header.strip_prefix(b"ur:") {
+            Some(rest) => (rest, false),
+            None => return UrMessageType::Unknown,
+        },
     };
     let Some(end) = rest.iter().position(|byte| *byte == b'/') else {
         return UrMessageType::Unknown;
@@ -91,7 +100,13 @@ pub fn ur_message_type_bytes(fragment: &[u8]) -> UrMessageType {
     let Ok(name) = std::str::from_utf8(&rest[..end]) else {
         return UrMessageType::Unknown;
     };
-    UrMessageType::from_ur_type(name)
+    if !uppercase {
+        return UrMessageType::from_ur_type(name);
+    }
+    match UrMessageType::from_ur_type(&name.to_ascii_lowercase()) {
+        kind if kind.is_uppercase() => kind,
+        _ => UrMessageType::Unknown,
+    }
 }
 
 /// Recognizes only the bounded vendor type header, including unknown families.

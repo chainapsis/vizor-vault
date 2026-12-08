@@ -72,7 +72,7 @@ Map<String, dynamic> _review({
     'review_binding': '53' * 32,
     'projected_response_geometry': {
       'canonical_bytes': 7890,
-      'fragment_count': 20,
+      'fragment_count': 14,
       'max_qr_side': null,
       'qr_payload_bytes': null,
     },

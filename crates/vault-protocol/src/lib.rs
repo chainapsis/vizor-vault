@@ -1006,11 +1006,14 @@ impl SensitivePrimaryEncoder {
             return Err(Error::EncoderExhausted);
         }
         let sequence = self.emitted + 1;
-        let fragment = if self.fragment_count == 1 {
+        let mut fragment = if self.fragment_count == 1 {
             encode_single_primary_fragment(&self.payload, self.ur_type)?
         } else {
             self.encode_multipart_primary_fragment(sequence)?
         };
+        if UrMessageType::from_ur_type(self.ur_type).is_uppercase() {
+            fragment.make_ascii_uppercase();
+        }
         self.emitted += 1;
         if self.emitted == self.fragment_count {
             self.payload.zeroize();
