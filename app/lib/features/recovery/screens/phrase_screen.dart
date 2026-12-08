@@ -80,7 +80,7 @@ class _PhraseScreenState extends State<PhraseScreen> {
     final words = WordDisplayController(
       client,
       WordDisplayRequest.phrase(id),
-      cancelNative: controller.closePhraseView,
+      cancelNative: cancel,
       isCurrent: () => mounted && isCurrent(),
       onPublished: () => controller.phraseWordsPublished(id),
     );

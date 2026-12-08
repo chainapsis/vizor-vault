@@ -741,11 +741,6 @@ class AppController extends ChangeNotifier {
   Timer? _recoveryCloseTimer;
   bool get recoveryClosing => _recoveryClosing;
   bool get recoveryCloseDelayed => _recoveryCloseDelayed;
-  bool _phrasePresentationClosing = false;
-  bool _phraseCloseDelayed = false;
-  Timer? _phraseCloseTimer;
-  bool get phrasePresentationClosing => _phrasePresentationClosing;
-  bool get phraseCloseDelayed => _phraseCloseDelayed;
 
   void _forwardSetupFlowChange() {
     if (!_disposed &&
@@ -3834,9 +3829,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> closePhraseView() {
-    if (_phraseClosing || _phrasePresentationClosing) {
-      return _phraseCleanup ?? Future<void>.value();
-    }
+    if (_phraseClosing) return _phraseCleanup ?? Future<void>.value();
     if (_disposed || stage != AppStage.phraseView) return Future<void>.value();
     final lease = _privateOwner.isKind(PrivateOperationKind.phrase)
         ? _privateOwner.current
@@ -3846,13 +3839,6 @@ class AppController extends ChangeNotifier {
     final done = Completer<void>();
     _phraseCleanup = done.future;
     final epoch = ++_phraseEpoch;
-    _phrasePresentationClosing = true;
-    _phraseCloseTimer?.cancel();
-    _phraseCloseTimer = Timer(const Duration(seconds: 3), () {
-      if (_disposed || !_phrasePresentationClosing) return;
-      _phraseCloseDelayed = true;
-      notifyListeners();
-    });
 
     phraseAcknowledged = false;
     final id = _phraseId;
@@ -3867,63 +3853,44 @@ class AppController extends ChangeNotifier {
       read.cleanupRoute = _privateRouteEpoch;
     }
     notifyListeners();
-    unawaited(
-      () async {
-        try {
-          if (id != null) await _phrase.cancel(id);
-        } catch (_) {
-          _setupCleanupFault = true;
-        }
-        if (!_disposed && epoch == _phraseEpoch) {
-          _phraseId = null;
-          _phraseAttemptFailure = null;
-          _settleOperation(
-            lease,
-            _setupCleanupFault
-                ? PrivateCloseOutcome.failed
-                : PrivateCloseOutcome.released,
-          );
-          // A passive read on the storage-problem origin must not become a
-          // startup retry that routes to Home. Observe while still on the phrase
-          // route, then restore that origin through its existing route fence.
-          if (!_setupCleanupFault &&
-              _phraseOrigin == AppStage.storageBlocked &&
-              read != null) {
-            await _observePhraseRead(read);
-            if (_disposed || epoch != _phraseEpoch) {
-              done.complete();
-              return;
-            }
-          }
-          _dispatch(
-            _phraseOrigin == AppStage.storageBlocked
-                ? AppEvent.storageFault
-                : AppEvent.closePhrase,
-            from: route,
-          );
-          _blockAfterCleanup();
-          if (_setupCleanupFault) {
-            recoveryMessage = AppMessage.custodyCleanupUncertain;
-          }
-          notifyListeners();
-        }
-        if (!_disposed &&
-            epoch == _phraseEpoch &&
-            read != null &&
-            !_setupCleanupFault) {
+    unawaited(() async {
+      try {
+        if (id != null) await _phrase.cancel(id);
+      } catch (_) {
+        _setupCleanupFault = true;
+      }
+      if (!_disposed && epoch == _phraseEpoch) {
+        _phraseId = null;
+        _phraseAttemptFailure = null;
+        _settleOperation(lease, PrivateCloseOutcome.released);
+        // A passive read on the storage-problem origin must not become a
+        // startup retry that routes to Home. Observe while still on the phrase
+        // route, then restore that origin through its existing route fence.
+        if (_phraseOrigin == AppStage.storageBlocked && read != null) {
           await _observePhraseRead(read);
+          if (_disposed || epoch != _phraseEpoch) {
+            done.complete();
+            return;
+          }
         }
-        read?.presented();
-        done.complete();
-      }().whenComplete(() {
-        if (!identical(_phraseCleanup, done.future)) return;
-        _phraseCloseTimer?.cancel();
-        _phraseCloseTimer = null;
-        _phrasePresentationClosing = false;
-        _phraseCloseDelayed = false;
-        if (!_disposed) notifyListeners();
-      }),
-    );
+        _dispatch(
+          _phraseOrigin == AppStage.storageBlocked
+              ? AppEvent.storageFault
+              : AppEvent.closePhrase,
+          from: route,
+        );
+        _blockAfterCleanup();
+        if (_setupCleanupFault) {
+          recoveryMessage = AppMessage.custodyCleanupUncertain;
+        }
+        notifyListeners();
+      }
+      if (!_disposed && epoch == _phraseEpoch && read != null) {
+        await _observePhraseRead(read);
+      }
+      read?.presented();
+      done.complete();
+    }());
     return done.future;
   }
 
@@ -5522,7 +5489,6 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _recoveryCloseTimer?.cancel();
-    _phraseCloseTimer?.cancel();
     _inventoryFlight?.presented();
     _phraseRead?.presented();
     _accountRead?.presented();

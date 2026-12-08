@@ -11,7 +11,6 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart'
     as foundation;
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 
@@ -249,53 +248,4 @@ void main() {
       },
     );
   }
-
-  testWidgets(
-    'Settings word close keeps usable help until the exact read drains',
-    (tester) async {
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      final rig = RetirementRig();
-      final words = WordDisplayActor();
-      final cleanup = Completer<void>();
-      rig.phrase.onLaunch = () async => PhraseOutcome.readAuthorized;
-      rig.phrase.onCancel = () async {
-        await cleanup.future;
-        words.end(WordDisplayEnd.closed);
-      };
-      addTearDown(() async {
-        rig.dispose();
-        words.delivered?.dispose();
-        if (!words.terminal.isCompleted) words.end(WordDisplayEnd.cancelled);
-        await words.dispose();
-      });
-      await rig.app.refreshInventory();
-      rig.app.selectSection(AppSection.settings);
-      rig.app.openPhraseView();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: ProductShell(controller: rig.app, wordClient: words),
-        ),
-      );
-      await paint(tester);
-      expect(words.reads, hasLength(1));
-      await tester.tap(vaultControl('vault.wordDisplay.close'));
-      await paint(tester);
-      await tester.pump(const Duration(seconds: 3));
-      await paint(tester);
-      expect(rig.app.phrasePresentationClosing, isTrue);
-      expect(rig.app.canViewRecoveryWords, isFalse);
-      await tester.tap(vaultControl('vault.phrase.close_help.action'));
-      await paint(tester);
-      expect(find.textContaining('Close and reopen the app'), findsOneWidget);
-      cleanup.complete();
-      await paint(tester);
-      expect(rig.app.phrasePresentationClosing, isFalse);
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.section, AppSection.settings);
-      expect(rig.phrase.cancellations, hasLength(1));
-      expect(words.delivered!.disposed, isTrue);
-      expect(tester.takeException(), isNull);
-    },
-  );
 }

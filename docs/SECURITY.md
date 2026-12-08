@@ -278,9 +278,8 @@ and content; OS/capture/lifecycle retirement bypasses this prompt. Confirmed
 Back retires the local word/quiz surface before requesting exact native cleanup.
 Repeated cancellation joins one native receipt and does not republish the retired
 surface during widget disposal. Setup shows public Welcome immediately with
-its actions disabled; Settings phrase closure retains its public origin through
-cleanup and any required inventory observation. After three seconds they offer
-public restart instructions; this timer does not close
+its actions disabled through cleanup and any required inventory observation.
+After three seconds it offers public restart instructions; this timer does not close
 an owner, release the OS privacy cover, or grant another private action. A late
 authoritative receipt resumes the normal return. A failed or malformed cleanup
 receipt keeps custody blocked and opens recovery guidance without another read

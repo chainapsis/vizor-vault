@@ -16,7 +16,6 @@ import 'package:material_ui/material_ui.dart';
 import '../features/setup/screens/how_it_works_screen.dart';
 import '../features/setup/screens/setup_lock_screen.dart';
 import '../features/setup/screens/setup_backup_screens.dart';
-import '../features/recovery/screens/phrase_close_help_screen.dart';
 import '../features/setup/screens/recovery_input_screen.dart';
 import '../core/design/widgets/step_progress.dart';
 
@@ -600,7 +599,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Object get _pageIdentity {
     if (controller.extraWords.presented) return 'extra-word';
     if (controller.recoveryClosing) return (AppStage.welcome, false);
-    if (controller.phrasePresentationClosing) return 'phrase-closing';
     if (controller.waitingForReceiveAddress) return AppStage.shell;
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
@@ -959,10 +957,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               controller: controller.extraWords,
             ),
             _ when controller.recoveryClosing => _welcome(resetPending: true),
-            _ when controller.phrasePresentationClosing =>
-              controller.phraseCloseDelayed
-                  ? const PhraseCloseHelpScreen()
-                  : _phraseGround(),
             _ when controller.setupFlow.publicFrame != null =>
               _setupPublicFrame(controller.setupFlow.publicFrame!),
             _ when controller.recoveryPresentationCovered => _setupGround(),
