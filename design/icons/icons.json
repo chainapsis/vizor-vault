@@ -9,8 +9,7 @@
     "flutter"
   ],
   "back": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "blocked": [
     "flutter"
@@ -118,7 +117,6 @@
     "flutter"
   ],
   "warning": [
-    "flutter",
-    "native"
+    "flutter"
   ]
 }
