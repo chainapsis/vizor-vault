@@ -655,7 +655,9 @@ progress, at most 180ms, to reserve 64 points and fade/scale in the check togeth
 Keep a shown check steady through positive-inset accessory resizes and field
 transfers. Hold the largest settled positive viewport inset during that eligible
 iOS keyboard session so the footer and check do not dip with a transient shorter
-accessory row. Clear that floor on closing, zero inset, focus exit or inactivity;
+accessory row. Clear that floor on window-size changes, closing, zero inset,
+focus exit or inactivity; accept a new settled floor only from keyboard geometry
+reported for the current window size;
 animation overshoot never sets it. Reverse from the current painted progress on focus exit or closing;
 Reduce Motion and inactivity apply their destination immediately. The last
 action shares the row with the check; a secondary method switch keeps symmetric

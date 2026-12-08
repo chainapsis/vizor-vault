@@ -31,6 +31,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   bool _inputFocused = false;
   bool _dismissPresented = false;
   double _settledInset = 0;
+  Size? _settledWindowSize, _motionWindowSize;
 
   @override
   void initState() {
@@ -65,13 +66,15 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
           end < 0) {
         return;
       }
-      setState(
-        () => _motion = KeyboardInsetMotion.retarget(
+      setState(() {
+        final view = View.of(context);
+        _motionWindowSize = view.physicalSize / view.devicePixelRatio;
+        _motion = KeyboardInsetMotion.retarget(
           endInset: end,
           previous: _motion,
           currentInset: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-      );
+        );
+      });
     });
     unawaited(_channel.invokeMethod<void>('attachKeyboardFrame'));
   }
@@ -122,6 +125,12 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     if (_usesDismiss) _focusChanged();
     final media = MediaQuery.of(context);
     final inset = media.viewInsets.bottom;
+    // Window metrics and keyboard notifications can arrive in either order.
+    // An old window's settled endpoint must not restore the cleared floor.
+    if (_settledWindowSize != media.size) {
+      _settledInset = 0;
+      _settledWindowSize = media.size;
+    }
     final settled =
         _motion != null &&
         _motion!.endInset > 0 &&
@@ -133,7 +142,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     if (!_active || !_inputFocused || inset <= 0 || _motion?.endInset == 0) {
       _dismissPresented = false;
       _settledInset = 0;
-    } else if (settled) {
+    } else if (settled && _motionWindowSize == media.size) {
       _dismissPresented = true;
       _settledInset = math.max(_settledInset, inset);
     }

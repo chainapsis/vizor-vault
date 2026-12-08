@@ -8,6 +8,8 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_dismiss_dock.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 
 import 'support/keyboard_geometry_fixture.dart';
 
@@ -165,6 +167,76 @@ void main() {
       );
     },
   );
+
+  for (final (resized, paintResizeFirst) in [
+    (const Size(1366, 1024), true),
+    (const Size(700, 1024), false),
+  ]) {
+    testWidgets('window resize clears the previous keyboard floor $resized', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final focus = FocusNode();
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(1024, 1366)
+        ..viewPadding = const FakeViewPadding(top: 50, bottom: 34)
+        ..padding = const FakeViewPadding(top: 50, bottom: 34);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        focus.dispose();
+        tester.view.reset();
+        debugDefaultTargetPlatformOverride = null;
+      });
+      const footer = ValueKey('resize-footer');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          builder: (_, child) => VaultKeyboardToolbar(child: child!),
+          home: StepScaffold(
+            title: 'Public input',
+            showBack: false,
+            animateContent: false,
+            content: [TextField(focusNode: focus)],
+            actions: [
+              VaultButton(key: footer, label: 'Continue', onPressed: () {}),
+            ],
+          ),
+        ),
+      );
+      focus.requestFocus();
+      await announceKeyboardFrame(tester, startInset: 0, endInset: 400);
+      tester.view
+        ..padding = const FakeViewPadding(top: 50)
+        ..viewInsets = const FakeViewPadding(bottom: 400);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byKey(footer)).bottom, 1366 - 400 - 12);
+      tester.view.physicalSize = resized;
+      if (paintResizeFirst) await tester.pump();
+      await announceKeyboardFrame(tester, startInset: 400, endInset: 300);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      expect(
+        tester.getRect(find.byKey(footer)).bottom,
+        resized.height - 300 - 12,
+      );
+      expect(
+        find.bySemanticsIdentifier('vault.keyboard.dismiss'),
+        findsOneWidget,
+      );
+      await announceKeyboardFrame(tester, startInset: 300, endInset: 273);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 273);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(footer)).bottom,
+        resized.height - 300 - 12,
+        reason:
+            'A field accessory change still keeps this window\'s settled floor',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final exit in ['unfocused', 'disabled', 'replaced', 'backgrounded']) {
     testWidgets('pending secure keyboard never shows after $exit', (

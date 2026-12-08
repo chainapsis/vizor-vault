@@ -590,6 +590,38 @@ void main() {
                 lessThanOrEqualTo(viewport.bottom - 12),
               );
             }
+            final confirmationFocus = tester
+                .widget<VaultSecretTextField>(_fields.last)
+                .focusNode!;
+            expect(confirmationFocus.hasFocus, isTrue);
+            final scroll = Scrollable.of(
+              tester.element(_fields.last),
+              axis: Axis.vertical,
+            );
+            // Keep confirmation focused while an ordinary scroll layout
+            // visits the earlier field, without an outside pointer dismiss.
+            scroll.position.jumpTo(0);
+            await _paint(tester);
+            expect(scroll.position.pixels, closeTo(0, .01));
+            expect(confirmationFocus.hasFocus, isTrue);
+            final viewport = tester.getRect(find.byWidget(scroll.widget));
+            final primary = tester.getRect(_fields.first);
+            scroll.position.jumpTo(
+              (primary.top - viewport.top).clamp(
+                0.0,
+                scroll.position.maxScrollExtent,
+              ),
+            );
+            await _paint(tester);
+            await tester.tap(_fields.first);
+            await _paint(tester);
+            expect(
+              tester
+                  .widget<VaultSecretTextField>(_fields.first)
+                  .focusNode!
+                  .hasFocus,
+              isTrue,
+            );
             expect(tester.takeException(), isNull);
           },
         );
