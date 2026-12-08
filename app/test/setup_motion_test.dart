@@ -132,6 +132,8 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         app.dispose();
         signer.dispose();
+        // Let an in-flight bounded public advice read finish after unmount.
+        await tester.pump(const Duration(milliseconds: 1500));
       });
       await tester.pumpWidget(
         MaterialApp(

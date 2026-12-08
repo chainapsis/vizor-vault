@@ -177,7 +177,7 @@ void main() {
   });
 
   test(
-    'native recovery cancel waits on revoked Welcome without numeric entry',
+    'cancelled recovery keeps keyless Welcome without numeric entry',
     () async {
       await rig.app.refreshInventory();
       await rig.app.addWallet();
@@ -188,7 +188,7 @@ void main() {
       await restoreThroughPreparation(rig.app);
       expect(rig.vault.walletAdditions, 1);
       expect(rig.app.stage, AppStage.welcome);
-      expect(rig.app.walletEntryState, WalletEntryState.closed);
+      expect(rig.app.walletEntryState, WalletEntryState.adding);
       expect(rig.vault.authenticatedInspections, 1);
       expect(rig.app.accountNameAvailable, isFalse);
     },
