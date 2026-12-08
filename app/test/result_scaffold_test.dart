@@ -85,6 +85,51 @@ Set<String> _resultTitles({required bool ios}) => {
 };
 
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final safeBottom in [0.0, 24.0, 48.0]) {
+      testWidgets(
+        'undocked result clears navigation $platform safe=$safeBottom',
+        (t) async {
+          t.view.devicePixelRatio = 1;
+          t.view.physicalSize = const Size(320, 400);
+          t.view.padding = FakeViewPadding(top: 24, bottom: safeBottom);
+          t.view.viewPadding = FakeViewPadding(top: 24, bottom: safeBottom);
+          addTearDown(t.view.reset);
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light, platform: platform),
+              home: ResultScaffold(
+                hero: const ResultBadge(tone: ResultTone.warn),
+                title: 'Public result',
+                detail: List.filled(30, 'Public explanation.').join(' '),
+                assurance: 'Nothing was signed.',
+                actions: const [],
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          final scroll = t.state<ScrollableState>(
+            find.byType(Scrollable).first,
+          );
+          expect(scroll.position.maxScrollExtent, greaterThan(0));
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await t.pump();
+          final row = find
+              .ancestor(
+                of: find.text('Nothing was signed.'),
+                matching: find.byType(Row),
+              )
+              .first;
+          final viewport = t.getRect(find.byType(SingleChildScrollView));
+          final expected = platform == TargetPlatform.android
+              ? (safeBottom == 48 ? 64.0 : 40.0)
+              : 36.0;
+          expect(viewport.bottom - t.getRect(row).bottom, expected);
+          expect(t.takeException(), isNull);
+        },
+      );
+    }
+  }
   setUpAll(() async {
     await loadCaptureFonts();
     if (iosCaptureFontPath.isEmpty) {

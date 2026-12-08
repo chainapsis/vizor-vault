@@ -118,6 +118,12 @@ class StepScaffold extends StatelessWidget {
   // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
   static const _iosKeyboardDismissExtent = 48.0 + 16.0;
 
+  /// Keep undocked list endings above Android's navigation bar.
+  static double scrollBottomFor(BuildContext context) =>
+      Theme.of(context).platform == TargetPlatform.android
+      ? math.max(40.0, Dock.restingBottomFor(context))
+      : 40.0;
+
   /// Tasks without setup progress or an illustration use a navigation title.
   bool get titleInBar =>
       progress == null && hero == null && body == null && title != null;
@@ -268,7 +274,9 @@ class StepScaffold extends StatelessWidget {
                                               VaultSpace.page,
                                               16,
                                               VaultSpace.page,
-                                              40,
+                                              actions.isEmpty
+                                                  ? scrollBottomFor(context)
+                                                  : 40,
                                             ),
                                             child: Column(
                                               crossAxisAlignment: align,
@@ -359,12 +367,12 @@ class Dock extends StatelessWidget {
   static const gap = VaultSpace.sm;
   static const belowGap = VaultSpace.xl;
 
-  /// Android controls clear the navigation bar by 12pt; iOS keeps its inset.
+  /// Android controls clear the navigation bar by 16pt; iOS keeps its inset.
   static double restingBottomFor(BuildContext context, {double? safeBottom}) =>
       math.max(
         (safeBottom ?? MediaQuery.viewPaddingOf(context).bottom) +
             (Theme.of(context).platform == TargetPlatform.android
-                ? VaultSpace.sm
+                ? VaultSpace.md
                 : 0),
         VaultSpace.md,
       );

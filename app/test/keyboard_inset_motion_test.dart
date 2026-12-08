@@ -108,7 +108,7 @@ void main() {
         }
 
         await frame({'startInset': 0.0, 'endInset': 340.0});
-        final restingBottom = platform == TargetPlatform.android ? 46.0 : 34.0;
+        final restingBottom = platform == TargetPlatform.android ? 50.0 : 34.0;
         for (final t in [0.0, .125, .25, .5, .75, .875, 1.0]) {
           tester.view.viewInsets = FakeViewPadding(bottom: 340 * t);
           await tester.pump();

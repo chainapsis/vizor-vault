@@ -6,6 +6,61 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_inset_motion.dart';
 
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final safeBottom in [0.0, 24.0, 48.0]) {
+      for (final withDock in [false, true]) {
+        testWidgets(
+          '$platform scroll ending clears navigation: safe=$safeBottom dock=$withDock',
+          (tester) async {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = const Size(375, 812);
+            tester.view.padding = FakeViewPadding(top: 50, bottom: safeBottom);
+            tester.view.viewPadding = FakeViewPadding(
+              top: 50,
+              bottom: safeBottom,
+            );
+            addTearDown(tester.view.reset);
+            const lastContent = ValueKey('last-content');
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(Brightness.light, platform: platform),
+                home: StepScaffold(
+                  title: 'Settings',
+                  animateContent: false,
+                  content: const [
+                    SizedBox(height: 1000),
+                    SizedBox(key: lastContent, height: 48),
+                  ],
+                  actions: [
+                    if (withDock) VaultButton(label: 'Done', onPressed: () {}),
+                  ],
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            final scroll = tester.state<ScrollableState>(
+              find.byType(Scrollable).first,
+            );
+            scroll.position.jumpTo(scroll.position.maxScrollExtent);
+            await tester.pump();
+            final viewport = tester.getRect(find.byType(SingleChildScrollView));
+            final expected =
+                !withDock &&
+                    platform == TargetPlatform.android &&
+                    safeBottom == 48
+                ? 64.0
+                : 40.0;
+            expect(
+              viewport.bottom - tester.getRect(find.byKey(lastContent)).bottom,
+              expected,
+            );
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+  }
+
   for (final (platform, safeBottom, height) in [
     (TargetPlatform.iOS, 34.0, 812.0),
     (TargetPlatform.android, 0.0, 812.0),
@@ -67,7 +122,7 @@ void main() {
             await tester.pumpAndSettle();
             final resting = tester.getRect(find.byKey(last));
             final clearance = platform == TargetPlatform.android
-                ? (safeBottom == 0 ? 16.0 : safeBottom + 12)
+                ? safeBottom + 16
                 : safeBottom;
             expect(resting.bottom, height - clearance);
             expect(resting.width, 327);

@@ -103,6 +103,10 @@ class ResultScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
+    final footGap =
+        actions.isEmpty && Theme.of(context).platform == TargetPlatform.android
+        ? StepScaffold.scrollBottomFor(context)
+        : _footGap;
     final titleScaler = MediaQuery.textScalerOf(context)
         .clamp(maxScaleFactor: 1.5);
     final titleStyle = (this.titleStyle ?? t.title).copyWith(color: c.ink);
@@ -148,9 +152,9 @@ class ResultScaffold extends StatelessWidget {
       ],
     );
     final foot = assurance == null
-        ? const SizedBox(width: double.infinity, height: _footGap)
+        ? SizedBox(width: double.infinity, height: footGap)
         : Padding(
-            padding: const EdgeInsets.only(bottom: _footGap),
+            padding: EdgeInsets.only(bottom: footGap),
             child: Reveal(
               index: 6,
               child: _Assurance(assurance!, style: assuranceStyle),
@@ -193,12 +197,12 @@ class ResultScaffold extends StatelessWidget {
               _titleGap +
               heightOf(detail, detailStyle);
           final footHeight = assurance == null
-              ? _footGap
+              ? footGap
               : math.max(
                       heightOf(assurance!, assuranceStyle),
                       _Assurance.iconSize,
                     ) +
-                    _footGap;
+                    footGap;
           // The words sit in the middle when each half of what is left can
           // hold what goes in it: the picture above, the foot below.
           final centred =
