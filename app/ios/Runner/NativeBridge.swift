@@ -3348,6 +3348,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           }
           if self.biometricSettings === operation { self.biometricSettings = nil }
           result(Self.biometricSettingsResponse(configured))
+          if self.requiresPrivacyCover {
+            NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+          }
           self.notifyPrivacyCoverMayBeRemovedIfSafe()
         }
       }
