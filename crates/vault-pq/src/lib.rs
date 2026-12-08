@@ -31,8 +31,7 @@ use vault_protocol::{
     pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},
 };
 use zakura_pq_keys::{
-    PQ_KEY_WINDOW, PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _,
-    SeedPqSigner,
+    PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
 };
 use zcash_address::{
     ToAddress as _, ZcashAddress,
@@ -518,9 +517,9 @@ fn outputs(
         let ParameterSet::Bonsai = paid.parameters();
         if let Some(origin) = output.key_origin() {
             let claim = claim(account, origin, *paid.commitment())?;
-            // A restored wallet looks only this far past a funded key, so change
-            // sent further would be lost on restore.
-            if claim.key.index > spent.saturating_add(PQ_KEY_WINDOW) {
+            // A restored wallet watches barely past its paid keys, so change sent
+            // above the spent key could be lost on restore.
+            if claim.key.index > spent {
                 return Err(PqError::KeyOrigin);
             }
             change.push(claim);

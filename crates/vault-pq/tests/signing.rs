@@ -300,12 +300,13 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
     assert_eq!(refusal_after_approval(&forged), PqError::NotOwned);
     let foreign = to_change(foreign.commitment(0).unwrap(), foreign.origin(0).unwrap());
     assert_eq!(refusal(&foreign), PqError::KeyOrigin);
-    // Upstream watches ten keys past a funded one.
-    for (index, accepted) in [(1, true), (10, true), (11, false)] {
-        let payment = to_change(
+    // Change goes no higher than the spent key, where a restored wallet finds it.
+    for (index, accepted) in [(0, true), (1, true), (2, false), (10, false)] {
+        let mut payment = to_change(
             wallet.commitment(index).unwrap(),
             wallet.origin(index).unwrap(),
         );
+        payment.inputs = vec![wallet.input(1).unwrap()];
         let request = export(&wallet.build(&payment).unwrap());
         if accepted {
             assert!(accept(&request).outputs()[1].is_claimed_change(), "{index}");

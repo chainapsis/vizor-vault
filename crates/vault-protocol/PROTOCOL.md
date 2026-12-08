@@ -352,8 +352,8 @@ Review refuses, without the seed, and signing refuses again:
 - a null outpoint, or a coin that the funding transaction does not contain;
 - an input whose key origin is missing, or names another seed, an account or
   key scope other than 0, another profile or a derivation version other than 1;
-- an output whose key origin fails the same checks, or whose key index is more
-  than 10 above the spent key's;
+- an output whose key origin fails the same checks, or whose key index is above
+  the spent key's;
 - expiry 0, above 499,999,999, or below Testnet's NU7 height.
 
 A key origin claims that the account owns the coin or output it is on. Signing
