@@ -639,6 +639,7 @@ abstract final class ScreenCopy {
   static const walletAccessUnavailable = 'Wallet access unavailable';
   static const requestExceedsLimits = 'Request exceeds supported limits';
   static const expiryTooEarly = 'Expiry height is too early';
+  static const expiryOutOfRange = 'Expiry height is out of range';
   static const requestVerificationFailed = "Couldn't verify this request";
   static const requestNotApproved = 'Request not approved';
   static const signingNotApproved = 'Signing not approved';
@@ -692,6 +693,10 @@ abstract final class ScreenCopy {
       'This request would expire during a network upgrade';
   static const upgradeExpiryRefusalDetail =
       'A Zcash network upgrade comes before this request could be confirmed. Start a new request on Vizor.';
+  static const expiryOutOfRangeRefusal =
+      'This request has no valid expiry height';
+  static const expiryOutOfRangeRefusalDetail =
+      'Its expiry height is missing or higher than the network accepts. Start a new request on Vizor.';
   static const scanAgain = 'Scan again';
   static const backToHome = 'Back to home';
   static const verifyingRequestAnnouncement =

@@ -1736,6 +1736,7 @@ void main() {
         'consensus_branch_expiry',
         SharedRequestController.consensusBranchExpiryMessage,
       ),
+      ('expiry_out_of_range', SharedRequestController.expiryOutOfRangeMessage),
       (
         'one_time_address_verification_disabled',
         SharedRequestController.oneTimeAddressVerificationDisabledMessage,

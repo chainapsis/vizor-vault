@@ -958,6 +958,7 @@ final class SharedSpendTests: XCTestCase {
         (27, .externalSaplingRecipient, false), (27, .native, true),
         (28, .orchardInflow, false), (28, .native, true),
         (29, .saplingNewFunds, false), (29, .native, true),
+        (30, .expiryOutOfRange, false), (30, .native, true),
         (3, .bindingMismatch, false), (9, .storage, false), (99, .native, false)
       ] {
         let id = String(repeating: "a", count: 64)
@@ -1903,7 +1904,7 @@ final class SharedSpendTests: XCTestCase {
       for (status, expectedCode): (UInt32, String) in [
         (1, "invalid_input"), (3, "binding_mismatch"), (8, "signing_failed"),
         (11, "network_mismatch"), (13, "resource_limit"), (19, "unsupported_address"),
-        (20, "consensus_branch_expiry"), (21, "one_time_address_verification_disabled"),
+        (20, "consensus_branch_expiry"), (30, "expiry_out_of_range"), (21, "one_time_address_verification_disabled"),
         (22, "unsupported_request"), (23, "unsupported_version"),
         (26, "round_continuation_unavailable"), (27, "external_sapling_recipient"), (28, "orchard_inflow"), (29, "sapling_new_funds"),
       ] {

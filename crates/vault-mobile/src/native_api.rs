@@ -62,6 +62,7 @@ pub enum VaultNativeStatus {
     ExternalSaplingRecipient = 27,
     OrchardInflow = 28,
     SaplingNewFunds = 29,
+    ExpiryOutOfRange = 30,
 }
 
 #[repr(C)]
@@ -147,6 +148,7 @@ mod tests {
         assert_eq!(VaultNativeStatus::ExternalSaplingRecipient as u32, 27);
         assert_eq!(VaultNativeStatus::OrchardInflow as u32, 28);
         assert_eq!(VaultNativeStatus::SaplingNewFunds as u32, 29);
+        assert_eq!(VaultNativeStatus::ExpiryOutOfRange as u32, 30);
     }
 
     #[test]

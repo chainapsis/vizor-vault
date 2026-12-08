@@ -103,6 +103,7 @@ void main() {
     ControllerMessageCode.saplingNewFunds,
     ControllerMessageCode.saplingUnsupported,
     ControllerMessageCode.consensusBranchExpiry,
+    ControllerMessageCode.expiryOutOfRange,
   };
 
   for (final code in {...explained, ...otherRefusals}) {

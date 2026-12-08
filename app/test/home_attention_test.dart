@@ -332,6 +332,12 @@ void main() {
         ScreenCopy.upgradeExpiryRefusal,
         ResultTone.warn,
       ),
+      (
+        'expiry-out-of-range',
+        'expiry_out_of_range',
+        ScreenCopy.expiryOutOfRangeRefusal,
+        ResultTone.warn,
+      ),
     ]) {
       testWidgets(
         'Home preserves the typed scan refusal $code ${viewport.name}',

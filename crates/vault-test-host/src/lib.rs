@@ -60,6 +60,7 @@ pub mod native_immediate_corpus;
 pub mod native_producer_corpus;
 pub mod native_producer_finalization;
 pub mod native_producer_spend_fixture;
+pub mod nu8_export;
 pub mod sapling_rejection_fixture;
 pub mod sapling_signing_measurement;
 pub mod shared_spend_fixture;

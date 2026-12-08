@@ -244,6 +244,7 @@ pub enum SigningRoundPrepareError {
     Binding,
     Validation,
     ConsensusBranchExpiry,
+    ExpiryOutOfRange,
     NetworkMismatch,
     UnsupportedSapling,
     ExternalSaplingRecipient,
@@ -751,6 +752,9 @@ pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepar
     match error {
         MemberError::Spend(SpendError::ConsensusBranchExpiry) => {
             SigningRoundPrepareError::ConsensusBranchExpiry
+        }
+        MemberError::Spend(SpendError::ExpiryOutOfRange) => {
+            SigningRoundPrepareError::ExpiryOutOfRange
         }
         MemberError::Spend(SpendError::NetworkMismatch) => {
             SigningRoundPrepareError::NetworkMismatch

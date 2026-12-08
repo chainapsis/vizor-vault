@@ -423,7 +423,7 @@ pass before review or authentication. Refusal signs zero times and emits no
 response QR. Other existing local refusals remain `InvalidInput`,
 `ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
 `OneTimeAddressVerificationDisabled` (`21`), `UnsupportedSapling`,
-`ConsensusBranchExpiry` and the [pool policy](#pool-policy) refusals. These are
+`ConsensusBranchExpiry`, `ExpiryOutOfRange` (`30`) and the [pool policy](#pool-policy) refusals. These are
 local UI statuses, not wire messages.
 
 Account and request admission supports account index 0 only. Shielded and
@@ -460,8 +460,8 @@ Governance members keep their Ironwood-only validator.
 
 **Orchard.** Verified Orchard output value must not exceed verified Orchard
 input value ([ZIP 2006](https://zips.z.cash/zip-2006#consensus-rules), in force
-from NU6.3). The rule applies to every request on both supported branches,
-NU6.3 and NU7, whatever pool funds it. Orchard inputs may fund their own
+from NU6.3). The rule applies to every request on every supported branch,
+NU6.3, NU7 and NU8, whatever pool funds it. Orchard inputs may fund their own
 change, and zero padding is not net inflow. A violation is refused as
 `OrchardInflow`. Proof extraction alone does not establish this consensus
 condition.

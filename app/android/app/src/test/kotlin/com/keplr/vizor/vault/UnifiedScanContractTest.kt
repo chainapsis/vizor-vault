@@ -47,6 +47,7 @@ class UnifiedScanContractTest {
             27 to VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
             28 to VaultFailureCode.ORCHARD_INFLOW,
             29 to VaultFailureCode.SAPLING_NEW_FUNDS,
+            30 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
         )) {
             assertEquals(expected, unifiedFailure(status))
             val lease = ByteBuffer.allocate(44).putInt(status).array()

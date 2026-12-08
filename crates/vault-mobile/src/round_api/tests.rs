@@ -2049,7 +2049,7 @@ fn final_helper_remains_a_real_round_zero_request() {
     assert_eq!(final_one_child_round(child).round_index(), 0);
 }
 
-fn install_one_time_testnet_selection() -> fixture_tests::InstalledSelection {
+pub(super) fn install_one_time_testnet_selection() -> fixture_tests::InstalledSelection {
     let selection = install_base_selection();
     let generation = [1; 32];
     // SAFETY: Public fixture generation and payload buffers remain readable

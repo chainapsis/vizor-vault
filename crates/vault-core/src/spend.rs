@@ -386,6 +386,7 @@ pub(crate) fn spend_preflight_error(error: crate::Error) -> SpendError {
     match error {
         crate::Error::UnsupportedConsensusBranch => SpendError::UnsupportedConsensusBranch,
         crate::Error::ConsensusBranchExpiry => SpendError::ConsensusBranchExpiry,
+        crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
         crate::Error::PcztTooLarge => SpendError::ResourceBytes(error.to_string()),
         crate::Error::CollectionTooLarge => SpendError::ResourceCollections,
         _ => SpendError::Parse(error.to_string()),
@@ -1025,7 +1026,10 @@ fn validate_global(policy: SpendPolicy, pczt: &Pczt) -> Result<(), SpendError> {
     policy
         .consensus_branch
         .validate_expiry(policy.network, *global.expiry_height())
-        .map_err(|_| SpendError::ConsensusBranchExpiry)?;
+        .map_err(|error| match error {
+            crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
+            _ => SpendError::ConsensusBranchExpiry,
+        })?;
     if wire.fallback_lock_time != Some(0) {
         return Err(SpendError::UnsupportedShape("fallback lock time"));
     }
@@ -2060,8 +2064,10 @@ pub enum SpendError {
     UnsupportedTransactionVersion,
     #[error("unsupported consensus branch")]
     UnsupportedConsensusBranch,
-    #[error("NU7 transaction expires before this network activates NU7")]
+    #[error("transaction expires before its network upgrade can activate")]
     ConsensusBranchExpiry,
+    #[error("NU8 transaction expiry height is zero or above the node maximum")]
+    ExpiryOutOfRange,
     #[error("network mismatch")]
     NetworkMismatch,
     #[error("account mismatch")]

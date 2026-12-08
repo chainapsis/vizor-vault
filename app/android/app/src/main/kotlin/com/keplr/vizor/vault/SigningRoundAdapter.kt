@@ -906,6 +906,7 @@ internal class AndroidSigningRoundAdapter(
         28 -> VaultFailureCode.ORCHARD_INFLOW
         29 -> VaultFailureCode.SAPLING_NEW_FUNDS
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+        30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
         22 -> VaultFailureCode.UNSUPPORTED_REQUEST
         23 -> VaultFailureCode.UNSUPPORTED_VERSION

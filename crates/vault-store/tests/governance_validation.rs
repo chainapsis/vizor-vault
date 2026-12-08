@@ -822,3 +822,30 @@ fn synthetic_not_production_voting_nu7_dispatch_requires_snapshot_pczt_policy_tr
         );
     }
 }
+
+#[test]
+fn synthetic_nu8_governance_is_refused_because_no_snapshot_height_selects_nu8() {
+    use vault_core::governance::GovernanceValidationError;
+    use vault_protocol::NetworkId;
+
+    for (fixture, network, activation) in [
+        (&FIXTURES[0], NetworkId::Mainnet, 3_543_405u32),
+        (&FIXTURES[4], NetworkId::Testnet, 4_465_026u32),
+    ] {
+        let account = account(fixture);
+        for height in [activation, activation + 100_020, activation + 1_000_000] {
+            let raw = synthetic_branch_snapshot_pczt(fixture, 0x42e1_3092, height);
+            for policy in [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8] {
+                let result = validate_delegation(
+                    &account,
+                    SpendPolicy::provisional_exact(network, policy),
+                    &request(&account, raw.clone()),
+                );
+                assert!(
+                    matches!(result, Err(GovernanceValidationError::Snapshot)),
+                    "{network:?} height={height} policy={policy:?}"
+                );
+            }
+        }
+    }
+}

@@ -24,6 +24,7 @@ const _stableUnifiedFailureCodes = {
   'orchard_inflow',
   'sapling_new_funds',
   'consensus_branch_expiry',
+  'expiry_out_of_range',
   'unsupported_qr',
   'unsupported_request',
   'unsupported_version',

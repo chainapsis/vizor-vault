@@ -56,3 +56,61 @@ fn supported_upgrade_metadata_comes_from_the_closed_core_authority() {
     assert_eq!(Branch::latest().display_name(), "NU7");
     assert_eq!(Branch::Nu6_3.display_name(), "NU6.3");
 }
+
+#[test]
+fn nu8_is_admitted_by_its_exact_branch_id() {
+    assert_eq!(Branch::try_from(0x42e1_3092).unwrap(), Branch::Nu8);
+    assert_eq!(u32::from(Branch::Nu8), 0x42e1_3092);
+    assert_eq!(Branch::Nu8.display_name(), "NU8");
+    for raw in [0x42e1_3091, 0x42e1_3093, 0xdead_beef] {
+        assert!(matches!(
+            Branch::try_from(raw),
+            Err(Error::UnsupportedConsensusBranch)
+        ));
+    }
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        assert_ne!(
+            Policy::provisional_exact(network, Branch::Nu8),
+            Policy::provisional_exact(network, Branch::Nu7)
+        );
+    }
+}
+
+#[test]
+fn nu8_expiry_is_bounded_by_the_nu7_floor_and_the_node_maximum() {
+    for (network, floor) in [
+        (NetworkId::Mainnet, 3_543_405),
+        (NetworkId::Testnet, 4_465_026),
+    ] {
+        for expiry in [1, floor - 1] {
+            assert!(
+                matches!(
+                    Branch::Nu8.validate_expiry(network, expiry),
+                    Err(Error::ConsensusBranchExpiry)
+                ),
+                "{network:?} expiry={expiry}"
+            );
+        }
+        for expiry in [0, 500_000_000, u32::MAX] {
+            assert!(
+                matches!(
+                    Branch::Nu8.validate_expiry(network, expiry),
+                    Err(Error::ExpiryOutOfRange)
+                ),
+                "{network:?} expiry={expiry}"
+            );
+        }
+        for expiry in [floor, floor + 1, floor + 170, 499_999_999] {
+            Branch::Nu8.validate_expiry(network, expiry).unwrap();
+        }
+        // NU7 is unchanged: zero and every height from its activation up pass.
+        Branch::Nu7.validate_expiry(network, 0).unwrap();
+        assert!(matches!(
+            Branch::Nu7.validate_expiry(network, floor - 1),
+            Err(Error::ConsensusBranchExpiry)
+        ));
+        for expiry in [floor, 499_999_999, 500_000_000, u32::MAX] {
+            Branch::Nu7.validate_expiry(network, expiry).unwrap();
+        }
+    }
+}

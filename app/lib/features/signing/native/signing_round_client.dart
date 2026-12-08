@@ -44,6 +44,7 @@ const _stableErrorCodes = {
   'sapling_new_funds',
   'one_time_address_verification_disabled',
   'consensus_branch_expiry',
+  'expiry_out_of_range',
 };
 
 sealed class SharedRequestBinding {

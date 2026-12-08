@@ -504,6 +504,7 @@ void main() {
       'orchard_inflow',
       'external_sapling_recipient',
       'sapling_new_funds',
+      'expiry_out_of_range',
     ]) {
       final refusal = SharedSpendEvent.fromNative(
         _event('error', {'code': code}),
@@ -709,6 +710,7 @@ void main() {
         ('vault_external_sapling_recipient', 'external_sapling_recipient'),
         ('vault_sapling_new_funds', 'sapling_new_funds'),
         ('vault_consensus_branch_expiry', 'consensus_branch_expiry'),
+        ('vault_expiry_out_of_range', 'expiry_out_of_range'),
       ]) {
         mockCredentialMethods(
           messenger,
