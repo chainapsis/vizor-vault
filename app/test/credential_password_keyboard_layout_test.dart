@@ -108,6 +108,56 @@ void main() {
     return actor;
   }
 
+  for (final flow in [
+    CredentialFlow.setupCreate,
+    CredentialFlow.setupRestore,
+    CredentialFlow.change,
+  ]) {
+    testWidgets(
+      '${flow.name} mini keyboard keeps the title and paired form visible',
+      (tester) async {
+        await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
+        for (final inset in [310.0, 337.0]) {
+          await announceKeyboardFrame(tester, startInset: 0, endInset: inset);
+          tester.view.viewInsets = FakeViewPadding(bottom: inset);
+          await _paint(tester);
+          final title = find.byType(CredentialTitle);
+          final scroll = Scrollable.of(
+            tester.element(_fields.first),
+            axis: Axis.vertical,
+          );
+          final viewport = tester.getRect(find.byWidget(scroll.widget));
+          expect(tester.getRect(title).top, greaterThanOrEqualTo(viewport.top));
+          for (final opacity in tester.widgetList<Opacity>(
+            find.ancestor(of: title, matching: find.byType(Opacity)),
+          )) {
+            expect(
+              opacity.opacity,
+              1,
+              reason: 'A wholly visible title must not fade.',
+            );
+          }
+          expect(
+            tester.getRect(_fields.first).top,
+            greaterThan(tester.getRect(title).bottom),
+          );
+          expect(
+            tester.getRect(_fields.last).bottom,
+            lessThanOrEqualTo(viewport.bottom),
+          );
+          expect(
+            tester.getRect(find.text(_ruleLabels.last)).bottom,
+            lessThanOrEqualTo(viewport.bottom - 4),
+          );
+          await tester.tap(_fields.last);
+          await _paint(tester);
+          expect(tester.getRect(title).top, greaterThanOrEqualTo(viewport.top));
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+  }
+
   for (final flow in [CredentialFlow.setupCreate, CredentialFlow.change]) {
     testWidgets('${flow.name} empty paired form follows only actual overflow', (
       tester,

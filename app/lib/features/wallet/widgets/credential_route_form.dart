@@ -680,12 +680,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     // Keep one layout while the keyboard moves. Re-budgeting gaps and moving
     // the heading between pinned/scrolling trees changes the reveal target
     // underneath the same input. Only the actual overflow should move.
-    return (
-      headingInset: 16,
-      headingGap: 16,
-      rulePadding: 2,
-      pinHeading: false,
-    );
+    return (headingInset: 0, headingGap: 12, rulePadding: 1, pinHeading: false);
   }
 
   Rect? _passwordContentRect(GlobalKey key) {
@@ -999,7 +994,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                                                             _passwordTitle,
                                                           )?.top ??
                                                           16) -
-                                                      sliver.scrollOffset) /
+                                                      sliver.scrollOffset +
+                                                      12) /
                                                   12)
                                               .clamp(0.0, 1.0)
                                         : 1,
