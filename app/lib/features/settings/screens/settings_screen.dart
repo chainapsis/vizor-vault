@@ -23,6 +23,8 @@ import '../../wallet/screens/account_avatar_picker.dart';
 import '../../../app/app_controller.dart';
 import '../../connectivity/state/connection_state_controller.dart';
 import '../../../core/copy/app_copy.dart';
+import '../../../core/copy/app_messages.dart';
+import '../../../core/design/widgets/vault_toast.dart';
 import '../../../core/wallet/signer_network_client.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
@@ -574,6 +576,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final signal = connections?.observation;
       final activeConnections = signal?.homeBlockingCauses.isNotEmpty ?? false;
       final connectionBlocked = controller.homeConnectionBlocked;
+      final hidden = controller.hasPassphraseWallet;
+      final hiddenReason = hidden
+          ? AppCopy.message(AppMessage.closeHiddenVaultFirst)
+          : null;
+      final VoidCallback? explainHidden = hidden && !controller.busy
+          ? () {
+              showVaultToast(context, AppMessage.closeHiddenVaultFirst);
+            }
+          : null;
       final VoidCallback? explainConnection =
           connectionBlocked && !controller.busy
           ? () => unawaited(_showConnectionWarning())
@@ -854,9 +865,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: kSignerNetwork == 'testnet',
                     available: controller.hasLockedVault,
                     changing: controller.networkBusy,
-                    detail: controller.hasPassphraseWallet
-                        ? 'Close the hidden vault to change networks. Restarts on Mainnet; locking keeps this choice.'
-                        : 'Restarts on Mainnet; locking keeps this choice.',
+                    disabledReason: hiddenReason,
+                    onDisabledPressed: explainHidden,
                     onChanged: controller.canSwitchNetwork
                         ? (on) => unawaited(_switchNetwork(on))
                         : null,
@@ -1458,6 +1468,8 @@ class _BoolRow extends StatelessWidget {
     this.iconColor,
     this.detail,
     this.changing = false,
+    this.disabledReason,
+    this.onDisabledPressed,
   });
   final IconData icon;
   final String title;
@@ -1467,14 +1479,40 @@ class _BoolRow extends StatelessWidget {
   final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;
+  final String? disabledReason;
+  final VoidCallback? onDisabledPressed;
 
   @override
   Widget build(BuildContext context) {
+    final disabled = onChanged == null && disabledReason != null;
+    final row = Opacity(opacity: disabled ? .4 : 1, child: _buildRow(context));
+    if (!disabled || onDisabledPressed == null) return row;
+    return Semantics(
+      identifier: identifier,
+      label: title,
+      hint: disabledReason,
+      toggled: value,
+      enabled: false,
+      onTap: onDisabledPressed,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: onDisabledPressed,
+        child: row,
+      ),
+    );
+  }
+
+  Widget _buildRow(BuildContext context) {
+    final controlIdentifier = onChanged == null && onDisabledPressed != null
+        ? null
+        : identifier;
     if (_SettingsLayout.usesCurrent(context)) {
       return _CurrentSettingsBoolRow(
         icon: icon,
         title: title,
-        identifier: identifier,
+        identifier: controlIdentifier,
         value: value,
         available: available,
         onChanged: onChanged,
@@ -1493,7 +1531,7 @@ class _BoolRow extends StatelessWidget {
             changed(next);
           };
     return Semantics(
-      identifier: identifier,
+      identifier: controlIdentifier,
       label: title,
       hint: detail,
       toggled: value,
@@ -2219,7 +2257,7 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
   final String title;
   final String? detail;
   final bool changing;
-  final String identifier;
+  final String? identifier;
   final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;

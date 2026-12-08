@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'dart:ui' show Tristate;
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -246,6 +248,79 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
   );
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final hidden in [false, true]) {
+      testWidgets('Testnet availability explains hidden=$hidden $platform', (
+        tester,
+      ) async {
+        const viewport = (
+          name: '375-light',
+          size: Size(375, 812),
+          textScale: 1.0,
+          brightness: Brightness.light,
+        );
+        final boundary = await _mount(
+          tester,
+          viewport,
+          hidden: hidden,
+          platform: platform,
+        );
+        final semantics = tester.ensureSemantics();
+        try {
+          final row = vaultControl(VaultSemanticIds.settingsTestnet);
+          await Scrollable.ensureVisible(tester.element(row), alignment: .3);
+          await tester.pumpAndSettle();
+          if (const bool.fromEnvironment('VAULT_CAPTURE_TESTNET')) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario:
+                  'testnet-${hidden ? 'hidden' : 'base'}-${platform.name}',
+              viewport: viewport,
+              primaryControls: [VaultSemanticIds.settingsTestnet],
+              evidence: {
+                'publicFixture': true,
+                'provenance': 'Flutter host rendering',
+              },
+            );
+          }
+          if (!const bool.fromEnvironment('VAULT_CAPTURE_ONLY')) {
+            final data = tester.getSemantics(row).getSemanticsData();
+            expect(
+              data.flagsCollection.isEnabled,
+              hidden ? Tristate.isFalse : Tristate.isTrue,
+            );
+            expect(find.textContaining('Restarts on Mainnet'), findsNothing);
+            if (hidden) {
+              expect(data.hint, 'Close the hidden vault first');
+              expect(
+                find.descendant(
+                  of: row,
+                  matching: find.byWidgetPredicate(
+                    (w) => w is Opacity && w.opacity == .4,
+                  ),
+                ),
+                findsOneWidget,
+              );
+              await tester.tap(row);
+              await tester.pump();
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 400));
+              expect(find.text('Close the hidden vault first'), findsOneWidget);
+              final app = tester
+                  .widget<ProductShell>(find.byType(ProductShell))
+                  .controller;
+              expect(app.canSwitchNetwork, isFalse);
+            }
+          }
+          await tester.pumpWidget(const SizedBox.shrink());
+        } finally {
+          semantics.dispose();
+        }
+      });
+    }
+  }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
