@@ -324,6 +324,7 @@ open class MainActivity : FlutterActivity() {
     private val walletLockDraining=java.util.concurrent.atomic.AtomicBoolean(false)
     private var walletLockTicket: WalletLockAdmission.Ticket? = null
     private fun showWalletLockFailureGuidance() {
+        launchDrawHold?.close()
         appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED)
     }
 
@@ -1979,6 +1980,9 @@ open class MainActivity : FlutterActivity() {
         AppAppearance.applyWindowBackground(this)
         super.onCreate(savedInstanceState)
         appPrivacyCover.ensureProtected()
+        launchDrawHold = LaunchDrawHold(window.decorView) {
+            launchInventoryObserved && !appPrivacyCover.held || custodyFault
+        }
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
@@ -2036,6 +2040,8 @@ open class MainActivity : FlutterActivity() {
     private var credentialFlutterEngine: FlutterEngine? = null
     private var credentialOperations: CredentialOperationRegistry? = null
     private var credentialOperationChannel: CredentialOperationChannel? = null
+    private var launchDrawHold: LaunchDrawHold? = null
+    private var launchInventoryObserved = false
     private val appPrivacyCover by lazy {
         AppPrivacyCover(this, { isForeground && screenIsInteractive() }, {
             setupFlow?.quizProtected != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true && (recoveryOverlay?.let { !it.isShown || it.privacyReady } != false)
@@ -2043,7 +2049,8 @@ open class MainActivity : FlutterActivity() {
             {
                 if (setupFlow?.quizProtected == true) interruptSetupFlow()
                 wordDisplay?.takeIf { it.borrowed }?.interrupt()
-            }, { setupFlow?.quizProtected == true || wordDisplay?.borrowed == true })
+            }, { setupFlow?.quizProtected == true || wordDisplay?.borrowed == true },
+            { launchDrawHold?.close() })
     }
 
     private fun readyAppPrivacy(engine: Any, tuple: AppPrivacyTuple): CredentialOperationReply {
@@ -2847,6 +2854,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        launchDrawHold?.close()
         homePresentationEffects?.pause()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
@@ -2920,6 +2928,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        launchDrawHold?.close()
+        launchDrawHold = null
         keyboardFrame?.dispose()
         keyboardFrame = null
         credentialOperationChannel?.close()
@@ -3882,12 +3892,14 @@ open class MainActivity : FlutterActivity() {
                     return@runOnUiThread
                 }
                 if (inventory.state != VaultInventoryState.LOCKED) {
+                    launchInventoryObserved = true
                     appPrivacyCover.nativeState(if (inventory.state == VaultInventoryState.EMPTY)
                         AppPrivacyState.EMPTY else AppPrivacyState.UNAVAILABLE)
                     result.success(VaultInspectContract.observed(inventory))
                     return@runOnUiThread
                 }
                 val nativeEntry = checkNotNull(readiness)
+                launchInventoryObserved = true
                 when (nativeEntry.first) {
                     VaultInspectContract.NativeEntry.OPENED -> {
                         appPrivacyCover.nativeState(AppPrivacyState.OPEN)

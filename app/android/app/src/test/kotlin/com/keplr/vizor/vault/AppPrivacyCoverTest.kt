@@ -18,7 +18,7 @@ import org.robolectric.annotation.LooperMode
 @Config(sdk = [35])
 @LooperMode(LooperMode.Mode.PAUSED)
 class AppPrivacyCoverTest {
-    private class Fixture : AutoCloseable {
+    private class Fixture(onGuidance: () -> Unit = {}) : AutoCloseable {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         val flutter = View(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
@@ -31,10 +31,23 @@ class AppPrivacyCoverTest {
         val owner: AppPrivacyCover
         init {
             activity.setContentView(flutter)
-            owner = AppPrivacyCover(activity, { osSafe }, { wordsSafe }, { nativeSurface })
+            owner = AppPrivacyCover(activity, { osSafe }, { wordsSafe }, { nativeSurface }, showGuidance = onGuidance)
             owner.bind(engine, events::add)
         }
         override fun close() { owner.destroy(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun unavailableGuidanceDoesNotReleaseProtectionAndPendingLockIsNotGuidance() {
+        var guidance = 0
+        Fixture { guidance++ }.use { f ->
+            f.owner.nativeState(AppPrivacyState.LOCK_UNCONFIRMED)
+            assertEquals(0, guidance)
+            f.owner.nativeState(AppPrivacyState.UNAVAILABLE)
+            assertEquals(1, guidance)
+            assertTrue(f.owner.held)
+            assertEquals(2, f.root.childCount)
+            assertTrue(f.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        }
     }
 
     @Test fun attachmentReturnsBeforeItsEventAndOnlyMatchingSafeWindowCanReleaseTheSinglePlate() {

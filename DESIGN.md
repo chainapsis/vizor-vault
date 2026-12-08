@@ -136,6 +136,11 @@ appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
 storyboard. Android uses `vault_launch_ground` for the launch drawable, the
 Android 12+ system splash background and the window behind Flutter. The
 Android adaptive launcher icon uses a fixed `#151515` background behind its mark.
+Android keeps its system starting window until the initial inventory observation
+and the existing privacy-cover release, with a three-second upper bound. Flutter's
+opaque SurfaceView continues rendering beneath this first-draw hold. Fault guidance,
+pause and destruction end only the draw hold; they never release the privacy cover.
+After the first draw, ordinary foreground return uses the existing cover normally.
 
 ## Typography
 
