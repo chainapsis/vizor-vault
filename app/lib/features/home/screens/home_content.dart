@@ -30,6 +30,7 @@ import '../motion/home_motion.dart';
 import '../motion/tilt_parallax.dart';
 import '../motion/unlock_motion.dart';
 import '../widgets/key_lane.dart';
+import '../widgets/key_disintegration.dart';
 import '../widgets/lock_framing.dart';
 import '../widgets/lock_slot_geometry.dart';
 import '../widgets/lock_skeleton.dart';
@@ -195,6 +196,7 @@ class _HomeContentState extends State<HomeContent>
   bool _reduceMotion = false;
 
   Node? _key;
+  KeyDisintegration? _keyDisintegration;
   Node? _shackle;
   vm.Vector3 _keyRestPosition = vm.Vector3.zero();
   vm.Quaternion _keyRestRotation = vm.Quaternion.identity();
@@ -230,6 +232,9 @@ class _HomeContentState extends State<HomeContent>
 
   /// 0 = home, 1 = key presented and ready to drag.
   late final AnimationController _present = AnimationController(vsync: this)
+    ..addListener(_applyPose);
+
+  late final AnimationController _keyExit = AnimationController(vsync: this)
     ..addListener(_applyPose);
 
   late final CurvedAnimation _keyArrive = CurvedAnimation(
@@ -595,6 +600,7 @@ class _HomeContentState extends State<HomeContent>
     _lockFade.dispose();
     _keyArrive.dispose();
     _present.dispose();
+    _keyExit.dispose();
     _insert.dispose();
     _unlock.dispose();
     _homeScroll.dispose();
@@ -616,6 +622,7 @@ class _HomeContentState extends State<HomeContent>
         return;
       }
       _scene = padlock.scene;
+      _keyDisintegration = padlock.keyDisintegration;
       _sceneMade = true;
       setState(() => _look = padlock.look);
       _bindParts(padlock.model);
@@ -758,6 +765,7 @@ class _HomeContentState extends State<HomeContent>
   /// Finds the moving parts by their Blender object names, remembers where
   /// they rest, and gives each part its finish from the look file.
   void _bindParts(Node model) {
+    _keyDisintegration?.reset();
     _look?.applyToModel(model);
     final key = model.getChildByName('KEY');
     final shackle = model.getChildByName('SHACKLE');
@@ -771,6 +779,7 @@ class _HomeContentState extends State<HomeContent>
         key.position - vm.Vector3(0, UnlockMotion.keyStartDrop, _keyAlignDepth);
     _keyRestRotation = key.rotation;
     _shackleRestPosition = shackle.position;
+    _keyDisintegration?.bind(model);
     _applyPose();
   }
 
@@ -793,13 +802,19 @@ class _HomeContentState extends State<HomeContent>
                     framing.screenY(UnlockMotion.keyRestTop, _viewport)) /
                 framing.scale,
           );
-    final hidden = (1 - _present.value) * hiddenDrop;
+    // The key stays seated while it breaks apart, even when Home's framing
+    // starts returning. Its old downward reset only runs once it is hidden.
+    final hidden = _relocking && _keyExit.value < 1
+        ? 0.0
+        : (1 - _present.value) * hiddenDrop;
+    key.visible = _keyExit.value < 1;
     key.position = _keyRestPosition + vm.Vector3(0, pose.keyLift - hidden, 0);
     key.rotation =
         _keyRestRotation *
         vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), pose.keyTurn);
     shackle.position =
         _shackleRestPosition + vm.Vector3(0, pose.shackleLift, 0);
+    _keyDisintegration?.update(_keyExit.value);
   }
 
   /// Scroll offsets change the paint transform without changing layout size.
@@ -839,7 +854,10 @@ class _HomeContentState extends State<HomeContent>
       _relocking = false;
       _scanEpoch++;
       _insert.stop();
+      _keyExit.stop();
     }
+    if (_keyExit.isCompleted) _insert.value = 0;
+    _keyExit.value = 0;
     _measureSlot();
     unawaited(Haptics.knock());
     setState(() {
@@ -997,6 +1015,8 @@ class _HomeContentState extends State<HomeContent>
     _unlock.stop();
     _insert.stop();
     _present.stop();
+    _keyExit.stop();
+    _keyExit.value = 1;
     _unlock.value = 0;
     _insert.value = 0;
     _present.value = 0;
@@ -1016,6 +1036,7 @@ class _HomeContentState extends State<HomeContent>
     _unlock.stop();
     _insert.stop();
     _present.stop();
+    _keyExit.stop();
     _stopEffects();
     _relocking = true;
     setState(() => _stage = _Stage.home);
@@ -1024,6 +1045,7 @@ class _HomeContentState extends State<HomeContent>
         unlock: _unlock,
         insert: _insert,
         present: _present,
+        keyExit: _keyExit,
         duration: _presentOut,
         isCurrent: () => mounted && _shown && _relocking && epoch == _scanEpoch,
       ).then((_) {

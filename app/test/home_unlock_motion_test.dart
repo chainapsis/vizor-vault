@@ -3,36 +3,43 @@ import 'package:flutter/animation.dart';
 import 'package:vizor_vault/features/home/motion/unlock_motion.dart';
 
 void main() {
-  testWidgets('relocking closes the shackle before withdrawing the key', (
+  testWidgets('relocking dissolves the seated key without delaying Home', (
     tester,
   ) async {
     final unlock = AnimationController(vsync: tester, value: 1);
     final insert = AnimationController.unbounded(vsync: tester, value: 1);
     final present = AnimationController(vsync: tester, value: 1);
+    final keyExit = AnimationController(vsync: tester);
     addTearDown(() {
       unlock.dispose();
       insert.dispose();
       present.dispose();
+      keyExit.dispose();
     });
     final done = UnlockMotion.relock(
       unlock: unlock,
       insert: insert,
       present: present,
+      keyExit: keyExit,
       duration: const Duration(milliseconds: 320),
       isCurrent: () => true,
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
     expect(unlock.value, inExclusiveRange(0, 1));
+    expect(keyExit.value, inExclusiveRange(0, 1));
     expect(insert.value, 1);
     expect(present.value, 1);
     await tester.pump(const Duration(milliseconds: 161));
     await tester.pump();
     expect(unlock.value, 0);
+    expect(insert.value, 1);
+    expect(keyExit.value, inExclusiveRange(0, 1));
     await tester.runAsync(() => Future<void>.value());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
-    expect(insert.value, inExclusiveRange(0, 1));
+    expect(insert.value, 0);
+    expect(keyExit.value, 1);
     expect(present.value, inExclusiveRange(0, 1));
     await tester.pump(const Duration(milliseconds: 161));
     await done;
@@ -49,11 +56,13 @@ void main() {
       );
       final insert = AnimationController.unbounded(vsync: tester, value: 1);
       final present = AnimationController(vsync: tester, value: 1);
+      final keyExit = AnimationController(vsync: tester);
       var current = true;
       final old = UnlockMotion.relock(
         unlock: unlock,
         insert: insert,
         present: present,
+        keyExit: keyExit,
         duration: const Duration(milliseconds: 320),
         isCurrent: () => current,
       );
@@ -61,17 +70,21 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       final interrupted = unlock.value;
       current = false;
+      keyExit.stop();
+      keyExit.value = 0;
       final forward = unlock.forward();
       expect(unlock.value, interrupted);
       await tester.pumpAndSettle();
       await forward;
       await old;
+      expect(keyExit.value, 0);
       expect(unlock.value, 1);
       expect(insert.value, 1);
       expect(present.value, 1);
       unlock.dispose();
       insert.dispose();
       present.dispose();
+      keyExit.dispose();
     },
   );
   testWidgets(
@@ -80,11 +93,13 @@ void main() {
       final unlock = AnimationController(vsync: tester, value: 1);
       final insert = AnimationController.unbounded(vsync: tester, value: 1);
       final present = AnimationController(vsync: tester, value: 1);
+      final keyExit = AnimationController(vsync: tester);
       var current = true;
       final old = UnlockMotion.relock(
         unlock: unlock,
         insert: insert,
         present: present,
+        keyExit: keyExit,
         duration: const Duration(milliseconds: 320),
         isCurrent: () => current,
       );
@@ -94,6 +109,8 @@ void main() {
       unlock.stop();
       insert.stop();
       present.stop();
+      keyExit.stop();
+      keyExit.value = 1;
       unlock.value = 0;
       insert.value = 0;
       present.value = 0;
@@ -105,6 +122,7 @@ void main() {
       unlock.dispose();
       insert.dispose();
       present.dispose();
+      keyExit.dispose();
     },
   );
   group('UnlockMotion.pose', () {
