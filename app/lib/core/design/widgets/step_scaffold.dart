@@ -313,8 +313,8 @@ class StepScaffold extends StatelessWidget {
                     ),
                     if (actions.isNotEmpty)
                       Dock(
-                        children: actions,
                         horizontalPadding: dockHorizontalPadding,
+                        children: actions,
                       ),
                   ],
                 ),
