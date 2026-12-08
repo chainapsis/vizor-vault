@@ -6,6 +6,22 @@ import XCTest
 final class SetupFlowTests: XCTestCase {
   private let id = String(repeating: "a", count: 64)
 
+  func testOnlyDeliberateCancellationMayRenewAnAddition() {
+    let deliberate = owner()
+    XCTAssertFalse(deliberate.cancellationAllowsAdditionRetry)
+    deliberate.cancel { _ in }
+    XCTAssertTrue(deliberate.cancellationAllowsAdditionRetry)
+    for reason: IOSVaultFailure in [.inactive, .expired, .recoveryInterrupted, .storage] {
+      let flow = owner()
+      flow.interrupt(reason)
+      XCTAssertFalse(flow.cancellationAllowsAdditionRetry)
+      flow.cancel { _ in }
+      XCTAssertFalse(flow.cancellationAllowsAdditionRetry)
+    }
+    deliberate.interrupt(.inactive)
+    XCTAssertFalse(deliberate.cancellationAllowsAdditionRetry)
+  }
+
   private func request(_ command: String = "continueSetupFlow", revision: Int64 = 1,
                        generation: Int64 = 1, method: String = "pin", biometrics: Bool = false,
                        action: String? = nil) -> IOSSetupFlowRequest {

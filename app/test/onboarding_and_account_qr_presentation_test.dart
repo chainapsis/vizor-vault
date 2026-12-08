@@ -162,6 +162,10 @@ void main() {
           if (scene == 'qr-month') {
             expect(
               find.byKey(const ValueKey('account-birthdate')),
+              findsNothing,
+            );
+            expect(
+              find.text('Pick when you first created this vault.'),
               findsOneWidget,
             );
           }

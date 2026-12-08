@@ -2269,15 +2269,26 @@ final class IOSMultiWalletStore {
     }
   }
 
-  /// Claims the one pending Rust setup permission for the first occupied-store
+  /// Claims the one pending Rust setup permission for this occupied-store
   /// recovery entry. Rust remains the authority for later kind-6 reservation.
-  func claimAdditionRecovery() throws {
+  func claimAdditionRecovery() throws -> Data {
     let reply = try IOSWalletNative.call(18)
     defer { reply.close() }
     guard let outcome = IOSWalletOutcome(rawValue: reply.outcome) else {
       throw IOSVaultFailure.storage
     }
     guard outcome == .ok else { throw Self.failure(for: outcome) }
+    guard reply.extraCount == 8 else { throw IOSVaultFailure.storage }
+    return try reply.withExtra { Data($0) }
+  }
+
+  func renewAdditionRecovery(_ attempt: Data) throws {
+    guard attempt.count == 8, let document = try files.operationSnapshot().snapshot.document else {
+      throw IOSVaultFailure.storage
+    }
+    let reply = try IOSWalletNative.call(26, document: document, token: attempt)
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.storage }
   }
 
   private func lockAfterUncertainMutation() {

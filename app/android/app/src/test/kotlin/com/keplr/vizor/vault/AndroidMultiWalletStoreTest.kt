@@ -1626,7 +1626,7 @@ class AndroidMultiWalletStoreTest {
                 else {
                     additionPending = false
                     additionActive = true
-                    reply()
+                    reply(extra = ByteArray(8) { additionClaimCalls.toByte() })
                 }
             }
             8 -> reply(outcome = validationOutcome)

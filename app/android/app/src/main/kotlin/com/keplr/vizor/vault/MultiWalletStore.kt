@@ -83,9 +83,11 @@ internal fun WalletNativeClient.beginAdditionTransfer(
 }
 
 /** Claims the one pending Rust permission for the first occupied recovery entry. */
-internal fun WalletNativeClient.claimAdditionRecovery() {
+internal fun WalletNativeClient.claimAdditionRecovery(): ByteArray {
     call(18).use { reply ->
         if (reply.outcome != 0) throw walletRefusal(reply)
+        if (reply.extra.size != 8) throw VaultFailure(VaultFailureCode.STORAGE)
+        return reply.extra.copyOf()
     }
 }
 
@@ -1539,6 +1541,18 @@ internal class AndroidMultiWalletStore(
             context: Context,
             owner: AndroidVaultStorageGate.Owner,
         ): Boolean = capacityReachedForOwner(owner, filesForApp(context), WalletNative)
+
+        fun renewAdditionRecovery(context: Context, owner: AndroidVaultStorageGate.Owner, attempt: ByteArray) {
+            owner.acquireUse().use {
+                val document = filesForApp(context).document() ?: throw VaultFailure(VaultFailureCode.STORAGE)
+                try {
+                    WalletNative.call(26, ByteArray(0), document, ByteArray(0), ByteArray(0),
+                        ByteArray(0), ByteArray(0), attempt).use { reply ->
+                        if (reply.outcome != 0) throw walletRefusal(reply)
+                    }
+                } finally { document.fill(0) }
+            }
+        }
 
         internal fun capacityReached(
             gate: AndroidVaultStorageGate,

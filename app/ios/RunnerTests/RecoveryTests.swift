@@ -551,8 +551,23 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  // Native presentation tests still exercise the bundled font fixtures; the
+  // Flutter-owned product screens no longer register fonts through UIKit.
+  private func registerFixtureFonts() throws {
+    for name in ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "GeistMono-Regular",
+                 IOSRecoveryStyle.serifPostScriptName] {
+      if UIFont(name: name, size: 16) != nil { continue }
+      let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
+      let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
+      let url = try XCTUnwrap(bundle.url(
+        forResource: name, withExtension: "ttf", subdirectory: "flutter_assets/assets/fonts"))
+      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+      _ = try XCTUnwrap(UIFont(name: name, size: 16))
+    }
+  }
+
   func testOnlyYoungSerifMediumRegistersBundledFontWithLiningFigures() throws {
-    try IOSRecoveryStyle.registerFonts()
+    try registerFixtureFonts()
     let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
     let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
     let url = try XCTUnwrap(bundle.url(
@@ -602,7 +617,7 @@ final class RecoveryTests: XCTestCase {
   #endif
 
   func testDisabledConfirmBackupButtonUsesDedicatedSurfaceWithoutOpacityFade() throws {
-    try IOSRecoveryStyle.registerFonts()
+    try registerFixtureFonts()
     onMain {
       let button = IOSRecoveryButton(title: "Confirm backup", filled: true)
       button.isEnabled = false
@@ -618,7 +633,7 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testSeedPhraseContinueUsesExactHeldFillAndLegibleInkInBothAppearances() throws {
-    try IOSRecoveryStyle.registerFonts()
+    try registerFixtureFonts()
     try onMain {
       for style in [UIUserInterfaceStyle.light, .dark] {
         let button = IOSRecoveryButton(title: IOSNativeCopy.wroteAllRecoveryWords, filled: true)
@@ -640,7 +655,7 @@ final class RecoveryTests: XCTestCase {
 
   func testNativePublicCopyKeepsScaledFixedLineHeights() throws {
     try onMain {
-      try IOSRecoveryStyle.registerFonts()
+      try self.registerFixtureFonts()
       for (size, line) in [(CGFloat(15), CGFloat(22)), (14, 21), (14, 20)] {
         let label = IOSNativeTextLabel(size: size, lineHeight: line)
         label.text = "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault."
@@ -680,7 +695,7 @@ final class RecoveryTests: XCTestCase {
   #endif
 
   func testRecoveryButtonRecalculatesConfigurationTypographyAndHeightForDynamicType() throws {
-    try IOSRecoveryStyle.registerFonts()
+    try registerFixtureFonts()
     let scene = try waitForForegroundScene()
     struct Measurement { let font: CGFloat; let height: CGFloat }
     for (style, suffix) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {

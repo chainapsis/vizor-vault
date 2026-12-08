@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../core/design/widgets/keyboard_toolbar.dart';
+import '../core/design/widgets/step_progress.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
@@ -285,9 +286,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
               ? _appController.retryFailure
               : null,
           child: VaultKeyboardToolbar(
-            child: CredentialRoutePresenter(
-              credentials: _credentials,
-              child: child!,
+            child: SetupProgressScope(
+              listenable: _appController,
+              shouldReset: () => _appController.stage == AppStage.welcome,
+              builder: (context) => CredentialRoutePresenter(
+                credentials: _credentials,
+                child: child!,
+              ),
             ),
           ),
         ),

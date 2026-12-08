@@ -21,6 +21,7 @@ class VaultButton extends StatelessWidget {
     this.icon,
     this.expand = true,
     this.glow = false,
+    this.busy = false,
   });
 
   const VaultButton.secondary({
@@ -30,6 +31,7 @@ class VaultButton extends StatelessWidget {
     this.identifier,
     this.icon,
     this.expand = true,
+    this.busy = false,
   }) : kind = VaultButtonKind.secondary,
        glow = false;
 
@@ -40,6 +42,7 @@ class VaultButton extends StatelessWidget {
     this.identifier,
     this.icon,
     this.expand = true,
+    this.busy = false,
   }) : kind = VaultButtonKind.plain,
        glow = false;
 
@@ -50,6 +53,9 @@ class VaultButton extends StatelessWidget {
   final Widget? icon;
   final bool expand;
   final bool glow;
+
+  /// Block activation without changing the action's resting paint.
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -66,7 +72,7 @@ class VaultButton extends StatelessWidget {
     return Pressable(
       identifier: identifier,
       semanticLabel: label,
-      onPressed: enabled
+      onPressed: enabled && !busy
           ? () {
               if (kind == VaultButtonKind.primary) Haptics.tap();
               onPressed!();

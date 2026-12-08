@@ -145,6 +145,8 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
           .hasAction(SemanticsAction.tap),
       isFalse,
     );
+    // Optional native lock advice can fall back to a personal confirmation.
+    await tester.pump(const Duration(milliseconds: 1500));
     await confirmPreparationChecks(tester);
     expect(action.hitTestable(), findsOneWidget);
     expect(
@@ -360,6 +362,8 @@ void main() {
     );
     final controller = _controller(native);
     addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1500));
       controller.dispose();
     });
     await tester.pumpWidget(
