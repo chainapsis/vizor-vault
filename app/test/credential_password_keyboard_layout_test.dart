@@ -247,46 +247,58 @@ void main() {
         CredentialFlow.change,
       ]) {
         testWidgets(
-          '${flow.name} settled footer stays still during a field-switch resize',
+          'iOS ${flow.name} field transfer keeps the whole page and dismiss control steady during accessory resizing',
           (tester) async {
-            await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
-            await announceKeyboardFrame(tester, startInset: 0, endInset: 337);
-            tester.view.viewInsets = const FakeViewPadding(bottom: 337);
-            await tester.pumpAndSettle();
-            final button = find.byType(VaultButton);
-            final check = find.bySemanticsIdentifier('vault.keyboard.dismiss');
-            final buttonBefore = tester.getRect(button),
-                checkBefore = tester.getRect(check);
-            final content = [
+            await mount(tester, platform, flow, safeTop: 50);
+            final tracked = [
               find.byType(CredentialTitle),
               _fields.first,
               _fields.last,
               for (final label in _ruleLabels) find.text(label),
+              find.byType(VaultButton),
             ];
-            final contentBefore = content.map(tester.getRect).toList();
+            final closed = tracked.map(tester.getRect).toList();
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 337);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 337);
+            await tester.pumpAndSettle();
+            final opened = tracked.map(tester.getRect).toList();
+            final check = find.bySemanticsIdentifier('vault.keyboard.dismiss');
+            final checkBefore = tester.getRect(check);
             tester
                 .widget<VaultSecretTextField>(_fields.last)
                 .focusNode!
                 .requestFocus();
-            await announceKeyboardFrame(tester, startInset: 337, endInset: 310);
-            tester.view.viewInsets = const FakeViewPadding(bottom: 310);
-            await tester.pump(const Duration(milliseconds: 16));
-            expect(tester.getRect(button), buttonBefore);
-            expect(tester.getRect(check), checkBefore);
-            expect(content.map(tester.getRect).toList(), contentBefore);
-            await announceKeyboardFrame(tester, startInset: 310, endInset: 337);
-            tester.view.viewInsets = const FakeViewPadding(bottom: 337);
-            await tester.pumpAndSettle();
-            expect(tester.getRect(button), buttonBefore);
-            expect(tester.getRect(check), checkBefore);
+            await _paint(tester);
+            expect(tracked.map(tester.getRect).toList(), opened);
+            var previous = 337.0;
+            for (final inset in [310.0, 337.0, 344.0, 337.0]) {
+              await announceKeyboardFrame(
+                tester,
+                startInset: previous,
+                endInset: inset,
+              );
+              tester.view.viewInsets = FakeViewPadding(bottom: inset);
+              await tester.pump(const Duration(milliseconds: 16));
+              expect(tracked.map(tester.getRect).toList(), opened);
+              expect(tester.getRect(check), checkBefore);
+              await tester.pumpAndSettle();
+              expect(tracked.map(tester.getRect).toList(), opened);
+              expect(tester.getRect(check), checkBefore);
+              previous = inset;
+            }
             await announceKeyboardFrame(tester, startInset: 337, endInset: 0);
             tester.view.viewInsets = FakeViewPadding.zero;
             await tester.pumpAndSettle();
-            expect(
-              tester.getRect(button),
-              const Rect.fromLTWH(24, 724, 327, 54),
-            );
+            expect(tracked.map(tester.getRect).toList(), closed);
             expect(check, findsNothing);
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 310);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+            await tester.pumpAndSettle();
+            expect(
+              tester.getRect(find.byType(VaultButton)).top,
+              closeTo(opened.last.top + 27, .01),
+              reason: 'A new keyboard session uses its own endpoint',
+            );
           },
         );
         testWidgets(

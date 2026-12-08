@@ -183,8 +183,9 @@ Clip the body viewport below the measured top bar, including the status-bar
 inset, so scrolling content never paints behind its pinned title or controls.
 Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
-action dock reserves its controls, 12 points between actions and the greater of the
-bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
+action dock reserves its controls and 12 points between actions. Android's resting
+bottom padding is the greater of the bottom safe-area inset plus 12 points or
+16 points; iOS retains the greater of its inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
 actions remain legible and reachable while content moves. The scaffold resizes
 above the reported keyboard; its full-width dock follows it, with the last
 action 12 points above a raised keyboard, matching Vizor's mobile footer.
@@ -193,7 +194,8 @@ using the same keyboard progress as the password components. A per-screen
 `dockHorizontalPadding` override passes through every action and the shared
 dismiss wrapper; full-bleed rows may use zero without an extra reservation.
 At rest the dock
-retains the bottom safe-area inset or 16 points. The body stays
+uses that platform's resting padding, shared with credential viewport prediction
+and PIN layout. The body stays
 above the dock and, when needed, the iOS dismiss control's 48-point height and
 16-point gap. A shared outside-tap action unfocuses editable input on touch
 as well as pointer devices; composite input regions preserve their hit groups
@@ -537,6 +539,12 @@ dot (approximately 7-point diameter and 10-point advance), inside the same
 the displayed style for caret placement and horizontal scrolling. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
+The caret becomes visible immediately after focus, input or selection changes.
+Match Flutter's platform caret timing: Android toggles every 500 ms; iOS holds
+then fades on a one-second cycle. As with Flutter text fields, Reduce Motion
+keeps this editing feedback. Blink updates repaint only the value-free caret,
+without rebuilding text or changing semantics. Stop and hide it on blur,
+inactive lifecycle, disabled tickers and disposal.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
@@ -616,6 +624,8 @@ ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Platform replacement edits and focused Backspace/Delete share the same bounded
 current value and selection; key repeats never add editing history.
+An empty editor starts and clears with a collapsed cursor at zero; publish a
+valid selection to the platform before accepting hardware character input.
 For every purpose, enable password submission only when each submitted field
 meets the native password format. Native still compares confirmation and
 credentials under the existing attempt policy.
@@ -773,7 +783,7 @@ Show no additional paper instruction. Keep the shield note **Anyone who sees
 these words can take your funds.** Dock **Hide** below the approved all-24 grid;
 hiding immediately conceals words and completes the same native owner cleanup.
 Use 24 pt content/action sides, a 54 pt minimum primary action and bottom padding
-of max(safe-area bottom, 16). Use three columns when they fit, then two or one at larger text sizes;
+from the shared platform Dock rule above. Use three columns when they fit, then two or one at larger text sizes;
 scroll and keep complete words legible. Show the range once
 on the setup backup card; place each backup ordinal above its word with a
 rule below. Settings retains its existing word-card layout. Put the shield and dashed

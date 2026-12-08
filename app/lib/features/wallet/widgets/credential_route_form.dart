@@ -107,6 +107,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     (a, b, t) => a + (b - a) * t,
     (a, b) => (a - b).abs() < .01,
   );
+  double _pairedViewportInset = 0;
+  Size? _pairedViewportSize;
+  bool _holdPairedViewport = false;
   double? _lastViewport;
   double? _lastViewportWidth;
   TextScaler? _lastTextScaler;
@@ -190,10 +193,21 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       return;
     }
     if (_primaryFocus.hasFocus || _confirmationFocus.hasFocus) {
-      _focusedPasswordField = _confirmationFocus.hasFocus
+      final next = _confirmationFocus.hasFocus
           ? _confirmationField
           : _primaryField;
+      if (_focusedPasswordField != null &&
+          _focusedPasswordField != next &&
+          _pairedViewportInset > 0) {
+        _holdPairedViewport = true;
+      }
+      _focusedPasswordField = next;
       setState(() => _revealRequested = true);
+    } else if (_pairedViewportInset > 0) {
+      setState(() {
+        _pairedViewportInset = 0;
+        _holdPairedViewport = false;
+      });
     }
   }
 
@@ -782,8 +796,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final target = KeyboardInsetScope.targetInsetOf(context);
     final shown = KeyboardInsetScope.shownInsetOf(context);
-    final footerTravel =
-        math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0) - 12;
+    final footerTravel = Dock.restingBottomFor(context) - 12;
     final restingHeight = height + inset - footerTravel * progress;
     final closed = _passwordSpacingAt(context, width, restingHeight, 0);
     final open = _passwordSpacingAt(
@@ -834,7 +847,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     final current = _passwordScroll.position.pixels;
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final shown = KeyboardInsetScope.shownInsetOf(context);
-    final restBottom = math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0);
+    final restBottom = Dock.restingBottomFor(context);
     // Predict the same viewport at the OS-announced docked endpoint. Body
     // overlap, header gap and dock footer also follow this single progress.
     final endpointViewport = progress == 0
@@ -977,8 +990,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     if (inset == 0 && targetInset == 0) _pairedSeenKeyboard = false;
     final spacing = _pairedCurrentSpacing;
     final endpoint = _pairedEndpointSpacing;
-    final footerTravel =
-        math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0) - 12;
+    final footerTravel = Dock.restingBottomFor(context) - 12;
     final headingTravel = _setupHeadingPinned
         ? spacing.headingInset -
               endpoint.headingInset +
@@ -1105,6 +1117,53 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final inset = media.viewInsets.bottom;
+    final progress = KeyboardInsetScope.progressOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final target = KeyboardInsetScope.targetInsetOf(context);
+    final paired =
+        frame.combinedPassword &&
+        Theme.of(context).platform == TargetPlatform.iOS;
+    final focused = _primaryFocus.hasFocus || _confirmationFocus.hasFocus;
+    if (!paired ||
+        !_enabled ||
+        !focused ||
+        inset == 0 ||
+        progress < .999 ||
+        _pairedViewportSize != media.size) {
+      _pairedViewportInset = 0;
+      _holdPairedViewport = false;
+    }
+    _pairedViewportSize = media.size;
+    if (!paired) return _buildForm(context);
+    if (_enabled &&
+        focused &&
+        !_holdPairedViewport &&
+        progress >= .999 &&
+        (inset - shown).abs() < .5) {
+      _pairedViewportInset = math.max(_pairedViewportInset, inset);
+    }
+    // The same password keyboard can briefly resize its accessory row on a
+    // field transfer. Keep this form's settled geometry until closing starts.
+    return MediaQuery(
+      data: media.copyWith(
+        viewInsets: media.viewInsets.copyWith(
+          bottom: _holdPairedViewport ? _pairedViewportInset : inset,
+        ),
+      ),
+      child: KeyboardInsetScope(
+        progress: progress,
+        shownInset: _holdPairedViewport ? _pairedViewportInset : shown,
+        targetInset: _holdPairedViewport && target > 0
+            ? _pairedViewportInset
+            : target,
+        child: Builder(builder: _buildForm),
+      ),
+    );
+  }
+
+  Widget _buildForm(BuildContext context) {
     _remainingMs = widget.controller.remainingDelayMs;
     if (_concealmentGeneration != widget.controller.concealmentGeneration) {
       _concealmentGeneration = widget.controller.concealmentGeneration;

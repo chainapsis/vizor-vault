@@ -408,13 +408,23 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard let self, let window = self.privacyWindow else { return false }
       return self.wordDisplayBorrow?.isOpen != true && self.setupFlow?.quizScopeActive != true && !self.wordDisplayCleanupFault &&
         self.lifecycleGate.foregroundActive && self.protectedDataAvailable &&
-        self.accountDisplayIsSafe && self.recoveryPresentationSource()?.viewIfLoaded?.window === window
+        self.accountDisplayIsSafe && !self.blocksPrivacyCoverRemoval &&
+        self.recoveryPresentationSource()?.viewIfLoaded?.window === window
     }, state: { [weak self] in self?.appPrivacyState ?? .unavailable },
     install: { [weak self] in
       if let window = self?.recoveryPresentationSource()?.viewIfLoaded?.window {
         IOSScanPreviewHost.installPrivacyCover(in: window)
       }
-    }, release: { [weak self] in self?.notifyPrivacyCoverMayBeRemovedIfSafe() },
+    }, release: { [weak self] completion in
+      guard let self, let window = self.privacyWindow else { completion(false); return }
+      IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
+        captureSafe: self.accountDisplayIsSafe, cleanupRequiresCover: self.blocksPrivacyCoverRemoval,
+        stillSafe: { [weak self, weak window] in
+          guard let self, let window else { return false }
+          return self.privacyWindow === window && self.lifecycleGate.foregroundActive &&
+            self.accountDisplayIsSafe && !self.blocksPrivacyCoverRemoval
+        }, completion: completion)
+    },
     send: { [weak self] fields in self?.credentialChannel?.invoke("privacyCover", fields: fields) { _ in } })
   #if DEBUG
   var testCredentialPrompt: IOSCredentialPrompt? { credentialPrompt }
@@ -495,9 +505,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         if case .failure(.storage) = outcome { root.block() }
         self.passphraseAdmission.finish(outcome)
         root.close()
-        if !self.requiresPrivacyCover {
-          NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
-        }
+        self.notifyPrivacyCoverMayBeRemovedIfSafe()
       }
       rustAdmission.transition { extraWordInput = owner }
       owner.begin { reply($0) }
@@ -822,12 +830,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
-    let guidance = privacyCover.publicGuidanceReleased
-    return !protectedDataAvailable || privacyCover.requiresCover || wordDisplayCleanupFault ||
+    privacyCover.requiresCover || blocksPrivacyCoverRemoval
+  }
+  private var blocksPrivacyCoverRemoval: Bool {
+    let guidance = privacyCover.isPublicGuidance
+    return !protectedDataAvailable || wordDisplayCleanupFault ||
       (!guidance && (autoLock.requiresCover || multiWalletCleanupFault || multiWalletBackgroundLockPending ||
         recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault)) ||
       biometricSettings?.requiresPrivacyCover == true ||
-      scanPreviewPresentation.requiresPrivacyCover || hasPrivateAccountDisplay || signingRounds.requiresPrivacyCover ||
+      // An admitted account display is private content, not pending cleanup.
+      // hasAccountReveal retains lifecycle/capture revocation for that content.
+      scanPreviewPresentation.requiresPrivacyCover || accountCleanup.isBusy || signingRounds.requiresPrivacyCover ||
       addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover
   }
   private var appPrivacyState: IOSAppPrivacyCover.State {
@@ -1868,10 +1881,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private func notifyPrivacyCoverMayBeRemovedIfSafe() {
     precondition(Thread.isMainThread)
+    privacyCover.retryIfSafe()
     if !requiresPrivacyCover {
       NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
     }
   }
+
+  func retryPrivacyCoverIfSafe() { privacyCover.retryIfSafe() }
 
 
   func submitScanFrame(
@@ -2178,7 +2194,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   func scanPreviewCameraDrained(_ admission: IOSCameraAdmission) {
     scanPreviewPresentation.cameraDrained(admission)
-    if !requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
+    notifyPrivacyCoverMayBeRemovedIfSafe()
   }
 
   func confirmUnifiedCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
@@ -2315,10 +2331,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         } else if method == "privacyReady" {
           if self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizScopeActive == true { reply(["version": 1, "status": "unsafe"]) }
           else {
-            let value = self.privacyCover.ready(fields: fields, packet: packet)
-            reply(value)
-            if value["status"] as? String == "released" {
-              DispatchQueue.main.async { [weak self] in self?.phraseAuthorizationReady?() }
+            self.privacyCover.ready(fields: fields, packet: packet) { [weak self] value in
+              reply(value)
+              if value["status"] as? String == "released" {
+                DispatchQueue.main.async { [weak self] in self?.phraseAuthorizationReady?() }
+              }
             }
           }
         } else {
@@ -2838,6 +2855,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     vault.cancel { cleanup in
       if case .failure = cleanup { root?.block(); self.recoveryAdmission.latchFault() }
       self.accountCleanup.finish(id, cleanup)
+      self.notifyPrivacyCoverMayBeRemovedIfSafe()
     }
   }
 
@@ -3169,9 +3187,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       unifiedScans.acknowledgeCancelledHidden(request) { outcome in
         switch outcome {
         case .success(let value):
-          if !self.requiresPrivacyCover {
-            NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
-          }
+          self.notifyPrivacyCoverMayBeRemovedIfSafe()
           #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
           IOSAppE2E.recordSourcePartRootAcknowledgement(value)
           #endif
@@ -3381,8 +3397,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           }
           if self.biometricSettings === operation { self.biometricSettings = nil }
           result(Self.biometricSettingsResponse(configured))
-          NotificationCenter.default.post(name: self.requiresPrivacyCover
-            ? Self.accountDisplayRevoked : Self.accountDisplayClosed, object: nil)
+          if self.requiresPrivacyCover {
+            NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+          }
+          self.notifyPrivacyCoverMayBeRemovedIfSafe()
         }
       }
       if requestedPolicy == nil {
@@ -3575,7 +3593,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       addressScans.acknowledgeHidden(id: id) { completion in
         switch completion {
         case .success(let closed):
-          if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
+          self.notifyPrivacyCoverMayBeRemovedIfSafe()
           result(["version": 1, "status": closed ? "closed" : "absent"])
         case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Private address closure was not confirmed."))
         }
