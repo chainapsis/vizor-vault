@@ -587,15 +587,20 @@ format guidance without a credential value. Native admission, validation and
 cleanup remain the route owner's responsibility. Recovery input remains native;
 extra-word input reuses the value-excluded field with Unicode/raw-byte bounds.
 
-Extra-word fields set `showKeyboardAccessories: false`. On iOS, attach the
+Extra-word fields require exact raw confirmation equality before Open or keyboard
+Done can submit. Rust retains authoritative normalization and validation.
+Fields set `showPasswordSuggestions: false` independently of
+`showKeyboardDismissAction`, which remains enabled. On iOS, attach the
 obscured input client, prepare its public `oneTimeCode` content type, and only
 then show the keyboard; Flutter autofill remains disabled. This suppresses
-the Passwords bar and floating Done control. A late preparation cannot show a
+the Passwords bar while retaining the floating Done control. Open reserves the
+same 64-point trailing space as the password action while the keyboard is shown.
+A late preparation cannot show a
 retired, unfocused or replaced client. The shared default remains `true` for
 app-password entry, preserving its existing keyboard accessories.
 
 On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
-for focused Flutter password or editable text input with a positive keyboard
+for focused Flutter password, extra-word or editable text input with a positive keyboard
 inset that has settled at the announced endpoint. Hide the request during show,
 hide, reversal or a new endpoint change. The native control also requires a docked keyboard guide in the active
 Flutter host, below its window privacy cover and outside native modal screens.

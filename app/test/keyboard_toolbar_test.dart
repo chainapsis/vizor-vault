@@ -78,6 +78,44 @@ void main() {
     });
   });
 
+  testWidgets('extra-word suggestions stay suppressed with dismiss available', (
+    tester,
+  ) async {
+    final input = VaultPasswordController.extraWord(), focus = FocusNode();
+    addTearDown(input.dispose);
+    addTearDown(focus.dispose);
+    await _mount(
+      tester,
+      VaultSecretTextField(
+        label: 'Extra word',
+        controller: input,
+        focusNode: focus,
+        enabled: true,
+        showPasswordSuggestions: false,
+      ),
+    );
+    focus.requestFocus();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'prepareSecretInput'),
+      hasLength(1),
+    );
+    expect(tester.testTextInput.setClientArgs!['autofill'], isNull);
+    final updates = calls.where((call) => call.method == 'update');
+    expect(updates.last.arguments['visible'], isTrue);
+    expect(updates.last.arguments['hideAccessories'], isFalse);
+    tester.testTextInput.enterText('Public fixture');
+    await tester.pump();
+    await _dismiss(tester);
+    expect(focus.hasFocus, isFalse);
+    expect(
+      input.isEmpty,
+      isFalse,
+      reason: 'Dismiss does not submit or erase input',
+    );
+  });
+
   for (final exit in ['unfocused', 'disabled', 'replaced', 'backgrounded']) {
     testWidgets('pending secure keyboard never shows after $exit', (
       tester,
@@ -105,7 +143,8 @@ void main() {
               controller: input,
               focusNode: focus,
               enabled: enabled,
-              showKeyboardAccessories: false,
+              showPasswordSuggestions: false,
+              showKeyboardDismissAction: false,
             );
           },
         ),
@@ -171,14 +210,16 @@ void main() {
               controller: primary,
               focusNode: first,
               enabled: true,
-              showKeyboardAccessories: false,
+              showPasswordSuggestions: false,
+              showKeyboardDismissAction: false,
             ),
             VaultSecretTextField(
               label: 'Confirm extra word',
               controller: confirmation,
               focusNode: second,
               enabled: true,
-              showKeyboardAccessories: false,
+              showPasswordSuggestions: false,
+              showKeyboardDismissAction: false,
             ),
           ],
         ),
@@ -243,7 +284,8 @@ void main() {
             controller: input,
             focusNode: focus,
             enabled: true,
-            showKeyboardAccessories: false,
+            showPasswordSuggestions: false,
+            showKeyboardDismissAction: false,
             textInputAction: action,
           );
         },
@@ -295,7 +337,8 @@ void main() {
         label: 'Extra word',
         controller: input,
         enabled: true,
-        showKeyboardAccessories: false,
+        showPasswordSuggestions: false,
+        showKeyboardDismissAction: false,
       ),
     );
     await tester.tap(find.byType(VaultSecretTextField));
@@ -519,14 +562,16 @@ void main() {
               controller: primary,
               focusNode: primaryFocus,
               enabled: true,
-              showKeyboardAccessories: false,
+              showPasswordSuggestions: false,
+              showKeyboardDismissAction: false,
             ),
             VaultSecretTextField(
               label: 'Confirm extra word',
               controller: confirmation,
               focusNode: confirmationFocus,
               enabled: true,
-              showKeyboardAccessories: false,
+              showPasswordSuggestions: false,
+              showKeyboardDismissAction: false,
             ),
           ],
         ),
@@ -573,7 +618,8 @@ void main() {
             controller: input,
             focusNode: focus,
             enabled: true,
-            showKeyboardAccessories: !hide,
+            showPasswordSuggestions: !hide,
+            showKeyboardDismissAction: !hide,
           ),
         );
         focus.requestFocus();

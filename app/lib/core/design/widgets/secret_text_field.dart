@@ -170,7 +170,8 @@ class VaultSecretTextField extends StatefulWidget {
     this.focusNode,
     this.onChanged,
     this.onSubmitted,
-    this.showKeyboardAccessories = true,
+    this.showPasswordSuggestions = true,
+    this.showKeyboardDismissAction = true,
     this.textInputAction = TextInputAction.done,
   });
 
@@ -179,9 +180,11 @@ class VaultSecretTextField extends StatefulWidget {
   final bool enabled;
   final bool error;
 
-  /// iOS Passwords and the app's floating Done control. Non-password secret
-  /// entry disables these without enabling Flutter autofill.
-  final bool showKeyboardAccessories;
+  /// iOS credential suggestions. Flutter autofill stays disabled in all cases.
+  final bool showPasswordSuggestions;
+
+  /// The floating keyboard-dismiss control, independent of suggestions.
+  final bool showKeyboardDismissAction;
 
   /// A static public control role, never an input or operation identity.
   final String? identifier;
@@ -247,14 +250,14 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       _retire();
     }
     if ((oldWidget.textInputAction != widget.textInputAction ||
-            oldWidget.showKeyboardAccessories !=
-                widget.showKeyboardAccessories) &&
+            oldWidget.showPasswordSuggestions !=
+                widget.showPasswordSuggestions) &&
         _enabled &&
         _focusNode.hasFocus &&
         (_connection?.attached ?? false)) {
       if (_preparesKeyboard ||
           (defaultTargetPlatform == TargetPlatform.iOS &&
-              !oldWidget.showKeyboardAccessories)) {
+              !oldWidget.showPasswordSuggestions)) {
         // Reconfiguration resets UIKit traits. Replace the client while the
         // keyboard stays open, then prepare the new view before showing it.
         _closeInput();
@@ -331,7 +334,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   bool get _preparesKeyboard =>
       defaultTargetPlatform == TargetPlatform.iOS &&
-      !widget.showKeyboardAccessories;
+      !widget.showPasswordSuggestions;
 
   Future<void> _prepareKeyboardAndShow(TextInputConnection connection) async {
     try {

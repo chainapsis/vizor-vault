@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
@@ -109,6 +109,52 @@ void main() {
   }
 
   for (final field in ['Extra word', 'Confirm extra word']) {
+    testWidgets('editing $field disables Open and keyboard Done until equal', (
+      tester,
+    ) async {
+      final (_, client) = await mountInput(tester);
+      await enter(tester, 'Extra word', 'Public fixture');
+      await enter(tester, 'Confirm extra word', 'Public fixture');
+      expect(tester.widget<VaultButton>(openButton()).onPressed, isNotNull);
+      await enter(tester, field, 'Different public fixture');
+      expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
+      await tester.tap(openButton());
+      await enter(
+        tester,
+        'Confirm extra word',
+        field == 'Extra word' ? 'Public fixture' : 'Different public fixture',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(client.submits, 0);
+      await enter(tester, field, 'Public fixture');
+      expect(tester.widget<VaultButton>(openButton()).onPressed, isNotNull);
+      await tester.tap(openButton());
+      await tester.pump();
+      expect(client.submits, 1);
+    });
+  }
+
+  testWidgets('raw encodings must match before Rust normalizes submission', (
+    tester,
+  ) async {
+    final (_, client) = await mountInput(tester);
+    await enter(tester, 'Extra word', 'Café');
+    await enter(tester, 'Confirm extra word', 'Cafe\u0301');
+    expect(tester.widget<VaultButton>(openButton()).onPressed, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(client.submits, 0);
+    await enter(tester, 'Extra word', 'Cafe\u0301');
+    expect(tester.widget<VaultButton>(openButton()).onPressed, isNotNull);
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(client.submits, 1);
+  });
+
+  for (final field in ['Extra word', 'Confirm extra word']) {
     for (final (name, value) in [
       ('257 ASCII', 'a' * 257),
       ('65 emoji', '😀' * 65),
@@ -142,7 +188,7 @@ void main() {
       final (_, client) = await mountInput(tester);
       client.retryFeedback = ExtraWordFeedback.mismatch;
       await enter(tester, 'Extra word', ' Public fixture ');
-      await enter(tester, 'Confirm extra word', 'Public fixture');
+      await enter(tester, 'Confirm extra word', ' Public fixture ');
       await reachFeedback(tester, spaceMessage);
       await tester.tap(openButton());
       await tester.pumpAndSettle();
