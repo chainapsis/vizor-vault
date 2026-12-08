@@ -780,7 +780,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     final current = _passwordScroll.position.pixels;
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final shown = KeyboardInsetScope.shownInsetOf(context);
-    final restBottom = math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0);
+    final restBottom = Dock.restingBottomFor(context);
     // Predict the same viewport at the OS-announced docked endpoint. Body
     // overlap, header gap and dock footer also follow this single progress.
     final endpointViewport = progress == 0

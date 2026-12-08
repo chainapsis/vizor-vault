@@ -346,14 +346,21 @@ class Dock extends StatelessWidget {
   static const gap = VaultSpace.sm;
   static const belowGap = VaultSpace.xl;
 
+  /// Android controls clear the navigation bar by 12pt; iOS keeps its inset.
+  static double restingBottomFor(BuildContext context, {double? safeBottom}) =>
+      math.max(
+        (safeBottom ?? MediaQuery.viewPaddingOf(context).bottom) +
+            (Theme.of(context).platform == TargetPlatform.android
+                ? VaultSpace.sm
+                : 0),
+        VaultSpace.md,
+      );
+
   @override
   Widget build(BuildContext context) {
     // The resized scaffold places the last action 12pt above a docked IME,
-    // matching Vizor's mobile footer. At rest retain the home-indicator inset.
-    final restingBottom = math.max(
-      MediaQuery.viewPaddingOf(context).bottom,
-      VaultSpace.md,
-    );
+    // matching Vizor's mobile footer. At rest also clear Android navigation.
+    final restingBottom = restingBottomFor(context);
     final bottom =
         restingBottom +
         (12 - restingBottom) * KeyboardInsetScope.progressOf(context);

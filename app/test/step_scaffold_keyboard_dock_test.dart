@@ -6,18 +6,25 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_inset_motion.dart';
 
 void main() {
-  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+  for (final (platform, safeBottom, height) in [
+    (TargetPlatform.iOS, 34.0, 812.0),
+    (TargetPlatform.android, 0.0, 812.0),
+    (TargetPlatform.android, 24.0, 812.0),
+    (TargetPlatform.android, 48.0, 812.0),
+    (TargetPlatform.android, 24.0, 640.0),
+    (TargetPlatform.android, 48.0, 640.0),
+  ]) {
     for (final secondary in [false, true]) {
       for (final scale in [1.0, 2.0]) {
         testWidgets(
-          '$platform dock follows IME: secondary=$secondary scale=$scale',
+          '$platform dock follows IME: height=$height safe=$safeBottom secondary=$secondary scale=$scale',
           (tester) async {
             tester.view.devicePixelRatio = 1;
-            tester.view.physicalSize = const Size(375, 812);
-            tester.view.padding = const FakeViewPadding(top: 50, bottom: 34);
-            tester.view.viewPadding = const FakeViewPadding(
+            tester.view.physicalSize = Size(375, height);
+            tester.view.padding = FakeViewPadding(top: 50, bottom: safeBottom);
+            tester.view.viewPadding = FakeViewPadding(
               top: 50,
-              bottom: 34,
+              bottom: safeBottom,
             );
             tester.platformDispatcher.textScaleFactorTestValue = scale;
             addTearDown(() {
@@ -59,16 +66,25 @@ void main() {
             );
             await tester.pumpAndSettle();
             final resting = tester.getRect(find.byKey(last));
-            expect(resting.bottom, 812 - 34);
+            final clearance = platform == TargetPlatform.android
+                ? (safeBottom == 0 ? 16.0 : safeBottom + 12)
+                : safeBottom;
+            expect(resting.bottom, height - clearance);
             expect(resting.width, 327);
+            if (scale == 1) {
+              final scroll = tester.state<ScrollableState>(
+                find.byType(Scrollable).first,
+              );
+              expect(scroll.position.maxScrollExtent, 0);
+            }
             tester.view.padding = const FakeViewPadding(top: 50);
             tester.view.viewInsets = const FakeViewPadding(bottom: 340);
             await tester.pumpAndSettle();
             final raised = tester.getRect(find.byKey(last));
-            expect(raised.bottom, 812 - 340 - 12);
+            expect(raised.bottom, height - 340 - 12);
             expect(raised.width, resting.width);
             tester.view.viewInsets = const FakeViewPadding();
-            tester.view.padding = const FakeViewPadding(top: 50, bottom: 34);
+            tester.view.padding = FakeViewPadding(top: 50, bottom: safeBottom);
             await tester.pumpAndSettle();
             expect(tester.getRect(find.byKey(last)), resting);
             expect(tester.takeException(), isNull);
