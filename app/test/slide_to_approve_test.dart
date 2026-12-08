@@ -531,7 +531,7 @@ void main() {
       find.text('Enter this vault’s PIN or password').hitTestable(),
       findsOneWidget,
     );
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('Approving shielding: 0.002 ZEC'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('review-cancel-request')).hitTestable(),

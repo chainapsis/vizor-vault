@@ -1652,13 +1652,13 @@ class _HomeScreenState extends State<HomeScreen> {
         final attention = controller.pendingHomeAttention;
         _scheduleAttention(attention);
         final connectionBlocked = controller.homeConnectionBlocked;
-        final enabled =
-            !connectionBlocked &&
+        final controlsAvailable =
             attention == null &&
             !_attentionShowing &&
             !controller.busy &&
             !controller.homeAccessUnavailable &&
             controller.hasViewingContext;
+        final enabled = !connectionBlocked && controlsAvailable;
         final observation = controller.connections?.observation;
         final showsWarning =
             (observation?.homeBlockingCauses.isNotEmpty ?? false) &&
@@ -1684,14 +1684,18 @@ class _HomeScreenState extends State<HomeScreen> {
             controller.busy || _attentionShowing || attention != null
             ? null
             : () => unawaited(controller.openSettings());
-        final VoidCallback? onConnect = enabled
-            ? controller.openAccountReveal
-            : null;
-        final VoidCallback? onAddress = enabled
-            ? controller.openReceiveAddress
-            : null;
         final VoidCallback? warning = showsWarning
             ? () => unawaited(_showConnectionWarning())
+            : null;
+        final VoidCallback? onConnect = controlsAvailable
+            ? connectionBlocked
+                  ? warning
+                  : controller.openAccountReveal
+            : null;
+        final VoidCallback? onAddress = controlsAvailable
+            ? connectionBlocked
+                  ? warning
+                  : controller.openReceiveAddress
             : null;
         final currentUi = controller.homeAccessUnavailable;
         if (!currentUi) _hasDesignHome = true;
@@ -1718,9 +1722,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       onAddress: onAddress,
                       onScan: enabled ? controller.openUnifiedScan : null,
                       warning: warning,
-                      autoShowWarning:
-                          observation != null &&
-                          !homeConnectionWarningNeedsCurrentUi(observation),
                       admittedWithRisk: showsWarning && !connectionBlocked,
                       scanBusy: controller.busy && !scannerOwnsForeground,
                     ),

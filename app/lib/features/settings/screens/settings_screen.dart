@@ -574,7 +574,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           signal?.bluetooth == ConnectionSetting.off &&
           signal?.locationServices == ConnectionSetting.off;
       const gap = SizedBox(height: 28);
-      return _SettingsLayout(
+      final page = _SettingsLayout(
         current: false,
         child: Semantics(
           identifier: VaultSemanticIds.screenSettings,
@@ -951,6 +951,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ]),
           ),
         ),
+      );
+      return VaultBodyReveal(
+        identity: (
+          hiddenPresentation,
+          controller.closingPassphrasePresentation,
+        ),
+        child: page,
       );
     },
   );

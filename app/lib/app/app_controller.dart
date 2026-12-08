@@ -835,6 +835,7 @@ class AppController extends ChangeNotifier {
         : const CredentialSigningHeader.request();
     return CredentialContext(
       flow,
+      hiddenVault: hasPassphraseWallet,
       vault: number == null || !hasViewingContext
           ? null
           : CredentialVaultLabel(

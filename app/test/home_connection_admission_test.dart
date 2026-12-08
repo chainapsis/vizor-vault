@@ -6,8 +6,6 @@ import 'package:vizor_vault/features/connectivity/native/connection_state_client
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
-import 'package:vizor_vault/core/design/widgets/vault_sheet.dart'
-    show VaultFloatingSheet;
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -67,11 +65,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.shell);
-    if (find.byType(BottomSheet).evaluate().isNotEmpty) {
-      // Home raises the connection sheet after its arrival, before its strip.
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
-      await tester.pumpAndSettle();
-    }
+    expect(find.byType(BottomSheet), findsNothing);
     return rig;
   }
 
@@ -121,20 +115,14 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(
-            find.text(ScreenCopy.setPhoneOffline),
-            ios ? findsNothing : findsOneWidget,
-          );
+          expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
           expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
           expect(
             find.text('This phone is connected to a network'),
-            ios ? findsOneWidget : findsNothing,
+            findsNothing,
           );
-          expect(find.byType(VaultFloatingSheet), findsOneWidget);
-          expect(
-            find.byType(ConnectionSignalPanel),
-            ios ? findsOneWidget : findsNothing,
-          );
+          expect(find.byType(BottomSheet), findsOneWidget);
+          expect(find.byType(ConnectionSignalPanel), findsNothing);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,

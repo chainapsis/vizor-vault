@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/design/motion/reveal.dart';
+import '../../../core/design/motion/vault_motion.dart';
 
 import '../state/credential_route_controller.dart';
 import '../state/credential_form_state.dart';
@@ -32,24 +34,34 @@ class CredentialRoutePresenter extends StatelessWidget {
               ignoring: frame != null || covered,
               child: ExcludeFocus(
                 excluding: frame != null || covered,
-                child: child,
+                child: VaultBodyReveal(
+                  identity: frame != null || covered,
+                  child: child,
+                ),
               ),
             ),
           ),
           if (covered)
             const WalletEntryPublicScreen(state: WalletEntryPublicState.waiting)
           else if (frame != null)
-            BlockSemantics(
-              child: ExcludeSemantics(
-                excluding: checking,
-                child: IgnorePointer(
-                  ignoring: checking,
-                  child: ExcludeFocus(
+            ColoredBox(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              child: Reveal(
+                key: ValueKey((frame.context, frame.purpose)),
+                offset: 0,
+                child: BlockSemantics(
+                  child: ExcludeSemantics(
                     excluding: checking,
-                    child: _CredentialPresentation(
-                      key: ValueKey((frame.context, frame.purpose)),
-                      controller: credentials,
-                      frame: frame,
+                    child: IgnorePointer(
+                      ignoring: checking,
+                      child: ExcludeFocus(
+                        excluding: checking,
+                        child: _CredentialPresentation(
+                          key: ValueKey((frame.context, frame.purpose)),
+                          controller: credentials,
+                          frame: frame,
+                        ),
+                      ),
                     ),
                   ),
                 ),

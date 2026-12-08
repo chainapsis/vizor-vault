@@ -2,20 +2,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/haptics.dart';
 import '../../../core/design/theme/design_tokens.dart'
-    show VaultMotion, VaultSizing, VaultSheetTokens;
+    show VaultMotion, VaultSheetTokens;
 import '../../../core/design/theme/theme.dart';
-import '../../../core/design/theme/tokens.dart' show VaultSpace;
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
-import '../../../core/design/widgets/edge_fade.dart';
-import '../../../core/design/widgets/step_scaffold.dart' show Dock;
+import '../../../core/design/widgets/step_scaffold.dart'
+    show Dock, CloseButtonRound;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/motion/swap.dart';
 
 import '../native/connection_state_client.dart';
 import '../../../app/app_controller.dart';
 import 'connection_path_notice.dart';
-import 'connection_signal_panel.dart';
 import '../state/connection_state_controller.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/model_copy.dart';
@@ -94,29 +92,21 @@ Future<void> showHomeConnectionWarning(
   }
   final walletEpoch = controller.walletPresentationEpoch;
   final maxHeight = VaultFloatingSheet.maxHeightFor(context);
-  final initialCurrent =
-      homeConnectionWarningNeedsCurrentUi(connections.observation) ||
-      connections.settingsFailure != null;
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    clipBehavior: Clip.none,
-    showDragHandle: false,
-    elevation: initialCurrent ? 0 : null,
-    barrierColor: initialCurrent ? VaultSheetTokens.scrim : null,
-    constraints: initialCurrent
-        ? const BoxConstraints(maxWidth: VaultSizing.contentWidth)
-        : null,
-    sheetAnimationStyle: initialCurrent
-        ? VaultMotion.reduced(context)
-              ? AnimationStyle.noAnimation
-              : const AnimationStyle(
-                  duration: VaultSheetTokens.enter,
-                  reverseDuration: VaultSheetTokens.exit,
-                )
-        : null,
-    backgroundColor: Colors.transparent,
+    showDragHandle: true,
+    backgroundColor: context.colors.canvas,
+    shape: const RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    sheetAnimationStyle: VaultMotion.reduced(context)
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: VaultSheetTokens.enter,
+            reverseDuration: VaultSheetTokens.exit,
+          ),
     builder: (context) {
       presentation.attach(ModalRoute.of(context)!);
       return _ConnectionRemediation(
@@ -154,10 +144,6 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
   bool _checking = false;
   int _misses = 0;
 
-  bool get _hasDetectedNetwork =>
-      widget.connections.observation.networkStatus ==
-      NetworkConnectionStatus.detected;
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.connections,
@@ -180,7 +166,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                     )
                   : Padding(
                       key: ValueKey(_misses),
-                      padding: const EdgeInsets.only(top: VaultSpace.sm),
+                      padding: const EdgeInsets.only(bottom: 12),
                       child: Semantics(
                         liveRegion: true,
                         child: BalancedText(
@@ -202,98 +188,48 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     BuildContext context, {
     required bool online,
     required Widget notice,
-  }) => PopScope(
-    child: VaultIosEdgeBack(
-      enabled: true,
-      onBack: _close,
-      child: VaultFloatingSheet(
-        maxHeight: widget.maxHeight,
-        child: VaultSheetContents(
-          title: online
-              ? ScreenCopy.setPhoneOffline
-              : ScreenCopy.checkThisPhone,
-          showTitle: !online,
-          onClose: _close,
-          constrainBody: true,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (online &&
-                  _hasDetectedNetwork &&
-                  widget.connections.settingsFailure == null)
-                ConnectionSignalPanel(
-                  signal: ConnectionSignal.active,
-                  height: 144,
-                  surface: context.colors.canvas,
-                )
-              else if (online)
-                const SizedBox(height: VaultSpace.lg),
-              Flexible(
-                key: const ValueKey('connection-remediation-body'),
-                child: EdgeFade.whenScrollable(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(
-                      top: EdgeFade.topHeight,
-                      bottom: VaultSpace.sm,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: _currentContents(context),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child: VaultMotion.reduced(context)
-                              ? notice
-                              : AnimatedSize(
-                                  duration: VaultMotion.base,
-                                  curve: VaultMotion.easeOut,
-                                  alignment: Alignment.topCenter,
-                                  child: notice,
-                                ),
-                        ),
-                      ],
-                    ),
+  }) => VaultIosEdgeBack(
+    enabled: true,
+    onBack: _close,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: widget.maxHeight),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(24, 0, 24, Dock.restingBottomFor(context)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _currentContents(context),
+            const SizedBox(height: 24),
+            VaultMotion.reduced(context)
+                ? notice
+                : AnimatedSize(
+                    duration: VaultMotion.base,
+                    curve: VaultMotion.easeOut,
+                    alignment: Alignment.topCenter,
+                    child: notice,
                   ),
-                ),
-              ),
-              Dock(
-                children: [
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      foundation.VaultButton(
-                        key: ValueKey(_checking),
-                        label: _checking
-                            ? ScreenCopy.homeCheckingConnection
-                            : ScreenCopy.checkAgain,
-                        onPressed: _checking ? null : _check,
-                      ),
-                      if (online) ...[
-                        const SizedBox(height: Dock.gap),
-                        foundation.VaultButton.plain(
-                          identifier:
-                              VaultSemanticIds.homeIgnoreConnectionWarning,
-                          label: ScreenCopy.ignoreAndProceed,
-                          onPressed: () {
-                            Haptics.warning();
-                            if (widget.onIgnore() &&
-                                ModalRoute.of(context)?.isCurrent == true) {
-                              Navigator.of(context).pop();
-                            }
-                          },
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
+            foundation.VaultButton(
+              label: _checking
+                  ? ScreenCopy.homeCheckingConnection
+                  : ScreenCopy.checkAgain,
+              onPressed: _checking ? null : _check,
+            ),
+            const SizedBox(height: 6),
+            foundation.VaultButton.plain(
+              identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
+              label: ScreenCopy.ignoreAndProceed,
+              onPressed: online
+                  ? () {
+                      Haptics.warning();
+                      if (widget.onIgnore() &&
+                          ModalRoute.of(context)?.isCurrent == true) {
+                        Navigator.of(context).pop();
+                      }
+                    }
+                  : null,
+            ),
+          ],
         ),
       ),
     ),
@@ -371,67 +307,36 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       );
     }
 
-    Widget settingsLink(String label, String help, VoidCallback onTap) =>
-        VaultRowPress(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: context.type.body.copyWith(
-                          color: context.colors.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        help,
-                        style: context.type.footnote.copyWith(
-                          color: context.colors.inkSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                VaultIcon(
-                  VaultGlyph.chevronRight,
-                  size: 16,
-                  color: context.colors.inkTertiary,
-                ),
-              ],
-            ),
-          ),
-        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        if (active.isNotEmpty)
-          Column(
-            children: [
-              BalancedText(
-                _hasDetectedNetwork
-                    ? 'This phone is connected to a network'
-                    : ScreenCopy.setPhoneOffline,
+        Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 48),
+              child: BalancedText(
+                ScreenCopy.setPhoneOffline,
                 textAlign: TextAlign.center,
                 style: context.type.title2.copyWith(color: context.colors.ink),
               ),
-              const SizedBox(height: 6),
-              BalancedText(
-                ShellCopy.turnOnAirplaneModeBeforeSigning,
-                textAlign: TextAlign.center,
-                style: context.type.callout.copyWith(
-                  color: context.colors.inkSecondary,
-                ),
+            ),
+            Align(
+              alignment: AlignmentDirectional.topEnd,
+              child: CloseButtonRound(
+                identifier: VaultSemanticIds.actionClose,
+                onPressed: _close,
               ),
-            ],
+            ),
+          ],
+        ),
+        BalancedText(
+          ShellCopy.turnOnAirplaneModeBeforeSigning,
+          textAlign: TextAlign.center,
+          style: context.type.callout.copyWith(
+            color: context.colors.inkSecondary,
           ),
+        ),
         if (incomplete != null) Note(incomplete),
         if (!android && ModelCopy.connectionPath(observation) != null)
           ConnectionPathNotice(observation),
@@ -479,21 +384,23 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               (active.contains(ConnectionWarningCause.wifiOn) ||
                   active.contains(ConnectionWarningCause.bluetoothOn) ||
                   active.contains(ConnectionWarningCause.locationServicesOn)))
-            GroupCard(
-              dividerIndent: 16,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (active.contains(ConnectionWarningCause.wifiOn) ||
                     active.contains(ConnectionWarningCause.bluetoothOn))
-                  settingsLink(
-                    ShellCopy.openConnectionSettings,
-                    '${ScreenCopy.airplaneMode}, ${ScreenCopy.wifi} & ${ScreenCopy.bluetooth}',
-                    widget.connections.openSettings,
+                  foundation.VaultButton.secondary(
+                    label: ShellCopy.openConnectionSettings,
+                    onPressed: widget.connections.openSettings,
                   ),
+                if ((active.contains(ConnectionWarningCause.wifiOn) ||
+                        active.contains(ConnectionWarningCause.bluetoothOn)) &&
+                    active.contains(ConnectionWarningCause.locationServicesOn))
+                  const SizedBox(height: 8),
                 if (active.contains(ConnectionWarningCause.locationServicesOn))
-                  settingsLink(
-                    ScreenCopy.openLocationSettings,
-                    ScreenCopy.locationServices,
-                    () => widget.connections.openSettings(
+                  foundation.VaultButton.secondary(
+                    label: ScreenCopy.openLocationSettings,
+                    onPressed: () => widget.connections.openSettings(
                       target: ConnectionSettingsTarget.location,
                     ),
                   ),

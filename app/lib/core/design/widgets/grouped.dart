@@ -112,14 +112,6 @@ class StatusGlyph extends StatelessWidget {
         key: const ValueKey('pending'),
         width: size,
         height: size,
-        child: Padding(
-          padding: EdgeInsets.all(size * 0.18),
-          child: CircularProgressIndicator(
-            value: VaultMotion.reduced(context) ? 0.25 : null,
-            strokeWidth: 2,
-            color: c.inkTertiary,
-          ),
-        ),
       ),
       CheckState.idle => Container(
         key: const ValueKey('idle'),

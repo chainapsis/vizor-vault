@@ -127,7 +127,6 @@ void main() {
                     onConnect: () {},
                     onAddress: () {},
                     warning: () {},
-                    autoShowWarning: false,
                     admittedWithRisk: ignored,
                     isHidden: hidden,
                   ),

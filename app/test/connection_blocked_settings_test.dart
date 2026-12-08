@@ -6,13 +6,13 @@ import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
-import 'package:vizor_vault/features/settings/screens/settings_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
@@ -60,6 +60,77 @@ void main() {
     },
   );
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '$platform online Home opens remediation only after an action',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'public-online',
+          size: const Size(390, 844),
+          textScale: 1,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        final service = ConnectionFake();
+        if (platform == TargetPlatform.iOS) {
+          service.support = ConnectionSupport.iosPath;
+          service.result = const ConnectionObservation.networkPath(
+            NetworkConnectionStatus.detected,
+            {ConnectionInterface.wifi},
+            ConnectionSetting.off,
+          );
+        } else {
+          service.result = const ConnectionObservation(
+            support: ConnectionSupport.observed,
+            airplaneMode: ConnectionSetting.off,
+            wifi: ConnectionSetting.on,
+            bluetooth: ConnectionSetting.off,
+            locationServices: ConnectionSetting.off,
+            usbDebugging: UsbDebuggingSetting.unknown,
+          );
+        }
+        final connections = ConnectionStateController(service)
+          ..onLifecycle(AppLifecycleState.resumed);
+        final rig = RetirementRig(connections: connections);
+        addTearDown(() async {
+          await rig.dispose();
+          connections.dispose();
+        });
+        await connections.refresh();
+        await rig.app.refreshInventory();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light, platform: platform),
+            home: ProductShell(
+              controller: rig.app,
+              connectionState: connections,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(rig.app.homeConnectionBlocked, isTrue);
+        for (final id in [
+          VaultSemanticIds.homeConnectWallet,
+          VaultSemanticIds.homeShowMyAddress,
+          VaultSemanticIds.homeConnectionWarning,
+        ]) {
+          final action = vaultControl(id);
+          await tester.ensureVisible(action);
+          await tester.pumpAndSettle();
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+          expect(find.byType(BottomSheet), findsOneWidget);
+          expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
+          expect(rig.app.stage, AppStage.shell);
+          await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+          await tester.pumpAndSettle();
+          await connections.refresh();
+          await tester.pumpAndSettle();
+          expect(find.byType(BottomSheet), findsNothing);
+        }
+        expect(rig.app.homeConnectionBlocked, isTrue);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
     testWidgets(
       '$platform blocked Settings rows explain without opening secrets',
       (tester) async {

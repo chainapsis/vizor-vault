@@ -325,6 +325,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   }
 
   String get _vaultName {
+    if (frame.context.hiddenVault) return 'the hidden vault';
     final vault = frame.vault;
     if (vault == null) return 'this vault';
     return vault.name.isEmpty ? 'Vault ${vault.number}' : vault.name;
@@ -1525,20 +1526,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                     VaultButton(
                       key: _submitShape,
                       identifier: VaultSemanticIds.credentialSubmit,
-                      label: frame.purpose == CredentialPurpose.unlock
+                      label: _checking
+                          ? frame.purpose == CredentialPurpose.unlock
+                                ? 'Unlocking…'
+                                : 'Checking…'
+                          : frame.purpose == CredentialPurpose.unlock
                           ? 'Unlock'
                           : 'Continue',
-                      icon: _checking
-                          ? TickerMode(
-                              enabled: !MediaQuery.disableAnimationsOf(context),
-                              child: const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            )
-                          : null,
                       onPressed: _canSubmitPassword ? _submitPassword : null,
                     ),
                   ),

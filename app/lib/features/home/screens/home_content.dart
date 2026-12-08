@@ -9,7 +9,6 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../../core/design/haptics.dart';
-import '../../../core/copy/shell_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
@@ -23,7 +22,6 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_toast.dart';
 import '../native/home_presentation_client.dart';
 import '../motion/home_motion.dart';
@@ -81,7 +79,6 @@ class HomeContent extends StatefulWidget {
     this.isHidden = false,
     this.scrollStorageKey,
     this.warning,
-    this.autoShowWarning = true,
     this.admittedWithRisk = false,
     this.scanBusy = false,
   });
@@ -95,7 +92,6 @@ class HomeContent extends StatefulWidget {
   final bool animateEntrance;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
-  final bool autoShowWarning;
   final bool admittedWithRisk;
   final bool scanBusy;
 
@@ -287,14 +283,6 @@ class _HomeContentState extends State<HomeContent>
   double _dragStartValue = 0;
   double _dragUpward = 0;
 
-  /// The network warning has been raised for the time the phone has been
-  /// online. Put away, it does not come back by itself until the phone has
-  /// been offline in between.
-  bool _gateOffered = false;
-
-  /// It is due, but another screen or sheet is in front of home.
-  bool _gatePending = false;
-
   LockFraming get _framing {
     final viewport = _viewport.isEmpty ? const Size(402, 874) : _viewport;
     final slot =
@@ -463,12 +451,6 @@ class _HomeContentState extends State<HomeContent>
   @override
   void didUpdateWidget(covariant HomeContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.warning == null) {
-      _gateOffered = false;
-      _gatePending = false;
-    } else if (oldWidget.warning == null && _arrivalFinished) {
-      _scheduleGate();
-    }
     if (widget.onScan == null && _stage == _Stage.locked) _resetToHome();
   }
 
@@ -530,9 +512,6 @@ class _HomeContentState extends State<HomeContent>
       _introTimer?.cancel();
       _introTimer = Timer(_introWaitMax, _lockLate);
     }
-    if (_gatePending || (_arrivalFinished && widget.warning != null)) {
-      _scheduleGate();
-    }
   }
 
   void _onEntranceStatus(AnimationStatus status) {
@@ -556,35 +535,7 @@ class _HomeContentState extends State<HomeContent>
       if (_intro && !_arrival.isCompleted) return;
       setState(() => _arrivalFinished = true);
       if (widget.firstRun) widget.onArrivalComplete?.call();
-      _scheduleGate();
     });
-  }
-
-  /// Raises the network warning after this frame: never while building.
-  void _scheduleGate() =>
-      WidgetsBinding.instance.addPostFrameCallback((_) => _offerGate());
-
-  /// Raises the network warning once for each time the phone is found
-  /// online, and only over home itself.
-  void _offerGate() {
-    if (!mounted ||
-        !_shown ||
-        !_arrivalFinished ||
-        !widget.autoShowWarning ||
-        _gateOffered ||
-        widget.warning == null ||
-        widget.admittedWithRisk) {
-      return;
-    }
-    if (!(ModalRoute.isCurrentOf(context) ?? true)) {
-      _gatePending = true;
-      return;
-    }
-    _gateOffered = true;
-    _gatePending = false;
-    // Nobody asked for this sheet: it has to be noticed.
-    Haptics.warning();
-    widget.warning?.call();
   }
 
   @override
@@ -1537,21 +1488,9 @@ class _HomeContentState extends State<HomeContent>
           height: _actionHeight,
           child: Swap(
             child: widget.scanBusy
-                ? Center(
-                    key: const ValueKey('home-scan-busy'),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox.square(
-                          dimension: 16,
-                          child: VaultMotion.reduced(context)
-                              ? const VaultIcon(VaultGlyph.hourglass, size: 16)
-                              : const CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 10),
-                        const Text(ShellCopy.loading),
-                      ],
-                    ),
+                ? const Center(
+                    key: ValueKey('home-scan-busy'),
+                    child: Text('Preparing scanner…'),
                   )
                 : blocked
                 ? Center(

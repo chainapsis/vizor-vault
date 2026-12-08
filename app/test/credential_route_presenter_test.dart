@@ -13,6 +13,8 @@ import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/motion/reveal.dart';
+import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
@@ -96,11 +98,15 @@ void main() {
     WidgetTester tester,
     Map<String, Object?> frame, {
     CredentialSigningHeader? signingHeader,
+    bool hiddenVault = false,
+    CredentialVaultLabel? vault,
   }) async {
     final flow = CredentialFlow.values.byName(frame['flow'] as String);
     final signing = frame['signing'] as Map?;
     context = CredentialContext(
       flow,
+      hiddenVault: hiddenVault,
+      vault: vault,
       signing:
           signingHeader ??
           (signing == null
@@ -126,6 +132,90 @@ void main() {
   }
 
   Future<void> activate(WidgetTester tester) => _paint(tester);
+
+  for (final (flow, purpose, copy) in [
+    ('account', 'authorize', 'To show the account QR for the hidden vault.'),
+    (
+      'phrase',
+      'authorize',
+      'To show the secret passphrase for the hidden vault.',
+    ),
+    ('removal', 'delete', 'This removes the hidden vault from this phone.'),
+  ]) {
+    testWidgets('hidden $flow credential detail never names the base vault', (
+      tester,
+    ) async {
+      await mount(tester);
+      await present(
+        tester,
+        _frame(flow: flow, purpose: purpose),
+        hiddenVault: true,
+        vault: CredentialVaultLabel('Public base vault', 1),
+      );
+      expect(find.text(copy), findsOneWidget);
+      expect(find.textContaining('Public base vault'), findsNothing);
+      expect(find.textContaining('Vault 1'), findsNothing);
+    });
+  }
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'credential entry and return animate paint only, reduced $reduced',
+      (tester) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: reduced);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await mount(tester);
+        final navigator = tester.state(find.byType(Navigator));
+        await present(
+          tester,
+          _frame(flow: 'account', purpose: 'authorize', method: 'password'),
+        );
+        final entry = find
+            .ancestor(
+              of: find.byType(CredentialRouteForm),
+              matching: find.byType(Reveal),
+            )
+            .first;
+        final opacity = find
+            .descendant(of: entry, matching: find.byType(Opacity))
+            .first;
+        expect(tester.widget<Opacity>(opacity).opacity, lessThan(1));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.widget<Opacity>(opacity).opacity, greaterThan(0));
+        await tester.pump(const Duration(seconds: 1));
+        final field = tester.widget<VaultSecretTextField>(
+          find.byType(VaultSecretTextField),
+        );
+        await tester.tap(find.byType(VaultSecretTextField));
+        await tester.pump();
+        tester.testTextInput.enterText('PublicFixture1!');
+        await tester.pump();
+        final cancellation = controller.perform(CredentialAction.cancel);
+        // Erasure precedes both the native cancellation and the return paint.
+        expect(field.controller.isEmpty, isTrue);
+        await cancellation;
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(find.byType(VaultSecretTextField), findsNothing);
+        expect(find.byType(CredentialRouteForm), findsNothing);
+        expect(tester.state(find.byType(Navigator)), same(navigator));
+        final exit = tester.widget<FadeTransition>(
+          find
+              .descendant(
+                of: find.byType(VaultBodyReveal),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        );
+        expect(exit.opacity.value, reduced ? 1 : lessThan(1));
+        await tester.pumpAndSettle();
+        expect(find.text('Underlying private route'), findsOneWidget);
+      },
+    );
+  }
 
   for (final signingCase in [
     (

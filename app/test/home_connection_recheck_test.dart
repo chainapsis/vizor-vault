@@ -8,7 +8,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/tokens.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
-import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
@@ -113,9 +112,7 @@ void main() {
       detected: true,
     ),
   ]) {
-    testWidgets('network claim follows observed path: ${sample.name}', (
-      tester,
-    ) async {
+    testWidgets('one remediation heading for ${sample.name}', (tester) async {
       configureCaptureViewport(
         tester,
         remainingScreenViewports.first,
@@ -146,21 +143,10 @@ void main() {
         await tester.pumpAndSettle();
       }
       final probes = native.probeCalls;
-      expect(
-        find.text('This phone is connected to a network'),
-        sample.detected ? findsOneWidget : findsNothing,
-      );
-      expect(
-        find.text(ScreenCopy.setPhoneOffline),
-        sample.detected ? findsNothing : findsOneWidget,
-      );
+      expect(find.text('This phone is connected to a network'), findsNothing);
+      expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
       final panel = find.byType(ConnectionSignalPanel);
-      expect(panel, sample.detected ? findsOneWidget : findsNothing);
-      if (sample.detected) {
-        final signal = tester.widget<ConnectionSignalPanel>(panel);
-        expect(signal.signal, ConnectionSignal.active);
-        expect(signal.currentUi, isFalse);
-      }
+      expect(panel, findsNothing);
       expect(rig.app.homeConnectionBlocked, isTrue);
       expect(rig.app.ignoredOfflineRisk, isFalse);
       expect(
@@ -171,10 +157,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(rig.app.homeConnectionBlocked, isTrue);
       expect(rig.app.ignoredOfflineRisk, isFalse);
-      expect(
-        find.text('This phone is connected to a network'),
-        sample.detected ? findsOneWidget : findsNothing,
-      );
+      expect(find.text('This phone is connected to a network'), findsNothing);
       expect(native.probeCalls, probes);
       await tester.tap(
         vaultControl(VaultSemanticIds.homeIgnoreConnectionWarning),
@@ -244,35 +227,20 @@ void main() {
             await tester.pumpAndSettle();
           }
           final panel = find.byType(ConnectionSignalPanel);
-          expect(panel, detected ? findsOneWidget : findsNothing);
-          final initialPanel = detected ? tester.getRect(panel) : null;
+          expect(panel, findsNothing);
+
           final probes = native.probeCalls;
           service.onRead = () => pending.future;
           service.onWatch = () => Stream.fromFuture(pending.future);
           await tester.tap(find.text(ScreenCopy.checkAgain));
           await tester.pumpAndSettle();
           expect(find.text(ScreenCopy.homeCheckingConnection), findsOneWidget);
-          expect(panel, detected ? findsOneWidget : findsNothing);
-          if (detected) {
-            final signal = tester.widget<ConnectionSignalPanel>(panel);
-            expect(signal.signal, ConnectionSignal.active);
-            expect(signal.currentUi, isFalse);
-            expect(tester.getRect(panel), initialPanel);
-          }
+          expect(panel, findsNothing);
           expect(
             find.text('This phone is connected to a network'),
-            detected ? findsOneWidget : findsNothing,
+            findsNothing,
           );
-          expect(
-            find.text(ScreenCopy.setPhoneOffline),
-            detected ? findsNothing : findsOneWidget,
-          );
-          expect(
-            tester
-                .widget<VaultSheetContents>(find.byType(VaultSheetContents))
-                .showTitle,
-            isFalse,
-          );
+          expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
           expect(find.text('Open connection settings'), findsNothing);
           expect(find.text('Open location settings'), findsNothing);
           expect(
@@ -360,8 +328,8 @@ void main() {
           );
           await tester.pumpAndSettle();
         }
-        final sheet = find.byType(VaultSheetContents);
-        expect(tester.widget<VaultSheetContents>(sheet).showTitle, isFalse);
+        final sheet = find.byType(BottomSheet);
+        expect(sheet, findsOneWidget);
         expect(find.text('Set this phone offline'), findsOneWidget);
         expect(find.text('This phone is connected to a network'), findsNothing);
         final orb = find.byType(ConnectionSignalPanel);
@@ -381,8 +349,8 @@ void main() {
         scroll.position.jumpTo(scroll.position.maxScrollExtent);
         await tester.pumpAndSettle();
         expect(orb, findsNothing);
-        expect(tester.getRect(check), checkBounds);
-        expect(tester.getRect(ignore), ignoreBounds);
+        expect(tester.getRect(check).size, checkBounds.size);
+        expect(tester.getRect(ignore).size, ignoreBounds.size);
         final probes = native.probeCalls;
         await tester.tap(check);
         await tester.pumpAndSettle();
@@ -414,9 +382,11 @@ void main() {
           controllerMessageText(connections.settingsFailure!),
         );
         expect(guidance, findsOneWidget);
+        await tester.ensureVisible(ignore);
+        await tester.pumpAndSettle();
         expect(check.hitTestable(), findsOneWidget);
         expect(ignore.hitTestable(), findsOneWidget);
-        final frame = tester.getRect(find.byType(VaultSheetContents));
+        final frame = tester.getRect(find.byType(BottomSheet));
         final guidanceBounds = tester.getRect(guidance);
         debugPrint(
           jsonEncode({
@@ -556,7 +526,7 @@ void main() {
               await tester.pumpAndSettle();
               final settingsCard = find.ancestor(
                 of: find.text('Open connection settings'),
-                matching: find.byType(GroupCard),
+                matching: find.byType(foundation.VaultButton),
               );
               final checkButton = find.ancestor(
                 of: find.text('Check again'),
@@ -568,16 +538,10 @@ void main() {
                 final noticeRect = tester.getRect(
                   find.text('This phone is still not offline.'),
                 );
-                expect(
-                  noticeRect.top - cardBottom,
-                  closeTo(VaultSpace.sm, .01),
-                );
-                expect(
-                  checkTop - noticeRect.bottom,
-                  closeTo(VaultSpace.md, .01),
-                );
+                expect(noticeRect.top - cardBottom, closeTo(24, .01));
+                expect(checkTop - noticeRect.bottom, closeTo(12, .01));
               } else {
-                expect(checkTop - cardBottom, closeTo(VaultSpace.md, .01));
+                expect(checkTop - cardBottom, closeTo(24, .01));
               }
               expect(find.text('Check again').hitTestable(), findsOneWidget);
               expect(tester.takeException(), isNull);
@@ -691,7 +655,7 @@ void main() {
               );
             }
             expect(find.byType(ConnectionSignalPanel), findsNothing);
-            expect(find.text('Check this phone'), findsOneWidget);
+            expect(find.text('Set this phone offline'), findsOneWidget);
             expect(connections.observation.homeBlockingCauses, isEmpty);
             expect(rig.app.homeConnectionBlocked, isFalse);
             expect(rig.app.ignoredOfflineRisk, isFalse);

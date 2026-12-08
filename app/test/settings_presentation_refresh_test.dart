@@ -240,10 +240,7 @@ void main() {
                   reason: 'Pending preserves committed switch, label and Back pixels',
                 );
               }
-              expect(
-                find.byType(CircularProgressIndicator),
-                elapsed < 300 ? findsNothing : findsOneWidget,
-              );
+              expect(find.byType(CircularProgressIndicator), findsNothing);
               if (elapsed == 16) {
                 await tester.tap(tile, warnIfMissed: false);
                 await tester.tap(rendered, warnIfMissed: false);

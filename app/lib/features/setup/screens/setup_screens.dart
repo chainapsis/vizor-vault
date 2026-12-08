@@ -378,10 +378,6 @@ class _PreparationState extends State<_Preparation>
                           color: context.colors.surfaceSunken,
                           shape: BoxShape.circle,
                         ),
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.4,
-                          color: context.colors.inkSecondary,
-                        ),
                       )
                     : ResultBadge(
                         key: ValueKey(check),

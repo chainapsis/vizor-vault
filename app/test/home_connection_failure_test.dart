@@ -59,6 +59,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
+      await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
       expect(find.text('This phone is connected to a network'), findsNothing);
@@ -82,7 +85,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.text(ScreenCopy.homeCheckingConnection), findsOneWidget);
-        expect(find.text(ScreenCopy.checkAgain), findsNothing);
+        expect(find.bySemanticsLabel(ScreenCopy.checkAgain), findsNothing);
         final check = tester
             .getSemantics(find.text(ScreenCopy.homeCheckingConnection))
             .getSemanticsData();

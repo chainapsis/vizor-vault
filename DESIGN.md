@@ -234,6 +234,11 @@ radius and a 3-point stroke.
 
 ## Components
 
+- **Pending work.** Use a brief action caption in a disabled control, including
+  **Unlocking…**, **Opening…** and **Saving…**. Keep its resting dimensions.
+  Indeterminate waits have no spinner or replacement animated loader. Existing
+  status text may carry the feedback; toggles keep their committed value and
+  input fence. Scan bars represent measured progress and remain unchanged.
 - **Public entry surface.** Waiting and lock-failure guidance use a full opaque
   themed canvas, public status semantics and blocked input/Back. The waiting
   mark is56pt with28pt to the brand heading. Guidance uses16/24 body with32pt
@@ -475,6 +480,11 @@ Failure guidance and the app-wide protection handshake keep their precedence.
 Closing a hidden vault retains its confirmed public identity with actions
 disabled until the base context and presentation have been checked. Bound
 post-close adoption to 15 seconds and reject late results after expiry.
+Reveal the current Settings paint with `VaultBodyReveal` as closing begins and
+when the base presentation is adopted. Replace outgoing content immediately;
+never crossfade retained hidden data. Credential entry uses the normal incoming
+page fade above an opaque canvas, and return fades the still-mounted destination.
+Dispose live inputs at their existing retirement boundary before any exit paint.
 
 Account QR and My address release cleared authorization only when their checked
 display is adopted, or their existing close/failure completes. Recovery-word
@@ -848,8 +858,7 @@ fresh authorization for the selected vault.
 Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
 After backup confirmation, keep that page visible while Save publishes the
-vault. Keep the Save vault caption in its disabled 54 pt minimum capsule,
-with an 18 pt leading spinner and 8 pt gap; grow with large text. Announce
+vault. Show **Saving…** in its disabled 54 pt minimum capsule; grow with large text. Announce
 **Protecting your vault** as its busy value and disable page navigation from
 the Save tap until settlement. Presentation ACKs grant no persistence or Home
 authority; native accepted work and exact cleanup determine the result. Keep
@@ -899,7 +908,7 @@ action. Fold the typo warning into the introduction instead of a separate
 dashed notice. Open becomes available after both fields contain input. Keep
 the exact-match, composition, required-input, invalid-input, resource-limit
 and extra-space feedback. After accepted input, retain the entry page with
-an indeterminate spinner inside the disabled Open button and disabled fields.
+**Opening…** inside the disabled Open button and disabled fields.
 Back keeps the existing native cancellation and drain owner; it is fenced while
 checking. Retire entered values immediately and retain empty disabled field
 shapes until the selected hidden context is adopted. Use the ordinary
@@ -1033,6 +1042,10 @@ design and keep their recovery presentation.
 - Connection gating and its explicit ignore choice follow the
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.
+  It opens only from a blocked action or an explicit Home/Settings status tap,
+  never automatically on Home arrival. Both platforms use one sheet layout and
+  the fixed **Set this phone offline** heading. Android keeps its system-settings
+  links as secondary actions below the same observed-fact group.
 - Share the signal panel between the Home warning and Settings offline check.
   Use an amber Wi-Fi alert for an observed cause, green with the ASCII field
   when Android confirms the checked settings are off, and neutral ink when
@@ -1048,7 +1061,7 @@ design and keep their recovery presentation.
   body and 24-point body sides. Center this group in the available body using
   the shared short-status layout; long content scrolls while the header and
   single action Dock stay fixed. Permission waiting has no duplicate action.
-  Offer the labelled flashlight toggle when available and show a spinner with
+  Offer the labelled flashlight toggle when available and show
   **Checking request…** during verification. Keep native camera content out
   of the accessibility tree and expose the task controls and status.
 - Build review from verified facts and keep the selected wallet name in
