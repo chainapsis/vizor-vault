@@ -10,13 +10,7 @@ import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 
 import 'support/design_capture.dart';
 
-Finder get _caret => find.descendant(
-  of: find.byType(VaultSecretTextField),
-  matching: find.byWidgetPredicate(
-    (widget) =>
-        widget is SizedBox && widget.width == 2 && widget.key is GlobalKey,
-  ),
-);
+final _caretPoints = <GlobalKey, Offset>{};
 
 // Read the rendered caret, not the implementation's timer or opacity state.
 Future<int> _pixel(
@@ -29,8 +23,21 @@ Future<int> _pixel(
   final surface =
       boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   // Sample above the mask dots so a glyph's overhang cannot look like a caret.
+  if (find.byType(EditableText).evaluate().isNotEmpty) {
+    final editor = tester.widget<EditableText>(find.byType(EditableText));
+    final render = tester
+        .state<EditableTextState>(find.byType(EditableText))
+        .renderEditable;
+    final selection = editor.controller.selection;
+    final caret = render.getLocalRectForCaret(
+      TextPosition(offset: selection.isValid ? selection.extentOffset : 0),
+    );
+    _caretPoints[boundary] = render.localToGlobal(
+      caret.topLeft + const Offset(1, 2),
+    );
+  }
   final point =
-      surface.globalToLocal(tester.getTopLeft(_caret) + const Offset(1, 2)) +
+      surface.globalToLocal(_caretPoints[boundary]!) +
       (beside ? const Offset(4, 0) : Offset.zero);
   return (await tester.runAsync(() async {
     final image = await surface.toImage();
@@ -206,7 +213,7 @@ void main() {
           tester.testTextInput.enterText(fixture);
           await tester.pump();
           final visible = await _pixel(tester, boundary);
-          final mask = tester.widget<Text>(find.text('•' * fixture.length));
+          final editor = tester.widget<EditableText>(find.byType(EditableText));
           final inputMessages = tester.testTextInput.log.length;
           final publicNode = tester
               .getSemantics(find.bySemanticsLabel('Password'))
@@ -214,8 +221,8 @@ void main() {
           await tester.pump(const Duration(milliseconds: 650));
           expect(await _pixel(tester, boundary), isNot(visible));
           expect(
-            tester.widget<Text>(find.text('•' * fixture.length)),
-            same(mask),
+            tester.widget<EditableText>(find.byType(EditableText)),
+            same(editor),
           );
           expect(tester.testTextInput.log.length, inputMessages);
           final afterBlink = tester
@@ -279,6 +286,7 @@ void main() {
         );
         focus.requestFocus();
         await tester.pump();
+        await _pixel(tester, boundary);
         if (ending == 'unfocus') {
           focus.unfocus();
         } else if (ending == 'background') {
@@ -361,7 +369,8 @@ void main() {
       update(() => tickers = false);
       await tester.pump();
       final hidden = await _pixel(tester, boundary);
-      expect(hidden, isNot(visible));
+      // The standard iOS editor freezes its current painted frame when muted.
+      expect(hidden, platform == TargetPlatform.iOS ? visible : isNot(visible));
       await tester.pump(const Duration(milliseconds: 650));
       expect(await _pixel(tester, boundary), hidden);
       update(() => tickers = true);

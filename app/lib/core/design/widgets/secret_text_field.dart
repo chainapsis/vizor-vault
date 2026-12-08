@@ -9,6 +9,9 @@ import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'pressable.dart';
+import 'secret_field_content.dart';
+
+part 'standard_secret_text_field.dart';
 
 bool _validExtraWord(String value) {
   if (value.length > 1024) return false;
@@ -25,31 +28,35 @@ bool _validExtraWord(String value) {
   return true;
 }
 
-/// Current password input only: no restoration or editing history.
+/// Bounded live input; its route retires the controller with the native owner.
 /// The route owns this controller and disposes it when its native owner retires.
-class VaultPasswordController extends ChangeNotifier {
-  VaultPasswordController() : _extraWord = false, _recoveryWord = false;
+class VaultPasswordController extends TextEditingController {
+  VaultPasswordController()
+    : _extraWord = false,
+      _recoveryWord = false,
+      super.fromValue(_empty);
   VaultPasswordController.extraWord()
     : _extraWord = true,
-      _recoveryWord = false;
+      _recoveryWord = false,
+      super.fromValue(_empty);
   VaultPasswordController.recoveryWord()
     : _extraWord = false,
-      _recoveryWord = true;
+      _recoveryWord = true,
+      super.fromValue(_empty);
   final bool _extraWord, _recoveryWord;
   // Android drops printable hardware keys when its editor has no selection.
   static const _empty = TextEditingValue(
     selection: TextSelection.collapsed(offset: 0),
   );
-  TextEditingValue _value = _empty;
   bool _disposed = false;
   bool _sealed = false;
 
-  int get length => _value.text.length;
+  int get length => value.text.length;
   bool get isEmpty => length == 0;
   bool get isComposing =>
-      _value.composing.isValid && !_value.composing.isCollapsed;
+      value.composing.isValid && !value.composing.isCollapsed;
   bool get extraWordWithinLimit =>
-      _value.text.runes.fold<int>(
+      value.text.runes.fold<int>(
         0,
         (count, rune) =>
             count +
@@ -64,7 +71,7 @@ class VaultPasswordController extends ChangeNotifier {
       256;
   bool get hasSpaceWarning {
     var first = true, previousSpace = false;
-    for (final rune in _value.text.runes) {
+    for (final rune in value.text.runes) {
       final space =
           rune == 0x20 ||
           rune == 0xa0 ||
@@ -87,7 +94,7 @@ class VaultPasswordController extends ChangeNotifier {
     }
     final result = <int>[];
     for (var i = 0; i < dictionary.length; i++) {
-      if (dictionary[i].startsWith(_value.text)) {
+      if (dictionary[i].startsWith(value.text)) {
         result.add(i);
         if (result.length == 6) break;
       }
@@ -99,7 +106,7 @@ class VaultPasswordController extends ChangeNotifier {
     if (!_recoveryWord || _disposed || _sealed || isEmpty || isComposing) {
       return null;
     }
-    final index = dictionary.indexOf(_value.text);
+    final index = dictionary.indexOf(value.text);
     return index < 0 ? null : index;
   }
 
@@ -124,7 +131,7 @@ class VaultPasswordController extends ChangeNotifier {
       !other._disposed &&
       !other._sealed &&
       !isEmpty &&
-      _value.text == other._value.text;
+      value.text == other.value.text;
 
   /// Live format guidance only; native code validates admitted credentials.
   ({bool length, bool letter, bool digit, bool symbol}) get rules {
@@ -132,7 +139,7 @@ class VaultPasswordController extends ChangeNotifier {
     var digit = false;
     var symbol = false;
     for (var i = 0; i < length; i++) {
-      final unit = _value.text.codeUnitAt(i);
+      final unit = value.text.codeUnitAt(i);
       final isLetter =
           (unit >= 0x41 && unit <= 0x5a) || (unit >= 0x61 && unit <= 0x7a);
       final isDigit = unit >= 0x30 && unit <= 0x39;
@@ -160,25 +167,26 @@ class VaultPasswordController extends ChangeNotifier {
       throw StateError('Secret input is not submittable');
     }
     if (_extraWord) {
-      final bytes = utf8.encode(_value.text);
+      final bytes = utf8.encode(value.text);
       _sealed = true;
       clear();
       return bytes;
     }
     final bytes = Uint8List(length);
     for (var i = 0; i < bytes.length; i++) {
-      bytes[i] = _value.text.codeUnitAt(i);
+      bytes[i] = value.text.codeUnitAt(i);
     }
     _sealed = true;
     clear();
     return bytes;
   }
 
+  @override
   void clear() {
     if (_disposed) return;
-    final changed = _value != _empty;
-    _value = _empty;
-    if (changed || _sealed) notifyListeners();
+    final wasEmpty = value == _empty;
+    super.value = _empty;
+    if (wasEmpty && _sealed) notifyListeners();
   }
 
   /// Clear and seal before an owner exits; attached input clients close too.
@@ -188,25 +196,35 @@ class VaultPasswordController extends ChangeNotifier {
     clear();
   }
 
-  void _replace(TextEditingValue value) {
+  void _replace(TextEditingValue next) => value = next;
+
+  @override
+  set value(TextEditingValue next) {
     if (_disposed || _sealed) return;
-    _value = value;
-    notifyListeners();
+    final text = next.text;
+    final valid = _recoveryWord
+        ? text.length <= 8 &&
+              text.codeUnits.every((unit) => unit >= 0x61 && unit <= 0x7a)
+        : _extraWord
+        ? _validExtraWord(text)
+        : text.length <= 64 &&
+              text.codeUnits.every((unit) => unit >= 0x21 && unit <= 0x7e);
+    if (valid) super.value = next;
   }
 
   @override
   void dispose() {
-    _value = TextEditingValue.empty;
     _sealed = true;
+    super.value = TextEditingValue.empty;
     _disposed = true;
     super.dispose();
   }
 }
 
-/// Password-only system input without EditableText's retained UndoHistory.
+/// Bounded secret entry with a standard password editor and a recovery editor.
 /// Mount and enable only after native safe-frame admission. The route removes
 /// this widget on submit/revoke/exit; re-admission uses a fresh controller.
-class VaultSecretTextField extends StatefulWidget {
+class VaultSecretTextField extends StatelessWidget {
   const VaultSecretTextField({
     super.key,
     required this.label,
@@ -247,10 +265,20 @@ class VaultSecretTextField extends StatefulWidget {
   final TextInputAction textInputAction;
 
   @override
-  State<VaultSecretTextField> createState() => _VaultSecretTextFieldState();
+  Widget build(BuildContext context) => controller._recoveryWord
+      ? _VaultRecoverySecretTextField(field: this)
+      : _VaultStandardSecretTextField(field: this);
 }
 
-class _VaultSecretTextFieldState extends State<VaultSecretTextField>
+class _VaultRecoverySecretTextField extends StatefulWidget {
+  const _VaultRecoverySecretTextField({required this.field});
+  final VaultSecretTextField field;
+  @override
+  State<_VaultRecoverySecretTextField> createState() =>
+      _VaultSecretTextFieldState();
+}
+
+class _VaultSecretTextFieldState extends State<_VaultRecoverySecretTextField>
     with WidgetsBindingObserver, TextInputClient {
   final _ownedFocusNode = FocusNode(debugLabel: 'VaultPassword');
   final _editorKey = GlobalKey();
@@ -269,19 +297,19 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   );
   bool _retired = false;
   bool _revealed = false;
-  FocusNode get _focusNode => widget.focusNode ?? _ownedFocusNode;
+  FocusNode get _focusNode => widget.field.focusNode ?? _ownedFocusNode;
   bool get _enabled =>
-      widget.enabled &&
+      widget.field.enabled &&
       !_retired &&
-      !widget.controller._disposed &&
-      !widget.controller._sealed;
+      !widget.field.controller._disposed &&
+      !widget.field.controller._sealed;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.controller.clear();
-    widget.controller.addListener(_inputChanged);
+    widget.field.controller.clear();
+    widget.field.controller.addListener(_inputChanged);
     _focusNode.addListener(_focusChanged);
   }
 
@@ -314,7 +342,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         !_focusNode.hasFocus ||
         !(_connection?.attached ?? false) ||
         !_tickersEnabled ||
-        !widget.controller._value.selection.isCollapsed) {
+        !widget.field.controller.value.selection.isCollapsed) {
       return;
     }
     _caretOpacity.value = 1;
@@ -346,35 +374,38 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   }
 
   @override
-  void didUpdateWidget(VaultSecretTextField oldWidget) {
+  void didUpdateWidget(_VaultRecoverySecretTextField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
+    if (oldWidget.field.controller != widget.field.controller) {
       _closeInput();
-      oldWidget.controller.removeListener(_inputChanged);
-      oldWidget.controller.clear();
-      widget.controller.clear();
-      widget.controller.addListener(_inputChanged);
+      oldWidget.field.controller.removeListener(_inputChanged);
+      oldWidget.field.controller.clear();
+      widget.field.controller.clear();
+      widget.field.controller.addListener(_inputChanged);
       _retired = false;
       _revealed = false;
     }
-    if (oldWidget.focusNode != widget.focusNode) {
+    if (oldWidget.field.focusNode != widget.field.focusNode) {
       _closeInput();
-      (oldWidget.focusNode ?? _ownedFocusNode).removeListener(_focusChanged);
+      (oldWidget.field.focusNode ?? _ownedFocusNode).removeListener(
+        _focusChanged,
+      );
       _focusNode.addListener(_focusChanged);
     }
-    if (!widget.enabled ||
-        (oldWidget.label != widget.label && !widget.controller._recoveryWord)) {
+    if (!widget.field.enabled ||
+        (oldWidget.field.label != widget.field.label &&
+            !widget.field.controller._recoveryWord)) {
       _retire();
     }
-    if ((oldWidget.textInputAction != widget.textInputAction ||
-            oldWidget.showPasswordSuggestions !=
-                widget.showPasswordSuggestions) &&
+    if ((oldWidget.field.textInputAction != widget.field.textInputAction ||
+            oldWidget.field.showPasswordSuggestions !=
+                widget.field.showPasswordSuggestions) &&
         _enabled &&
         _focusNode.hasFocus &&
         (_connection?.attached ?? false)) {
       if (_preparesKeyboard ||
           (defaultTargetPlatform == TargetPlatform.iOS &&
-              !oldWidget.showPasswordSuggestions)) {
+              !oldWidget.field.showPasswordSuggestions)) {
         // Reconfiguration resets UIKit traits. Replace the client while the
         // keyboard stays open, then prepare the new view before showing it.
         _closeInput();
@@ -386,15 +417,15 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   }
 
   void _inputChanged() {
-    if (!mounted || widget.controller._disposed) return;
-    if (widget.controller._sealed) {
+    if (!mounted || widget.field.controller._disposed) return;
+    if (widget.field.controller._sealed) {
       _retired = true;
       _revealed = false;
       _closeInput();
       _focusNode.unfocus();
     }
     if (_connection?.attached ?? false) {
-      _connection!.setEditingState(widget.controller._value);
+      _connection!.setEditingState(widget.field.controller.value);
     }
     _restartCaretBlink();
     setState(() {});
@@ -421,11 +452,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     // VISIBLE_PASSWORD would leave that visible variation set (0x90).
     inputType:
         defaultTargetPlatform == TargetPlatform.android &&
-            !widget.controller._recoveryWord
+            !widget.field.controller._recoveryWord
         ? TextInputType.text
         : TextInputType.visiblePassword,
     obscureText:
-        !widget.controller._recoveryWord ||
+        !widget.field.controller._recoveryWord ||
         defaultTargetPlatform != TargetPlatform.android,
     autocorrect: false,
     enableSuggestions: false,
@@ -435,7 +466,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     smartDashesType: SmartDashesType.disabled,
     smartQuotesType: SmartQuotesType.disabled,
     autofillConfiguration: AutofillConfiguration.disabled,
-    inputAction: widget.textInputAction,
+    inputAction: widget.field.textInputAction,
     keyboardAppearance: Theme.of(context).brightness,
   );
 
@@ -443,7 +474,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!_enabled) return;
     if (!(_connection?.attached ?? false)) {
       _connection = TextInput.attach(this, _configuration);
-      _connection!.setEditingState(widget.controller._value);
+      _connection!.setEditingState(widget.field.controller.value);
     }
     final connection = _connection!;
     if (!_preparesKeyboard || identical(_preparedConnection, connection)) {
@@ -457,7 +488,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   bool get _preparesKeyboard =>
       defaultTargetPlatform == TargetPlatform.iOS &&
-      !widget.showPasswordSuggestions;
+      !widget.field.showPasswordSuggestions;
 
   Future<void> _prepareKeyboardAndShow(TextInputConnection connection) async {
     try {
@@ -504,8 +535,8 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (_retired) return;
     _retired = true;
     _revealed = false;
-    widget.controller._sealed = true;
-    widget.controller.clear();
+    widget.field.controller._sealed = true;
+    widget.field.controller.clear();
     _closeInput();
     _focusNode.unfocus();
   }
@@ -517,7 +548,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   @override
   TextEditingValue? get currentTextEditingValue =>
-      _enabled ? widget.controller._value : TextEditingValue.empty;
+      _enabled ? widget.field.controller.value : TextEditingValue.empty;
 
   @override
   AutofillScope? get currentAutofillScope => null;
@@ -525,7 +556,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   @override
   void updateEditingValue(TextEditingValue value) {
     if (!_enabled || !(_connection?.attached ?? false)) return;
-    if (widget.controller._recoveryWord) {
+    if (widget.field.controller._recoveryWord) {
       final trailingSpace = value.text.endsWith(' ');
       final text = trailingSpace
           ? value.text.substring(0, value.text.length - 1)
@@ -533,15 +564,15 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       if (text.length > 8 ||
           text.codeUnits.any((v) => v < 0x61 || v > 0x7a) ||
           (trailingSpace && (text.isEmpty || !value.composing.isCollapsed))) {
-        _connection?.setEditingState(widget.controller._value);
+        _connection?.setEditingState(widget.field.controller.value);
         return;
       }
-      final previous = widget.controller._value;
+      final previous = widget.field.controller.value;
       if (value == previous && value.text.isEmpty) {
-        widget.onEmptyBackspace?.call();
+        widget.field.onEmptyBackspace?.call();
         return;
       }
-      widget.controller._replace(
+      widget.field.controller._replace(
         value.copyWith(
           text: text,
           selection: TextSelection.collapsed(
@@ -550,21 +581,21 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
           composing: trailingSpace ? TextRange.empty : value.composing,
         ),
       );
-      if (text != previous.text) widget.onChanged?.call();
-      if (trailingSpace) widget.onSubmitted?.call();
+      if (text != previous.text) widget.field.onChanged?.call();
+      if (trailingSpace) widget.field.onSubmitted?.call();
       return;
     }
     // Bound entry before retaining it. Native validates the complete credential,
     // including minimum length and character classes, without normalization.
-    if (widget.controller._extraWord
+    if (widget.field.controller._extraWord
         ? !_validExtraWord(value.text)
         : value.text.length > 64 ||
               value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
-      _connection?.setEditingState(widget.controller._value);
+      _connection?.setEditingState(widget.field.controller.value);
       return;
     }
-    final changed = value.text != widget.controller._value.text;
-    widget.controller._replace(
+    final changed = value.text != widget.field.controller.value.text;
+    widget.field.controller._replace(
       value.copyWith(
         selection: TextSelection(
           baseOffset: value.selection.baseOffset.clamp(0, value.text.length),
@@ -573,12 +604,12 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
             value.text.length,
           ),
         ),
-        composing: widget.controller._extraWord
+        composing: widget.field.controller._extraWord
             ? value.composing
             : TextRange.empty,
       ),
     );
-    if (changed) widget.onChanged?.call();
+    if (changed) widget.field.onChanged?.call();
   }
 
   void _deleteCharacter(DeleteCharacterIntent intent) {
@@ -587,7 +618,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         !(_connection?.attached ?? false)) {
       return;
     }
-    final value = widget.controller._value;
+    final value = widget.field.controller.value;
     final selection = value.selection;
     if (!selection.isValid) return;
     var start = selection.start;
@@ -600,7 +631,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         end = boundary.getTrailingTextBoundaryAt(end) ?? value.text.length;
       } else {
         if (start == 0) {
-          if (widget.controller._recoveryWord) widget.onEmptyBackspace?.call();
+          if (widget.field.controller._recoveryWord) {
+            widget.field.onEmptyBackspace?.call();
+          }
           return;
         }
         end = boundary.getTrailingTextBoundaryAt(end - 1) ?? end;
@@ -623,12 +656,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void performAction(TextInputAction action) {
     if (!_enabled || !(_connection?.attached ?? false)) return;
     if (action == TextInputAction.done || action == TextInputAction.next) {
-      if (widget.controller._recoveryWord && widget.controller.isComposing) {
+      if (widget.field.controller._recoveryWord &&
+          widget.field.controller.isComposing) {
         return;
       }
       // Next may only move focus. An admitted submit calls takeBytes(), which
       // clears and seals synchronously before the route begins async work.
-      widget.onSubmitted?.call();
+      widget.field.onSubmitted?.call();
     }
   }
 
@@ -694,10 +728,10 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _closeInput();
-    widget.controller.removeListener(_inputChanged);
+    widget.field.controller.removeListener(_inputChanged);
     // A retired, already-empty controller has notified its owner before the
     // field leaves the tree. Do not notify that owner again during unmount.
-    if (!widget.controller.isEmpty) widget.controller.clear();
+    if (!widget.field.controller.isEmpty) widget.field.controller.clear();
     _focusNode.removeListener(_focusChanged);
     _ownedFocusNode.dispose();
     _scroll.dispose();
@@ -708,19 +742,19 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final length = widget.controller.length;
-    final caret = widget.controller._value.selection.extentOffset.clamp(
+    final length = widget.field.controller.length;
+    final caret = widget.field.controller.value.selection.extentOffset.clamp(
       0,
       length,
     );
     final focused = _enabled && _focusNode.hasFocus;
-    final visible = _revealed || widget.controller._recoveryWord;
-    final recovery = widget.controller._recoveryWord;
+    final visible = _revealed || widget.field.controller._recoveryWord;
+    final recovery = widget.field.controller._recoveryWord;
     final placeholder = recovery && length == 0;
     final display = placeholder
-        ? 'word ${widget.recoveryPosition ?? 1}'
+        ? 'word ${widget.field.recoveryPosition ?? 1}'
         : visible
-        ? widget.controller._value.text
+        ? widget.field.controller.value.text
         : '•' * length;
     final bodyStyle =
         (recovery
@@ -749,7 +783,39 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     final textSize = painter.size;
     painter.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateGeometry());
-    final purpose = widget.semanticLabel ?? widget.label;
+    final editor = ClipRect(
+      key: _viewportKey,
+      child: SelectionContainer.disabled(
+        child: SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            width: textSize.width + 2,
+            height: textSize.height,
+            child: Stack(
+              children: [
+                Text(display, style: style, textDirection: TextDirection.ltr),
+                Positioned(
+                  left: caretX,
+                  top: 0,
+                  child: SizedBox(
+                    key: _caretKey,
+                    width: 2,
+                    height: textSize.height,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _SecretCaretPainter(_caretOpacity, c.ink),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final purpose = widget.field.semanticLabel ?? widget.field.label;
     return GestureDetector(
       onTap: _enabled ? _requestInput : null,
       excludeFromSemantics: true,
@@ -770,7 +836,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
             side: BorderSide(
               color: recovery
                   ? Colors.transparent
-                  : widget.error
+                  : widget.field.error
                   ? c.danger
                   : focused
                   ? c.ink
@@ -786,7 +852,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                 child: SizedBox(
                   width: 30,
                   child: Text(
-                    '${widget.recoveryPosition ?? 1}',
+                    '${widget.field.recoveryPosition ?? 1}',
                     style: context.type.headline.copyWith(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
@@ -801,7 +867,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
             ],
             Expanded(
               child: Semantics(
-                identifier: widget.identifier,
+                identifier: widget.field.identifier,
                 label: purpose,
                 // A native text-field proxy can expose live input despite an
                 // empty Dart value. The public purpose remains a button.
@@ -825,66 +891,22 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                     focusNode: _focusNode,
                     canRequestFocus: _enabled,
                     includeSemantics: false,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!recovery)
-                          Text(
-                            widget.label,
-                            style: context.type.footnote.copyWith(
-                              color: c.inkSecondary,
-                            ),
+                    child: recovery
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: editor,
+                          )
+                        : VaultSecretFieldContent(
+                            label: widget.field.label,
+                            valueStyle: style,
+                            showPlaceholder: length == 0 && !_retired,
+                            child: editor,
                           ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: ClipRect(
-                            key: _viewportKey,
-                            child: SelectionContainer.disabled(
-                              child: SingleChildScrollView(
-                                controller: _scroll,
-                                scrollDirection: Axis.horizontal,
-                                child: SizedBox(
-                                  width: textSize.width + 2,
-                                  height: textSize.height,
-                                  child: Stack(
-                                    children: [
-                                      Text(
-                                        display,
-                                        style: style,
-                                        textDirection: TextDirection.ltr,
-                                      ),
-                                      Positioned(
-                                        left: caretX,
-                                        top: 0,
-                                        child: SizedBox(
-                                          key: _caretKey,
-                                          width: 2,
-                                          height: textSize.height,
-                                          child: RepaintBoundary(
-                                            child: CustomPaint(
-                                              painter: _SecretCaretPainter(
-                                                _caretOpacity,
-                                                c.ink,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
               ),
             ),
-            if (!widget.controller._recoveryWord)
+            if (!widget.field.controller._recoveryWord)
               Pressable(
                 semanticLabel:
                     '${_revealed ? 'Hide' : 'Show'} ${purpose.toLowerCase()}',

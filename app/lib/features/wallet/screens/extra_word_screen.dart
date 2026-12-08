@@ -37,8 +37,22 @@ class ExtraWordScreen extends StatefulWidget {
   );
 }
 
-class _ExtraWordScreenState extends State<ExtraWordScreen> {
+class _ExtraWordScreenState extends State<ExtraWordScreen>
+    with WidgetsBindingObserver {
   PrivacyCoverController? _privacy;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      widget.controller.clearSubmittedLengths();
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -52,11 +66,14 @@ class _ExtraWordScreenState extends State<ExtraWordScreen> {
   }
 
   void _privacyChanged() {
+    if (_privacy?.covered == true) widget.controller.clearSubmittedLengths();
     if (_privacy?.covered == false) widget.controller.admit();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.controller.clearSubmittedLengths(notify: false);
     _privacy?.removeListener(_privacyChanged);
     super.dispose();
   }
@@ -69,10 +86,16 @@ class _ExtraWordScreenState extends State<ExtraWordScreen> {
             key: ValueKey(widget.controller.revision),
             controller: widget.controller,
           )
-        : frame(context, widget.controller, const [
-            VaultRetiredSecretField(label: 'Extra word'),
-            SizedBox(height: 10),
-            VaultRetiredSecretField(label: 'Confirm extra word'),
+        : frame(context, widget.controller, [
+            VaultRetiredSecretField(
+              label: 'Extra word',
+              obscuredLength: widget.controller.submittedLength,
+            ),
+            const SizedBox(height: 10),
+            VaultRetiredSecretField(
+              label: 'Confirm extra word',
+              obscuredLength: widget.controller.submittedConfirmationLength,
+            ),
           ]),
   );
 
@@ -101,6 +124,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen> {
       container: true,
       explicitChildNodes: true,
       child: StepScaffold(
+        animateContent: !checking,
         handlesSystemBack: false,
         navigationTitle: 'Open hidden vault',
         onBack: () => unawaited(controller.cancel()),
@@ -204,6 +228,10 @@ class _ExtraWordFormState extends State<_ExtraWordForm> {
 
   void _submit() {
     if (!_canSubmit) return;
+    widget.controller.retainSubmittedLengths(
+      _first.length,
+      _confirmation.length,
+    );
     Uint8List? first, second;
     try {
       first = _first.takeBytes();
@@ -211,6 +239,9 @@ class _ExtraWordFormState extends State<_ExtraWordForm> {
       final payload = ExtraWordPayload(first, second);
       first = second = null;
       unawaited(widget.controller.submit(payload));
+    } catch (_) {
+      widget.controller.clearSubmittedLengths();
+      rethrow;
     } finally {
       first?.fillRange(0, first.length, 0);
       second?.fillRange(0, second.length, 0);

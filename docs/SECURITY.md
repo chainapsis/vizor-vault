@@ -151,10 +151,11 @@ input presentation and a bounded submission, not Dart authorization or custody.
   broadcast; retain the existing static accessibility labels and value-free
   feedback. This does not hide deliberate accessibility exploration or
   observation of the keypad.
-- App-password fields are obscured by default. An explicit Show/Hide action may
-  reveal text temporarily only with its value excluded from semantics and
-  platform text input still using `obscureText: true`; submit, background and
-  revocation restore obscuring. Keep
+- App-password fields use Flutter's standard `TextField`/`EditableText`, obscured
+  by default. Show/Hide toggles `obscureText` for both rendering and the platform
+  input configuration; the platform may briefly show the last typed character.
+  The entered value remains excluded from accessibility, including while
+  revealed. Submit, background and revocation retire revealed input. Keep
   `autofillHints: null`, `enableSuggestions: false`, `autocorrect: false` and
   `enableIMEPersonalizedLearning: false`. Disable smart punctuation and stylus
   handwriting. Retain native host autofill/content-capture exclusions and iOS
@@ -162,9 +163,10 @@ input presentation and a bounded submission, not Dart authorization or custody.
   keyboard retains no copy.
 - Keep input only in the active, non-restorable entry owner and its bounded
   in-flight submission buffers. No general Dart provider/cache, persistence,
-  logs, exceptions, diagnostics, restoration or undo/redo history may retain it.
-  Select and verify widgets/controllers that do not retain credential history:
-  `TextEditingController.clear()` alone leaves earlier values in `UndoHistory`.
+  logs, exceptions, diagnostics or restoration may retain it. The framework's
+  `UndoHistory` can retain earlier values while the editor is mounted; undo/redo
+  actions and shortcuts remain blocked, alongside copy/cut/paste/share actions
+  and menus. `TextEditingController.clear()` alone does not clear this history.
   On submit, background, concealment/revocation or route exit, drop input,
   selection, composition and history references, remove the input widgets and
   dispose their controllers; a retry creates empty input. Isolate/process death
@@ -340,13 +342,28 @@ erasure. The extra-word entry exception is owned by its separate migration.
 
 ### Flutter extra-word entry
 
-Flutter owns the hidden-vault entry page and its two transient, obscured fields.
-Use the value-excluded `VaultSecretTextField` input client. Its static purpose
-button activates editing; it deliberately exposes no native editable-text proxy
-or entered value. This changes the screen-reader field role and requires actual
-usability verification. It has no `EditableText`, undo history, restoration, autofill, clipboard actions,
-suggestions, personalized learning or handwriting. Input stays raw: do not trim,
-case-fold or normalize in Dart. Bound each field to 1024 well-formed UTF-16 units
+Flutter owns the hidden-vault entry page and its two transient fields, using
+the standard `TextField`/`EditableText` inside the value-excluded
+`VaultSecretTextField` purpose control. Show/Hide also changes the platform's
+obscuring configuration; the standard field may briefly show its last typed
+character. Exclude entered values from accessibility even while revealed and
+verify this with actual platform services. Standard cursor/selection gestures
+remain available, while copy/cut/paste/share menus and actions, undo/redo actions
+and shortcuts, restoration, suggestions, personalized learning and handwriting
+remain disabled. Framework undo history is confined to the mounted editor and
+is retired with its widget and controller.
+
+Android keeps `autofillHints: null`. On iOS these two fields use the
+`oneTimeCode` hint without an `AutofillGroup`, supplying the UIKit content type
+as part of input configuration before showing the keyboard. Discard that
+platform autofill context on retirement with `shouldSave: false`; never request
+saving. Verify the native trait, absence of credential bars/save prompts,
+field transfers, reveal toggles and context disposal on iOS. Retain native
+third-party-keyboard rejection and host autofill/content-capture exclusions.
+Recovery-word input keeps its separate existing preparation path.
+
+Line breaks cannot be entered in these single-line fields. Other input stays
+raw: preserve spaces; do not trim, case-fold or normalize in Dart. Bound each field to 1024 well-formed UTF-16 units
 before retaining a platform edit and 256 raw UTF-8 bytes for submission. Active
 composition blocks submission. Rust retains NFKD comparison, its 1024-byte
 normalized bound, hidden-context selection, authentication and the shared
@@ -356,8 +373,11 @@ Begin only after the existing global privacy cover is released. Bind each
 submission to the current native-issued 32-byte one-use capability and existing
 operation ID. Encode the pair once through the bounded secret channel. Clear
 and seal both editors synchronously before async work; wipe owned source,
-packet and native direct buffers on every exit. Keep only a disabled, value-free
-field shape until native completion and selected-context adoption. A retry uses
+packet and native direct buffers on every exit. Until native completion and
+selected-context adoption, a disabled field may retain only each submitted
+UTF-16 length (0–1024) to paint an obscured mask. Counts add no accessibility
+value and are discarded on failure, retry, concealment, inactivity, cancellation
+or route exit. They grant no authorization and retain no text. A retry uses
 fresh editors and a fresh capability. Privacy interruption, cancellation, Lock
 and disposal retire the editors/capability and request existing verified native
 cleanup. Ambiguous cleanup blocks further input and wallet actions.

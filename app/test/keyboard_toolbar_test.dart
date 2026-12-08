@@ -80,11 +80,10 @@ void main() {
     focus.requestFocus();
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
-    expect(
-      calls.where((call) => call.method == 'prepareSecretInput'),
-      hasLength(1),
-    );
-    expect(tester.testTextInput.setClientArgs!['autofill'], isNull);
+    expect(calls.where((call) => call.method == 'prepareSecretInput'), isEmpty);
+    expect((tester.testTextInput.setClientArgs!['autofill'] as Map)['hints'], [
+      AutofillHints.oneTimeCode,
+    ]);
     expect(
       tester
           .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
@@ -239,7 +238,7 @@ void main() {
   }
 
   for (final exit in ['unfocused', 'disabled', 'replaced', 'backgrounded']) {
-    testWidgets('pending secure keyboard never shows after $exit', (
+    testWidgets('pending recovery keyboard never shows after $exit', (
       tester,
     ) async {
       final ready = Completer<void>();
@@ -250,7 +249,7 @@ void main() {
         if (call.method == 'prepareSecretInput') await ready.future;
         return null;
       });
-      final input = VaultPasswordController.extraWord(), focus = FocusNode();
+      final input = VaultPasswordController.recoveryWord(), focus = FocusNode();
       addTearDown(input.dispose);
       addTearDown(focus.dispose);
       var enabled = true;
@@ -261,7 +260,7 @@ void main() {
           builder: (context, setState) {
             rebuild = setState;
             return VaultSecretTextField(
-              label: 'Extra word',
+              label: 'Recovery word',
               controller: input,
               focusNode: focus,
               enabled: enabled,
@@ -317,8 +316,8 @@ void main() {
         }
         return null;
       });
-      final primary = VaultPasswordController.extraWord(),
-          confirmation = VaultPasswordController.extraWord();
+      final primary = VaultPasswordController.recoveryWord(),
+          confirmation = VaultPasswordController.recoveryWord();
       final first = FocusNode(), second = FocusNode();
       for (final value in [primary, confirmation, first, second]) {
         addTearDown(value.dispose);
@@ -328,7 +327,7 @@ void main() {
         Column(
           children: [
             VaultSecretTextField(
-              label: 'Extra word',
+              label: 'Recovery word',
               controller: primary,
               focusNode: first,
               enabled: true,
@@ -336,7 +335,7 @@ void main() {
               showKeyboardDismissAction: false,
             ),
             VaultSecretTextField(
-              label: 'Confirm extra word',
+              label: 'Confirm recovery word',
               controller: confirmation,
               focusNode: second,
               enabled: true,
@@ -376,7 +375,7 @@ void main() {
     },
   );
 
-  testWidgets('secure reconfiguration prepares a fresh client before show', (
+  testWidgets('recovery reconfiguration prepares a fresh client before show', (
     tester,
   ) async {
     final pending = <Completer<void>>[];
@@ -391,7 +390,7 @@ void main() {
       }
       return null;
     });
-    final input = VaultPasswordController.extraWord(), focus = FocusNode();
+    final input = VaultPasswordController.recoveryWord(), focus = FocusNode();
     addTearDown(input.dispose);
     addTearDown(focus.dispose);
     var action = TextInputAction.next;
@@ -402,7 +401,7 @@ void main() {
         builder: (context, setState) {
           rebuild = setState;
           return VaultSecretTextField(
-            label: 'Extra word',
+            label: 'Recovery word',
             controller: input,
             focusNode: focus,
             enabled: true,
@@ -438,7 +437,7 @@ void main() {
     expect(input.length, 4);
   });
 
-  testWidgets('failed secure preparation retries on the next field tap', (
+  testWidgets('failed recovery preparation retries on the next field tap', (
     tester,
   ) async {
     var attempts = 0;
@@ -451,12 +450,12 @@ void main() {
       }
       return null;
     });
-    final input = VaultPasswordController.extraWord();
+    final input = VaultPasswordController.recoveryWord();
     addTearDown(input.dispose);
     await _mount(
       tester,
       VaultSecretTextField(
-        label: 'Extra word',
+        label: 'Recovery word',
         controller: input,
         enabled: true,
         showPasswordSuggestions: false,

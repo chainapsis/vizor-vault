@@ -106,7 +106,7 @@ void main() {
             await tester.pump();
             expect(find.byIcon(VaultIcons.eyeOff), findsOneWidget);
             expect(tester.getRect(card), bounds);
-            expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+            expect(tester.testTextInput.setClientArgs!['obscureText'], isFalse);
             await tester.pumpWidget(const SizedBox.shrink());
           } finally {
             semantics.dispose();
@@ -180,7 +180,7 @@ void main() {
             focus.requestFocus();
             await tester.pump();
             expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
-            expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+            expect(tester.testTextInput.setClientArgs!['obscureText'], isFalse);
             switch (retirement) {
               case 'inactive':
                 tester.binding.handleAppLifecycleStateChanged(
@@ -248,7 +248,7 @@ void main() {
       expect(data.label, 'Confirm password');
       expect(data.value, isEmpty);
       expect(data.hint, isEmpty);
-      expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+      expect(tester.testTextInput.setClientArgs!['obscureText'], isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
       semantics.dispose();

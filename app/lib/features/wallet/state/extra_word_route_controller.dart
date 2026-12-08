@@ -22,6 +22,28 @@ final class ExtraWordRouteController extends ChangeNotifier {
   bool _admissionStarted = false;
   int _revision = 0;
   ExtraWordFeedback _feedback = ExtraWordFeedback.none;
+  int _submittedLength = 0, _submittedConfirmationLength = 0;
+  int get submittedLength => _submittedLength;
+  int get submittedConfirmationLength => _submittedConfirmationLength;
+
+  /// Bounded mask geometry only, never an entered value or authorization.
+  void retainSubmittedLengths(int first, int confirmation) {
+    if (!inputEnabled ||
+        first < 0 ||
+        first > 1024 ||
+        confirmation < 0 ||
+        confirmation > 1024) {
+      return;
+    }
+    _submittedLength = first;
+    _submittedConfirmationLength = confirmation;
+  }
+
+  void clearSubmittedLengths({bool notify = true}) {
+    if (_submittedLength == 0 && _submittedConfirmationLength == 0) return;
+    _submittedLength = _submittedConfirmationLength = 0;
+    if (notify) _changed();
+  }
 
   ExtraWordPhase get phase => _phase;
   int get revision => _revision;
@@ -44,6 +66,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
     _cancellation = null;
     _admissionStarted = false;
     _feedback = ExtraWordFeedback.none;
+    clearSubmittedLengths();
     _phase = ExtraWordPhase.preparing;
     _changed();
     return _terminal!.future;
@@ -91,6 +114,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
   }
 
   void _show(ExtraWordInput input) {
+    clearSubmittedLengths();
     _input?.token.dispose();
     _input = input;
     _feedback = input.feedback;
@@ -133,7 +157,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
       return;
     }
     // Transfer this capability before retiring editors; all subsequent paint is
-    // an empty field shape. No typed value or submitted length is retained.
+    // a disabled field shape. Only bounded mask counts may remain.
     _input = null;
     _phase = ExtraWordPhase.checking;
     try {
@@ -161,6 +185,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
   }
 
   void _finish(bool opened) {
+    if (!opened) clearSubmittedLengths();
     if (!_clearInput()) {
       _fail();
       return;
@@ -171,6 +196,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
   }
 
   void _fail([NativeFailure failure = const NativeFailure('vault_storage')]) {
+    clearSubmittedLengths();
     _clearInput();
     _phase = ExtraWordPhase.checking;
     if (_terminal?.isCompleted == false) {
@@ -180,6 +206,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
   }
 
   Future<void> _abort(NativeFailure failure) async {
+    clearSubmittedLengths();
     final id = _id, client = _client;
     _revoked = true;
     _phase = ExtraWordPhase.checking;
@@ -201,6 +228,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
   }
 
   Future<void> cancel() async {
+    clearSubmittedLengths();
     final id = _id, client = _client;
     if (id == null || client == null) return;
     if (_revoked) {
@@ -225,6 +253,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
   }
 
   void clearForPrivacy() {
+    clearSubmittedLengths();
     if (_phase == ExtraWordPhase.input || _phase == ExtraWordPhase.preparing) {
       unawaited(cancel());
     } else {
@@ -241,6 +270,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
   /// Caller has adopted the destination or its checked failure route.
   void release() {
     if (_terminal?.isCompleted == false) return;
+    clearSubmittedLengths();
     _clearInput();
     _id = null;
     _client = null;
@@ -252,6 +282,7 @@ final class ExtraWordRouteController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _submittedLength = _submittedConfirmationLength = 0;
     _revoked = true;
     _clearInput();
     final id = _id, client = _client;

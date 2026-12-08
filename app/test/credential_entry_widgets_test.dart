@@ -133,6 +133,21 @@ void main() {
     );
   }
 
+  TextEditingValue activeValue(WidgetTester tester) => tester
+      .widgetList<EditableText>(find.byType(EditableText))
+      .singleWhere((editor) => editor.focusNode.hasFocus)
+      .controller
+      .value;
+
+  String paintedValue(WidgetTester tester) =>
+      find.byType(EditableText).evaluate().isEmpty
+      ? ''
+      : tester
+            .state<EditableTextState>(find.byType(EditableText))
+            .renderEditable
+            .text!
+            .toPlainText();
+
   Future<void> type(WidgetTester tester, [String text = _fixture]) async {
     await tester.tap(find.byType(VaultSecretTextField));
     await tester.pump();
@@ -419,7 +434,7 @@ void main() {
           );
           expect(focus.hasFocus, isTrue);
           expect(input.length, _fixture.length);
-          expect(tester.testTextInput.editingState!['text'], _fixture);
+          expect(activeValue(tester).text, _fixture);
           expect(tester.testTextInput.hasAnyClients, isTrue);
           expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
           expect(tester.getRect(field), bounds);
@@ -558,12 +573,24 @@ void main() {
             }
             final before = changes;
             for (var i = 0; i < 5; i++) {
-              await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+              if (platform == TargetPlatform.iOS) {
+                // Stock iOS EditableText forwards hardware deletion to the IME.
+                tester.testTextInput.updateEditingValue(
+                  TextEditingValue(
+                    text: sample.substring(0, sample.length - i - 1),
+                    selection: TextSelection.collapsed(
+                      offset: sample.length - i - 1,
+                    ),
+                  ),
+                );
+              } else {
+                await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+              }
             }
             await tester.pump();
             expect(input.length, 5);
             expect(changes - before, 5);
-            expect(tester.testTextInput.editingState!['selectionBase'], 5);
+            expect(activeValue(tester).selection.baseOffset, 5);
             final bytes = input.takeBytes();
             try {
               expect(bytes, sample.substring(0, 5).codeUnits);
@@ -614,11 +641,20 @@ void main() {
             ),
           );
           final before = changes;
-          await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+          if (platform == TargetPlatform.iOS) {
+            tester.testTextInput.updateEditingValue(
+              const TextEditingValue(
+                text: 'Pu123',
+                selection: TextSelection.collapsed(offset: 2),
+              ),
+            );
+          } else {
+            await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+          }
           await tester.pump();
           expect(input.length, 5);
           expect(changes - before, 1);
-          expect(tester.testTextInput.editingState!['text'], 'Pu123');
+          expect(activeValue(tester).text, 'Pu123');
           tester.testTextInput.updateEditingValue(
             const TextEditingValue(
               text: 'Pu123',
@@ -627,12 +663,21 @@ void main() {
           );
           await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
           expect(input.length, 5, reason: 'Backspace at the start is a no-op');
-          await tester.sendKeyDownEvent(LogicalKeyboardKey.delete);
-          await tester.sendKeyRepeatEvent(LogicalKeyboardKey.delete);
-          await tester.sendKeyUpEvent(LogicalKeyboardKey.delete);
+          if (platform == TargetPlatform.iOS) {
+            tester.testTextInput.updateEditingValue(
+              const TextEditingValue(
+                text: '123',
+                selection: TextSelection.collapsed(offset: 0),
+              ),
+            );
+          } else {
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.delete);
+            await tester.sendKeyRepeatEvent(LogicalKeyboardKey.delete);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.delete);
+          }
           await tester.pump();
           expect(input.length, 3);
-          expect(tester.testTextInput.editingState!['text'], '123');
+          expect(activeValue(tester).text, '123');
           await tester.tap(find.bySemanticsLabel('Hide password'));
           await tester.pump();
           // A masked IME replacement must still work after key-based edits.
@@ -678,7 +723,7 @@ void main() {
             ),
           );
           await type(tester);
-          expect(find.text(_fixture), findsNothing);
+          expect(paintedValue(tester), isNot(_fixture));
           final show = tester.getSemantics(
             find.bySemanticsLabel('Show password'),
           );
@@ -694,16 +739,16 @@ void main() {
             SelectionContainer.maybeOf(tester.element(find.text(_fixture))),
             isNull,
           );
-          expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+          expect(tester.testTextInput.setClientArgs!['obscureText'], isFalse);
           await tester.tap(find.bySemanticsLabel('Hide password'));
           await tester.pump();
-          expect(find.text(_fixture), findsNothing);
+          expect(paintedValue(tester), isNot(_fixture));
           await tester.tap(find.bySemanticsLabel('Show password'));
           await tester.pump();
           final bytes = input.takeBytes();
           bytes.fillRange(0, bytes.length, 0);
           await tester.pump();
-          expect(find.text(_fixture), findsNothing);
+          expect(paintedValue(tester), isNot(_fixture));
           expect(find.bySemanticsLabel('Show password'), findsOneWidget);
           expect(tester.testTextInput.hasAnyClients, isFalse);
         } finally {
@@ -760,7 +805,7 @@ void main() {
         final firstBytes = first.takeBytes();
         firstBytes.fillRange(0, firstBytes.length, 0);
         expect(tester.testTextInput.hasAnyClients, isTrue);
-        expect(tester.testTextInput.editingState!['text'], 'PublicConfirm2!');
+        expect(activeValue(tester).text, 'PublicConfirm2!');
         expect(second.length, 15);
         final secondBytes = second.takeBytes();
         secondBytes.fillRange(0, secondBytes.length, 0);
@@ -772,7 +817,7 @@ void main() {
     );
 
     testWidgets(
-      '${platform.name} focused action change updates only the current connection',
+      '${platform.name} action changes take effect on the next standard connection',
       (tester) async {
         final first = VaultPasswordController();
         final second = VaultPasswordController();
@@ -813,11 +858,11 @@ void main() {
         expect(tester.testTextInput.hasAnyClients, isTrue);
         expect(
           tester.testTextInput.setClientArgs!['inputAction'],
-          'TextInputAction.done',
+          'TextInputAction.next',
         );
         expect(first.length, _fixture.length);
         tester.testTextInput.enterText('PublicAfterChange2!');
-        expect(first.length, 19);
+        expect(first.length, 'PublicAfterChange2!'.length);
         await tester.tap(find.byType(VaultSecretTextField).last);
         await tester.pump();
         tester.testTextInput.enterText('PublicConfirm2!');
@@ -827,7 +872,7 @@ void main() {
           tester.testTextInput.setClientArgs!['inputAction'],
           'TextInputAction.done',
         );
-        expect(tester.testTextInput.editingState!['text'], 'PublicConfirm2!');
+        expect(activeValue(tester).text, 'PublicConfirm2!');
         expect(second.length, 15);
         expect(tester.takeException(), isNull);
       },
@@ -859,7 +904,7 @@ void main() {
     );
 
     testWidgets(
-      '${platform.name} password config has no history, autofill or prediction',
+      '${platform.name} password config confines history and disables autofill and prediction',
       (tester) async {
         final input = VaultPasswordController();
         addTearDown(input.dispose);
@@ -879,7 +924,7 @@ void main() {
         expect(config['enableSuggestions'], isFalse);
         expect(config['enableIMEPersonalizedLearning'], isFalse);
         expect(config['enableInlinePrediction'], isFalse);
-        expect(config['enableInteractiveSelection'], isFalse);
+        expect(config['enableInteractiveSelection'], isTrue);
         expect(config['smartDashesType'], '0');
         expect(config['smartQuotesType'], '0');
         expect(config['autofill'], isNull);
@@ -892,14 +937,14 @@ void main() {
                 : 'TextInputType.visiblePassword',
           ),
         );
-        expect(find.byType(EditableText), findsNothing);
+        expect(find.byType(EditableText), findsOneWidget);
         expect(
           find.byWidgetPredicate(
             (widget) => widget is UndoHistory<TextEditingValue>,
           ),
-          findsNothing,
+          findsOneWidget,
         );
-        expect(find.text(_fixture), findsNothing);
+        expect(paintedValue(tester), isNot(_fixture));
         expect(input.length, _fixture.length);
       },
     );
@@ -977,7 +1022,10 @@ void main() {
             expect(active.hasAction(SemanticsAction.tap), isTrue);
             expect(active.identifier, 'fixture.password');
             expect(active.value, isEmpty);
-            expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+            expect(
+              tester.testTextInput.setClientArgs!['obscureText'],
+              reveal != 'shown',
+            );
             expect(_semanticText(tester), isNot(contains(_fixture)));
           } finally {
             await tester.pumpWidget(const SizedBox());
@@ -1003,16 +1051,11 @@ void main() {
           ),
         );
         await type(tester);
-        for (final invalid in [
-          'A' * 65,
-          ' public1! ',
-          'Public1!é',
-          'Public1!\n',
-        ]) {
+        for (final invalid in ['A' * 65, ' public1! ', 'Public1!é']) {
           tester.testTextInput.enterText(invalid);
           await tester.pump();
           expect(input.length, _fixture.length);
-          expect(tester.testTextInput.editingState!['text'], _fixture);
+          expect(activeValue(tester).text, _fixture);
         }
         final bytes = input.takeBytes();
         expect(bytes, _fixture.codeUnits);
@@ -1077,16 +1120,21 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyUpEvent(modifier);
+        final editor = tester.state<EditableTextState>(
+          find.byType(EditableText),
+        );
+        editor.performSelector('undo:');
+        editor.performSelector('redo:');
         await tester.pump(const Duration(seconds: 1));
         expect(input.isEmpty, isTrue);
-        expect(tester.testTextInput.editingState!['text'], isEmpty);
+        expect(activeValue(tester).text, isEmpty);
         expect(tester.testTextInput.editingState!['composingBase'], -1);
-        expect(tester.testTextInput.editingState!['selectionBase'], -1);
+        expect(tester.testTextInput.editingState!['selectionBase'], 0);
         expect(
           find.byWidgetPredicate(
             (widget) => widget is UndoHistory<TextEditingValue>,
           ),
-          findsNothing,
+          findsOneWidget,
         );
       },
     );
@@ -1119,7 +1167,10 @@ void main() {
         await tester.sendKeyEvent(key);
       }
       await tester.sendKeyUpEvent(modifier);
-      expect(clipboardCalls, isEmpty);
+      expect(
+        clipboardCalls.where((call) => call != 'Clipboard.hasStrings'),
+        isEmpty,
+      );
       expect(input.length, _fixture.length);
     });
 
@@ -1139,15 +1190,17 @@ void main() {
           width: 320,
         );
         await type(tester, 'A' * 64);
-        await tester.pump();
-        final scroll = tester.widget<SingleChildScrollView>(
-          find.descendant(
-            of: find.byType(VaultSecretTextField),
-            matching: find.byType(SingleChildScrollView),
-          ),
-        );
-        expect(scroll.controller!.keepScrollOffset, isFalse);
-        expect(scroll.controller!.offset, greaterThan(0));
+        await tester.pumpAndSettle();
+        final scroll = tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byType(EditableText),
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position;
+        expect(scroll.keepScrollOffset, isFalse);
+        expect(scroll.pixels, greaterThan(0));
         tester.testTextInput.updateEditingValue(
           TextEditingValue(
             text: 'A' * 64,
@@ -1155,8 +1208,8 @@ void main() {
           ),
         );
         await tester.pump();
-        await tester.pump();
-        expect(scroll.controller!.offset, 0);
+        await tester.pumpAndSettle();
+        expect(scroll.pixels, 0);
         input.clear();
         await tester.pump();
         expect(input.isEmpty, isTrue);
@@ -1164,7 +1217,7 @@ void main() {
     );
 
     testWidgets(
-      '${platform.name} platform close cannot reattach a retired client or close its successor',
+      '${platform.name} platform close keeps the mounted draft without reattaching or closing its successor',
       (tester) async {
         final first = VaultPasswordController();
         final second = VaultPasswordController();
@@ -1194,7 +1247,7 @@ void main() {
                 as List<dynamic>)[0];
         tester.testTextInput.closeConnection();
         await tester.pump();
-        expect(first.isEmpty, isTrue);
+        expect(first.length, _fixture.length);
         tester.testTextInput.log.clear();
         await _platformTextCall(
           tester,
@@ -1219,7 +1272,7 @@ void main() {
         ]);
         expect(second.length, _fixture.length);
         expect(tester.testTextInput.hasAnyClients, isTrue);
-        expect(tester.testTextInput.editingState!['text'], _fixture);
+        expect(activeValue(tester).text, _fixture);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1416,10 +1469,14 @@ void main() {
               brightness: brightness,
             );
             await type(tester);
-            expect(find.text(_fixture), findsNothing);
+            expect(paintedValue(tester), isNot(_fixture));
             if (widthScale.$2 == 1) {
               expect(
-                tester.getRect(find.text('•' * _fixture.length)).left,
+                tester
+                    .state<EditableTextState>(find.byType(EditableText))
+                    .renderEditable
+                    .localToGlobal(Offset.zero)
+                    .dx,
                 closeTo(
                   tester.getRect(find.byType(VaultSecretTextField)).left +
                       16 +
@@ -1429,20 +1486,7 @@ void main() {
               );
             }
             expect(tester.takeException(), isNull);
-            final masks = tester
-                .widgetList<Text>(
-                  find.descendant(
-                    of: find.byType(VaultSecretTextField),
-                    matching: find.byType(Text),
-                  ),
-                )
-                .where((text) => text.data!.contains('•'));
-            expect(
-              masks
-                  .map((text) => text.data!.length)
-                  .fold<int>(0, (a, b) => a + b),
-              _fixture.length,
-            );
+            expect(paintedValue(tester), '•' * _fixture.length);
             if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY')
                 .isNotEmpty) {
               await captureDesignSurface(

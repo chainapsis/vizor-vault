@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
+import 'secret_field_content.dart';
 
 /// Callback-free field geometry after its input owner has been erased.
 class VaultRetiredSecretField extends StatelessWidget {
@@ -20,6 +21,13 @@ class VaultRetiredSecretField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final style = Theme.of(context).platform == TargetPlatform.iOS
+        ? context.type.body.copyWith(
+            fontSize: 34,
+            height: 24 / 34,
+            letterSpacing: -6,
+          )
+        : context.type.body;
     return Container(
       constraints: const BoxConstraints(minHeight: 76),
       padding: const EdgeInsets.fromLTRB(16, 10, 8, 7),
@@ -41,35 +49,19 @@ class VaultRetiredSecretField extends StatelessWidget {
               label: semanticLabel ?? label,
               enabled: false,
               excludeSemantics: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    label,
-                    style: context.type.footnote.copyWith(
-                      color: context.colors.inkSecondary,
-                    ),
+              child: VaultSecretFieldContent(
+                label: label,
+                valueStyle: style,
+                showPlaceholder: false,
+                child: ClipRect(
+                  child: Text(
+                    obscuredLength > 0 ? '•' * obscuredLength : '\u200b',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.clip,
+                    style: style,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: ClipRect(
-                      child: Text(
-                        obscuredLength > 0 ? '•' * obscuredLength : '\u200b',
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.clip,
-                        style: Theme.of(context).platform == TargetPlatform.iOS
-                            ? context.type.body.copyWith(
-                                fontSize: 34,
-                                height: 24 / 34,
-                                letterSpacing: -6,
-                              )
-                            : context.type.body,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

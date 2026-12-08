@@ -54,6 +54,35 @@ void main() {
   });
   tearDown(() => route.dispose());
 
+  for (final exit in ['adoption', 'retry', 'privacy', 'cancel']) {
+    test('submitted mask counts last only until $exit', () async {
+      final opened = route.run('operation', client);
+      route.admit();
+      client.admission.complete(_input());
+      await _flush();
+      route.retainSubmittedLengths(12, 12);
+      final submitted = route.submit(_payload());
+      expect(route.submittedLength, 12);
+      expect(route.submittedConfirmationLength, 12);
+      if (exit == 'retry') {
+        client.submitted.complete(_input(ExtraWordFeedback.mismatch));
+      } else {
+        client.submitted.complete(null);
+      }
+      await submitted;
+      if (exit == 'privacy') route.clearForPrivacy();
+      if (exit == 'cancel') await route.cancel();
+      if (exit == 'adoption') {
+        client.terminal.complete(true);
+        expect(await opened, isTrue);
+        expect(route.submittedLength, 12);
+        route.release();
+      }
+      expect(route.submittedLength, 0);
+      expect(route.submittedConfirmationLength, 0);
+    });
+  }
+
   test(
     'accepted input keeps empty checking form until destination adoption',
     () async {

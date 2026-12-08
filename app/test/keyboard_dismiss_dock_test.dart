@@ -268,7 +268,7 @@ void main() {
       );
       expect(
         calls.where((call) => call.method == 'prepareSecretInput').length,
-        ordinary ? 0 : 1,
+        0,
       );
     });
   }

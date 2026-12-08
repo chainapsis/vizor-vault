@@ -46,10 +46,12 @@ class CredentialRoutePresenter extends StatelessWidget {
                   ignoring: checking,
                   child: ExcludeFocus(
                     excluding: checking,
-                    child: _CredentialPresentation(
+                    child: _CredentialEditorOverlay(
                       key: ValueKey((frame.context, frame.purpose)),
-                      controller: credentials,
-                      frame: frame,
+                      child: _CredentialPresentation(
+                        controller: credentials,
+                        frame: frame,
+                      ),
                     ),
                   ),
                 ),
@@ -61,11 +63,39 @@ class CredentialRoutePresenter extends StatelessWidget {
   );
 }
 
+/// Credential routes sit above the app Navigator. Standard selection handles
+/// need an Overlay inside that same privacy and input-retirement boundary.
+class _CredentialEditorOverlay extends StatefulWidget {
+  const _CredentialEditorOverlay({super.key, required this.child});
+  final Widget child;
+  @override
+  State<_CredentialEditorOverlay> createState() =>
+      _CredentialEditorOverlayState();
+}
+
+class _CredentialEditorOverlayState extends State<_CredentialEditorOverlay> {
+  late final _entry = OverlayEntry(builder: (_) => widget.child);
+  @override
+  void didUpdateWidget(_CredentialEditorOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _entry.markNeedsBuild();
+  }
+
+  @override
+  Widget build(BuildContext context) => Overlay(initialEntries: [_entry]);
+
+  @override
+  void dispose() {
+    _entry.remove();
+    _entry.dispose();
+    super.dispose();
+  }
+}
+
 /// Retains public heading paint only. Every input still has its own identity,
 /// retirement registration, controllers and widget lifetime.
 class _CredentialPresentation extends StatefulWidget {
   const _CredentialPresentation({
-    super.key,
     required this.controller,
     required this.frame,
   });

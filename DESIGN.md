@@ -538,9 +538,13 @@ shorter windows and enlarged text keep scrolling with full-size guidance and
 at least 44-point targets. PIN layout uses the full safe-area viewport from its
 first frame while a previous password keyboard closes; its keys do not resize
 or move with that keyboard inset. `VaultSecretTextField` uses a
-bounded password input client, obscured by default, with its persistent public
-label above the input inside the raised card and a trailing eye/eye-off reveal
-button. Use row-radius geometry, the footnote label and body input roles, and a
+bounded standard `TextField`/`EditableText` for passwords and extra words,
+obscured by default, with a tertiary body-role placeholder
+inside the raised card and a trailing eye/eye-off reveal button. The placeholder
+remains while empty, including with a focused caret, and disappears on any input.
+Center the value vertically in the same content area. Retain the public
+accessibility name independently of the placeholder. A retired mask uses the
+same centered value geometry without redisplaying a placeholder. Use row-radius geometry and a
 48-point reveal target with a 22-point glyph. At ordinary text scale the card
 keeps its 76-point minimum while the keyboard moves; outer padding remains
 16/10/8/7 and input vertical padding remains 4. Enlarged text can grow beyond
@@ -549,13 +553,16 @@ dot (approximately 7-point diameter and 10-point advance), inside the same
 24-point input line. Revealed input and Android retain the body role. Measure
 the displayed style for caret placement and horizontal scrolling. Only focus
 or error draws the outline; its constant width keeps the card size stable.
-Its platform keyboard configuration stays obscured during deliberate app reveal.
+Show/Hide changes the standard editor's platform obscuring configuration too.
+The framework owns cursor gestures, selection, scrolling and active editing
+history; copy/cut/paste and undo/redo actions remain disabled. Retire the editor
+and its history with the input owner.
 The caret becomes visible immediately after focus, input or selection changes.
 Match Flutter's platform caret timing: Android toggles every 500 ms; iOS holds
 then fades on a one-second cycle. As with Flutter text fields, Reduce Motion
-keeps this editing feedback. Blink updates repaint only the value-free caret,
-without rebuilding text or changing semantics. Stop and hide it on blur,
-inactive lifecycle, disabled tickers and disposal.
+keeps this editing feedback. Blink updates retain value-free semantics. Blur
+and disposal stop editing; inactivity retires the editor. Follow the framework's
+platform behavior when tickers are muted.
 The recovery-word variant paints the current lowercase ASCII prefix visibly,
 without an eye control or an accessible value. Bound that prefix to eight
 letters; Space or Next accepts an exact dictionary word or a unique completion,
@@ -656,13 +663,13 @@ extra-word input reuses the value-excluded field with Unicode/raw-byte bounds.
 Extra-word fields require exact raw confirmation equality before Open or keyboard
 Done can submit. Rust retains authoritative normalization and validation.
 Fields set `showPasswordSuggestions: false` independently of
-`showKeyboardDismissAction`, which remains enabled. On iOS, attach the
-obscured input client, prepare its public `oneTimeCode` content type, and only
-then show the keyboard; Flutter autofill remains disabled. This suppresses
-the Passwords bar while retaining the shared Done control. Open uses the same
-shared dismiss dock as the password action.
-A late preparation cannot show a
-retired, unfocused or replaced client. The shared default remains `true` for
+`showKeyboardDismissAction`, which remains enabled. On iOS, the standard field
+uses `AutofillHints.oneTimeCode` without an `AutofillGroup`, configuring the
+public content type before showing the keyboard. Discard its context without
+saving when input retires. Android keeps hints disabled. This suppresses the
+Passwords bar while retaining the shared Done control. Open uses the same
+shared dismiss dock as the password action. Recovery input retains its existing
+preparation path and stale-preparation fences. The shared default remains `true` for
 app-password entry, preserving its existing keyboard accessories.
 
 On iOS, `VaultKeyboardToolbar` permits a Flutter keyboard-dismiss checkmark only

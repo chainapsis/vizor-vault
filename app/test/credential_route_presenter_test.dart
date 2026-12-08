@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
@@ -1030,12 +1031,10 @@ void main() {
           expect(fields, findsNothing);
           expect(tester.testTextInput.hasAnyClients, isFalse);
           for (final (index, label) in ['Password', 'Enter it again'].indexed) {
-            final card = find
-                .ancestor(
-                  of: find.text(label),
-                  matching: find.byType(Container),
-                )
-                .first;
+            final card = find.byWidgetPredicate(
+              (widget) =>
+                  widget is VaultRetiredSecretField && widget.label == label,
+            );
             expect(tester.getSize(card), before[index]);
           }
           expect(find.text('Show'), findsNothing);
