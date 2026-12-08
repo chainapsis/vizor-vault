@@ -136,9 +136,8 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         _motion!.endInset > 0 &&
         (inset - _motion!.endInset).abs() < .5 &&
         _motion!.progressAt(inset) >= .999;
-    // Accessory rows may resize during an ordinary field transfer. Only the
-    // initial entrance waits for settling; a shown control stays in place
-    // until focus leaves eligible input or the keyboard actually closes.
+    // Accessory rows may resize during an ordinary field transfer. A settled
+    // control stays in place until focus exits or the keyboard starts closing.
     if (!_active || !_inputFocused || inset <= 0 || _motion?.endInset == 0) {
       _dismissPresented = false;
       _settledInset = 0;
@@ -150,9 +149,13 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     // visible keyboard stays open. Keep the settled viewport until closing;
     // sample only endpoints so animation overshoot cannot become the floor.
     final viewportInset = _usesDismiss ? math.max(inset, _settledInset) : inset;
-    return KeyboardDismissMotion(
-      show: _usesDismiss && _dismissPresented,
-      active: _active,
+    final keyboardProgress = _motionWindowSize == media.size
+        ? _motion?.progressAt(inset) ?? 0.0
+        : 0.0;
+    final eligible = _usesDismiss && _active && _inputFocused;
+    return KeyboardDismissScope(
+      progress: eligible ? (_dismissPresented ? 1.0 : keyboardProgress) : 0.0,
+      enabled: eligible && _dismissPresented,
       onDismiss: () => FocusManager.instance.primaryFocus?.unfocus(),
       child: KeyboardInsetScope(
         targetInset: _motion?.endInset ?? 0,

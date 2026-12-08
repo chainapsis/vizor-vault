@@ -167,20 +167,16 @@ void main() {
       (tester) async {
         await mount(tester, secondary: secondary);
         await announceKeyboardFrame(tester, startInset: 0, endInset: 300);
-        for (final value in [0.0, 60.0, 180.0, 290.0]) {
+        for (final value in [0.0, 60.0, 180.0, 290.0, 300.0]) {
           await inset(tester, value);
-          expect(tester.getSize(find.byKey(_primary)).width, 327);
-          if (secondary) {
-            expect(tester.getSize(find.byKey(_secondary)).width, 327);
-          }
-          expect(progress(tester), 0);
-          expect(_dismiss, findsNothing);
-        }
-        await inset(tester, 300);
-        expect(progress(tester), 0);
-        for (var frame = 0; frame < 14; frame++) {
-          await tester.pump(const Duration(milliseconds: 16));
           final p = progress(tester);
+          expect(p, closeTo(value / 300, .001));
+          expect(
+            tester
+                .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
+                .enabled,
+            value == 300,
+          );
           final last = tester.getRect(
             find.byKey(secondary ? _secondary : _primary),
           );
@@ -189,6 +185,12 @@ void main() {
             expect(tester.getRect(find.byKey(_primary)).width, 327);
             expect(last.center.dx, closeTo(187.5, .01));
           }
+          await tester.pump(const Duration(milliseconds: 180));
+          expect(
+            progress(tester),
+            p,
+            reason: 'Elapsed time cannot move the dock',
+          );
         }
         expect(_dismiss, findsOneWidget);
         final control = tester.getRect(_dismiss);
@@ -215,23 +217,23 @@ void main() {
   }
 
   testWidgets(
-    'reversal is continuous and keyboard travel never starts a check entrance',
+    'reversal follows keyboard travel without an independent animation',
     (tester) async {
       await mount(tester);
       await announceKeyboardFrame(tester, startInset: 0, endInset: 300);
-      await inset(tester, 300);
-      await tester.pump(const Duration(milliseconds: 45));
+      await inset(tester, 180);
       final before = progress(tester);
-      expect(before, inExclusiveRange(0, 1));
-      await announceKeyboardFrame(tester, startInset: 300, endInset: 0);
-      await inset(tester, 260);
+      expect(before, closeTo(.6, .001));
+      await announceKeyboardFrame(tester, startInset: 180, endInset: 0);
       expect(progress(tester), before);
+      await inset(tester, 90);
+      expect(progress(tester), closeTo(.3, .001));
       await tester.pump(const Duration(milliseconds: 32));
-      expect(progress(tester), lessThan(before));
-      await announceKeyboardFrame(tester, startInset: 260, endInset: 340);
-      await inset(tester, 300);
-      await tester.pumpAndSettle();
-      expect(progress(tester), 0);
+      expect(progress(tester), closeTo(.3, .001));
+      await announceKeyboardFrame(tester, startInset: 90, endInset: 340);
+      expect(progress(tester), closeTo(.3, .001));
+      await inset(tester, 215);
+      expect(progress(tester), closeTo(.65, .001));
       await inset(tester, 340);
       await tester.pumpAndSettle();
       expect(progress(tester), 1);
@@ -273,7 +275,7 @@ void main() {
     });
   }
 
-  testWidgets('Reduce Motion changes the whole dock immediately', (
+  testWidgets('Reduce Motion also follows the OS keyboard geometry', (
     tester,
   ) async {
     await mount(tester, reduced: true);
@@ -284,8 +286,11 @@ void main() {
     expect(tester.getSize(find.byKey(_primary)).width, 263);
     await announceKeyboardFrame(tester, startInset: 300, endInset: 0);
     await inset(tester, 240);
-    expect(progress(tester), 0);
-    expect(tester.getSize(find.byKey(_primary)).width, 327);
+    expect(progress(tester), closeTo(.8, .001));
+    expect(
+      tester.getSize(find.byKey(_primary)).width,
+      closeTo(327 - 64 * .8, .01),
+    );
   });
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {

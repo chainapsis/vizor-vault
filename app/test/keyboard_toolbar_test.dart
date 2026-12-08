@@ -163,6 +163,15 @@ void main() {
         tester
             .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
             .progress,
+        1,
+        reason: 'Closing geometry has not moved yet',
+      );
+      tester.view.viewInsets = const FakeViewPadding(bottom: 150);
+      await tester.pump();
+      expect(
+        tester
+            .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
+            .progress,
         lessThan(1),
       );
     },
