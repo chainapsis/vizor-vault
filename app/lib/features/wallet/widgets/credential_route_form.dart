@@ -351,7 +351,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     CredentialPurpose.delete => 'This removes $_vaultName from this phone.',
     CredentialPurpose.authorize => switch (frame.flow) {
       CredentialFlow.phrase => 'To show the secret passphrase for $_vaultName.',
-      CredentialFlow.account => 'To show the account QR for $_vaultName.',
+      CredentialFlow.account =>
+        frame.context.hiddenVault
+            ? "To show the hidden vault's QR."
+            : 'To show the account QR for $_vaultName.',
       _ => null,
     },
   };

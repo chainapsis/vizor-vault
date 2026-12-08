@@ -238,7 +238,10 @@ radius and a 3-point stroke.
   **Unlocking…**, **Opening…** and **Saving…**. Keep its resting dimensions.
   Indeterminate waits have no spinner or replacement animated loader. Existing
   status text may carry the feedback; toggles keep their committed value and
-  input fence. Scan bars represent measured progress and remain unchanged.
+  input fence. Pending checklist rows use a still clock and **Checking…** on
+  the right; the preparation hero uses the same still clock. Keep intentional
+  status surfaces visibly complete. Scan bars represent measured progress and
+  remain unchanged.
 - **Public entry surface.** Waiting and lock-failure guidance use a full opaque
   themed canvas, public status semantics and blocked input/Back. The waiting
   mark is56pt with28pt to the brand heading. Guidance uses16/24 body with32pt
@@ -955,8 +958,8 @@ design and keep their recovery presentation.
   native setup.
 - Prepare and its readiness result separate actual observations from personal
   acknowledgments. Supported first readings keep their final status-row group
-  and glyph space while pending; hide the initial preparation spinner for
-  300ms. Bound public advice reads to 1500ms, then treat an unanswered reading
+  with a still clock and **Checking…** while pending. Bound public advice reads
+  to 1500ms, then treat an unanswered reading
   as unknown and require its manual confirmation. Put known observations in
   **Vault checks**, with their actual **On/Off** value. On iOS, a known **Network connection** uses
   **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
@@ -1043,9 +1046,12 @@ design and keep their recovery presentation.
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.
   It opens only from a blocked action or an explicit Home/Settings status tap,
-  never automatically on Home arrival. Both platforms use one sheet layout and
-  the fixed **Set this phone offline** heading. Android keeps its system-settings
-  links as secondary actions below the same observed-fact group.
+  never automatically on Home arrival. Both platforms use the floating sheet,
+  its amber signal panel and **This phone is connected to a network** heading.
+  When only Bluetooth or Location remains and no network is indicated, use
+  **This phone isn't fully offline** in the same layout. Keep the panel, heading,
+  controls and sheet geometry stable during recheck. Android keeps its
+  system-settings links as secondary actions below the same observed-fact group.
 - Share the signal panel between the Home warning and Settings offline check.
   Use an amber Wi-Fi alert for an observed cause, green with the ASCII field
   when Android confirms the checked settings are off, and neutral ink when

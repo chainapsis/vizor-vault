@@ -2,18 +2,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/haptics.dart';
 import '../../../core/design/theme/design_tokens.dart'
-    show VaultMotion, VaultSheetTokens;
+    show VaultMotion, VaultSizing, VaultSheetTokens;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
-import '../../../core/design/widgets/step_scaffold.dart'
-    show Dock, CloseButtonRound;
+import '../../../core/design/widgets/edge_fade.dart';
+import '../../../core/design/theme/tokens.dart' show VaultSpace;
+import '../../../core/design/widgets/step_scaffold.dart' show Dock;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/motion/swap.dart';
 
 import '../native/connection_state_client.dart';
 import '../../../app/app_controller.dart';
 import 'connection_path_notice.dart';
+import 'connection_signal_panel.dart';
 import '../state/connection_state_controller.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/model_copy.dart';
@@ -96,11 +98,12 @@ Future<void> showHomeConnectionWarning(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
-    backgroundColor: context.colors.canvas,
-    shape: const RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-    ),
+    clipBehavior: Clip.none,
+    showDragHandle: false,
+    elevation: 0,
+    barrierColor: VaultSheetTokens.scrim,
+    constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
+    backgroundColor: Colors.transparent,
     sheetAnimationStyle: VaultMotion.reduced(context)
         ? AnimationStyle.noAnimation
         : const AnimationStyle(
@@ -144,6 +147,19 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
   bool _checking = false;
   int _misses = 0;
 
+  String get _heading {
+    final observation = widget.connections.observation;
+    final noNetworkIndication =
+        observation.networkStatus != NetworkConnectionStatus.detected &&
+        observation.wifi != ConnectionSetting.on &&
+        (observation.airplaneMode == ConnectionSetting.on ||
+            observation.wifi == ConnectionSetting.off ||
+            observation.networkStatus == NetworkConnectionStatus.notDetected);
+    return noNetworkIndication
+        ? "This phone isn't fully offline"
+        : "This phone is connected to a network";
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.connections,
@@ -156,7 +172,9 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       widget.onCurrentUiChanged(useCurrent);
       final online = observation.homeBlockingCauses.isNotEmpty;
       final c = context.colors;
-      final notice = useCurrent
+      final notice =
+          (widget.connections.settingsFailure != null ||
+              homeConnectionWarningNeedsCurrentUi(observation))
           ? const SizedBox(width: double.infinity)
           : Swap(
               child: _misses == 0 || !online
@@ -166,7 +184,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                     )
                   : Padding(
                       key: ValueKey(_misses),
-                      padding: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.only(top: VaultSpace.sm),
                       child: Semantics(
                         liveRegion: true,
                         child: BalancedText(
@@ -188,48 +206,91 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     BuildContext context, {
     required bool online,
     required Widget notice,
-  }) => VaultIosEdgeBack(
-    enabled: true,
-    onBack: _close,
-    child: ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: widget.maxHeight),
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(24, 0, 24, Dock.restingBottomFor(context)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _currentContents(context),
-            const SizedBox(height: 24),
-            VaultMotion.reduced(context)
-                ? notice
-                : AnimatedSize(
-                    duration: VaultMotion.base,
-                    curve: VaultMotion.easeOut,
-                    alignment: Alignment.topCenter,
-                    child: notice,
+  }) => PopScope(
+    child: VaultIosEdgeBack(
+      enabled: true,
+      onBack: _close,
+      child: VaultFloatingSheet(
+        maxHeight: widget.maxHeight,
+        child: VaultSheetContents(
+          title: _heading,
+          showTitle: false,
+          onClose: _close,
+          constrainBody: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConnectionSignalPanel(
+                signal: ConnectionSignal.active,
+                height: 144,
+                surface: context.colors.canvas,
+              ),
+              Flexible(
+                key: const ValueKey('connection-remediation-body'),
+                child: EdgeFade.whenScrollable(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(
+                      top: EdgeFade.topHeight,
+                      bottom: VaultSpace.sm,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: _currentContents(context),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: VaultMotion.reduced(context)
+                              ? notice
+                              : AnimatedSize(
+                                  duration: VaultMotion.base,
+                                  curve: VaultMotion.easeOut,
+                                  alignment: Alignment.topCenter,
+                                  child: notice,
+                                ),
+                        ),
+                      ],
+                    ),
                   ),
-            foundation.VaultButton(
-              label: _checking
-                  ? ScreenCopy.homeCheckingConnection
-                  : ScreenCopy.checkAgain,
-              onPressed: _checking ? null : _check,
-            ),
-            const SizedBox(height: 6),
-            foundation.VaultButton.plain(
-              identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
-              label: ScreenCopy.ignoreAndProceed,
-              onPressed: online
-                  ? () {
-                      Haptics.warning();
-                      if (widget.onIgnore() &&
-                          ModalRoute.of(context)?.isCurrent == true) {
-                        Navigator.of(context).pop();
-                      }
-                    }
-                  : null,
-            ),
-          ],
+                ),
+              ),
+              Dock(
+                children: [
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      foundation.VaultButton(
+                        key: ValueKey(_checking),
+                        label: _checking
+                            ? ScreenCopy.homeCheckingConnection
+                            : ScreenCopy.checkAgain,
+                        onPressed: _checking ? null : _check,
+                      ),
+                      if (online) ...[
+                        const SizedBox(height: Dock.gap),
+                        foundation.VaultButton.plain(
+                          identifier:
+                              VaultSemanticIds.homeIgnoreConnectionWarning,
+                          label: ScreenCopy.ignoreAndProceed,
+                          onPressed: () {
+                            Haptics.warning();
+                            if (widget.onIgnore() &&
+                                ModalRoute.of(context)?.isCurrent == true) {
+                              Navigator.of(context).pop();
+                            }
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -311,31 +372,22 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        Stack(
+        Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 48),
-              child: BalancedText(
-                ScreenCopy.setPhoneOffline,
-                textAlign: TextAlign.center,
-                style: context.type.title2.copyWith(color: context.colors.ink),
-              ),
+            BalancedText(
+              _heading,
+              textAlign: TextAlign.center,
+              style: context.type.title2.copyWith(color: context.colors.ink),
             ),
-            Align(
-              alignment: AlignmentDirectional.topEnd,
-              child: CloseButtonRound(
-                identifier: VaultSemanticIds.actionClose,
-                onPressed: _close,
+            const SizedBox(height: 6),
+            BalancedText(
+              ShellCopy.turnOnAirplaneModeBeforeSigning,
+              textAlign: TextAlign.center,
+              style: context.type.callout.copyWith(
+                color: context.colors.inkSecondary,
               ),
             ),
           ],
-        ),
-        BalancedText(
-          ShellCopy.turnOnAirplaneModeBeforeSigning,
-          textAlign: TextAlign.center,
-          style: context.type.callout.copyWith(
-            color: context.colors.inkSecondary,
-          ),
         ),
         if (incomplete != null) Note(incomplete),
         if (!android && ModelCopy.connectionPath(observation) != null)
@@ -380,10 +432,9 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 color: context.colors.inkSecondary,
               ),
             ),
-          if (!_checking &&
-              (active.contains(ConnectionWarningCause.wifiOn) ||
-                  active.contains(ConnectionWarningCause.bluetoothOn) ||
-                  active.contains(ConnectionWarningCause.locationServicesOn)))
+          if (active.contains(ConnectionWarningCause.wifiOn) ||
+              active.contains(ConnectionWarningCause.bluetoothOn) ||
+              active.contains(ConnectionWarningCause.locationServicesOn))
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -391,7 +442,9 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                     active.contains(ConnectionWarningCause.bluetoothOn))
                   foundation.VaultButton.secondary(
                     label: ShellCopy.openConnectionSettings,
-                    onPressed: widget.connections.openSettings,
+                    onPressed: _checking
+                        ? null
+                        : widget.connections.openSettings,
                   ),
                 if ((active.contains(ConnectionWarningCause.wifiOn) ||
                         active.contains(ConnectionWarningCause.bluetoothOn)) &&
@@ -400,9 +453,11 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 if (active.contains(ConnectionWarningCause.locationServicesOn))
                   foundation.VaultButton.secondary(
                     label: ScreenCopy.openLocationSettings,
-                    onPressed: () => widget.connections.openSettings(
-                      target: ConnectionSettingsTarget.location,
-                    ),
+                    onPressed: _checking
+                        ? null
+                        : () => widget.connections.openSettings(
+                            target: ConnectionSettingsTarget.location,
+                          ),
                   ),
               ],
             ),

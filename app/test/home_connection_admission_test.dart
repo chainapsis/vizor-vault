@@ -115,14 +115,14 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
+          expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
           expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
           expect(
             find.text('This phone is connected to a network'),
-            findsNothing,
+            findsOneWidget,
           );
           expect(find.byType(BottomSheet), findsOneWidget);
-          expect(find.byType(ConnectionSignalPanel), findsNothing);
+          expect(find.byType(ConnectionSignalPanel), findsOneWidget);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
@@ -272,7 +272,7 @@ void main() {
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
     expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
-    expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
+    expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
     expect(rig.app.homeConnectionBlocked, isTrue);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,
@@ -283,7 +283,7 @@ void main() {
     );
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
-    expect(find.text('This phone is connected to a network'), findsNothing);
+    expect(find.text('This phone is connected to a network'), findsOneWidget);
     expect(rig.app.homeConnectionBlocked, isFalse);
     expect(rig.app.ignoredOfflineRisk, isFalse);
   });

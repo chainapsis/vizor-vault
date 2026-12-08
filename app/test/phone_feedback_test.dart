@@ -99,6 +99,7 @@ void main() {
         };
         expect(first, hasLength(ios ? 3 : 5));
         expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text('Checking…'), findsNWidgets(ios ? 3 : 5));
         expect(
           tester
               .widgetList<StatusRow>(find.byType(StatusRow))

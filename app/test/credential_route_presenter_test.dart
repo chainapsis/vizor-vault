@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
@@ -72,7 +73,7 @@ void main() {
     });
     controller = CredentialRouteController(native, contextFor: (_) => context);
   });
-  Future<void> mount(WidgetTester tester) async {
+  Future<void> mount(WidgetTester tester, {TargetPlatform? platform}) async {
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
@@ -81,7 +82,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(Brightness.light),
+        theme: buildAppTheme(Brightness.light, platform: platform),
         builder: (context, child) => VaultKeyboardToolbar(
           child: CredentialRoutePresenter(
             credentials: controller,
@@ -134,7 +135,7 @@ void main() {
   Future<void> activate(WidgetTester tester) => _paint(tester);
 
   for (final (flow, purpose, copy) in [
-    ('account', 'authorize', 'To show the account QR for the hidden vault.'),
+    ('account', 'authorize', "To show the hidden vault's QR."),
     (
       'phrase',
       'authorize',
@@ -157,6 +158,32 @@ void main() {
       expect(find.textContaining('Vault 1'), findsNothing);
     });
   }
+
+  testWidgets('hidden account credential detail fits one iOS line at 375pt', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await mount(tester, platform: TargetPlatform.iOS);
+    await present(
+      tester,
+      _frame(flow: 'account', purpose: 'authorize'),
+      hiddenVault: true,
+      vault: CredentialVaultLabel('Public base vault', 1),
+    );
+    const detail = "To show the hidden vault's QR.";
+    final paragraph = tester.renderObject<RenderParagraph>(find.text(detail));
+    final boxes = paragraph.getBoxesForSelection(
+      const TextSelection(baseOffset: 0, extentOffset: detail.length),
+    );
+    expect(boxes.map((box) => box.top).toSet(), hasLength(1));
+    expect(
+      tester.getRect(find.byType(VaultPinDots)).top,
+      greaterThan(tester.getRect(find.text(detail)).bottom),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   for (final reduced in [false, true]) {
     testWidgets(
