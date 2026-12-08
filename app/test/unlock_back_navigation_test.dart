@@ -1,0 +1,167 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
+
+import 'product_shell_test.dart' show ProductNative;
+import 'support/connection_state_fake.dart';
+import 'support/credential_operation_actor.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/setup_test_steps.dart';
+import 'support/vault_semantic_finders.dart';
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final method in CredentialMethod.values) {
+      for (final origin in [
+        'lock',
+        'addition',
+        'cancelled-addition',
+        'retry-create',
+        'retry-import',
+      ]) {
+        testWidgets('$platform $method $origin unlock is a locked root', (
+          tester,
+        ) async {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          tester.view.physicalSize = const Size(375, 812);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final native = CredentialOperationActor();
+          native.onAttach = () =>
+              native.covers.add(const PrivacyCover(1, 1, PrivacyState.open));
+          final signer = VaultController(ProductNative());
+          final vault = MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          );
+          final recovery = RecordingRecoveryService();
+          await tester.pumpWidget(
+            VaultApp(
+              controller: signer,
+              credentialClient: native,
+              vaultService: vault,
+              recoveryService: recovery,
+              passphraseService: PassphraseFake(),
+              connectionStateService: ConnectionFake(),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final app = tester
+              .widget<ProductShell>(find.byType(ProductShell))
+              .controller;
+          final credentials = tester
+              .widget<CredentialRoutePresenter>(
+                find.byType(CredentialRoutePresenter),
+              )
+              .credentials;
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            signer.dispose();
+            await native.dispose();
+          });
+          expect(app.stage, AppStage.shell);
+          if (origin != 'lock') {
+            await app.addWallet();
+            app.continueAdditionIntroduction();
+            if (origin.startsWith('retry-') || origin == 'cancelled-addition') {
+              await restoreThroughPreparation(app);
+            } else {
+              await app.begin();
+              await app.goBack();
+            }
+            expect(app.stage, AppStage.welcome);
+          }
+          const operation =
+              'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+          vault.onEntry = () async {
+            final result = await credentials.run(
+              operation,
+              CredentialFlow.unlock,
+              () async => native.need(operation, method: method),
+            );
+            return result.outcome == CredentialOutcome.cancelled
+                ? const VaultEntryCancelled()
+                : VaultEntryOpened(await vault.inventory());
+          };
+          if (origin == 'lock') {
+            unawaited(app.lockWallet());
+          } else if (origin.startsWith('retry-')) {
+            unawaited(
+              origin == 'retry-create' ? app.begin() : app.beginRestore(),
+            );
+          } else {
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          }
+          await tester.pumpAndSettle();
+          final frame = credentials.frame;
+          expect(frame, isNotNull);
+          expect(find.text('Storage could not be checked'), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.actionBack).hitTestable(),
+            findsNothing,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.actionCancel).hitTestable(),
+            findsNothing,
+          );
+
+          // A password keyboard can defer the gesture; test the unfocused edge.
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+          await tester.dragFrom(const Offset(1, 350), const Offset(280, 0));
+          await tester.pumpAndSettle();
+          expect(credentials.frame, same(frame));
+          expect(native.revokes, 0);
+          // Dispatch through VaultApp, not a stand-alone form's PopScope.
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(credentials.frame, same(frame));
+          expect(native.revokes, 0);
+          expect(app.hasViewingContext, isFalse);
+          expect(find.text('Storage could not be checked'), findsNothing);
+          expect(credentials.canPerform(CredentialAction.cancel), isFalse);
+          expect(credentials.canPerform(CredentialAction.back), isFalse);
+
+          // Native revocation remains possible and is a retryable locked state.
+          await credentials.revoke(operation);
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.storageBlocked);
+          expect(find.text('Storage could not be checked'), findsNothing);
+          expect(
+            find.text('Enter this vault’s PIN or password'),
+            findsOneWidget,
+          );
+          expect(app.hasViewingContext, isFalse);
+          final additions = vault.walletAdditions;
+          vault.onEntry = null;
+          await app.inspectStorage();
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.shell);
+          expect(
+            vault.walletAdditions,
+            additions,
+            reason: 'A cancelled retry cannot replay Create or Import',
+          );
+        });
+      }
+    }
+  }
+}
