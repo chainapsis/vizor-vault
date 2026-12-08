@@ -136,10 +136,6 @@ appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
 storyboard. Android uses `vault_launch_ground` for the launch drawable, the
 Android 12+ system splash background and the window behind Flutter. The
 Android adaptive launcher icon uses a fixed `#151515` background behind its mark.
-Android's starting window matches the privacy cover's centered 88dp tile with
-20dp corners, rendered from that same launcher mark. Android 12+ places the tile
-inside a transparent 288dp splash-icon canvas; earlier versions use the same tile
-in the launch background. The light/dark ground and cover lifecycle stay unchanged.
 
 ## Typography
 
@@ -194,7 +190,10 @@ actions remain legible and reachable while content moves. The scaffold resizes
 above the reported keyboard; its full-width dock follows it, with the last
 action 12 points above a raised keyboard, matching Vizor's mobile footer.
 Interpolate the dock's bottom inset from its resting safe-area value to 12
-using the same keyboard progress as the password components. At rest the dock
+using the same keyboard progress as the password components. A per-screen
+`dockHorizontalPadding` override passes through every action and the shared
+dismiss wrapper; full-bleed rows may use zero without an extra reservation.
+At rest the dock
 uses that platform's resting padding, shared with credential viewport prediction
 and PIN layout. The body stays
 above the dock and, when needed, the iOS dismiss control's 48-point height and
@@ -549,16 +548,27 @@ inactive lifecycle, disabled tickers and disposal.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
-body scrolling, spacing and dock geometry, with no independent
+body scrolling, spacing and vertical dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
-Keep the password card at its 76-point ordinary minimum. With that same keyboard
-progress, compact the prompt mark from 56 to 36 points and its following gap
+Keep the password card at its 76-point ordinary minimum. On single-field forms,
+with that same keyboard progress, compact the prompt mark from 56 to 36 points and its following gap
 from 28 to 12 points. Keep the mark, title, description, full card, feedback and
 actions visible on an ordinary 375×812 unlock screen including the Passwords row.
 Scroll only the remaining overflow on smaller windows or enlarged text; fade
 the mark before it reaches the viewport clip. Reserve full feedback space in
 both normal and failed single-field states. Paired password-setting forms omit
 empty feedback; a failure retains the full guidance and scrolls as needed.
+Paired forms retain their resting layout and their existing compact keyboard
+layout, including the heading position, card spacing and rule spacing. Calculate
+those two budgets for the window and text scale, using the OS-announced inset;
+interpolate between them from the engine's current inset. Reanchor a changed
+endpoint or reversal from the layout already painted, without a second clock,
+overshoot or a late correction. Choose the heading's pinned policy from both
+endpoint budgets, rather than changing it at an intermediate fit threshold.
+The title, cards and rules shrink together in one direction and expand together
+on closing. Keep the whole title, both cards and all rules visible on an ordinary
+375×812 screen with its Passwords row. Reveal focused input on constrained
+layouts; switching between two fully visible fields does not move the form.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
@@ -631,25 +641,34 @@ Fields set `showPasswordSuggestions: false` independently of
 `showKeyboardDismissAction`, which remains enabled. On iOS, attach the
 obscured input client, prepare its public `oneTimeCode` content type, and only
 then show the keyboard; Flutter autofill remains disabled. This suppresses
-the Passwords bar while retaining the floating Done control. Open reserves the
-same 64-point trailing space as the password action while the keyboard is shown.
+the Passwords bar while retaining the shared Done control. Open uses the same
+shared dismiss dock as the password action.
 A late preparation cannot show a
 retired, unfocused or replaced client. The shared default remains `true` for
 app-password entry, preserving its existing keyboard accessories.
 
-On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
+On iOS, `VaultKeyboardToolbar` permits a Flutter keyboard-dismiss checkmark only
 for focused Flutter password, extra-word or editable text input with a positive keyboard
-inset that has settled at the announced endpoint. Hide the request during show,
-hide, reversal or a new endpoint change. The native control also requires a docked keyboard guide in the active
-Flutter host, below its window privacy cover and outside native modal screens.
-Use the Vizor Wallet control: a 48-point glass capsule, 19-point semibold blue
-checkmark (`#0088FF`), 11 points from the trailing safe edge and 16 points above
-the keyboard. Its accessible name is **Done**. Flutter hosts its value-free
-accessibility node at the native-reported visible control rectangle; hidden or
-offscreen native controls have no accessible proxy. It requests Flutter unfocus only,
-without submission, validation or reading input. Hide on native keyboard hide
-and inactivity. The toolbar preserves the content's viewport, keyboard inset
-and action widths; screen layout owns scrolling and bottom action placement.
+inset that has settled at the announced endpoint. Keep actions full width during
+keyboard opening. Then `VaultKeyboardDismissDock` uses one reversible ease-out
+progress, at most 180ms, to reserve 64 points and fade/scale in the check together.
+Keep a shown check steady through positive-inset accessory resizes and field
+transfers. Hold the largest settled positive viewport inset during that eligible
+iOS keyboard session so the footer and check do not dip with a transient shorter
+accessory row. Clear that floor on closing, zero inset, focus exit or inactivity;
+animation overshoot never sets it. Reverse from the current painted progress on focus exit or closing;
+Reduce Motion and inactivity apply their destination immediately. The last
+action shares the row with the check; a secondary method switch keeps symmetric
+clearance while the primary action above remains full width. Use the app's
+raised 48-point round button and press feedback, with a 0.5-point outline and
+the tall system check's approximately 21×20-point blue ink bounds (`#0088FF`)
+drawn with round caps and a 2.7-point stroke, 11 points from the trailing safe edge and 16 points above
+the keyboard. Its accessible name is **Done**. Enable pointer and accessibility
+actions only when fully shown. It requests Flutter unfocus only, without
+submission, validation or reading input. Native code reports keyboard frames and
+prepares suppression traits; Flutter owns the check's layout and semantics.
+The toolbar publishes this viewport inset to its content; screen layout owns
+scrolling and bottom action placement.
 PIN's own keypad and remaining native word screens are excluded.
 
 Credential automation roles are static public semantics identifiers. PIN keys

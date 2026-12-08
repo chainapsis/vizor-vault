@@ -17,6 +17,7 @@ import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'vault_toast.dart';
 import 'keyboard_inset_motion.dart';
+import 'keyboard_dismiss_dock.dart';
 import '../theme/vault_icons.dart';
 
 /// The frame every setup screen shares: a back button and progress at the
@@ -36,6 +37,7 @@ class StepScaffold extends StatelessWidget {
     this.subtitle,
     this.content = const [],
     this.actions = const [],
+    this.dockHorizontalPadding = VaultSpace.page,
     this.showBack = true,
     this.centered = false,
     this.animateContent = true,
@@ -65,6 +67,7 @@ class StepScaffold extends StatelessWidget {
   final String? subtitle;
   final List<Widget> content;
   final List<Widget> actions;
+  final double dockHorizontalPadding;
   final bool showBack;
 
   /// Centre [content] as well (result and prompt screens). The heading
@@ -314,7 +317,11 @@ class StepScaffold extends StatelessWidget {
                         },
                       ),
                     ),
-                    if (actions.isNotEmpty) Dock(children: actions),
+                    if (actions.isNotEmpty)
+                      Dock(
+                        horizontalPadding: dockHorizontalPadding,
+                        children: actions,
+                      ),
                   ],
                 ),
               ),
@@ -338,10 +345,16 @@ class StepScaffold extends StatelessWidget {
 
 /// Bottom action area, padded for the home indicator.
 class Dock extends StatelessWidget {
-  const Dock({super.key, required this.children, this.below});
+  const Dock({
+    super.key,
+    required this.children,
+    this.below,
+    this.horizontalPadding = VaultSpace.page,
+  });
 
   final List<Widget> children;
   final Widget? below;
+  final double horizontalPadding;
 
   static const gap = VaultSpace.sm;
   static const belowGap = VaultSpace.xl;
@@ -367,20 +380,31 @@ class Dock extends StatelessWidget {
     return VaultToastAnchor(
       edge: VaultToastEdge.dock,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          VaultSpace.page,
-          4,
-          VaultSpace.page,
-          bottom,
-        ),
+        padding: EdgeInsets.fromLTRB(0, 4, 0, bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             for (var i = 0; i < children.length; i++) ...[
               if (i > 0) const SizedBox(height: gap),
-              children[i],
+              if (i == children.length - 1)
+                VaultKeyboardDismissDock(
+                  centerAction: children.length > 1,
+                  horizontalPadding: horizontalPadding,
+                  child: children[i],
+                )
+              else
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                  child: children[i],
+                ),
             ],
-            if (below != null) ...[const SizedBox(height: belowGap), below!],
+            if (below != null) ...[
+              const SizedBox(height: belowGap),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                child: below!,
+              ),
+            ],
           ],
         ),
       ),

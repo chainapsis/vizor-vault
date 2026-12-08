@@ -985,6 +985,7 @@ void main() {
         tester.view.viewInsets = const FakeViewPadding();
         tester.view.padding = const FakeViewPadding(top: 44, bottom: 34);
         await _paint(tester);
+        await tester.pumpAndSettle();
         expect(tester.getRect(submit), before);
         expect(tester.takeException(), isNull);
       },

@@ -27,6 +27,13 @@ import 'credential_heading_layout.dart';
 import 'pin_entry_widgets.dart';
 import 'credential_pin_layout.dart';
 
+typedef _PasswordSpacing = ({
+  double headingInset,
+  double headingGap,
+  double rulePadding,
+  bool pinHeading,
+});
+
 /// The one mounted form owns current input; route state owns no credential.
 class CredentialRouteForm extends StatefulWidget {
   const CredentialRouteForm({
@@ -79,6 +86,27 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   int _scrollDirection = 0;
   bool _revealRequested = true;
   bool _setupHeadingPinned = true;
+  late _PasswordSpacing _pairedCurrentSpacing, _pairedEndpointSpacing;
+  bool _pairedSeenKeyboard = false;
+  bool _pairedHadFeedback = false, _pairedRetainingFeedback = false;
+  double? _pairedLastDestination, _pairedLastInset, _pairedLastTarget;
+  final _pairedSpacingMotion = _InsetLayoutValue<_PasswordSpacing>(
+    (a, b, t) => (
+      headingInset: a.headingInset + (b.headingInset - a.headingInset) * t,
+      headingGap: a.headingGap + (b.headingGap - a.headingGap) * t,
+      rulePadding: a.rulePadding + (b.rulePadding - a.rulePadding) * t,
+      pinHeading: b.pinHeading,
+    ),
+    (a, b) =>
+        (a.headingInset - b.headingInset).abs() < .01 &&
+        (a.headingGap - b.headingGap).abs() < .01 &&
+        (a.rulePadding - b.rulePadding).abs() < .01 &&
+        a.pinHeading == b.pinHeading,
+  );
+  final _pairedScrollMotion = _InsetLayoutValue<double>(
+    (a, b, t) => a + (b - a) * t,
+    (a, b) => (a - b).abs() < .01,
+  );
   double _pairedViewportInset = 0;
   Size? _pairedViewportSize;
   bool _holdPairedViewport = false;
@@ -679,7 +707,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     double rulePadding,
     bool pinHeading,
   })
-  _pairedPasswordSpacing(
+  _passwordSpacingAt(
     BuildContext context,
     double width,
     double height,
@@ -756,6 +784,42 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     );
   }
 
+  _PasswordSpacing _pairedPasswordSpacing(
+    BuildContext context,
+    double width,
+    double height,
+    double progress,
+  ) {
+    if (!frame.combinedPassword) {
+      return _passwordSpacingAt(context, width, height, progress);
+    }
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final target = KeyboardInsetScope.targetInsetOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final footerTravel = Dock.restingBottomFor(context) - 12;
+    final restingHeight = height + inset - footerTravel * progress;
+    final closed = _passwordSpacingAt(context, width, restingHeight, 0);
+    final open = _passwordSpacingAt(
+      context,
+      width,
+      restingHeight - shown + footerTravel,
+      1,
+    );
+    _pairedEndpointSpacing = open;
+    _pairedCurrentSpacing = _pairedSpacingMotion.resolve(
+      inset: inset,
+      targetInset: target,
+      initial: closed,
+      target: target > 0 ? open : closed,
+    );
+    return (
+      headingInset: _pairedCurrentSpacing.headingInset,
+      headingGap: _pairedCurrentSpacing.headingGap,
+      rulePadding: _pairedCurrentSpacing.rulePadding,
+      pinHeading: closed.pinHeading && open.pinHeading,
+    );
+  }
+
   Rect? _passwordContentRect(GlobalKey key) {
     final box = key.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.attached) return null;
@@ -774,6 +838,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     SliverConstraints constraints,
     double progress,
   ) {
+    if (frame.combinedPassword) {
+      return _pairedPasswordScrollTail(context, constraints, progress);
+    }
     final fieldKey = _focusedPasswordField ?? _primaryField;
     final field = _passwordContentRect(fieldKey);
     if (field == null) return const SliverToBoxAdapter();
@@ -899,12 +966,162 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return SliverToBoxAdapter(child: SizedBox(height: tail));
   }
 
+  Widget _pairedPasswordScrollTail(
+    BuildContext context,
+    SliverConstraints constraints,
+    double progress,
+  ) {
+    final field = _passwordContentRect(_focusedPasswordField ?? _primaryField);
+    final primary = _passwordContentRect(_primaryField);
+    final rules = _passwordContentRect(_passwordRules);
+    if (field == null || primary == null || rules == null) {
+      return const SliverToBoxAdapter();
+    }
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final targetInset = KeyboardInsetScope.targetInsetOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final current = _passwordScroll.position.pixels;
+    if (!_pairedSeenKeyboard && targetInset > 0) {
+      _restOffset = current;
+      _pairedSeenKeyboard = true;
+    }
+    final returningToRest =
+        _pairedSeenKeyboard && inset == 0 && targetInset == 0;
+    if (inset == 0 && targetInset == 0) _pairedSeenKeyboard = false;
+    final spacing = _pairedCurrentSpacing;
+    final endpoint = _pairedEndpointSpacing;
+    final footerTravel = Dock.restingBottomFor(context) - 12;
+    final headingTravel = _setupHeadingPinned
+        ? spacing.headingInset -
+              endpoint.headingInset +
+              spacing.headingGap -
+              endpoint.headingGap
+        : 0.0;
+    final viewport =
+        constraints.viewportMainAxisExtent -
+        (shown - inset) +
+        footerTravel * (1 - progress) +
+        headingTravel;
+    final markTravel = frame.isSetup ? 0.0 : 36 * (1 - progress);
+    final gapTravel = _setupHeadingPinned
+        ? 0.0
+        : spacing.headingGap - endpoint.headingGap;
+    final topTravel = frame.isSetup && !_setupHeadingPinned
+        ? spacing.headingInset - endpoint.headingInset
+        : 0.0;
+    final ruleTravel = 6 * (spacing.rulePadding - endpoint.rulePadding);
+    final openRulesBottom =
+        rules.bottom - markTravel - gapTravel - topTravel - ruleTravel;
+    final openPrimaryTop = primary.top - markTravel - gapTravel - topTravel;
+    final openFieldTop = field.top - markTravel - gapTravel - topTravel;
+    final title = _passwordContentRect(_passwordTitle);
+    final titleOffset = frame.isSetup
+        ? 0.0
+        : math.max(0.0, (title?.top ?? 0) - markTravel);
+    final spare = viewport - (openRulesBottom - openPrimaryTop);
+    final clearance = spare >= 4 ? spare.clamp(4.0, 12.0) : 12.0;
+    var end = openRulesBottom;
+    if (_setupHeadingPinned &&
+        openRulesBottom - openPrimaryTop > viewport - 4) {
+      // Do not switch reveal groups while the keyboard travels. If the whole
+      // pair cannot fit at the endpoint, reveal the focused card instead.
+      end = field.bottom;
+    }
+    final message = _statusText.isNotEmpty
+        ? _passwordContentRect(_passwordMessage)
+        : null;
+    if (message != null && message.bottom - field.top <= viewport - 12) {
+      end = math.max(end, message.bottom);
+      if (openRulesBottom - openFieldTop <= viewport - 12) {
+        end = math.max(end, openRulesBottom);
+      }
+    }
+    var destination = math.max(
+      titleOffset,
+      math.max(0.0, end - viewport + clearance),
+    );
+    destination = math.min(destination, math.max(0.0, openFieldTop));
+    final resized =
+        _lastViewport != constraints.viewportMainAxisExtent ||
+        _lastViewportWidth != constraints.crossAxisExtent ||
+        _lastTextScaler != MediaQuery.textScalerOf(context);
+    if (inset == 0 &&
+        targetInset == 0 &&
+        !returningToRest &&
+        (_revealRequested || resized)) {
+      var restingEnd = field.bottom;
+      if (rules.bottom - field.top <= constraints.viewportMainAxisExtent - 12) {
+        restingEnd = rules.bottom;
+      }
+      if (message != null &&
+          message.bottom - field.top <=
+              constraints.viewportMainAxisExtent - 12) {
+        restingEnd = math.max(restingEnd, message.bottom);
+      }
+      final minimum = math.max(
+        0.0,
+        restingEnd - constraints.viewportMainAxisExtent + 12,
+      );
+      _restOffset = current.clamp(minimum, math.max(minimum, field.top));
+    }
+    final hasFeedback = _statusText.isNotEmpty;
+    if (hasFeedback) {
+      _pairedRetainingFeedback = false;
+    } else if (_pairedHadFeedback) {
+      _pairedRetainingFeedback = true;
+    }
+    if (_revealRequested ||
+        resized ||
+        inset != _pairedLastInset ||
+        targetInset != _pairedLastTarget) {
+      _pairedRetainingFeedback = false;
+    }
+    if (_pairedRetainingFeedback && targetInset > 0) {
+      destination = math.max(destination, current);
+    }
+    final stable =
+        !_revealRequested &&
+        !resized &&
+        inset == _pairedLastInset &&
+        targetInset == _pairedLastTarget &&
+        _pairedLastDestination != null &&
+        (destination - _pairedLastDestination!).abs() < .01;
+    final offset = _pairedScrollMotion.resolve(
+      inset: inset,
+      targetInset: targetInset,
+      initial: current,
+      target: targetInset > 0 ? destination : _restOffset,
+    );
+    _passwordScroll.layoutOffset = stable ? null : offset;
+    if (stable) _pairedScrollMotion.retain(current, inset);
+    _pairedHadFeedback = hasFeedback;
+    _pairedLastDestination = destination;
+    _pairedLastInset = inset;
+    _pairedLastTarget = targetInset;
+    _lastProgress = progress;
+    _lastViewport = constraints.viewportMainAxisExtent;
+    _lastViewportWidth = constraints.crossAxisExtent;
+    _lastTextScaler = MediaQuery.textScalerOf(context);
+    _revealRequested = false;
+    return SliverToBoxAdapter(
+      child: SizedBox(
+        height: math.max(
+          0.0,
+          constraints.viewportMainAxisExtent +
+              math.max(current, offset) -
+              constraints.precedingScrollExtent,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final inset = media.viewInsets.bottom;
     final progress = KeyboardInsetScope.progressOf(context);
     final shown = KeyboardInsetScope.shownInsetOf(context);
+    final target = KeyboardInsetScope.targetInsetOf(context);
     final paired =
         frame.combinedPassword &&
         Theme.of(context).platform == TargetPlatform.iOS;
@@ -938,6 +1155,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       child: KeyboardInsetScope(
         progress: progress,
         shownInset: _holdPairedViewport ? _pairedViewportInset : shown,
+        targetInset: _holdPairedViewport && target > 0
+            ? _pairedViewportInset
+            : target,
         child: Builder(builder: _buildForm),
       ),
     );
@@ -1235,48 +1455,28 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           actions: pin
               ? const []
               : [
-                  Padding(
-                    padding: EdgeInsets.only(
-                      right:
-                          Theme.of(context).platform == TargetPlatform.iOS &&
-                              _switches(context).isEmpty
-                          ? 64 * progress
-                          : 0,
-                    ),
-                    child: _entry(
-                      VaultButton(
-                        key: _submitShape,
-                        identifier: VaultSemanticIds.credentialSubmit,
-                        label: frame.purpose == CredentialPurpose.unlock
-                            ? 'Unlock'
-                            : 'Continue',
-                        icon: _checking
-                            ? TickerMode(
-                                enabled: !MediaQuery.disableAnimationsOf(
-                                  context,
+                  _entry(
+                    VaultButton(
+                      key: _submitShape,
+                      identifier: VaultSemanticIds.credentialSubmit,
+                      label: frame.purpose == CredentialPurpose.unlock
+                          ? 'Unlock'
+                          : 'Continue',
+                      icon: _checking
+                          ? TickerMode(
+                              enabled: !MediaQuery.disableAnimationsOf(context),
+                              child: const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
-                                child: const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                              )
-                            : null,
-                        onPressed: _canSubmitPassword ? _submitPassword : null,
-                      ),
+                              ),
+                            )
+                          : null,
+                      onPressed: _canSubmitPassword ? _submitPassword : null,
                     ),
                   ),
-                  for (final action in _switches(context))
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal:
-                            Theme.of(context).platform == TargetPlatform.iOS
-                            ? 64 * progress
-                            : 0,
-                      ),
-                      child: action,
-                    ),
+                  ..._switches(context),
                 ],
         ),
       ),
@@ -1316,6 +1516,44 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
 /// Corrects the viewport during layout so the first painted frame already
 /// matches the current OS keyboard inset, without a post-frame scroll jump.
+/// Interpolates the existing endpoint layouts from the inset already painted.
+/// A changed OS target or reversal reanchors instead of changing that frame.
+class _InsetLayoutValue<T> {
+  _InsetLayoutValue(this.lerp, this.same);
+  final T Function(T, T, double) lerp;
+  final bool Function(T, T) same;
+  T? _value, _from, _target;
+  double _lastInset = 0, _anchorInset = 0, _targetInset = 0;
+
+  T resolve({
+    required double inset,
+    required double targetInset,
+    required T initial,
+    required T target,
+  }) {
+    _value ??= initial;
+    if (_target == null ||
+        (_targetInset - targetInset).abs() > .001 ||
+        !same(_target as T, target)) {
+      _from = _value;
+      _anchorInset = _lastInset;
+      _target = target;
+      _targetInset = targetInset;
+    }
+    final travel = _targetInset - _anchorInset;
+    final t = travel.abs() < .001
+        ? 1.0
+        : ((inset - _anchorInset) / travel).clamp(0.0, 1.0);
+    _lastInset = inset;
+    return _value = lerp(_from as T, _target as T, t);
+  }
+
+  void retain(T value, double inset) {
+    _value = value;
+    _lastInset = inset;
+  }
+}
+
 class _CredentialScrollController extends ScrollController {
   double? layoutOffset;
 
