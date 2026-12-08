@@ -435,7 +435,7 @@ final class WordDisplayTests: XCTestCase {
     defer { borrow = nil }
     let privacy = IOSAppPrivacyCover(
       safe: { borrow?.isOpen != true && !uncertain },
-      state: { .unavailable }, install: {}, release: { releases += 1 }, send: { _ in })
+      state: { .unavailable }, install: {}, release: { done in releases += 1; done(true) }, send: { _ in })
     func ready() -> String? {
       guard let packet = IOSCredentialWirePacket(codec.encode(FlutterMethodCall(
         methodName: "privacyReady", arguments: privacy.fields))) else {
@@ -445,7 +445,9 @@ final class WordDisplayTests: XCTestCase {
       guard let (_, fields) = packet.methodCall() else {
         XCTFail("Malformed Ready packet"); return nil
       }
-      return privacy.ready(fields: fields, packet: packet)["status"] as? String
+      var result: [String: Any]?
+      privacy.ready(fields: fields, packet: packet) { result = $0 }
+      return result?["status"] as? String
     }
     privacy.attach()
     borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },

@@ -4,6 +4,46 @@ import XCTest
 @testable import Runner
 
 final class PrivacyCoverAppearanceTests: XCTestCase {
+  func testRemovalAcknowledgesOnlyDetachmentAndCancelledFadeStaysCovered() throws {
+    try onMain {
+      let rig = Rig(), window = window()
+      rig.appearance.install(in: window, tag: tag)
+      var removed: Bool?
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+        captureSafe: true, cleanupRequiresCover: false) { removed = $0 }
+      XCTAssertNil(removed)
+      XCTAssertNotNil(window.viewWithTag(tag))
+      try XCTUnwrap(rig.animators.last).complete()
+      XCTAssertEqual(removed, true)
+      XCTAssertNil(window.viewWithTag(tag))
+
+      rig.appearance.install(in: window, tag: tag)
+      removed = nil
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+        captureSafe: true, cleanupRequiresCover: false) { removed = $0 }
+      let stale = try XCTUnwrap(rig.animators.last)
+      rig.appearance.install(in: window, tag: tag)
+      XCTAssertEqual(removed, false)
+      stale.complete()
+      XCTAssertEqual(window.viewWithTag(tag)?.alpha, 1)
+      XCTAssertNotNil(window.viewWithTag(tag))
+    }
+  }
+
+  func testFreshUnsafeStateAtFadeCompletionRestoresOpaqueCover() throws {
+    try onMain {
+      let rig = Rig(), window = window()
+      rig.appearance.install(in: window, tag: tag)
+      var safe = true, removed: Bool?
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+        captureSafe: true, cleanupRequiresCover: false, stillSafe: { safe },
+        completion: { removed = $0 })
+      safe = false
+      try XCTUnwrap(rig.animators.last).complete()
+      XCTAssertEqual(removed, false)
+      XCTAssertEqual(window.viewWithTag(tag)?.alpha, 1)
+    }
+  }
   private final class ControlledAnimator: IOSPrivacyCoverAnimating {
     let animations: () -> Void
     private var completions: [(UIViewAnimatingPosition) -> Void] = []

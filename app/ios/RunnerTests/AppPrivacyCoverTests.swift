@@ -4,6 +4,70 @@ import XCTest
 
 @MainActor
 final class AppPrivacyCoverTests: XCTestCase {
+  func testReadyWaitsForActualRemovalAndCannotReleaseANewerCover() throws {
+    let h = PrivacyHarness()
+    h.deferRemoval = true
+    h.owner.attach()
+    var response: [String: Any]?
+    try h.submitReady(h.owner.fields) { response = $0 }
+    XCTAssertNil(response)
+    XCTAssertTrue(h.owner.requiresCover)
+    h.finishRemoval(true)
+    XCTAssertEqual(response?["status"] as? String, "released")
+    XCTAssertFalse(h.owner.requiresCover)
+
+    h.owner.require()
+    response = nil
+    try h.submitReady(h.owner.fields) { response = $0 }
+    h.owner.require(selectionChanged: true)
+    h.finishRemoval(false)
+    XCTAssertEqual(response?["status"] as? String, "stale")
+    XCTAssertTrue(h.owner.requiresCover)
+  }
+
+  func testLastNativeBlockerRepublishesOnceWithoutPollingOrReleasing() throws {
+    let h = PrivacyHarness()
+    h.owner.attach()
+    h.safe = false
+    XCTAssertEqual(try h.ready(h.owner.fields)["status"] as? String, "unsafe")
+    let events = h.events.count
+    h.owner.retryIfSafe()
+    XCTAssertEqual(h.events.count, events)
+    h.safe = true
+    h.owner.retryIfSafe()
+    h.owner.retryIfSafe()
+    XCTAssertEqual(h.events.count, events + 1)
+    XCTAssertTrue(h.owner.requiresCover)
+    XCTAssertEqual(h.releases, 0)
+    XCTAssertEqual(try h.ready(h.owner.fields)["status"] as? String, "released")
+  }
+
+  func testBlockedFrameBecomesFreshFaultGuidanceBeforeRetry() throws {
+    let h = PrivacyHarness()
+    h.state = .open
+    h.owner.attach()
+    h.safe = false
+    let old = h.owner.fields
+    XCTAssertEqual(try h.ready(old)["status"] as? String, "unsafe")
+    h.state = .unavailable
+    h.owner.retryIfSafe()
+    XCTAssertTrue(h.owner.requiresCover)
+    XCTAssertTrue(h.owner.isPublicGuidance)
+    XCTAssertEqual(try h.ready(old)["status"] as? String, "stale")
+    XCTAssertEqual(h.releases, 0)
+  }
+
+  func testReadyCannotClaimReleaseWhileTheNativeWindowStillNeedsItsCover() throws {
+    let h = PrivacyHarness()
+    h.state = .open
+    h.nativeRemovalBlocked = true
+    h.owner.attach()
+    let reply = try h.ready(h.owner.fields)
+    XCTAssertEqual(reply["status"] as? String, "unsafe")
+    XCTAssertTrue(h.owner.requiresCover)
+    XCTAssertTrue(h.nativeCoverPresent)
+  }
+
   func testLockBehindPublicPinUpdatesFactButNeverReleasesLaterOsProtection() throws {
     let h = PrivacyHarness()
     h.state = .open
@@ -215,17 +279,32 @@ private final class PrivacyHarness {
   var state = IOSAppPrivacyCover.State.locked
   var installs = 0
   var releases = 0
+  var nativeRemovalBlocked = false
+  var nativeCoverPresent = true
+  var deferRemoval = false
+  var finishRemoval: (Bool) -> Void = { _ in }
   var events: [[String: Any]] = []
   lazy var owner = IOSAppPrivacyCover(safe: { [unowned self] in safe }, state: { [unowned self] in state },
-    install: { [unowned self] in installs += 1 }, release: { [unowned self] in releases += 1 },
+    install: { [unowned self] in installs += 1; nativeCoverPresent = true }, release: { [unowned self] done in
+      releases += 1
+      if deferRemoval { finishRemoval = done; return }
+      if !nativeRemovalBlocked { nativeCoverPresent = false }
+      done(!nativeCoverPresent)
+    },
     send: { [unowned self] fields in events.append(fields) })
 
   func ready(_ fields: [String: Any]) throws -> [String: Any] {
+    var reply: [String: Any]?
+    try submitReady(fields) { reply = $0 }
+    return try XCTUnwrap(reply)
+  }
+
+  func submitReady(_ fields: [String: Any], reply: @escaping ([String: Any]) -> Void) throws {
     let codec = FlutterStandardMethodCodec.sharedInstance()
     let packet = try XCTUnwrap(IOSCredentialWirePacket(codec.encode(
       FlutterMethodCall(methodName: "privacyReady", arguments: fields))))
     defer { packet.finish() }
     let decoded = try XCTUnwrap(packet.methodCall()).1
-    return owner.ready(fields: decoded, packet: packet)
+    owner.ready(fields: decoded, packet: packet, reply: reply)
   }
 }
