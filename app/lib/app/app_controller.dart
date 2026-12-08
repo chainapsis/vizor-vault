@@ -438,6 +438,7 @@ class AppController extends ChangeNotifier {
            PlatformAccountClient(credentialOperations: credentialOperations),
        _setupMetadata = setupMetadataService,
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
+       _canWaitForHiddenFrame = waitForHiddenFrame != null,
        _accountNow = accountNow ?? _newAccountClock(),
        requests = SharedRequestController(
          sharedSpendService ??
@@ -646,6 +647,12 @@ class AppController extends ChangeNotifier {
       _additionWelcome &&
       _walletEntryState == WalletEntryState.closed;
   bool _additionTransferInFlight = false;
+  bool get preparingAdditionFromWelcome =>
+      stage == AppStage.welcome &&
+      _additionWelcome &&
+      !_additionIntroduction &&
+      _additionRetry == null &&
+      (_capacityBusy || _additionTransferInFlight);
   bool _additionPresentationCovered = false;
   bool _additionCancelRequested = false;
   int _additionIntentEpoch = 0;
@@ -799,6 +806,7 @@ class AppController extends ChangeNotifier {
   final AccountClient _account;
   final SetupMetadataClient? _setupMetadata;
   final Future<void> Function() _waitForHiddenFrame;
+  final bool _canWaitForHiddenFrame;
   final Future<bool> Function()? prepareExplicitLock;
   final Duration Function() _accountNow;
   static const _accountExpiredMessage = AppMessage.accountQrExpired;
@@ -2515,11 +2523,32 @@ class AppController extends ChangeNotifier {
           unified.hasCleanupFault) {
         throw const NativeFailure('wallet_lock_unconfirmed');
       }
+      var publicFramePainted = retry != null;
+      if (retry == null && _canWaitForHiddenFrame) {
+        try {
+          publicFramePainted =
+              await (() async {
+                // The first frame removes any entrance fade and makes the same
+                // opaque Welcome inert. The second completes its painted frame.
+                await _waitForHiddenFrame();
+                await _waitForHiddenFrame();
+                return true;
+              })().timeout(
+                const Duration(milliseconds: 100),
+                onTimeout: () => false,
+              );
+        } catch (_) {
+          publicFramePainted = false;
+        }
+        if (!current()) return false;
+        if (!_active) throw const NativeFailure('vault_inactive');
+        publicFramePainted = publicFramePainted && preparingAdditionFromWelcome;
+      }
       transferStarted = true;
-      // Fresh entry already retired its input and retains only public count
-      // paint. Reuse Lock's presentation hint, never its native authority.
+      // Only public Welcome or already-cleared fresh-entry paint is retained.
+      // The hint never grants authority or releases an existing native cover.
       final result = await _vault.beginWalletAddition(
-        publicFramePainted: retry != null,
+        publicFramePainted: publicFramePainted,
       );
       if (!current()) return false;
       if (!_active) throw const NativeFailure('vault_inactive');

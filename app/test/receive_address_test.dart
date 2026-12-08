@@ -16,6 +16,8 @@ import 'package:vizor_vault/features/account/screens/receive_address_screen.dart
 import 'package:vizor_vault/core/qr/widgets/qr_presentation_surface.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show AddressBlock;
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultChunkedValue;
 import 'package:vizor_vault/features/signing/review/review_presentation.dart'
@@ -350,6 +352,16 @@ void main() {
           find.text(ScreenCopy.checkAnAddress),
         );
         final doneBefore = tester.getRect(find.text(ScreenCopy.done));
+        final rotateBefore = tester.getRect(rotate);
+        final cardBefore = tester.getRect(addressCard);
+        final plateBefore = tester.getRect(
+          find.byKey(const ValueKey('qr-plate-square')),
+        );
+        final ownerBefore = tester.getRect(owner);
+        Color? labelColor(String label) =>
+            tester.widget<Text>(find.text(label)).style?.color;
+        final rotateInk = labelColor(ScreenCopy.rotateAddress);
+        final checkInk = labelColor(ScreenCopy.checkAnAddress);
         final scroll = tester
             .state<ScrollableState>(
               find
@@ -363,6 +375,27 @@ void main() {
         await tester.pump();
         expect(revealed, findsNothing);
         expect(oldDisplay.isClosed, isTrue);
+        expect(find.byType(AddressBlock), findsNothing);
+        expect(tester.getRect(find.byType(GroupCard)), cardBefore);
+        expect(
+          tester.getRect(find.byKey(const ValueKey('qr-plate-square'))),
+          plateBefore,
+        );
+        expect(tester.getRect(owner), ownerBefore);
+        expect(tester.getRect(rotate), rotateBefore);
+        expect(labelColor(ScreenCopy.rotateAddress), rotateInk);
+        expect(labelColor(ScreenCopy.checkAnAddress), checkInk);
+        for (final action in [
+          rotate,
+          vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+        ]) {
+          final semantics = tester.widget<Semantics>(action).properties;
+          expect(semantics.enabled, isFalse);
+          expect(semantics.onTap, isNull);
+          await tester.tap(action);
+        }
+        await tester.pump();
+        expect(controller.stage, AppStage.accountReveal);
         expect(
           tester.getTopLeft(find.text(ScreenCopy.done)).dy,
           greaterThan(
@@ -384,44 +417,30 @@ void main() {
           await tester.pump();
         }
         expect(revealed, findsOneWidget);
-        final scaleTransform = tester.widget<Transform>(
-          find.ancestor(of: qr, matching: find.byType(Transform)).first,
-        );
-        expect(
-          scaleTransform.transform.entry(0, 0),
-          closeTo(reduced ? 1 : .96, .00001),
-        );
-        final incomingText = tester.widget<Transform>(
-          find.descendant(of: revealed, matching: find.byType(Transform)).first,
-        );
-        expect(
-          incomingText.transform.entry(1, 3),
-          closeTo(reduced ? 0 : 6, .00001),
-        );
-        final qrMotion = tester.widget<TweenAnimationBuilder<double>>(
-          find
-              .ancestor(
-                of: qr,
-                matching: find.byType(TweenAnimationBuilder<double>),
-              )
-              .first,
-        );
-        expect(
-          qrMotion.duration,
-          reduced ? Duration.zero : const Duration(milliseconds: 240),
-        );
-        final textMotion = tester.widget<TweenAnimationBuilder<double>>(
-          find
-              .descendant(
-                of: revealed,
-                matching: find.byType(TweenAnimationBuilder<double>),
-              )
-              .first,
-        );
-        expect(
-          textMotion.duration,
-          reduced ? Duration.zero : const Duration(milliseconds: 240),
-        );
+        final qrFade = find
+            .ancestor(
+              of: qr,
+              matching: find.byType(TweenAnimationBuilder<double>),
+            )
+            .first;
+        final addressFade = find
+            .ancestor(
+              of: revealed,
+              matching: find.byType(TweenAnimationBuilder<double>),
+            )
+            .first;
+        expect(tester.element(qrFade), same(tester.element(addressFade)));
+        double addressOpacity() => tester
+            .widget<Opacity>(
+              find.descendant(of: revealed, matching: find.byType(Opacity)),
+            )
+            .opacity;
+        expect(tester.widget<QrFramePlayer>(qr).frameOpacity, 0);
+        expect(addressOpacity(), 0);
+        await tester.pump(const Duration(milliseconds: 60));
+        final opacity = tester.widget<QrFramePlayer>(qr).frameOpacity;
+        expect(opacity, inExclusiveRange(0, 1));
+        expect(addressOpacity(), opacity);
         final iconMotion = tester.widget<TweenAnimationBuilder<double>>(
           find.descendant(
             of: rotate,
@@ -442,6 +461,14 @@ void main() {
         expect(presentation.open, {account.receiveAddressReveals.last});
         expect(controller.accountDisplay, same(nextDisplay));
         expect(revealed, findsOneWidget);
+        account.onReceiveAddressReveal = () async =>
+            throw const NativeFailure('vault_unavailable');
+        await tester.tap(rotate);
+        await tester.pumpAndSettle();
+        expect(nextDisplay.isClosed, isTrue);
+        expect(revealed, findsNothing);
+        expect(find.byType(QrFramePlayer), findsNothing);
+        expect(find.text(ScreenCopy.addressCannotBeShown), findsOneWidget);
       },
     );
   }

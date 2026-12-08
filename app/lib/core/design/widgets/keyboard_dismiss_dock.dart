@@ -1,8 +1,5 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
@@ -27,81 +24,6 @@ class KeyboardDismissScope extends InheritedWidget {
   @override
   bool updateShouldNotify(KeyboardDismissScope oldWidget) =>
       progress != oldWidget.progress || enabled != oldWidget.enabled;
-}
-
-/// Runs only after OS keyboard travel. Reversal starts at the painted value.
-class KeyboardDismissMotion extends StatefulWidget {
-  const KeyboardDismissMotion({
-    super.key,
-    required this.show,
-    required this.active,
-    required this.onDismiss,
-    required this.child,
-  });
-
-  final bool show, active;
-  final VoidCallback onDismiss;
-  final Widget child;
-
-  @override
-  State<KeyboardDismissMotion> createState() => _KeyboardDismissMotionState();
-}
-
-class _KeyboardDismissMotionState extends State<KeyboardDismissMotion>
-    with SingleTickerProviderStateMixin {
-  late final _motion = AnimationController(vsync: this);
-  bool? _reduced;
-
-  void _retarget() {
-    final target = widget.show && widget.active ? 1.0 : 0.0;
-    if (_reduced == true || !widget.active) {
-      _motion.value = target;
-    } else {
-      unawaited(
-        _motion.animateTo(
-          target,
-          duration: VaultMotion.quick * (target - _motion.value).abs(),
-          curve: VaultMotion.easeOut,
-        ),
-      );
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    if (_reduced != reduced) {
-      _reduced = reduced;
-      _retarget();
-    }
-  }
-
-  @override
-  void didUpdateWidget(KeyboardDismissMotion oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.show != oldWidget.show || widget.active != oldWidget.active) {
-      _retarget();
-    }
-  }
-
-  @override
-  void dispose() {
-    _motion.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _motion,
-    child: widget.child,
-    builder: (context, child) => KeyboardDismissScope(
-      progress: _motion.value,
-      enabled: widget.active && widget.show && _motion.value >= .999,
-      onDismiss: widget.onDismiss,
-      child: child!,
-    ),
-  );
 }
 
 /// Shares one layout value between the last action and its dismiss control.

@@ -17,7 +17,6 @@ import '../features/setup/screens/how_it_works_screen.dart';
 import '../features/setup/screens/setup_lock_screen.dart';
 import '../features/setup/screens/setup_backup_screens.dart';
 import '../features/setup/screens/recovery_input_screen.dart';
-import '../core/design/widgets/step_progress.dart';
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
@@ -602,6 +601,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     if (controller.waitingForReceiveAddress) return AppStage.shell;
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
+      if (frame.phase == SetupFlowPhase.lockChoice) {
+        return ('setup-lock', frame.id, frame.generation);
+      }
       return ('setup-flow', frame);
     }
     return switch (controller.stage) {
@@ -625,6 +627,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   bool get _ordinaryPage =>
       controller.waitingForReceiveAddress ||
+      (controller.stage == AppStage.accountReveal &&
+          controller.showingReceiveAddress) ||
       const {
         AppStage.welcome,
         AppStage.checklist,
@@ -706,16 +710,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           useBiometrics: flow.useBiometrics,
           biometricName: frame.biometricName!,
           biometricAvailability: frame.biometricAvailability!,
-          onMethodChanged: controller.setupLockInteractive
-              ? flow.selectMethod
-              : null,
-          onUseBiometricsChanged: controller.setupLockInteractive
-              ? flow.selectBiometrics
-              : null,
-          onContinue: controller.setupLockCanContinue
-              ? () => unawaited(flow.continueFlow())
-              : null,
-          onBack: back,
+          onMethodChanged: flow.selectMethod,
+          onUseBiometricsChanged: flow.selectBiometrics,
+          onContinue: () => unawaited(flow.continueFlow()),
+          onBack: () => unawaited(_goBack()),
         ),
       ),
       SetupFlowPhase.backupIntroduction => (
@@ -778,9 +776,19 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       ),
       _ => throw StateError('Not a public setup frame'),
     };
-    return frame.phase == SetupFlowPhase.lockChoice
-        ? screen
-        : Semantics(identifier: identifier, child: screen);
+    if (frame.phase == SetupFlowPhase.lockChoice) {
+      // Native admission keeps the same public paint. Gate interaction at the
+      // screen boundary instead of making its controls look disabled.
+      final blocked = inert || !controller.setupLockInteractive;
+      return ExcludeSemantics(
+        excluding: blocked,
+        child: ExcludeFocus(
+          excluding: blocked,
+          child: IgnorePointer(ignoring: blocked, child: screen),
+        ),
+      );
+    }
+    return Semantics(identifier: identifier, child: screen);
   }
 
   Widget _mainShell() => VaultEntryTransition(
@@ -855,45 +863,47 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
-  Widget _welcome({bool inert = false, bool resetPending = false}) =>
-      ScanPresentationCommit(
-        binding: controller.setupInterruptionReceipt,
-        onRendered: controller.acknowledgeSetupInterruption,
-        child: ExcludeSemantics(
+  Widget _welcome({bool inert = false, bool resetPending = false}) {
+    inert = inert || controller.preparingAdditionFromWelcome;
+    return ScanPresentationCommit(
+      binding: controller.setupInterruptionReceipt,
+      onRendered: controller.acknowledgeSetupInterruption,
+      child: ExcludeSemantics(
+        excluding: inert,
+        child: ExcludeFocus(
           excluding: inert,
-          child: ExcludeFocus(
-            excluding: inert,
-            child: IgnorePointer(
-              ignoring: inert,
-              child: WelcomeScreen(
-                onBack: !resetPending && controller.hasWalletAdditionRoute
-                    ? () => unawaited(_goBack())
-                    : null,
-                onCreate: !resetPending && controller.busy
-                    ? null
-                    : () => _begin(RecoveryMode.create),
-                onRestore: !resetPending && controller.busy
-                    ? null
-                    : () => _begin(RecoveryMode.restore),
-                resetDelayed: resetPending && controller.recoveryCloseDelayed,
-                resetPending: resetPending,
-                notice: resetPending || controller.hasWalletAdditionRoute
-                    ? null
-                    : AppCopy.optional(
-                        controller.recoveryMessage ??
-                            controller.retirementMessage,
-                      ),
-                onReviewExposure:
-                    controller.recoveryMessage ==
-                            AppMessage.recoveryScreenshotExposure &&
-                        controller.canOpenRecoveryGuide
-                    ? () => unawaited(controller.reviewRecoveryWordExposure())
-                    : null,
-              ),
+          child: IgnorePointer(
+            ignoring: inert,
+            child: WelcomeScreen(
+              onBack: !resetPending && controller.hasWalletAdditionRoute
+                  ? () => unawaited(_goBack())
+                  : null,
+              onCreate: !resetPending && controller.busy && !inert
+                  ? null
+                  : () => _begin(RecoveryMode.create),
+              onRestore: !resetPending && controller.busy && !inert
+                  ? null
+                  : () => _begin(RecoveryMode.restore),
+              resetDelayed: resetPending && controller.recoveryCloseDelayed,
+              resetPending: resetPending,
+              notice: resetPending || controller.hasWalletAdditionRoute
+                  ? null
+                  : AppCopy.optional(
+                      controller.recoveryMessage ??
+                          controller.retirementMessage,
+                    ),
+              onReviewExposure:
+                  controller.recoveryMessage ==
+                          AppMessage.recoveryScreenshotExposure &&
+                      controller.canOpenRecoveryGuide
+                  ? () => unawaited(controller.reviewRecoveryWordExposure())
+                  : null,
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 
   Widget _preparation({bool inert = false}) => ExcludeSemantics(
     excluding: inert,
@@ -910,10 +920,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     ),
   );
 
-  Widget _buildShell(BuildContext context) => SetupProgressScope(
+  Widget _buildShell(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    shouldReset: () => controller.stage == AppStage.welcome,
-    builder: (context) => PopScope(
+    builder: (context, _) => PopScope(
       canPop:
           controller.stage == AppStage.welcome &&
           !controller.hasWalletAdditionRoute,
@@ -937,7 +946,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           // before the native cover is released.
           instant:
               !controller.extraWords.presented &&
-              (controller.stage == AppStage.phraseView ||
+              ((controller.hasWalletAdditionRoute &&
+                      controller.stage == AppStage.welcome &&
+                      !controller.showingAdditionIntroduction) ||
+                  controller.stage == AppStage.phraseView ||
                   controller.setupFlow.active ||
                   (controller.stage == AppStage.shell && _entrySerial != 0) ||
                   _pageIdentity == 'shared-scan' ||
