@@ -27,12 +27,14 @@ class WelcomeScreen extends StatelessWidget {
     this.notice,
     this.onBack,
     this.onReviewExposure,
+    this.resetDelayed = false,
     super.key,
   });
 
   final VoidCallback? onCreate, onRestore;
   final String? notice;
   final VoidCallback? onReviewExposure, onBack;
+  final bool resetDelayed;
 
   @override
   Widget build(BuildContext context) {
@@ -182,6 +184,8 @@ class WelcomeScreen extends StatelessWidget {
                                               child: VizorShield(),
                                             ),
                                             children: [
+                                              if (resetDelayed)
+                                                const _ResetGuidance(),
                                               VaultButton(
                                                 key: const ValueKey(
                                                   'welcome-create',
@@ -278,6 +282,7 @@ class WelcomeScreen extends StatelessWidget {
           const SizedBox(height: 52),
           Dock(
             children: [
+              if (resetDelayed) const _ResetGuidance(),
               VaultButton(
                 key: const ValueKey('welcome-create'),
                 label: 'Set up new vault',
@@ -301,6 +306,38 @@ class WelcomeScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ResetGuidance extends StatefulWidget {
+  const _ResetGuidance();
+  @override
+  State<_ResetGuidance> createState() => _ResetGuidanceState();
+}
+
+class _ResetGuidanceState extends State<_ResetGuidance> {
+  bool _showHelp = false;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Semantics(
+        liveRegion: true,
+        child: Text(
+          _showHelp
+              ? 'Keep this phone offline. Close and reopen the app before trying again. Keep your written backup safe.'
+              : 'This setup is taking longer than expected to close. Wait before setting up another vault.',
+          textAlign: TextAlign.center,
+          style: context.type.body.copyWith(color: context.colors.inkSecondary),
+        ),
+      ),
+      VaultButton.plain(
+        identifier: 'vault.setup.reset.help',
+        label: _showHelp ? 'Back' : 'What can I do?',
+        onPressed: () => setState(() => _showHelp = !_showHelp),
+      ),
+    ],
+  );
 }
 
 /// Measures the words/actions first, then gives the artwork the remaining room.
