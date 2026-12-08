@@ -297,7 +297,7 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
             .all(|s| s["pool"] == "sapling")
     );
     assert_eq!(value["projected_response_geometry"]["canonical_bytes"], 494);
-    assert_eq!(value["projected_response_geometry"]["fragment_count"], 2);
+    assert_eq!(value["projected_response_geometry"]["fragment_count"], 1);
     assert!(!value.to_string().contains("sapling_proof_keys"));
     if let Some(path) = std::env::var_os("VAULT_SAPLING_NATIVE_REVIEW_EXPORT_PATH") {
         std::fs::write(path, snapshot.review_json()).unwrap();
@@ -442,14 +442,17 @@ fn sapling_payments_project_native_destination_and_debit() {
 #[test]
 fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() {
     for (shape, expected_count) in [
-        (SigningRoundCapacityShape::LowIndices, 18),
-        (SigningRoundCapacityShape::HighIndices, 18),
-        (SigningRoundCapacityShape::WiderIndices, 19),
+        (SigningRoundCapacityShape::LowIndices, 12),
+        (SigningRoundCapacityShape::HighIndices, 12),
+        (SigningRoundCapacityShape::WiderIndices, 13),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
-        let count = UrFragmentEncoder::for_signing_round_response(&fixture.response, 400)
-            .unwrap()
-            .fragment_count();
+        let count = UrFragmentEncoder::for_signing_round_response(
+            &fixture.response,
+            display::SPEND_RESPONSE_FRAGMENT_BYTES,
+        )
+        .unwrap()
+        .fragment_count();
         assert_eq!(count, expected_count);
         assert_eq!(validate_projected_response_fragment_count(count), Ok(()));
     }
@@ -462,13 +465,13 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() 
 
 #[test]
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
-    assert_eq!(validate_projected_response_geometry(12_800, 32), Ok(()));
+    assert_eq!(validate_projected_response_geometry(12_800, 22), Ok(()));
     assert_eq!(
-        validate_projected_response_geometry(12_801, 33),
+        validate_projected_response_geometry(12_800, 21),
         Err(VaultNativeStatus::ResponseLimit)
     );
     assert_eq!(
-        validate_projected_response_geometry(12_801, 32),
+        validate_projected_response_geometry(12_801, 22),
         Err(VaultNativeStatus::ResponseLimit)
     );
     assert_eq!(
@@ -484,7 +487,7 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
-    let over_limit_geometry = (12_801, 33);
+    let over_limit_geometry = (12_801, 22);
 
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
     assert!(matches!(
@@ -519,15 +522,18 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
     let selection = install_base_selection();
 
     for (shape, expected_bytes, expected_count) in [
-        (SigningRoundCapacityShape::LowIndices, 6_882, 18),
-        (SigningRoundCapacityShape::HighIndices, 6_978, 18),
-        (SigningRoundCapacityShape::WiderIndices, 7_266, 19),
+        (SigningRoundCapacityShape::LowIndices, 6_882, 12),
+        (SigningRoundCapacityShape::HighIndices, 6_978, 12),
+        (SigningRoundCapacityShape::WiderIndices, 7_266, 13),
     ] {
         let capacity = signing_round_capacity_fixture(shape);
         assert_eq!(capacity.response.encode().unwrap().len(), expected_bytes);
-        let actual_count = UrFragmentEncoder::for_signing_round_response(&capacity.response, 400)
-            .unwrap()
-            .fragment_count();
+        let actual_count = UrFragmentEncoder::for_signing_round_response(
+            &capacity.response,
+            display::SPEND_RESPONSE_FRAGMENT_BYTES,
+        )
+        .unwrap()
+        .fragment_count();
         assert_eq!(actual_count, expected_count);
         assert!(actual_count <= display::MAX_SIGNING_ROUND_RESPONSE_FRAMES);
         PROJECTED_RESPONSE_GEOMETRY_OVERRIDE

@@ -63,7 +63,7 @@ session-wide unique-fragment budgets carry over. A matching single-part frame
 may finish a partial multipart scan. A different message is still a mixed
 session. Signing requests retain one geometry for the entire scan.
 
-Vault round responses start with 400-byte pieces and at most 32 frames.
+Vault round responses are at most 12,800 bytes and start with 600-byte pieces.
 Optional coarser cycles use 200 and 100 bytes and allow at most 64 and 128
 frames respectively. A cycle that would exceed its frame cap is omitted.
 Projection of the original cycle must succeed before review.

@@ -17,12 +17,11 @@ const NATIVE_DISPLAY_SCHEMA_VERSION: u8 = 1;
 const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 2;
 
 pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
-pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
+pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 600;
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
 pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize =
-    SPEND_RESPONSE_FRAGMENT_BYTES * MAX_SIGNING_ROUND_RESPONSE_FRAMES;
+pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize = 12_800;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
@@ -442,9 +441,8 @@ mod tests {
 
     #[test]
     fn response_slots_span_three_bounded_cycles() {
-        // Largest response accepted by the primary frame cap.
-        let bytes = SPEND_RESPONSE_FRAGMENT_BYTES * MAX_SIGNING_ROUND_RESPONSE_FRAMES;
-        for (start, size, count) in [(0, 400, 32), (32, 200, 64), (96, 100, 128)] {
+        let bytes = MAX_SIGNING_ROUND_RESPONSE_BYTES;
+        for (start, size, count) in [(0, 600, 22), (22, 200, 64), (86, 100, 128)] {
             assert_eq!(
                 signing_round_response_slot(bytes, start),
                 Some((size, count, 0))
@@ -454,15 +452,26 @@ mod tests {
                 Some((size, count, count - 1))
             );
         }
-        assert_eq!(signing_round_response_slot(bytes, 224), None);
+        assert_eq!(signing_round_response_slot(bytes, 214), None);
+    }
+
+    #[test]
+    fn response_frames_are_no_denser_than_400_bytes_in_lowercase() {
+        let response =
+            signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
+        let geometry = signing_round_response_geometry(&response).unwrap();
+        let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 400).unwrap();
+        let fragment = encoder.next_fragment().unwrap();
+        let lowercase = QrCode::with_error_correction_level(&fragment, EcLevel::M).unwrap();
+        assert!(geometry.max_side <= lowercase.width());
     }
 
     #[test]
     fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
         for (shape, expected_bytes, expected_frames) in [
-            (SigningRoundCapacityShape::LowIndices, 6_882, 18),
-            (SigningRoundCapacityShape::HighIndices, 6_978, 18),
-            (SigningRoundCapacityShape::WiderIndices, 7_266, 19),
+            (SigningRoundCapacityShape::LowIndices, 6_882, 12),
+            (SigningRoundCapacityShape::HighIndices, 6_978, 12),
+            (SigningRoundCapacityShape::WiderIndices, 7_266, 13),
         ] {
             let fixture = signing_round_capacity_fixture(shape);
             let geometry = signing_round_response_geometry(&fixture.response).unwrap();
@@ -653,7 +662,7 @@ mod tests {
 
     #[test]
     fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
-        assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 400);
+        assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 600);
         assert_eq!(ACCOUNT_DENSITY_FRAME_COUNTS, [2, 4, 8]);
         assert_eq!(MAX_ACCOUNT_FRAMES, 8);
 
