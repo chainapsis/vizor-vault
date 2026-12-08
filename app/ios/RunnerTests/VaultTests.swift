@@ -714,10 +714,15 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   func privacyReady(_ tuple: [String: Any]) -> [String: Any]? {
     let codec = FlutterStandardMethodCodec.sharedInstance()
     var value: [String: Any]?
+    let replied = XCTestExpectation(description: "privacyReady joins actual native cover removal")
     handlers[IOSCredentialChannel.name]?(codec.encode(
       FlutterMethodCall(methodName: "privacyReady", arguments: tuple))) { reply in
       value = reply.flatMap { codec.decodeEnvelope($0) as? [String: Any] }
+      replied.fulfill()
     }
+    // Release now replies after the UIKit fade actually detaches its cover.
+    // Keep the main run loop moving rather than assuming a synchronous reply.
+    XCTAssertEqual(XCTWaiter.wait(for: [replied], timeout: 3), .completed)
     return value
   }
   func wordCall(_ method: String, arguments: [String: Any], reply: @escaping (Any?) -> Void) {

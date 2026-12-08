@@ -4,6 +4,57 @@ import XCTest
 @testable import Runner
 
 final class PrivacyCoverAppearanceTests: XCTestCase {
+  func testActualUIKitRemovalAnswersForHiddenReplacedAndUnsafeWindows() throws {
+    for scenario in ["visible", "hidden-before", "hidden-during", "no-scene",
+                     "no-cover", "replaced", "detached", "unsafe-before", "unsafe-during"] {
+      let replied = expectation(description: "actual UIKit removal settles: \(scenario)")
+      var window: UIWindow!, previous: UIWindow?, result: Bool?, replies = 0
+      var safe = scenario != "unsafe-before"
+      try onMain {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = scenario == "no-scene"
+          ? UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+          : UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        if scenario != "hidden-before" && scenario != "no-scene" { window.makeKeyAndVisible() }
+        if scenario != "no-cover" { IOSScanPreviewHost.installPrivacyCover(in: window) }
+        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
+          captureSafe: true, cleanupRequiresCover: false, stillSafe: { safe }) { removed in
+            result = removed
+            replies += 1
+            replied.fulfill()
+          }
+        switch scenario {
+        case "hidden-during": window.isHidden = true
+        case "replaced": IOSScanPreviewHost.installPrivacyCover(in: window)
+        case "detached": window.viewWithTag(self.tag)?.removeFromSuperview()
+        case "unsafe-during": safe = false
+        default: break
+        }
+      }
+      wait(for: [replied], timeout: 3)
+      onMain {
+        XCTAssertEqual(replies, 1, scenario)
+        let cover = window.viewWithTag(self.tag)
+        if ["visible", "hidden-before", "hidden-during", "no-cover"].contains(scenario) {
+          XCTAssertEqual(result, true, scenario)
+          XCTAssertNil(cover, scenario)
+        } else {
+          XCTAssertEqual(result, false, scenario)
+          if scenario != "detached" {
+            XCTAssertNotNil(cover, scenario)
+            XCTAssertEqual(cover?.alpha, 1, scenario)
+          }
+        }
+        window.isHidden = true
+        window.rootViewController = nil
+        previous?.makeKey()
+      }
+    }
+  }
+
   func testRemovalAcknowledgesOnlyDetachmentAndCancelledFadeStaysCovered() throws {
     try onMain {
       let rig = Rig(), window = window()
