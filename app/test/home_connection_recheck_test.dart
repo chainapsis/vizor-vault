@@ -174,6 +174,23 @@ void main() {
         findsOneWidget,
       );
       expect(native.probeCalls, probes);
+      if (sample.name == 'Android all known settings active') {
+        final bounds = tester.getRect(find.byType(VaultFloatingSheet));
+        final panelBounds = tester.getRect(panel);
+        service.result = const ConnectionObservation(
+          support: ConnectionSupport.observed,
+          airplaneMode: ConnectionSetting.on,
+          wifi: ConnectionSetting.off,
+          bluetooth: ConnectionSetting.on,
+          locationServices: ConnectionSetting.on,
+          usbDebugging: UsbDebuggingSetting.unknown,
+        );
+        await connections.refresh();
+        await tester.pumpAndSettle();
+        expect(find.text("This phone isn't fully offline"), findsOneWidget);
+        expect(tester.getRect(panel), panelBounds);
+        expect(tester.getRect(find.byType(VaultFloatingSheet)), bounds);
+      }
       await tester.tap(
         vaultControl(VaultSemanticIds.homeIgnoreConnectionWarning),
       );

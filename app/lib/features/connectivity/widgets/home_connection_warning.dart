@@ -374,10 +374,32 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       children: [
         Column(
           children: [
-            BalancedText(
-              _heading,
-              textAlign: TextAlign.center,
-              style: context.type.title2.copyWith(color: context.colors.ink),
+            LayoutBuilder(
+              builder: (context, bounds) {
+                final style = context.type.title2.copyWith(
+                  color: context.colors.ink,
+                );
+                final painter = TextPainter(
+                  text: TextSpan(
+                    text: 'This phone is connected to a network',
+                    style: DefaultTextStyle.of(context).style.merge(style),
+                  ),
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                )..layout(maxWidth: bounds.maxWidth);
+                final height = painter.height;
+                painter.dispose();
+                return ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: height),
+                  child: Center(
+                    child: BalancedText(
+                      _heading,
+                      textAlign: TextAlign.center,
+                      style: style,
+                    ),
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 6),
             BalancedText(
