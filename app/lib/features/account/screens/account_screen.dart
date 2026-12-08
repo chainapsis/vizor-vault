@@ -467,8 +467,14 @@ class _WalletStartLine extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            VaultIcon(VaultGlyph.clock, size: 16, color: context.secondaryText),
-            const SizedBox(width: 6),
+            if (!importedDate) ...[
+              VaultIcon(
+                VaultGlyph.clock,
+                size: 16,
+                color: context.secondaryText,
+              ),
+              const SizedBox(width: 6),
+            ],
             Flexible(
               child: Text(
                 summary,

@@ -442,6 +442,7 @@ void main() {
           final beforeSlot = tester.getRect(slot),
               beforePlate = tester.getRect(plate);
           final label = tester.getRect(help);
+          expect(tester.widget<Text>(help).textAlign, TextAlign.center);
           expect(label.top, greaterThanOrEqualTo(beforeSlot.top));
           expect(label.bottom, lessThanOrEqualTo(beforeSlot.bottom));
           await tester.tap(help);
@@ -449,6 +450,19 @@ void main() {
           expect(tester.getRect(slot), beforeSlot);
           expect(tester.getRect(plate), beforePlate);
           expect(find.bySemanticsLabel('Previous frame'), findsOneWidget);
+          final pause = tester.getRect(
+            find.byKey(const ValueKey('qr-frame-play-pause')),
+          );
+          expect(pause.center.dx, closeTo(viewport.size.width / 2, 0.01));
+          final part = find.textContaining('Part ');
+          if (part.evaluate().isNotEmpty) {
+            final partRect = tester.getRect(part);
+            final nextRect = tester.getRect(
+              find.byKey(const ValueKey('qr-frame-next')),
+            );
+            expect(partRect.left, greaterThanOrEqualTo(nextRect.right + 12));
+            expect(partRect.right, closeTo(beforeSlot.right, 0.01));
+          }
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },

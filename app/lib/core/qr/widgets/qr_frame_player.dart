@@ -196,6 +196,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
               plate,
               SizedBox(
                 key: const ValueKey('account-qr-controls-slot'),
+                width: double.infinity,
                 height: controlExtent,
                 child: widget.scanHelpOpen
                     ? _AccountPlaybackControls(
@@ -221,7 +222,10 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                           onPressed: widget.preparing
                               ? null
                               : widget.onCoarserDensity,
-                          child: const Text(ScreenCopy.scanNotWorking),
+                          child: const Text(
+                            ScreenCopy.scanNotWorking,
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                       ),
               ),
@@ -293,7 +297,7 @@ class _AccountPlaybackControls extends StatelessWidget {
         textScaler: MediaQuery.textScalerOf(context),
       )..layout();
       final showPart =
-          measure.width + 3 * 48 + 12 <= bounds.maxWidth &&
+          2 * (measure.width + 12) + 3 * 48 <= bounds.maxWidth &&
           measure.height <= 48;
       measure.dispose();
       Widget button(
@@ -323,35 +327,37 @@ class _AccountPlaybackControls extends StatelessWidget {
           ),
         ),
       );
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      return Stack(
+        alignment: Alignment.center,
         children: [
-          button(
-            VaultSemanticIds.qrPreviousFrame,
-            const ValueKey('qr-frame-previous'),
-            'Previous frame',
-            VaultGlyph.skipNext,
-            onPrevious,
-            previous: true,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              button(
+                VaultSemanticIds.qrPreviousFrame,
+                const ValueKey('qr-frame-previous'),
+                'Previous frame',
+                VaultGlyph.skipNext,
+                onPrevious,
+                previous: true,
+              ),
+              button(
+                playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
+                const ValueKey('qr-frame-play-pause'),
+                playing ? ScreenCopy.pauseQr : ScreenCopy.playQr,
+                playing ? VaultGlyph.pause : VaultGlyph.play,
+                onTogglePlaying,
+              ),
+              button(
+                VaultSemanticIds.qrNextFrame,
+                const ValueKey('qr-frame-next'),
+                ScreenCopy.nextFrame,
+                VaultGlyph.skipNext,
+                onNext,
+              ),
+            ],
           ),
-          button(
-            playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
-            const ValueKey('qr-frame-play-pause'),
-            playing ? ScreenCopy.pauseQr : ScreenCopy.playQr,
-            playing ? VaultGlyph.pause : VaultGlyph.play,
-            onTogglePlaying,
-          ),
-          button(
-            VaultSemanticIds.qrNextFrame,
-            const ValueKey('qr-frame-next'),
-            ScreenCopy.nextFrame,
-            VaultGlyph.skipNext,
-            onNext,
-          ),
-          if (showPart) ...[
-            const SizedBox(width: 12),
-            Text(part, style: style),
-          ],
+          if (showPart) Positioned(right: 0, child: Text(part, style: style)),
         ],
       );
     },

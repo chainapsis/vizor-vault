@@ -370,9 +370,10 @@ radius and a 3-point stroke.
   permits, shrinking toward the canonical compact plate on constrained layouts.
   Its reserved row initially shows **Scan not working?** only. That action
   selects the first coarser level once and replaces the row with Previous,
-  Pause/Play and Next icons; Previous and Next pause and wrap. Show a small
-  part label only when it fits the same row. Keep the row height stable across
-  this transition, including at large text. Other multipart displays retain
+  Pause/Play and Next icons, with Pause/Play centered on the screen; Previous
+  and Next pause and wrap. Show a small part label at the right edge only when
+  it fits beside the centered icons. Center wrapped help text. Keep the row
+  height stable across this transition, including at large text. Other multipart displays retain
   their visible part and playback controls. Preserve applicable receipt and
   time controls.
 
