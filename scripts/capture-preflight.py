@@ -125,6 +125,13 @@ def keyboard_probe(device, output):
             "CFBundleName": "Capture keyboard probe", "CFBundlePackageType": "APPL",
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
             "MinimumOSVersion": IOS_MINIMUM_VERSION, "UIDeviceFamily": [1, 2],
+            "UIApplicationSceneManifest": {
+                "UIApplicationSupportsMultipleScenes": False,
+                "UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [{
+                    "UISceneConfigurationName": "Capture keyboard probe",
+                    "UISceneClassName": "UIWindowScene",
+                }]},
+            },
             "UILaunchScreen": {}}
     (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
     command(["codesign", "--force", "--sign", "-", bundle])
