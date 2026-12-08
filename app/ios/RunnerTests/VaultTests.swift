@@ -1922,6 +1922,122 @@ final class VaultTests: XCTestCase {
     try gate.reserveRemoval().close()
   }
 
+  func testCancelledSetupReleasesSuccessfulPINResultBeforeRenewingAddition() throws {
+    try checkCancelledSetupPINWorker(returnedBeforeCancel: true)
+  }
+
+  func testCancelledSetupWaitsForQueuedPINWorkerBeforeRenewingAddition() throws {
+    try checkCancelledSetupPINWorker(returnedBeforeCancel: false)
+  }
+
+  private func checkCancelledSetupPINWorker(returnedBeforeCancel: Bool) throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    try store.beginAdditionTransfer(current: { true })
+    let attempt = try store.claimAdditionRecovery()
+    let gate = IOSVaultStorageGate(), owner = try gate.reserveOwner()
+    defer { owner.close() }
+    let worker = DispatchQueue(label: "cancelled-setup-pin-worker")
+    let release = DispatchSemaphore(value: 0)
+    if !returnedBeforeCancel {
+      worker.async { XCTAssertEqual(release.wait(timeout: .now() + 8), .success) }
+    }
+    let shown = expectation(description: "set credential")
+    let confirmed = expectation(description: "confirm credential")
+    let terminal = expectation(description: "setup worker drained")
+    let cancelled = expectation(description: "exact cancellation cleanup")
+    var pad: IOSCredentialPrompt!
+    var replies = 0
+    let committer = IOSMultiWalletRecoveryCommitter(store: store, storageOwner: owner,
+      worker: worker, preserveLockedAddition: true, presentPIN: { purpose, feedback, method, completion in
+        pad = IOSCredentialPrompt(purpose: purpose, feedback: feedback,
+          credentialMethod: method, completion: completion)
+        pad.testPhaseChanged = { phase, _ in if phase == .confirm { confirmed.fulfill() } }
+        _ = try CredentialProtocolTestClient.forPrompt(pad)
+        shown.fulfill()
+        return pad
+      })
+    onMain {
+      committer.beginSetup { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        replies += 1; terminal.fulfill()
+      }
+    }
+    wait(for: [shown], timeout: 2)
+    onMain { enterProtocolPIN([6, 5, 4, 3, 2, 1], in: pad) }
+    wait(for: [confirmed], timeout: 2)
+    onMain {
+      enterProtocolPIN([6, 5, 4, 3, 2, 1], in: pad)
+      // Hold the main queue until authorization has returned and queued delivery.
+      if returnedBeforeCancel { worker.sync {} }
+      committer.cancelSetup { result in
+        XCTAssertNil(result.failure)
+        replies += 1; cancelled.fulfill()
+      }
+      XCTAssertEqual(replies, 0, "Cancellation must join the actual worker")
+      self.expectRemovalBlocked(gate, by: .busy)
+    }
+    if !returnedBeforeCancel { release.signal() }
+    wait(for: [terminal, cancelled], timeout: 8)
+    XCTAssertEqual(replies, 2)
+    XCTAssertFalse(gate.hasCleanupFault)
+    owner.close()
+    try gate.reserveRemoval().close()
+    try store.renewAdditionRecovery(attempt)
+    XCTAssertThrowsError(try store.selectedPresentation())
+    XCTAssertEqual(try store.claimAdditionRecovery().count, 8)
+  }
+
+  func testCancelledSetupWaitsForFailingPINWorkerAndKeepsItsFailure() throws {
+    let gate = IOSVaultStorageGate(), owner = try gate.reserveOwner()
+    defer { owner.close() }
+    let worker = DispatchQueue(label: "cancelled-failing-setup-pin")
+    let release = DispatchSemaphore(value: 0)
+    let entered = expectation(description: "PIN worker running")
+    let shown = expectation(description: "set credential")
+    let confirmed = expectation(description: "confirm credential")
+    let terminal = expectation(description: "actual worker failure")
+    let cancelled = expectation(description: "cleanup after worker")
+    var pad: IOSCredentialPrompt!, cleanups = 0, replies = 0
+    let committer = IOSMultiWalletRecoveryCommitter(storageOwner: owner, worker: worker,
+      presentPIN: { purpose, feedback, method, completion in
+        pad = IOSCredentialPrompt(purpose: purpose, feedback: feedback,
+          credentialMethod: method, completion: completion)
+        pad.testPhaseChanged = { phase, _ in if phase == .confirm { confirmed.fulfill() } }
+        _ = try CredentialProtocolTestClient.forPrompt(pad)
+        shown.fulfill(); return pad
+      }, authorizePIN: { _, _ in
+        entered.fulfill()
+        XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+        throw IOSVaultFailure.unavailable
+      }, prepareStore: {}, commitAuthorized: { _, _, _, _, _ in
+        XCTFail("A failed PIN check cannot publish"); throw IOSVaultFailure.storage
+      }, cleanupLock: { cleanups += 1 })
+    onMain {
+      committer.beginSetup { result in
+        XCTAssertEqual(result.failure, .unavailable)
+        replies += 1; terminal.fulfill()
+      }
+    }
+    wait(for: [shown], timeout: 2)
+    onMain { enterProtocolPIN([6, 5, 4, 3, 2, 1], in: pad) }
+    wait(for: [confirmed], timeout: 2)
+    onMain { enterProtocolPIN([6, 5, 4, 3, 2, 1], in: pad) }
+    wait(for: [entered], timeout: 2)
+    onMain {
+      committer.cancelSetup { result in
+        XCTAssertNil(result.failure); replies += 1; cancelled.fulfill()
+      }
+      XCTAssertEqual(replies, 0); XCTAssertEqual(cleanups, 0)
+      self.expectRemovalBlocked(gate, by: .busy)
+    }
+    release.signal()
+    wait(for: [terminal, cancelled], timeout: 8)
+    XCTAssertEqual(replies, 2); XCTAssertEqual(cleanups, 1)
+    XCTAssertFalse(gate.hasCleanupFault)
+    owner.close(); try gate.reserveRemoval().close()
+  }
+
   func testRecoveryCancelBiometricRetirementFailureFaultsOwnerAndEveryReply() throws {
     var identityBytes = Data([IOSWalletCredentialMethod.pin.rawValue])
     identityBytes.append(contentsOf: (32..<48).map(UInt8.init))

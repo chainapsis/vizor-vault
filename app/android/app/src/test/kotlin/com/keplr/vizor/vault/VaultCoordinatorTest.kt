@@ -2255,6 +2255,44 @@ class VaultCoordinatorTest {
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
     }
 
+    @Test fun setupPinCancellationBeforeWorkerCannotIssueAuthorization() {
+        val f = fixture()
+        var probes = 0
+        f.setupProbe = { probes++; ByteArray(32) { 9 } }
+        var terminal: Result<ByteArray>? = null
+        val cancel = f.coordinator.checkRecoveryPIN(AndroidVaultProfile.STRONGBOX,
+            byteArrayOf(49, 50, 51, 52, 53, 54)) { terminal = it }
+        cancel()
+        assertNull(terminal)
+        assertTrue(f.coordinator.isBusy)
+        f.scheduler.drain()
+        assertEquals(0, probes)
+        assertTrue(f.releasedSetupGrants.isEmpty())
+        assertEquals(VaultFailureCode.CANCELLED, (terminal!!.exceptionOrNull() as VaultFailure).code)
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun setupPinWorkerFailureSurvivesCancellationAndDrainsWithoutAGrant() {
+        val f = fixture()
+        var terminal: Result<ByteArray>? = null
+        lateinit var cancel: () -> Unit
+        f.setupProbe = {
+            cancel()
+            assertNull(terminal)
+            throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        }
+        cancel = f.coordinator.checkRecoveryPIN(AndroidVaultProfile.STRONGBOX,
+            byteArrayOf(49, 50, 51, 52, 53, 54)) { terminal = it }
+        f.scheduler.workerOne()
+        assertNull(terminal)
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.UNAVAILABLE, (terminal!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.releasedSetupGrants.isEmpty())
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
     @Test fun setupPinRetirementRejectsAQueuedGrantAndErasesBothBuffers() {
         for (background in listOf(false, true)) {
             val f = fixture()

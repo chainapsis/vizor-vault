@@ -359,6 +359,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     credentialMethod: IOSWalletCredentialMethod
   ) {
     running = false
+    // A successful worker result owns cleanup even when cancellation won delivery.
+    if result.outcome == .ok { authorization = result.continuation }
     guard lifetime.isCurrent, use?.isCurrent == true else {
       finish(.failure(deferredPINFailure ?? .cancelled)); return
     }
@@ -375,7 +377,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
             let ready = setupReady else {
         finish(.failure(.storage)); return
       }
-      authorization = result.continuation
       if setupWantsBiometrics { prepareSetupBiometrics(ready: ready) }
       else { finishBiometricChoice(ready: ready) }
     default:
