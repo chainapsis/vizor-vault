@@ -1,5 +1,6 @@
 //! Request to signature to completed transaction, and every refusal. Each
-//! refusal is asserted for review and, separately, for signing.
+//! refusal is asserted for review and, separately, for signing. Only a false
+//! ownership claim passes review, which has no seed, and is refused at signing.
 
 use vault_pq::{PqAccount, PqError, PqOutputKind, PqReview, review, sign};
 use vault_protocol::{
@@ -10,14 +11,20 @@ use vault_test_host::pq_wallet::{
     COIN_VALUE, EXPIRY_HEIGHT, Origin, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
 };
 
-const ACCOUNT: PqAccount = PqAccount {
-    network: NetworkId::Testnet,
-    commitment: AccountCommitment::new([7; 32]),
-};
+const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
 const TESTNET_NU7: u32 = 4_465_026;
 
 fn wallet() -> PqWallet {
     PqWallet::public("").unwrap()
+}
+
+/// What viewing data says about the wallet's account.
+fn account() -> PqAccount {
+    PqAccount {
+        network: NetworkId::Testnet,
+        commitment: COMMITMENT,
+        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
+    }
 }
 
 /// The same public words with a passphrase: another seed.
@@ -28,8 +35,8 @@ fn other_wallet() -> PqWallet {
 fn request(pczt: &[u8], funding: &[u8]) -> PqTransparentRequest {
     PqTransparentRequest::new(
         RequestId::new([9; 32]),
-        ACCOUNT.network,
-        ACCOUNT.commitment,
+        NetworkId::Testnet,
+        COMMITMENT,
         pczt,
         &[funding],
     )
@@ -41,20 +48,25 @@ fn export(unsigned: &Unsigned) -> PqTransparentRequest {
 }
 
 fn accept(request: &PqTransparentRequest) -> PqReview {
-    review(wallet().seed(), ACCOUNT, request).unwrap()
+    review(account(), request).unwrap()
 }
 
 /// The refusal, which review and signing must agree on.
 fn refusal_for(account: PqAccount, request: &PqTransparentRequest) -> PqError {
-    let wallet = wallet();
-    let reviewed = review(wallet.seed(), account, request).unwrap_err();
-    let signed = sign(wallet.seed(), account, request, ReviewHash::new([0; 32])).unwrap_err();
+    let reviewed = review(account, request).unwrap_err();
+    let signed = sign(wallet().seed(), account, request, ReviewHash::new([0; 32])).unwrap_err();
     assert_eq!(reviewed, signed);
     reviewed
 }
 
 fn refusal(payment: &Payment) -> PqError {
-    refusal_for(ACCOUNT, &export(&wallet().build(payment).unwrap()))
+    refusal_for(account(), &export(&wallet().build(payment).unwrap()))
+}
+
+/// The refusal of a request whose review is shown and approved.
+fn refusal_after_approval(request: &PqTransparentRequest) -> PqError {
+    let approved = accept(request).hash();
+    sign(wallet().seed(), account(), request, approved).unwrap_err()
 }
 
 fn complete(unsigned: &Unsigned, response: &PqTransparentResponse) -> Result<Vec<u8>, String> {
@@ -97,6 +109,9 @@ fn the_wallet_completes_the_transaction_it_would_have_signed_itself() {
     let review = accept(&request);
     assert_eq!(review.input_value(), COIN_VALUE);
     assert_eq!(review.fee(), unsigned.fee);
+    // The wallet pays upstream's conventional fee, which is the warning boundary.
+    assert!(!review.fee_above_standard());
+    assert_eq!(unsigned.fee, 265_000);
     assert_eq!(review.expiry_height(), EXPIRY_HEIGHT);
     let [payment, change] = review.outputs() else {
         panic!("one payment and its change");
@@ -104,13 +119,13 @@ fn the_wallet_completes_the_transaction_it_would_have_signed_itself() {
     assert_eq!(payment.kind(), PqOutputKind::Transparent);
     assert!(payment.address().starts_with("tm"));
     assert_eq!(payment.value(), SEND_VALUE);
-    assert!(!payment.is_change());
+    assert!(!payment.is_claimed_change());
     assert_eq!(change.kind(), PqOutputKind::PqTransparent);
     assert!(change.address().starts_with("tutest1"));
     assert_eq!(change.value(), COIN_VALUE - SEND_VALUE - unsigned.fee);
-    assert!(change.is_change());
+    assert!(change.is_claimed_change());
 
-    let response = sign(wallet.seed(), ACCOUNT, &request, review.hash()).unwrap();
+    let response = sign(wallet.seed(), account(), &request, review.hash()).unwrap();
     let response = PqTransparentResponse::decode(&response.encode().unwrap()).unwrap();
     response.verify_binding(&request).unwrap();
     let transaction = complete(&unsigned, &response).unwrap();
@@ -124,7 +139,7 @@ fn the_wallet_completes_the_transaction_it_would_have_signed_itself() {
 }
 
 #[test]
-fn payments_without_a_proven_owner_are_shown_with_their_address() {
+fn unclaimed_outputs_are_payments_shown_with_their_address() {
     let wallet = wallet();
     let pay = |to, origin| Output {
         to,
@@ -132,7 +147,7 @@ fn payments_without_a_proven_owner_are_shown_with_their_address() {
         origin,
     };
     let foreign = Receiver::PqTransparent(other_wallet().commitment(0).unwrap());
-    // Our own key without an origin is a payment, never hidden as change.
+    // Our own key without an origin is a payment, not change.
     let unclaimed = Receiver::PqTransparent(wallet.commitment(0).unwrap());
     for (to, kind, prefix) in [
         (Receiver::P2sh, PqOutputKind::Transparent, "t2"),
@@ -149,9 +164,9 @@ fn payments_without_a_proven_owner_are_shown_with_their_address() {
         };
         assert_eq!(output.kind(), kind);
         assert!(output.address().starts_with(prefix), "{prefix}");
-        assert!(!output.is_change());
+        assert!(!output.is_claimed_change());
         assert_eq!(output.value() + review.fee(), COIN_VALUE);
-        let response = sign(wallet.seed(), ACCOUNT, &request, review.hash()).unwrap();
+        let response = sign(wallet.seed(), account(), &request, review.hash()).unwrap();
         assert_eq!(
             complete(&unsigned, &response).unwrap(),
             wallet.sign_itself(&unsigned).unwrap()
@@ -163,15 +178,16 @@ fn payments_without_a_proven_owner_are_shown_with_their_address() {
 fn mainnet_is_refused_at_review_and_at_signing() {
     let wallet = wallet();
     let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
+    let testnet = account();
     let mainnet = PqAccount {
         network: NetworkId::Mainnet,
-        ..ACCOUNT
+        ..testnet
     };
     let on = |network, unsigned: &Unsigned| {
         PqTransparentRequest::new(
             RequestId::new([9; 32]),
             network,
-            ACCOUNT.commitment,
+            COMMITMENT,
             &unsigned.pczt,
             &[&unsigned.funding[0]],
         )
@@ -181,7 +197,7 @@ fn mainnet_is_refused_at_review_and_at_signing() {
     for (account, request) in [
         (mainnet, on(NetworkId::Mainnet, &unsigned)),
         (mainnet, on(NetworkId::Testnet, &unsigned)),
-        (ACCOUNT, on(NetworkId::Mainnet, &unsigned)),
+        (testnet, on(NetworkId::Mainnet, &unsigned)),
     ] {
         assert_eq!(refusal_for(account, &request), PqError::WrongNetwork);
         // A genuine Testnet approval does not carry over.
@@ -194,7 +210,7 @@ fn mainnet_is_refused_at_review_and_at_signing() {
     let mut payment = wallet.payment().unwrap();
     payment.mainnet = true;
     let unsigned = wallet.build(&payment).unwrap();
-    for (account, network) in [(ACCOUNT, NetworkId::Testnet), (mainnet, NetworkId::Mainnet)] {
+    for (account, network) in [(testnet, NetworkId::Testnet), (mainnet, NetworkId::Mainnet)] {
         assert_eq!(
             refusal_for(account, &on(network, &unsigned)),
             PqError::WrongNetwork
@@ -207,7 +223,7 @@ fn another_account_is_refused() {
     let unsigned = wallet().build(&wallet().payment().unwrap()).unwrap();
     let other = PqAccount {
         commitment: AccountCommitment::new([8; 32]),
-        ..ACCOUNT
+        ..account()
     };
     assert_eq!(
         refusal_for(other, &export(&unsigned)),
@@ -236,20 +252,27 @@ fn missing_and_foreign_input_origins_are_refused() {
             Some(with(ours, |o| o.key_index = (1 << 31) - 1)),
             PqError::KeyOrigin,
         ),
-        (Some(with(ours, |o| o.key_index = 1)), PqError::NotOwned),
     ];
     for (origin, expected) in cases {
         let mut payment = wallet.payment().unwrap();
         payment.inputs[0].origin = origin;
         assert_eq!(refusal(&payment), expected, "{origin:?}");
     }
+    // Our coin under another of our keys.
+    let mut payment = wallet.payment().unwrap();
+    payment.inputs[0].origin = Some(with(ours, |o| o.key_index = 1));
+    let request = export(&wallet.build(&payment).unwrap());
+    assert_eq!(refusal_after_approval(&request), PqError::NotOwned);
     // Another seed's coin under our origin.
     let mut payment = other_wallet().payment().unwrap();
     payment.inputs[0].origin = Some(ours);
     payment.outputs.truncate(1);
     payment.outputs[0].value = None;
     let unsigned = other_wallet().build(&payment).unwrap();
-    assert_eq!(refusal_for(ACCOUNT, &export(&unsigned)), PqError::NotOwned);
+    assert_eq!(
+        refusal_after_approval(&export(&unsigned)),
+        PqError::NotOwned
+    );
 }
 
 fn with(mut origin: Origin, change: impl FnOnce(&mut Origin)) -> Origin {
@@ -269,7 +292,12 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
     let foreign = other_wallet();
     // Pays someone else and claims to be change.
     let forged = to_change(foreign.commitment(0).unwrap(), wallet.origin(0).unwrap());
-    assert_eq!(refusal(&forged), PqError::NotOwned);
+    let forged = export(&wallet.build(&forged).unwrap());
+    // Shown with its address, as a claim.
+    let shown = accept(&forged);
+    assert!(shown.outputs()[1].is_claimed_change());
+    assert!(shown.outputs()[1].address().starts_with("tutest1"));
+    assert_eq!(refusal_after_approval(&forged), PqError::NotOwned);
     let foreign = to_change(foreign.commitment(0).unwrap(), foreign.origin(0).unwrap());
     assert_eq!(refusal(&foreign), PqError::KeyOrigin);
     // Upstream watches ten keys past a funded one.
@@ -280,9 +308,9 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
         );
         let request = export(&wallet.build(&payment).unwrap());
         if accepted {
-            assert!(accept(&request).outputs()[1].is_change(), "{index}");
+            assert!(accept(&request).outputs()[1].is_claimed_change(), "{index}");
         } else {
-            assert_eq!(refusal_for(ACCOUNT, &request), PqError::KeyOrigin);
+            assert_eq!(refusal_for(account(), &request), PqError::KeyOrigin);
         }
     }
 }
@@ -327,7 +355,7 @@ fn null_and_duplicate_outpoints_are_refused() {
         let to = [vec![0; 32], index].concat();
         let pczt = replace_once(&unsigned.pczt, &from, &to);
         assert_eq!(
-            refusal_for(ACCOUNT, &request(&pczt, &unsigned.funding[0])),
+            refusal_for(account(), &request(&pczt, &unsigned.funding[0])),
             PqError::Outpoint
         );
     }
@@ -341,7 +369,7 @@ fn null_and_duplicate_outpoints_are_refused() {
     let unsigned = wallet.build(&two).unwrap();
     let pczt = replace_once(&unsigned.pczt, &[0xa1; 32], &[0xa0; 32]);
     assert_eq!(
-        refusal_for(ACCOUNT, &request(&pczt, &unsigned.funding[0])),
+        refusal_for(account(), &request(&pczt, &unsigned.funding[0])),
         PqError::InputCount
     );
 }
@@ -364,7 +392,7 @@ fn the_spent_coin_must_be_in_the_funding_transaction() {
     spends_key_one.inputs = vec![wallet.input(1).unwrap()];
     let other = wallet.build(&spends_key_one).unwrap();
     assert_ne!(other.funding, unsigned.funding);
-    let funded_by = |funding: &[u8]| refusal_for(ACCOUNT, &request(&unsigned.pczt, funding));
+    let funded_by = |funding: &[u8]| refusal_for(account(), &request(&unsigned.pczt, funding));
     assert_eq!(funded_by(&other.funding[0]), PqError::Funding);
 
     let funding = &unsigned.funding[0];
@@ -395,7 +423,7 @@ fn expiry_is_bounded() {
         (1, PqError::ExpiresBeforeActivation),
         (TESTNET_NU7 - 1, PqError::ExpiresBeforeActivation),
     ] {
-        assert_eq!(refusal_for(ACCOUNT, &expiring(height)), expected);
+        assert_eq!(refusal_for(account(), &expiring(height)), expected);
     }
     for height in [TESTNET_NU7, 499_999_999] {
         assert_eq!(accept(&expiring(height)).expiry_height(), height);
@@ -406,7 +434,7 @@ fn expiry_is_bounded() {
 fn unknown_fields_and_trailing_bytes_are_refused() {
     let wallet = wallet();
     let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
-    let of = |pczt: &[u8]| refusal_for(ACCOUNT, &request(pczt, &unsigned.funding[0]));
+    let of = |pczt: &[u8]| refusal_for(account(), &request(pczt, &unsigned.funding[0]));
     let end = unsigned.pczt.len();
     assert_eq!(of(&[&unsigned.pczt, &[0][..]].concat()), PqError::Malformed);
     // The last byte is the absent Ironwood bundle; before it is the empty
@@ -444,23 +472,35 @@ fn an_approval_signs_only_the_request_it_reviewed() {
     others.push(
         PqTransparentRequest::new(
             RequestId::new([10; 32]),
-            ACCOUNT.network,
-            ACCOUNT.commitment,
+            NetworkId::Testnet,
+            COMMITMENT,
             &unsigned.pczt,
             &[&unsigned.funding[0]],
         )
         .unwrap(),
     );
+    // The same transaction without the claim that its change is ours.
+    let mut unclaimed = wallet.payment().unwrap();
+    unclaimed.outputs[1].origin = None;
+    let unclaimed = export(&wallet.build(&unclaimed).unwrap());
+    assert!(!accept(&unclaimed).outputs()[1].is_claimed_change());
+    others.push(unclaimed);
     for request in &others {
         accept(request);
         assert_eq!(
-            sign(wallet.seed(), ACCOUNT, request, approved).unwrap_err(),
+            sign(wallet.seed(), account(), request, approved).unwrap_err(),
             PqError::ReviewChanged
         );
     }
     // Another seed refuses the approved request itself.
     assert_eq!(
-        sign(other_wallet().seed(), ACCOUNT, &export(&unsigned), approved).unwrap_err(),
+        sign(
+            other_wallet().seed(),
+            account(),
+            &export(&unsigned),
+            approved
+        )
+        .unwrap_err(),
         PqError::KeyOrigin
     );
 }
@@ -472,14 +512,14 @@ fn no_mutated_request_matches_the_original_approval() {
     let original = accept(&export(&unsigned)).hash();
     for length in 1..unsigned.pczt.len() {
         let cut = request(&unsigned.pczt[..length], &unsigned.funding[0]);
-        assert!(review(wallet.seed(), ACCOUNT, &cut).is_err(), "{length}");
+        assert!(review(account(), &cut).is_err(), "{length}");
     }
     for at in 0..unsigned.pczt.len() {
         for bit in [0x01, 0x80] {
             let mut pczt = unsigned.pczt.clone();
             pczt[at] ^= bit;
             let changed = request(&pczt, &unsigned.funding[0]);
-            if let Ok(review) = review(wallet.seed(), ACCOUNT, &changed) {
+            if let Ok(review) = review(account(), &changed) {
                 assert_ne!(review.hash(), original, "{at}");
             }
         }
@@ -488,7 +528,7 @@ fn no_mutated_request_matches_the_original_approval() {
         let mut funding = unsigned.funding[0].clone();
         funding[at] ^= 1;
         let changed = request(&unsigned.pczt, &funding);
-        if let Ok(review) = review(wallet.seed(), ACCOUNT, &changed) {
+        if let Ok(review) = review(account(), &changed) {
             assert_ne!(review.hash(), original, "{at}");
         }
     }

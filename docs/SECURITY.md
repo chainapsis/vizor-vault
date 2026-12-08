@@ -721,15 +721,35 @@ contract, with its own file, pending marker and native policy. Changing either
 setting never changes the other. Only a
 [post-quantum request](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
 uses this setting, and a fault reading it never refuses an ordinary request.
-That request captures the native claim before review and rechecks it before
-signing and before returning a response, so turning it off refuses with
-`PqTransparentSigningDisabled` (`31`) even after review.
+With the setting off, the first scanned frame is refused with
+`PqTransparentSigningDisabled` (`31`). The request captures the native claim
+before review and rechecks it at approval, before signing and before returning a
+response, so turning it off refuses with `31` even after review.
 
 Signing is limited to Testnet because upstream key derivation is provisional.
-Rust refuses Mainnet at review and again at signing. Unlike a signing round,
-the review needs the seed, because no account data names a post-quantum key: a
-native route must authorize before it can show the review. Post-quantum types
-and dependencies stay inside `vault-pq`.
+Rust refuses Mainnet at scan, review and signing. The round owner carries the
+request, so its session, lease, expiry, cancellation, privacy cover, cleanup and
+response rules are those of a signing round, and native code cannot tell the two
+apart. Post-quantum types and dependencies stay inside `vault-pq`, `vault-store`
+and the post-quantum modules of `vault-mobile`.
+
+An ordinary review shows only ownership it has verified. This review cannot: no
+account data names a post-quantum key, so ownership needs the seed, and opening
+the seed before the review would mean authenticating twice. Instead:
+
+- Review runs every check that needs no seed. An output that carries a key
+  origin is the host's claim that the account owns it. Every output is shown
+  with its full address and amount, claimed or not; none is hidden or summed
+  into change. A claimed one is labeled as returning to the account, never as
+  verified.
+- The approved review hash commits to the whole request and to each label.
+- Signing, after authentication, repeats every check, requires the same hash,
+  and re-derives the key of the spent coin and of every claimed output. One
+  false claim refuses the request before any signature exists.
+
+So no signature exists for a review that showed something untrue. A host can
+make the user approve a request that is then refused; it cannot make the vault
+sign one whose labels are false.
 
 ### Receive-address verification
 

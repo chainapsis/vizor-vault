@@ -187,6 +187,7 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
         30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+        31 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
         1 -> VaultFailureCode.INVALID_INPUT
         2 -> VaultFailureCode.NATIVE
         3 -> VaultFailureCode.BINDING_MISMATCH

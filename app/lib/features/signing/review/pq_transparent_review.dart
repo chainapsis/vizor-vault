@@ -1,0 +1,116 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/accessibility/vault_identified_semantics.dart';
+import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/review_parts.dart';
+import '../../../core/design/widgets/vault_components.dart'
+    show VaultCautionCard;
+import '../../../core/review/native_signing_round_review.dart';
+import '../../../core/review/review_format.dart';
+import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import 'review_route.dart';
+
+/// An experimental post-quantum payment, from immutable native facts.
+///
+/// Every output has its own address here, unlike an ordinary payment's change:
+/// this review cannot prove which outputs are ours, so it hides none of them.
+class PqTransparentReview extends StatelessWidget {
+  const PqTransparentReview({
+    super.key,
+    required this.review,
+    required this.walletName,
+    this.isPassphraseWallet = false,
+    this.connectionWarning,
+  });
+
+  final NativePqTransparentContent review;
+  final String walletName;
+  final bool isPassphraseWallet;
+  final Widget? connectionWarning;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Semantics(
+        container: true,
+        child: const Align(
+          child: KindChip(
+            label: '${ScreenCopy.zcashTestnet} · Experimental',
+            icon: VaultIcons.experimental,
+            tone: ChipTone.warn,
+          ),
+        ),
+      ),
+      VaultIdentifiedSemantics(
+        identifier: VaultSemanticIds.reviewSource,
+        child: ReviewActionAmount(
+          action: review.isMove ? ScreenCopy.youMove : ScreenCopy.youSend,
+          amountZat: review.amountZat,
+          centered: true,
+        ),
+      ),
+      if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
+      ?connectionWarning,
+      if (connectionWarning == null) const SizedBox(height: 24),
+      VaultCautionCard(
+        text:
+            ScreenCopy.recipientPrivacyCaution(
+              review.payments.length,
+              movesSaplingToIronwood: false,
+            ) ??
+            ScreenCopy.retainedPublicInputPrivacy,
+      ),
+      sectionGap,
+      for (final (index, output) in review.outputs.indexed) ...[
+        VaultIdentifiedSemantics(
+          identifier: VaultSemanticIds.reviewOutputSummary(index),
+          child: PayeeCard(
+            kind: output.claimedChange
+                ? ScreenCopy.thisAccount
+                : ScreenCopy.transparentAddress,
+            address: output.address,
+            transparent: true,
+            addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
+            amount: DetailRow(
+              label: output.claimedChange
+                  ? ScreenCopy.backToYou
+                  : ScreenCopy.toRecipient,
+              value: formatZat(output.amountZat),
+            ),
+          ),
+        ),
+        sectionGap,
+      ],
+      Section(
+        children: [
+          const KindRow(
+            ScreenCopy.pqTransparentSigningSetting,
+            caveat: 'Experimental',
+          ),
+          DetailRow(label: ScreenCopy.signingWith, value: walletName),
+          const DetailRow(
+            label: ScreenCopy.networkLabel,
+            value: ScreenCopy.zcashTestnet,
+          ),
+          DetailRow(label: 'Tx fee', value: formatZat(review.feeZat)),
+          if (review.feeAboveStandard) const NetworkFeeWarning(),
+          DetailRow(
+            label: 'Expires at block',
+            value: formatBlockHeight(review.expiryHeight),
+          ),
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewTotalDebit,
+            child: DetailRow(
+              label: 'Total leaving',
+              value: formatZat(review.totalLeavingZat),
+              emphasis: true,
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
+}

@@ -419,8 +419,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_round(
             let Ok(fragment) = std::str::from_utf8(bytes.as_slice()) else {
                 return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
             };
-            if vault_protocol::ur_message_type(fragment)
-                != vault_protocol::UrMessageType::RoundRequest
+            if !vault_protocol::ur_message_type(fragment).is_request()
                 || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
             {
                 return VaultRoundScanResult::error(crate::unsupported_request_status(fragment));

@@ -1389,6 +1389,10 @@ void main() {
           SharedRequestController.oneTimeAddressVerificationDisabledMessage,
         ),
         (
+          'pq_transparent_signing_disabled',
+          SharedRequestController.pqTransparentSigningDisabledMessage,
+        ),
+        (
           'round_continuation_unavailable',
           const ControllerMessage(
             ControllerMessageCode.roundContinuationUnavailable,

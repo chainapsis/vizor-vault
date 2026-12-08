@@ -344,11 +344,15 @@ class PayeeCard extends StatelessWidget {
     required this.transparent,
     this.addressIdentifier,
     this.addressKey,
+    this.amount,
   });
   final String kind, address;
   final bool transparent;
   final String? addressIdentifier;
   final Key? addressKey;
+
+  /// What this address receives, where a review lists several.
+  final DetailRow? amount;
 
   @override
   Widget build(BuildContext context) => Section(
@@ -364,6 +368,7 @@ class PayeeCard extends StatelessWidget {
           child: AddressBlock(address),
         ),
       ),
+      ?amount,
     ],
   );
 }

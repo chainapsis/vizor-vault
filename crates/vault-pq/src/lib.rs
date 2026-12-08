@@ -6,6 +6,10 @@
 //!
 //! Review and signing run the same checks over the same request bytes. A review
 //! commits to the whole request; signing recomputes it and refuses any difference.
+//!
+//! Review has no seed, so it cannot prove that a key belongs to this account. It
+//! reports such claims as claims. Signing proves every one of them before it
+//! signs, so no signature exists for a review that showed a false claim.
 
 mod preflight;
 
@@ -23,8 +27,7 @@ use vault_protocol::{
     pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},
 };
 use zakura_pq_keys::{
-    PQ_KEY_WINDOW, PQ_PUBLIC_KEY_BYTES, PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqSignRequest,
-    PqSigner as _, SeedPqSigner,
+    PQ_KEY_WINDOW, PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqSignRequest, PqSigner as _, SeedPqSigner,
 };
 use zcash_address::{
     ToAddress as _, ZcashAddress,
@@ -43,6 +46,9 @@ const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v1\0";
 const MAX_EXPIRY_HEIGHT: u64 = 499_999_999;
 /// The wallet sends this constant; upstream derivation no longer reads it.
 const DERIVATION_VERSION: u8 = 1;
+/// ZIP-317's fee for the one input: 53 logical actions, the input's signed size
+/// in 150-byte units. The most outputs this crate admits cost less than that.
+const CONVENTIONAL_FEE: u64 = 53 * 5_000;
 
 /// Why a request was refused. Carries no request data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -79,11 +85,12 @@ pub enum PqError {
     Signing,
 }
 
-/// The signing account, derived by the caller from the same seed it passes.
-#[derive(Clone, Copy, Debug)]
+/// The signing account. Review takes it from viewing data; signing from the seed.
+#[derive(Clone, Copy)]
 pub struct PqAccount {
     pub network: NetworkId,
     pub commitment: AccountCommitment,
+    pub seed_fingerprint: [u8; 32],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +105,7 @@ pub struct PqReviewOutput {
     kind: PqOutputKind,
     address: String,
     value: u64,
-    change: bool,
+    claimed_change: bool,
 }
 
 impl PqReviewOutput {
@@ -115,9 +122,10 @@ impl PqReviewOutput {
         self.value
     }
 
-    /// Whether this seed derives the key that owns the output.
-    pub const fn is_change(&self) -> bool {
-        self.change
+    /// Whether the host claims that this account owns the output. A review cannot
+    /// prove it; signing refuses the request if it is false.
+    pub const fn is_claimed_change(&self) -> bool {
+        self.claimed_change
     }
 }
 
@@ -148,7 +156,7 @@ impl PqReview {
         self.input_value
     }
 
-    /// Every output in transaction order, change included.
+    /// Every output in transaction order, claimed change included.
     pub fn outputs(&self) -> &[PqReviewOutput] {
         &self.outputs
     }
@@ -156,6 +164,11 @@ impl PqReview {
     /// The spent value less every output.
     pub const fn fee(&self) -> u64 {
         self.fee
+    }
+
+    /// Display-only; never refuses a request.
+    pub const fn fee_above_standard(&self) -> bool {
+        self.fee > CONVENTIONAL_FEE
     }
 
     pub const fn expiry_height(&self) -> u32 {
@@ -168,34 +181,29 @@ impl PqReview {
     }
 }
 
-/// Checks a request and describes it for approval. Makes no signature.
-pub fn review(
-    seed: &[u8],
-    account: PqAccount,
-    request: &PqTransparentRequest,
-) -> Result<PqReview, PqError> {
-    admit(account, request)?;
-    let seed = SecretVec::new(seed.to_vec());
-    Ok(check(&seed, request)?.review)
+/// Checks a request without the seed and describes it for approval.
+pub fn review(account: PqAccount, request: &PqTransparentRequest) -> Result<PqReview, PqError> {
+    Ok(check(&account, request)?.review)
 }
 
-/// Repeats every check, requires the result to be the approved review, then
-/// signs. The signature is verified before it is returned.
+/// Repeats every check, requires the result to be the approved review, proves
+/// every ownership claim in it, then signs. The signature is verified before it
+/// is returned.
 pub fn sign(
     seed: &[u8],
     account: PqAccount,
     request: &PqTransparentRequest,
     approved: ReviewHash,
 ) -> Result<PqTransparentResponse, PqError> {
-    admit(account, request)?;
-    let seed = SecretVec::new(seed.to_vec());
-    let checked = check(&seed, request)?;
+    let checked = check(&account, request)?;
     if checked.review.hash != approved {
         return Err(PqError::ReviewChanged);
     }
+    let seed = SecretVec::new(seed.to_vec());
+    prove_ownership(&seed, &account, &checked)?;
     let signed = signer(&seed)?
         .sign(&[PqSignRequest {
-            origin: checked.key,
+            origin: checked.input.key,
             message: checked.message.digest.to_vec(),
             ctx: checked.message.context.to_vec(),
         }])
@@ -219,8 +227,8 @@ pub fn sign(
     PqTransparentResponse::new(request, vec![signature]).map_err(|_| PqError::Signing)
 }
 
-/// Runs before the seed is copied or any transaction byte is read.
-fn admit(account: PqAccount, request: &PqTransparentRequest) -> Result<(), PqError> {
+/// Runs before any transaction byte is read.
+fn admit(account: &PqAccount, request: &PqTransparentRequest) -> Result<(), PqError> {
     if account.network != NetworkId::Testnet || request.network() != NetworkId::Testnet {
         return Err(PqError::WrongNetwork);
     }
@@ -267,13 +275,21 @@ struct SigningMessage {
     context: &'static [u8],
 }
 
+/// What the host says about a coin: that this account's key owns it.
+struct Claim {
+    key: PqKeyOrigin,
+    commitment: [u8; 32],
+}
+
 struct Checked {
     review: PqReview,
-    key: PqKeyOrigin,
+    input: Claim,
+    change: Vec<Claim>,
     message: SigningMessage,
 }
 
-fn check(seed: &SecretVec<u8>, request: &PqTransparentRequest) -> Result<Checked, PqError> {
+fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked, PqError> {
+    admit(account, request)?;
     let preflight = preflight::pczt(request.pczt())?;
     let target = Nu8Testnet.target()?;
     if preflight.expiry_height == 0 || preflight.expiry_height > MAX_EXPIRY_HEIGHT {
@@ -302,13 +318,11 @@ fn check(seed: &SecretVec<u8>, request: &PqTransparentRequest) -> Result<Checked
     pczt.verify_spent_coins(&funding)
         .map_err(|_| PqError::Funding)?;
 
-    let mut keys = OwnKeys::new(seed)?;
-    let (key, public_key) = keys.derive(input.key_origin().ok_or(PqError::KeyOrigin)?)?;
-    if commitment(&public_key)? != *input.coin().commitment() {
-        return Err(PqError::NotOwned);
-    }
-    let input_value = input.coin().value().into_u64();
-    let outputs = outputs(&pczt, &mut keys, key.index)?;
+    let spent = input.coin();
+    let origin = input.key_origin().ok_or(PqError::KeyOrigin)?;
+    let claim = claim(account, origin, *spent.commitment())?;
+    let input_value = spent.value().into_u64();
+    let (outputs, change) = outputs(&pczt, account, claim.key.index)?;
     let fee = outputs
         .iter()
         .try_fold(input_value, |left, output| left.checked_sub(output.value))
@@ -319,7 +333,7 @@ fn check(seed: &SecretVec<u8>, request: &PqTransparentRequest) -> Result<Checked
     let expiry_height = u32::from(pczt.expiry_height());
 
     let message = signing_message(&mut pczt, &funding)?;
-    if message.public_key != public_key {
+    if commitment(&message.public_key)? != claim.commitment {
         return Err(PqError::NotOwned);
     }
     let mut review = PqReview {
@@ -332,7 +346,8 @@ fn check(seed: &SecretVec<u8>, request: &PqTransparentRequest) -> Result<Checked
     review.hash = review_hash(request, &review, &message)?;
     Ok(Checked {
         review,
-        key,
+        input: claim,
+        change,
         message,
     })
 }
@@ -385,72 +400,82 @@ fn funding(request: &PqTransparentRequest) -> Result<Transaction, PqError> {
     Ok(transaction)
 }
 
-fn commitment(public_key: &[u8; PQ_PUBLIC_KEY_BYTES]) -> Result<[u8; 32], PqError> {
+fn commitment(public_key: &[u8]) -> Result<[u8; 32], PqError> {
     single_key::commitment(ParameterSet::Bonsai, public_key).map_err(|_| PqError::Signing)
 }
 
-/// Re-derives the keys that key origins name. An origin is a claim by the host;
-/// only a key derived here proves ownership.
-struct OwnKeys<'a> {
-    seed: &'a SecretVec<u8>,
-    fingerprint: [u8; 32],
-    derived: Vec<(PqKeyIndex, [u8; PQ_PUBLIC_KEY_BYTES])>,
-}
-
-impl<'a> OwnKeys<'a> {
-    fn new(seed: &'a SecretVec<u8>) -> Result<Self, PqError> {
-        let fingerprint = SeedFingerprint::from_seed(seed.expose_secret())
-            .ok_or(PqError::Signing)?
-            .to_bytes();
-        Ok(Self {
-            seed,
-            fingerprint,
-            derived: Vec::new(),
-        })
+/// Accepts a key origin that names a key this account could derive.
+fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Result<Claim, PqError> {
+    let policy = PqKeyPolicy::first_slice();
+    if *origin.seed_fingerprint() != account.seed_fingerprint
+        || origin.account() != u32::from(AccountId::ZERO)
+        || origin.profile() != policy.profile.code()
+        || origin.derivation_version() != DERIVATION_VERSION
+    {
+        return Err(PqError::KeyOrigin);
     }
-
-    fn derive(
-        &mut self,
-        origin: &KeyOrigin,
-    ) -> Result<(PqKeyOrigin, [u8; PQ_PUBLIC_KEY_BYTES]), PqError> {
-        let policy = PqKeyPolicy::first_slice();
-        if *origin.seed_fingerprint() != self.fingerprint
-            || origin.account() != u32::from(AccountId::ZERO)
-            || origin.profile() != policy.profile.code()
-            || origin.derivation_version() != DERIVATION_VERSION
-        {
-            return Err(PqError::KeyOrigin);
-        }
-        // A key range excludes its end, so the last index cannot be derived.
-        let index = PqKeyIndex::new(origin.key_index())
-            .filter(|index| *index != PqKeyIndex::MAX)
-            .ok_or(PqError::KeyOrigin)?;
-        let key = PqKeyOrigin {
+    // A key range excludes its end, so the last index cannot be derived.
+    let index = PqKeyIndex::new(origin.key_index())
+        .filter(|index| *index != PqKeyIndex::MAX)
+        .ok_or(PqError::KeyOrigin)?;
+    Ok(Claim {
+        key: PqKeyOrigin {
             network: NetworkType::Test,
             account: AccountId::ZERO,
             policy,
             index,
-        };
-        if let Some((_, public_key)) = self.derived.iter().find(|(known, _)| *known == index) {
-            return Ok((key, *public_key));
-        }
-        let public_key = signer(self.seed)?
-            .keygen_public(key.account, policy, index..index.saturating_add(1))
-            .map_err(|_| PqError::Signing)?
-            .first()
-            .ok_or(PqError::Signing)?
-            .public_key;
-        self.derived.push((index, public_key));
-        Ok((key, public_key))
+        },
+        commitment,
+    })
+}
+
+/// Re-derives the key each claim names. Only that proves ownership.
+fn prove_ownership(
+    seed: &SecretVec<u8>,
+    account: &PqAccount,
+    checked: &Checked,
+) -> Result<(), PqError> {
+    let fingerprint = SeedFingerprint::from_seed(seed.expose_secret()).ok_or(PqError::Signing)?;
+    if fingerprint.to_bytes() != account.seed_fingerprint {
+        return Err(PqError::KeyOrigin);
     }
+    let mut proven: Vec<(PqKeyIndex, [u8; 32])> = Vec::new();
+    for Claim {
+        key,
+        commitment: claimed,
+    } in std::iter::once(&checked.input).chain(&checked.change)
+    {
+        let owned = match proven.iter().find(|(index, _)| *index == key.index) {
+            Some((_, owned)) => *owned,
+            None => {
+                let public_key = signer(seed)?
+                    .keygen_public(
+                        key.account,
+                        key.policy,
+                        key.index..key.index.saturating_add(1),
+                    )
+                    .map_err(|_| PqError::Signing)?
+                    .first()
+                    .ok_or(PqError::Signing)?
+                    .public_key;
+                let owned = commitment(&public_key)?;
+                proven.push((key.index, owned));
+                owned
+            }
+        };
+        if owned != *claimed {
+            return Err(PqError::NotOwned);
+        }
+    }
+    Ok(())
 }
 
 fn outputs(
     pczt: &Pczt,
-    keys: &mut OwnKeys<'_>,
+    account: &PqAccount,
     spent: PqKeyIndex,
-) -> Result<Vec<PqReviewOutput>, PqError> {
-    let mut reviewed = Vec::new();
+) -> Result<(Vec<PqReviewOutput>, Vec<Claim>), PqError> {
+    let (mut reviewed, mut change) = (Vec::new(), Vec::new());
     for output in pczt.transparent().outputs() {
         let address = match TransparentAddress::from_script_pubkey(output.script_pubkey())
             .ok_or(PqError::Unsupported)?
@@ -474,22 +499,20 @@ fn outputs(
             kind: PqOutputKind::Transparent,
             address,
             value: output.value().into_u64(),
-            change: false,
+            claimed_change: false,
         });
     }
     for output in pczt.pq_transparent().outputs() {
         let paid = output.txout();
         let ParameterSet::Bonsai = paid.parameters();
         if let Some(origin) = output.key_origin() {
-            let (key, public_key) = keys.derive(origin)?;
-            if commitment(&public_key)? != *paid.commitment() {
-                return Err(PqError::NotOwned);
-            }
+            let claim = claim(account, origin, *paid.commitment())?;
             // A restored wallet looks only this far past a funded key, so change
-            // sent further would be hidden here and lost on restore.
-            if key.index > spent.saturating_add(PQ_KEY_WINDOW) {
+            // sent further would be lost on restore.
+            if claim.key.index > spent.saturating_add(PQ_KEY_WINDOW) {
                 return Err(PqError::KeyOrigin);
             }
+            change.push(claim);
         }
         reviewed.push(PqReviewOutput {
             kind: PqOutputKind::PqTransparent,
@@ -498,13 +521,13 @@ fn outputs(
                 PqReceiver::new(PqScheme::Bonsai, *paid.commitment()),
             ),
             value: paid.value().into_u64(),
-            change: output.key_origin().is_some(),
+            claimed_change: output.key_origin().is_some(),
         });
     }
     if reviewed.iter().any(|output| output.value == 0) {
         return Err(PqError::Amounts);
     }
-    Ok(reviewed)
+    Ok((reviewed, change))
 }
 
 /// Upstream computes the digest from the transaction's effects. Declining to
@@ -542,7 +565,7 @@ fn review_hash(
     hash.update(review.expiry_height.to_be_bytes());
     hash.update(length(review.outputs.len())?.to_be_bytes());
     for output in &review.outputs {
-        hash.update([output.kind as u8, u8::from(output.change)]);
+        hash.update([output.kind as u8, u8::from(output.claimed_change)]);
         hash.update(output.value.to_be_bytes());
         hash.update(length(output.address.len())?.to_be_bytes());
         hash.update(output.address.as_bytes());

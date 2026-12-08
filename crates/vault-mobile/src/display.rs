@@ -7,8 +7,8 @@ use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
-    Message, NetworkId, UrFragmentEncoder, UrMessageType, pq_transparent::PqTransparentResponse,
-    signing_round::SigningRoundResponse,
+    Message, NetworkId, ReviewHash, UrFragmentEncoder, UrMessageType,
+    pq_transparent::PqTransparentResponse, signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -216,18 +216,6 @@ fn account_density_frames(
     ])
 }
 
-fn signing_round_encoder(
-    response: &SigningRoundResponse,
-) -> Result<UrFragmentEncoder, StableError> {
-    let encoder =
-        UrFragmentEncoder::for_signing_round_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
-            .map_err(|_| StableError::TransportLimit)?;
-    if encoder.fragment_count() > MAX_SIGNING_ROUND_RESPONSE_FRAMES {
-        return Err(StableError::TransportLimit);
-    }
-    Ok(encoder)
-}
-
 fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
     let qr = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)
         .map_err(|_| StableError::TransportLimit)?;
@@ -246,6 +234,9 @@ fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableE
     })
 }
 
+/// One response's fragments of at most the given size.
+type ResponseEncoder<'a> = &'a dyn Fn(usize) -> Result<UrFragmentEncoder, vault_protocol::Error>;
+
 pub(crate) fn signing_round_response_geometry(
     response: &SigningRoundResponse,
 ) -> Result<SigningRoundResponseGeometry, StableError> {
@@ -254,8 +245,34 @@ pub(crate) fn signing_round_response_geometry(
         .map_err(|_| StableError::TransportLimit)?;
     let canonical_bytes = canonical.len();
     drop(canonical);
-    let mut encoder = signing_round_encoder(response)?;
+    response_geometry(canonical_bytes, &|size| {
+        UrFragmentEncoder::for_signing_round_response(response, size)
+    })
+}
+
+/// Geometry of a post-quantum response, under the signing-round display limits.
+pub(crate) fn pq_transparent_response_geometry(
+    response: &PqTransparentResponse,
+) -> Result<SigningRoundResponseGeometry, StableError> {
+    let canonical_bytes = response
+        .encode()
+        .map_err(|_| StableError::TransportLimit)?
+        .len();
+    response_geometry(canonical_bytes, &|size| {
+        UrFragmentEncoder::for_pq_transparent_response(response, size)
+    })
+}
+
+fn response_geometry(
+    canonical_bytes: usize,
+    encoder: ResponseEncoder<'_>,
+) -> Result<SigningRoundResponseGeometry, StableError> {
+    let mut encoder =
+        encoder(SPEND_RESPONSE_FRAGMENT_BYTES).map_err(|_| StableError::TransportLimit)?;
     let fragment_count = encoder.fragment_count();
+    if fragment_count > MAX_SIGNING_ROUND_RESPONSE_FRAMES {
+        return Err(StableError::TransportLimit);
+    }
     let mut max_side = 0usize;
     let mut qr_payload_bytes = 0usize;
     for _ in 0..fragment_count {
@@ -306,40 +323,29 @@ pub(crate) fn signing_round_response_display(
     Ok(Zeroizing::new(bytes))
 }
 
-/// Geometry of a post-quantum response, under the signing-round display limits.
-pub(crate) fn pq_transparent_response_geometry(
+/// Describes a post-quantum response as the one round of its own operation.
+pub(crate) fn pq_transparent_response_display(
     response: &PqTransparentResponse,
-) -> Result<SigningRoundResponseGeometry, StableError> {
-    let canonical_bytes = response
-        .encode()
-        .map_err(|_| StableError::TransportLimit)?
-        .len();
-    let mut encoder =
-        UrFragmentEncoder::for_pq_transparent_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
-            .map_err(|_| StableError::TransportLimit)?;
-    let fragment_count = encoder.fragment_count();
-    if canonical_bytes > MAX_SIGNING_ROUND_RESPONSE_BYTES
-        || fragment_count > MAX_SIGNING_ROUND_RESPONSE_FRAMES
-    {
-        return Err(StableError::TransportLimit);
-    }
-    let mut geometry = SigningRoundResponseGeometry {
-        canonical_bytes,
-        fragment_count,
-        max_side: 0,
-        qr_payload_bytes: 0,
+    review: ReviewHash,
+    geometry: SigningRoundResponseGeometry,
+) -> Result<Zeroizing<Vec<u8>>, StableError> {
+    let request_digest = hex::encode(response.request_digest().as_bytes());
+    let display = SigningRoundResponseDisplay {
+        ok: true,
+        kind: "signingRoundResponse",
+        protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
+        operation_id: hex::encode(response.request_id().as_bytes()),
+        round_index: 0,
+        round_digest: request_digest.clone(),
+        aggregate_review_hash: hex::encode(review.as_bytes()),
+        accepted_prefix_digest: request_digest,
+        item_count: 1,
+        canonical_bytes: geometry.canonical_bytes,
+        frame_count: geometry.fragment_count,
+        max_side: geometry.max_side,
     };
-    for _ in 0..fragment_count {
-        let fragment = Zeroizing::new(
-            encoder
-                .next_fragment()
-                .map_err(|_| StableError::TransportLimit)?,
-        );
-        let frame = signing_round_qr_frame(&fragment)?;
-        geometry.max_side = geometry.max_side.max(frame.side);
-        geometry.qr_payload_bytes += frame.modules.len() + std::mem::size_of::<QrFrame>();
-    }
-    Ok(geometry)
+    let bytes = bounded_output_with_limit(&display, MAX_DISPLAY_BYTES)?;
+    Ok(Zeroizing::new(bytes))
 }
 
 /// Maps an indexed display slot to its cycle without changing the primary
@@ -370,10 +376,29 @@ pub(crate) fn signing_round_response_frame(
     expected: SigningRoundResponseGeometry,
     index: usize,
 ) -> Result<SigningRoundQrFrame, StableError> {
+    response_frame(expected, index, &|size| {
+        UrFragmentEncoder::for_signing_round_response(response, size)
+    })
+}
+
+pub(crate) fn pq_transparent_response_frame(
+    response: &PqTransparentResponse,
+    expected: SigningRoundResponseGeometry,
+    index: usize,
+) -> Result<SigningRoundQrFrame, StableError> {
+    response_frame(expected, index, &|size| {
+        UrFragmentEncoder::for_pq_transparent_response(response, size)
+    })
+}
+
+fn response_frame(
+    expected: SigningRoundResponseGeometry,
+    index: usize,
+    encoder: ResponseEncoder<'_>,
+) -> Result<SigningRoundQrFrame, StableError> {
     let (piece_size, count, index) = signing_round_response_slot(expected.canonical_bytes, index)
         .ok_or(StableError::InvalidInput)?;
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(response, piece_size)
-        .map_err(|_| StableError::TransportLimit)?;
+    let mut encoder = encoder(piece_size).map_err(|_| StableError::TransportLimit)?;
     if encoder.fragment_count() != count {
         return Err(StableError::TransportLimit);
     }

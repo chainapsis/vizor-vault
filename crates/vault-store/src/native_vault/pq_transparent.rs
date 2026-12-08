@@ -1,9 +1,10 @@
 //! Seed access for experimental post-quantum transparent signing.
 //!
-//! Unlike a signing round, the review itself needs the seed: no account data
-//! names a post-quantum key, so each one is re-derived where it is checked.
+//! The review runs on the selected viewing identity alone. No account data names
+//! a post-quantum key, so the review reports ownership as the host's claim and
+//! signing re-derives each claimed key from the seed before it signs.
 
-use super::{TemporaryAccountExport, VaultError, VaultMaterial};
+use super::{VaultError, VaultMaterial, VaultProcessViewingIdentity};
 use crate::passphrase::NativePassphrase;
 use vault_protocol::{
     NetworkId, ReviewHash,
@@ -15,39 +16,40 @@ pub use vault_pq::{PqError, PqOutputKind, PqReview, PqReviewOutput};
 #[derive(Debug, PartialEq, Eq)]
 pub enum VaultPqError {
     Material(VaultError),
+    IdentityMismatch,
     Request(PqError),
 }
 
-impl VaultMaterial {
-    /// Checks one request and describes it for approval. Makes no signature.
+impl VaultProcessViewingIdentity {
+    /// Checks one request without the seed and describes it for approval.
     pub fn review_pq_transparent(
         &self,
-        passphrase: Option<&NativePassphrase>,
         request: &PqTransparentRequest,
-    ) -> Result<PqReview, VaultPqError> {
-        self.with_pq_seed(passphrase, |seed, account| {
-            vault_pq::review(seed, account, request)
-        })
+    ) -> Result<PqReview, PqError> {
+        vault_pq::review(self.pq_account(), request)
     }
 
-    /// Repeats every check, then signs exactly the approved review.
+    fn pq_account(&self) -> vault_pq::PqAccount {
+        vault_pq::PqAccount {
+            network: self.binding.network,
+            commitment: self.binding.account_commitment,
+            seed_fingerprint: self.binding.seed_fingerprint,
+        }
+    }
+}
+
+impl VaultMaterial {
+    /// Repeats every check, proves every ownership claim, then signs exactly the
+    /// approved review. The freshly derived identity must match the caller's
+    /// current native authorization claim.
     pub fn sign_pq_transparent(
         self,
         passphrase: Option<&NativePassphrase>,
+        authorized_identity: &VaultProcessViewingIdentity,
         request: &PqTransparentRequest,
         approved: ReviewHash,
     ) -> Result<PqTransparentResponse, VaultPqError> {
-        self.with_pq_seed(passphrase, |seed, account| {
-            vault_pq::sign(seed, account, request, approved)
-        })
-    }
-
-    fn with_pq_seed<T>(
-        &self,
-        passphrase: Option<&NativePassphrase>,
-        operation: impl FnOnce(&[u8], vault_pq::PqAccount) -> Result<T, PqError>,
-    ) -> Result<T, VaultPqError> {
-        // Mainnet is refused before a seed exists, as well as by the operation.
+        // Mainnet is refused before a seed exists, as well as by the signer.
         if self.network != NetworkId::Testnet {
             return Err(VaultPqError::Request(PqError::WrongNetwork));
         }
@@ -56,14 +58,13 @@ impl VaultMaterial {
             None => self.seed(),
         }
         .map_err(VaultPqError::Material)?;
-        let export = TemporaryAccountExport::new(
-            self.account_export_from_seed(seed.as_slice())
-                .map_err(VaultPqError::Material)?,
-        );
-        let account = vault_pq::PqAccount {
-            network: export.export().network,
-            commitment: export.export().account_commitment,
-        };
-        operation(seed.as_slice(), account).map_err(VaultPqError::Request)
+        let identity = self
+            .process_viewing_identity_from_seed(seed.as_slice())
+            .map_err(VaultPqError::Material)?;
+        if !authorized_identity.matches(&identity) {
+            return Err(VaultPqError::IdentityMismatch);
+        }
+        vault_pq::sign(seed.as_slice(), identity.pq_account(), request, approved)
+            .map_err(VaultPqError::Request)
     }
 }

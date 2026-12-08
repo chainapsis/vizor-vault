@@ -52,6 +52,7 @@ fn claimed_lengths_reserve_no_more_than_the_request_limit() {
     let account = vault_pq::PqAccount {
         network: NetworkId::Testnet,
         commitment: AccountCommitment::new([7; 32]),
+        seed_fingerprint: wallet.origin(0).unwrap().seed_fingerprint,
     };
     let funding = &unsigned.funding[0];
     let review = |funding: &[u8]| {
@@ -64,7 +65,7 @@ fn claimed_lengths_reserve_no_more_than_the_request_limit() {
         )
         .unwrap();
         LARGEST.store(0, Ordering::Relaxed);
-        let accepted = vault_pq::review(wallet.seed(), account, &request).is_ok();
+        let accepted = vault_pq::review(account, &request).is_ok();
         (accepted, LARGEST.load(Ordering::Relaxed))
     };
     assert!(review(funding).0);

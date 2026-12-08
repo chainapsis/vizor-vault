@@ -30,6 +30,7 @@ import '../../../app/storage/vault_problem_details.dart'
 import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/qr/widgets/lazy_qr_frame_player.dart';
 import '../review/payment_details_screen.dart';
+import '../review/pq_transparent_review.dart';
 import '../review/round_details_screen.dart';
 import '../review/payment_collection_review.dart';
 import '../../scanning/widgets/qr_camera.dart';
@@ -674,6 +675,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
+      final pqTransparent = roundReview?.pqTransparent;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
@@ -715,7 +717,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final addedReviewDesign =
           !showingResponse &&
           specialReview == null &&
-          roundReview?.isPayment == true;
+          (pqTransparent != null || roundReview?.isPayment == true);
       final familyReview = fidelityReview || addedReviewDesign;
       final currentPresentation =
           !showingResponse && !(designedReview || addedReviewDesign);
@@ -730,7 +732,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final shielding = roundShielding;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
-      final internalMove = roundReview?.allMembersInternalMove ?? false;
+      final internalMove =
+          pqTransparent?.isMove ?? roundReview?.allMembersInternalMove ?? false;
       final linkedInternalMove =
           roundReview?.isPayment == true &&
           roundReview!.intermediates.isNotEmpty &&
@@ -749,6 +752,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
+          pqTransparent?.amountZat ??
           (roundReview?.isPayment == true
               ? roundShielding
                     ? roundReview!.shieldedValueIncreaseZat
@@ -796,7 +800,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       (sum, member) =>
                           sum + member.review.review.paymentDestinations.length,
                     )
-                  : presentationReview?.paymentDestinations.length ?? 1),
+                  : pqTransparent?.payments.length ??
+                        presentationReview?.paymentDestinations.length ??
+                        1),
             );
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
@@ -1216,6 +1222,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 ),
                                               ),
                                             )
+                                          else if (pqTransparent != null)
+                                            PqTransparentReview(
+                                              review: pqTransparent,
+                                              walletName: _reviewWalletName,
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
+                                              connectionWarning:
+                                                  widget.connectionWarning,
+                                            )
                                           else if (collection != null)
                                             PaymentCollectionReview(
                                               connectionWarning:
@@ -1556,6 +1571,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+      SharedRequestController.pqTransparentSigningDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
       SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
@@ -1593,7 +1609,8 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     );
   }
   if (message ==
-      SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
+          SharedRequestController.oneTimeAddressVerificationDisabledMessage ||
+      message == SharedRequestController.pqTransparentSigningDisabledMessage) {
     return (icon: VaultGlyph.flask, title: ScreenCopy.experimentalFeatureIsOff);
   }
   if (message == SharedRequestController.cleanupMessage) {

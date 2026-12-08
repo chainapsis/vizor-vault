@@ -8,7 +8,7 @@ mod export_api;
 mod native_api;
 mod one_time_policy;
 mod phrase_api;
-pub mod pq_transparent_api;
+mod pq_transparent_api;
 mod pq_transparent_policy;
 mod qr_lifetime;
 mod round_abi;
@@ -86,9 +86,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use vault_core::AccountContext;
-#[cfg(test)]
-use vault_protocol::UrMessageType;
-use vault_protocol::{Message, NetworkId};
+use vault_protocol::{Message, NetworkId, UrMessageType};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
@@ -124,7 +122,9 @@ pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
 }
 
 /// Classifies a bounded ASCII typed-UR header without reading its body.
-/// Unknown protocol-namespace types return 8 for local update guidance.
+/// A post-quantum message has the type of the round message in the same role:
+/// one native route carries both. Unknown protocol-namespace types return 8 for
+/// local update guidance.
 /// Other unknown or malformed headers return zero.
 ///
 /// # Safety
@@ -161,14 +161,11 @@ pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
         }
     }
     let kind = vault_protocol::ur_message_type_bytes(bytes);
-    // No native route adopts the post-quantum families yet, so they keep the
-    // update guidance of any other family this build cannot scan.
-    if (kind == vault_protocol::UrMessageType::Unknown || kind.is_pq_transparent())
-        && vault_protocol::is_protocol_ur_type_bytes(bytes)
-    {
-        8
-    } else {
-        kind as u32
+    match kind {
+        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => 8,
+        UrMessageType::PqRequest => UrMessageType::RoundRequest as u32,
+        UrMessageType::PqResponse => UrMessageType::RoundResponse as u32,
+        kind => kind as u32,
     }
 }
 
@@ -835,11 +832,11 @@ mod tests {
             unsupported_request_status("ur:vv-future/body"),
             VaultNativeStatus::UnsupportedVersion
         );
-        for frame in ["ur:vv-pq-request/body", "ur:vv-pq-response/body"] {
-            assert_eq!(native_ur_message_type(frame.as_bytes()), 8);
+        for (frame, expected) in [("ur:vv-pq-request/body", 4), ("ur:vv-pq-response/body", 5)] {
+            assert_eq!(native_ur_message_type(frame.as_bytes()), expected);
             assert_eq!(
                 unsupported_request_status(frame),
-                VaultNativeStatus::UnsupportedVersion
+                VaultNativeStatus::UnsupportedRequest
             );
         }
         for frame in [

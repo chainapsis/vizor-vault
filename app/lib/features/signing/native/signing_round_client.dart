@@ -43,6 +43,7 @@ const _stableErrorCodes = {
   'orchard_inflow',
   'sapling_new_funds',
   'one_time_address_verification_disabled',
+  'pq_transparent_signing_disabled',
   'consensus_branch_expiry',
   'expiry_out_of_range',
 };
@@ -894,7 +895,8 @@ QrLifetime _lifetime(Object? value) => QrLifetime.fromNative(value);
 String? _platformErrorCode(String value) {
   if (value == 'unsupported_request' ||
       value == 'unsupported_version' ||
-      value == 'one_time_address_verification_disabled') {
+      value == 'one_time_address_verification_disabled' ||
+      value == 'pq_transparent_signing_disabled') {
     return value;
   }
   if (!value.startsWith('vault_')) return null;

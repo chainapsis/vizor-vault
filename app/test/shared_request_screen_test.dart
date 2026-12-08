@@ -1126,6 +1126,13 @@ void main() {
         ScreenCopy.oneTimeOffRefusal,
         true,
       ),
+      (
+        'pq-transparent-off',
+        'pq_transparent_signing_disabled',
+        ResultTone.warn,
+        ScreenCopy.pqTransparentOffRefusal,
+        true,
+      ),
     ]) {
       testWidgets('refusal $scenario at ${viewport.name}', (tester) async {
         final service = RecordingSharedSpendService();

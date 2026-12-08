@@ -949,6 +949,51 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseRustSchemaTwoRound(review, binding: fixture.binding))
   }
 
+  func testPaymentRoundAcceptsAPostQuantumMemberWithoutReadingItsOutputs() {
+    let fixture = rustSchemaTwoRoundFixture()
+    let digest = String(repeating: "ab", count: 32)
+    func parse(_ outputs: [[String: Any]]) -> IOSSigningRoundReview? {
+      let member: [String: Any] = [
+        "schema_version": 3, "kind": "pq_transparent", "network": "testnet",
+        "account_commitment": digest, "expiry_height": 5_000_100,
+        "input_zat": 1_500_000, "fee_zat": 265_000, "fee_above_standard": false,
+        "change_index_unusual": false, "inputs": [Any](),
+        "opaque_zero_outputs": [Any](), "outputs": outputs,
+      ]
+      let content: [String: Any] = [
+        "fee_zat": 265_000, "fee_above_standard": false, "change_index_unusual": false,
+        "total_leaving_zat": 765_000,
+        "pools": [[
+          "pool": "transparent", "input_zat": 1_500_000, "owned_output_zat": 735_000,
+          "external_output_zat": 500_000, "net_zat": "765000",
+        ] as [String: Any]],
+        "verified_intermediates": [Any](),
+        "members": [[
+          "global_ordinal": 0, "change_index_unusual": false, "review": member,
+        ] as [String: Any]],
+      ]
+      let review: [String: Any] = [
+        "schema_version": 2, "profile": "signing_round_v1", "purpose": "payment",
+        "operation_id": digest, "manifest_digest": digest, "round_index": 0,
+        "roundCount": 1, "first_ordinal": 0, "end_ordinal": 1,
+        "expected_prefix_digest": NSNull(), "projected_prefix_digest": digest,
+        "final_round": true, "review_binding": IOSSharedSpendBytes.hex(fixture.binding),
+        "projected_response_geometry": [
+          "canonical_bytes": 7_890, "fragment_count": 20,
+          "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
+        ] as [String: Any],
+        "content": content,
+      ]
+      return parseRustSchemaTwoRound(review, binding: fixture.binding)
+    }
+    let review = parse([
+      ["kind": "transparent", "address": "tm", "amount_zat": 500_000, "claimed_change": false],
+      ["kind": "pq_transparent", "address": "tutest1", "amount_zat": 735_000, "claimed_change": true],
+    ])
+    XCTAssertEqual(review?.operationId, digest)
+    XCTAssertEqual(review?.finalRound, true)
+  }
+
   func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {
     onMain {
       for (status, expected, malformed): (UInt32, IOSVaultFailure, Bool) in [
@@ -959,6 +1004,7 @@ final class SharedSpendTests: XCTestCase {
         (28, .orchardInflow, false), (28, .native, true),
         (29, .saplingNewFunds, false), (29, .native, true),
         (30, .expiryOutOfRange, false), (30, .native, true),
+        (31, .pqTransparentSigningDisabled, false), (31, .native, true),
         (3, .bindingMismatch, false), (9, .storage, false), (99, .native, false)
       ] {
         let id = String(repeating: "a", count: 64)
@@ -1907,6 +1953,7 @@ final class SharedSpendTests: XCTestCase {
         (20, "consensus_branch_expiry"), (30, "expiry_out_of_range"), (21, "one_time_address_verification_disabled"),
         (22, "unsupported_request"), (23, "unsupported_version"),
         (26, "round_continuation_unavailable"), (27, "external_sapling_recipient"), (28, "orchard_inflow"), (29, "sapling_new_funds"),
+        (31, "pq_transparent_signing_disabled"),
       ] {
         let id = String(repeating: status == 22 ? "2" : "3", count: 64)
         let gate = IOSVaultStorageGate()
