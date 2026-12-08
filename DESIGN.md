@@ -671,7 +671,10 @@ accessory row. Clear that floor on window-size changes, closing, zero inset,
 focus exit or inactivity; accept a new settled floor only from keyboard geometry
 reported for the current window size;
 animation overshoot never sets it. Closing reverses from the current painted
-keyboard progress; focus exit and inactivity remove the check immediately. The last
+keyboard progress. A dismissal tap blocks further interaction immediately and
+keeps that closing geometry until the OS finishes. An opted-out recovery-word
+input or inactivity removes the check immediately. Other focus exits also remove
+the check. The last
 action shares the row with the check; a secondary method switch keeps symmetric
 clearance while the primary action above remains full width. Use the app's
 raised 48-point round button and press feedback, with a 0.5-point outline and

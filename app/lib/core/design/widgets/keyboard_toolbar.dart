@@ -29,6 +29,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   bool _active = true;
   bool _updateScheduled = false;
   bool _inputFocused = false;
+  bool _dismissing = false;
   bool _dismissPresented = false;
   double _settledInset = 0;
   Size? _settledWindowSize, _motionWindowSize;
@@ -103,8 +104,15 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
           : editable != null &&
                 !editable.readOnly &&
                 editable.keyboardType != TextInputType.none;
-      if (_inputFocused != inputFocused) {
-        setState(() => _inputFocused = inputFocused);
+      final dismissing =
+          inputFocused || password?.showKeyboardDismissAction == false
+          ? false
+          : _dismissing;
+      if (_inputFocused != inputFocused || _dismissing != dismissing) {
+        setState(() {
+          _inputFocused = inputFocused;
+          _dismissing = dismissing;
+        });
       }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -138,7 +146,11 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         _motion!.progressAt(inset) >= .999;
     // Accessory rows may resize during an ordinary field transfer. A settled
     // control stays in place until focus exits or the keyboard starts closing.
-    if (!_active || !_inputFocused || inset <= 0 || _motion?.endInset == 0) {
+    if (!_active || inset <= 0) _dismissing = false;
+    if (!_active ||
+        (!_inputFocused && !_dismissing) ||
+        inset <= 0 ||
+        _motion?.endInset == 0) {
       _dismissPresented = false;
       _settledInset = 0;
     } else if (settled && _motionWindowSize == media.size) {
@@ -152,11 +164,14 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     final keyboardProgress = _motionWindowSize == media.size
         ? _motion?.progressAt(inset) ?? 0.0
         : 0.0;
-    final eligible = _usesDismiss && _active && _inputFocused;
+    final eligible = _usesDismiss && _active && (_inputFocused || _dismissing);
     return KeyboardDismissScope(
       progress: eligible ? (_dismissPresented ? 1.0 : keyboardProgress) : 0.0,
-      enabled: eligible && _dismissPresented,
-      onDismiss: () => FocusManager.instance.primaryFocus?.unfocus(),
+      enabled: eligible && _inputFocused && !_dismissing && _dismissPresented,
+      onDismiss: () {
+        setState(() => _dismissing = true);
+        FocusManager.instance.primaryFocus?.unfocus();
+      },
       child: KeyboardInsetScope(
         targetInset: _motion?.endInset ?? 0,
         shownInset: _motion?.shownInset ?? 0,

@@ -260,6 +260,17 @@ void main() {
       await tester.tap(_dismiss);
       await tester.pumpAndSettle();
       expect(focus.hasFocus, isFalse);
+      expect(progress(tester), 1, reason: 'Done waits for OS closing travel');
+      expect(
+        tester
+            .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
+            .enabled,
+        isFalse,
+      );
+      await announceKeyboardFrame(tester, startInset: 300, endInset: 0);
+      await inset(tester, 150);
+      expect(progress(tester), closeTo(.5, .001));
+      await inset(tester, 0);
       expect(_dismiss, findsNothing);
       expect(progress(tester), 0);
       expect(
