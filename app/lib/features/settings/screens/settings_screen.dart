@@ -867,8 +867,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: controller.oneTimeAddressVerification.enabled,
                     available: controller.oneTimeAddressVerification.available,
                     changing: controller.oneTimeAddressVerification.changing,
-                    temporarilyBusy:
-                        controller.oneTimeAddressVerification.busy,
+                    temporarilyBusy: controller.oneTimeAddressVerification.busy,
                     iconColor: c.warnInk,
                     onChanged:
                         !controller.busy &&
