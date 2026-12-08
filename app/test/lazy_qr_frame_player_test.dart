@@ -27,17 +27,21 @@ Finder _tooltip(String message) => find.byWidgetPredicate(
 );
 
 class _LoadCall {
-  _LoadCall(this.index);
+  _LoadCall(this.index, {required this.repair});
 
   final int index;
+  final bool repair;
   final completer = Completer<QrFrame>();
 }
 
 class _FakeSource implements QrFrameSource {
-  _FakeSource(this.frameCount);
+  _FakeSource(this.frameCount, {this.hasRepairFrames = false});
 
   @override
   final int frameCount;
+
+  @override
+  final bool hasRepairFrames;
 
   @override
   bool isClosed = false;
@@ -47,8 +51,8 @@ class _FakeSource implements QrFrameSource {
   int maximumActiveLoads = 0;
 
   @override
-  Future<QrFrame> load(int index) {
-    final call = _LoadCall(index);
+  Future<QrFrame> load(int index, {bool repair = false}) {
+    final call = _LoadCall(index, repair: repair);
     calls.add(call);
     activeLoads++;
     if (activeLoads > maximumActiveLoads) maximumActiveLoads = activeLoads;
@@ -560,6 +564,70 @@ void main() {
     expect(second.isDark(1, 0), isFalse);
     source.calls[2].completer.complete(_frame(2));
     await tester.pump();
+  });
+
+  testWidgets('every second pass of playback shows repair frames', (
+    tester,
+  ) async {
+    final source = _FakeSource(3, hasRepairFrames: true);
+    await _showFirst(tester, source);
+    for (var position = 1; position < 10; position++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      source.calls.last.completer.complete(_frame(position));
+      await tester.pump();
+      expect(source.calls.last.index, position % 3);
+      expect(source.calls.last.repair, (position ~/ 3).isOdd);
+    }
+    expect(source.calls, hasLength(10));
+
+    // A source without them repeats its frames.
+    final plain = _FakeSource(2);
+    await _showFirst(tester, plain);
+    for (var position = 1; position < 6; position++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      plain.calls.last.completer.complete(_frame(position));
+      await tester.pump();
+    }
+    expect(plain.calls.map((call) => call.repair), everyElement(isFalse));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a paused player shows the part that its label names', (
+    tester,
+  ) async {
+    final source = _FakeSource(3, hasRepairFrames: true);
+    await _showFirst(tester, source);
+    Future<void> load(int marker) async {
+      source.calls.last.completer.complete(_frame(marker));
+      await tester.pump();
+    }
+
+    for (var position = 1; position < 5; position++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      await load(position);
+    }
+    expect((source.calls.last.index, source.calls.last.repair), (1, true));
+
+    await tester.tap(_playPause);
+    await tester.pump();
+    expect((source.calls.last.index, source.calls.last.repair), (1, false));
+    await load(5);
+    expect(_paintedFrame(tester).isDark(5, 0), isTrue);
+    await tester.tap(_next);
+    await tester.pump();
+    expect((source.calls.last.index, source.calls.last.repair), (2, false));
+    await load(6);
+    await tester.tap(_next);
+    await tester.pump();
+    expect((source.calls.last.index, source.calls.last.repair), (0, false));
+    await load(7);
+
+    // Playback goes on from there.
+    await tester.tap(_playPause);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((source.calls.last.index, source.calls.last.repair), (1, false));
+    await load(8);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('round dwell starts after each load and never catches up', (

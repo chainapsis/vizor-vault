@@ -150,6 +150,10 @@ final class SharedSpendResponse {
   final List<int> coarserFrameCounts;
   final QrLifetime lifetime;
 
+  /// Repair frames for the first cycle come after every cycle.
+  int get repairSlot =>
+      coarserFrameCounts.fold(frameCount, (slot, count) => slot + count);
+
   int? countForSlot(int index) {
     if (index < 0) return null;
     if (index < frameCount) return frameCount;
@@ -158,7 +162,7 @@ final class SharedSpendResponse {
       if (position < count) return count;
       position -= count;
     }
-    return null;
+    return frameCount > 1 && position < frameCount ? frameCount : null;
   }
 }
 

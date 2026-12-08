@@ -57,6 +57,7 @@ class _LoadRequest {
     required this.generation,
     required this.index,
     required this.automatic,
+    this.repair = false,
   });
 
   final QrFrameSource source;
@@ -64,6 +65,7 @@ class _LoadRequest {
   final int generation;
   final int index;
   final bool automatic;
+  final bool repair;
 }
 
 class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
@@ -86,6 +88,10 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   bool _disposed = false;
   int _frameCount = 0;
   int _index = 0;
+
+  /// Whether the visible frame is the repair frame at [_index]. Only automatic
+  /// playback shows those, on every second pass.
+  bool _repair = false;
   int _sourceSerial = 0;
   int _generation = 0;
 
@@ -115,6 +121,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       _eligible = false;
       _sourceSerial++;
       _index = 0;
+      _repair = false;
       _playing = true;
       _failed = false;
       _unavailableReported = false;
@@ -284,7 +291,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     QrFrame? loaded;
     NativeFailure? failure;
     try {
-      loaded = await request.source.load(request.index);
+      loaded = await request.source.load(request.index, repair: request.repair);
     } catch (error) {
       failure = error is NativeFailure
           ? error
@@ -314,6 +321,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         final previous = _frame;
         _frame = loaded;
         _index = request.index;
+        _repair = request.repair;
         _clearPreparingLabelDelay();
         previous?.close();
         setState(() {});
@@ -354,13 +362,17 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         return;
       }
       if (_playing && _frameCount > 1) {
+        final next = (_index + 1) % _frameCount;
         _queueOrStart(
           _LoadRequest(
             source: widget.source,
             sourceSerial: _sourceSerial,
             generation: _generation,
-            index: (_index + 1) % _frameCount,
+            index: next,
             automatic: true,
+            repair: next == 0
+                ? !_repair && widget.source.hasRepairFrames
+                : _repair,
           ),
         );
       } else {
@@ -377,6 +389,18 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       if (_loadInFlight && _pendingAutomatic) {
         _generation++;
         _queuedLoad = null;
+      }
+      // Paused, the code is the part that its label names.
+      if (_repair) {
+        _queueOrStart(
+          _LoadRequest(
+            source: widget.source,
+            sourceSerial: _sourceSerial,
+            generation: _generation,
+            index: _index,
+            automatic: false,
+          ),
+        );
       }
     } else {
       _playing = true;
