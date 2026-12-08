@@ -643,7 +643,10 @@ inset that has settled at the announced endpoint. Keep actions full width during
 keyboard opening. Then `VaultKeyboardDismissDock` uses one reversible ease-out
 progress, at most 180ms, to reserve 64 points and fade/scale in the check together.
 Keep a shown check steady through positive-inset accessory resizes and field
-transfers. Reverse from the current painted progress on focus exit or closing;
+transfers. Hold the largest settled positive viewport inset during that eligible
+iOS keyboard session so the footer and check do not dip with a transient shorter
+accessory row. Clear that floor on closing, zero inset, focus exit or inactivity;
+animation overshoot never sets it. Reverse from the current painted progress on focus exit or closing;
 Reduce Motion and inactivity apply their destination immediately. The last
 action shares the row with the check; a secondary method switch keeps symmetric
 clearance while the primary action above remains full width. Use the app's
@@ -654,8 +657,8 @@ the keyboard. Its accessible name is **Done**. Enable pointer and accessibility
 actions only when fully shown. It requests Flutter unfocus only, without
 submission, validation or reading input. Native code reports keyboard frames and
 prepares suppression traits; Flutter owns the check's layout and semantics.
-The toolbar preserves the content's viewport and keyboard inset; screen layout
-owns scrolling and bottom action placement.
+The toolbar publishes this viewport inset to its content; screen layout owns
+scrolling and bottom action placement.
 PIN's own keypad and remaining native word screens are excluded.
 
 Credential automation roles are static public semantics identifiers. PIN keys

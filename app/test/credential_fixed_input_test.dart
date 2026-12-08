@@ -160,6 +160,7 @@ void main() {
             await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
             tester.view.viewInsets = const FakeViewPadding(bottom: 340);
             await _paint(tester);
+            await tester.pumpAndSettle();
             for (final field in _fields.evaluate()) {
               expect(
                 tester.getSize(find.byWidget(field.widget)).height,

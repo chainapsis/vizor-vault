@@ -247,6 +247,49 @@ void main() {
         CredentialFlow.change,
       ]) {
         testWidgets(
+          '${flow.name} settled footer stays still during a field-switch resize',
+          (tester) async {
+            await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 337);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 337);
+            await tester.pumpAndSettle();
+            final button = find.byType(VaultButton);
+            final check = find.bySemanticsIdentifier('vault.keyboard.dismiss');
+            final buttonBefore = tester.getRect(button),
+                checkBefore = tester.getRect(check);
+            final content = [
+              find.byType(CredentialTitle),
+              _fields.first,
+              _fields.last,
+              for (final label in _ruleLabels) find.text(label),
+            ];
+            final contentBefore = content.map(tester.getRect).toList();
+            tester
+                .widget<VaultSecretTextField>(_fields.last)
+                .focusNode!
+                .requestFocus();
+            await announceKeyboardFrame(tester, startInset: 337, endInset: 310);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(tester.getRect(button), buttonBefore);
+            expect(tester.getRect(check), checkBefore);
+            expect(content.map(tester.getRect).toList(), contentBefore);
+            await announceKeyboardFrame(tester, startInset: 310, endInset: 337);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 337);
+            await tester.pumpAndSettle();
+            expect(tester.getRect(button), buttonBefore);
+            expect(tester.getRect(check), checkBefore);
+            await announceKeyboardFrame(tester, startInset: 337, endInset: 0);
+            tester.view.viewInsets = FakeViewPadding.zero;
+            await tester.pumpAndSettle();
+            expect(
+              tester.getRect(button),
+              const Rect.fromLTWH(24, 724, 327, 54),
+            );
+            expect(check, findsNothing);
+          },
+        );
+        testWidgets(
           'iOS ${flow.name} Passwords accessory keeps both whole cards after confirmation keyboard resize',
           (tester) async {
             await mount(tester, platform, flow, safeTop: 50);

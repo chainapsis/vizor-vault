@@ -972,6 +972,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       _restOffset = current;
       _pairedSeenKeyboard = true;
     }
+    final returningToRest =
+        _pairedSeenKeyboard && inset == 0 && targetInset == 0;
     if (inset == 0 && targetInset == 0) _pairedSeenKeyboard = false;
     final spacing = _pairedCurrentSpacing;
     final endpoint = _pairedEndpointSpacing;
@@ -1013,14 +1015,43 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       // pair cannot fit at the endpoint, reveal the focused card instead.
       end = field.bottom;
     }
+    final message = _statusText.isNotEmpty
+        ? _passwordContentRect(_passwordMessage)
+        : null;
+    if (message != null && message.bottom - field.top <= viewport - 12) {
+      end = math.max(end, message.bottom);
+      if (openRulesBottom - openFieldTop <= viewport - 12) {
+        end = math.max(end, openRulesBottom);
+      }
+    }
     var destination = math.max(
       titleOffset,
       math.max(0.0, end - viewport + clearance),
     );
     destination = math.min(destination, math.max(0.0, openFieldTop));
     final resized =
+        _lastViewport != constraints.viewportMainAxisExtent ||
         _lastViewportWidth != constraints.crossAxisExtent ||
         _lastTextScaler != MediaQuery.textScalerOf(context);
+    if (inset == 0 &&
+        targetInset == 0 &&
+        !returningToRest &&
+        (_revealRequested || resized)) {
+      var restingEnd = field.bottom;
+      if (rules.bottom - field.top <= constraints.viewportMainAxisExtent - 12) {
+        restingEnd = rules.bottom;
+      }
+      if (message != null &&
+          message.bottom - field.top <=
+              constraints.viewportMainAxisExtent - 12) {
+        restingEnd = math.max(restingEnd, message.bottom);
+      }
+      final minimum = math.max(
+        0.0,
+        restingEnd - constraints.viewportMainAxisExtent + 12,
+      );
+      _restOffset = current.clamp(minimum, math.max(minimum, field.top));
+    }
     final hasFeedback = _statusText.isNotEmpty;
     if (hasFeedback) {
       _pairedRetainingFeedback = false;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -29,6 +30,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   bool _updateScheduled = false;
   bool _inputFocused = false;
   bool _dismissPresented = false;
+  double _settledInset = 0;
 
   @override
   void initState() {
@@ -118,7 +120,8 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
   @override
   Widget build(BuildContext context) {
     if (_usesDismiss) _focusChanged();
-    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final media = MediaQuery.of(context);
+    final inset = media.viewInsets.bottom;
     final settled =
         _motion != null &&
         _motion!.endInset > 0 &&
@@ -129,9 +132,15 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
     // until focus leaves eligible input or the keyboard actually closes.
     if (!_active || !_inputFocused || inset <= 0 || _motion?.endInset == 0) {
       _dismissPresented = false;
+      _settledInset = 0;
     } else if (settled) {
       _dismissPresented = true;
+      _settledInset = math.max(_settledInset, inset);
     }
+    // A field transfer can briefly report a shorter accessory row while the
+    // visible keyboard stays open. Keep the settled viewport until closing;
+    // sample only endpoints so animation overshoot cannot become the floor.
+    final viewportInset = _usesDismiss ? math.max(inset, _settledInset) : inset;
     return KeyboardDismissMotion(
       show: _usesDismiss && _dismissPresented,
       active: _active,
@@ -140,7 +149,12 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
         targetInset: _motion?.endInset ?? 0,
         shownInset: _motion?.shownInset ?? 0,
         progress: _motion?.progressAt(inset) ?? 0,
-        child: widget.child,
+        child: MediaQuery(
+          data: media.copyWith(
+            viewInsets: media.viewInsets.copyWith(bottom: viewportInset),
+          ),
+          child: widget.child,
+        ),
       ),
     );
   }
