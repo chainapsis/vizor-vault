@@ -553,8 +553,11 @@ empty feedback; a failure retains the full guidance and scrolls as needed.
 Paired forms keep the heading, both cards and rules in one scrolling tree with
 fixed spacing throughout keyboard travel. Reveal only current viewport overflow,
 without predicting a future keyboard endpoint or changing between card and rules
-targets. Fade the whole heading before its first line clips. Switching between
-two fully visible fields does not move the form.
+targets. Keep the whole title visible alongside both cards and all three rules
+on a 375×812 screen with the ordinary iOS keyboard and Passwords row. A title
+that fits at the viewport edge stays opaque; only fade after it scrolls beyond
+that edge on constrained layouts. Switching between two fully visible fields
+does not move the form.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
