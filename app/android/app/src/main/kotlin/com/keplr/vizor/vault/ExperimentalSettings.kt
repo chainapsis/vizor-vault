@@ -1,17 +1,18 @@
 package com.keplr.vizor.vault
 
-internal interface OneTimeAddressVerificationPreferenceStore {
+internal interface ExperimentalPreferenceStore {
     fun read(): Boolean
     fun begin()
     fun write(enabled: Boolean): Boolean
     fun commit(): QrAutoCloseCommitDurability
 }
 
-/** No custody access: serialize preference publication with native admission. */
-internal class OneTimeAddressVerificationSettings(
-    private val store: OneTimeAddressVerificationPreferenceStore,
+/** One experimental ON/OFF setting. No custody access: serialize preference publication with native admission. */
+internal class ExperimentalSettings(
+    private val store: ExperimentalPreferenceStore,
     private val admission: AndroidRustAdmission,
     private val isIdle: () -> Boolean,
+    private val unavailableCode: VaultFailureCode,
     private val state: State = State(),
     private val nativeSet: (Int) -> Int,
 ) {
@@ -71,6 +72,5 @@ internal class OneTimeAddressVerificationSettings(
         }
     }
 
-    private fun fail(): Nothing =
-        throw VaultFailure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE)
+    private fun fail(): Nothing = throw VaultFailure(unavailableCode)
 }

@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OneTimeAddressVerificationSettingsTest {
-    private class Store : OneTimeAddressVerificationPreferenceStore {
+    private class Store : ExperimentalPreferenceStore {
         var value = false
         var pending = false
         var readFailure = false
@@ -41,9 +41,10 @@ class OneTimeAddressVerificationSettingsTest {
         var reject: Int? = null
         var rejectOn = false
         val publications = mutableListOf<Int>()
-        val processState = OneTimeAddressVerificationSettings.State()
-        fun settings(state: OneTimeAddressVerificationSettings.State = processState) =
-            OneTimeAddressVerificationSettings(store, admission, { idle }, state) {
+        val processState = ExperimentalSettings.State()
+        fun settings(state: ExperimentalSettings.State = processState) =
+            ExperimentalSettings(store, admission, { idle },
+                VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE, state) {
             publications += it
             val status = reject ?: if (rejectOn && it == 1) 9 else 0
             if (status == 0) native = it == 1
@@ -63,7 +64,7 @@ class OneTimeAddressVerificationSettingsTest {
         assertTrue(settings.set(true))
         assertTrue(f.native)
         assertFalse(f.store.pending)
-        assertTrue(f.settings(OneTimeAddressVerificationSettings.State()).read())
+        assertTrue(f.settings(ExperimentalSettings.State()).read())
         assertEquals(listOf(0, 0, 1, 1), f.publications)
     }
 
@@ -105,7 +106,7 @@ class OneTimeAddressVerificationSettingsTest {
             assertFalse(settings.read()); f.store.failAt = point
             failure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE) { settings.set(true) }
             assertFalse(f.native); assertTrue(f.store.pending); assertTrue(f.store.value)
-            val cold = f.settings(OneTimeAddressVerificationSettings.State()); assertTrue(cold.bootstrap()); assertFalse(f.native)
+            val cold = f.settings(ExperimentalSettings.State()); assertTrue(cold.bootstrap()); assertFalse(f.native)
             failure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE) { cold.read() }
         }
     }
@@ -115,7 +116,7 @@ class OneTimeAddressVerificationSettingsTest {
         f.rejectOn = true
         failure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE) { settings.set(true) }
         assertTrue(f.store.pending); assertFalse(f.native)
-        assertTrue(f.settings(OneTimeAddressVerificationSettings.State()).bootstrap()); assertFalse(f.native)
+        assertTrue(f.settings(ExperimentalSettings.State()).bootstrap()); assertFalse(f.native)
     }
 
     @Test fun unlinkSuccessWithUncertainDurabilityAcknowledgesActualOn() {
@@ -142,7 +143,7 @@ class OneTimeAddressVerificationSettingsTest {
         assertFalse(f.native)
         failure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE) { f.settings().read() }
         assertFalse(f.native)
-        assertTrue(f.settings(OneTimeAddressVerificationSettings.State()).read()); assertTrue(f.native)
+        assertTrue(f.settings(ExperimentalSettings.State()).read()); assertTrue(f.native)
     }
 
     @Test fun disabledProductPacketKeepsDedicatedCodeAndErasesBuffer() {

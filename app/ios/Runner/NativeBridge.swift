@@ -462,26 +462,38 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var accountDisplayId: String?
   private var responseDisplayId: String?
   private var presentationStore: IOSVaultPresentationStore { IOSVaultPresentationStore.forApp() }
-  private lazy var oneTimeAddressVerification = IOSOneTimeAddressVerificationSettings(
-    store: presentationStore,
+  private lazy var oneTimeAddressVerification = IOSExperimentalSettings(
+    store: presentationStore, preference: .oneTimeAddressVerification,
     publish: { vault_one_time_address_verification_policy_set($0 ? 1 : 0) }
   )
+  private lazy var pqTransparentSigning = IOSExperimentalSettings(
+    store: presentationStore, preference: .pqTransparentSigning,
+    publish: { vault_pq_transparent_signing_policy_set($0 ? 1 : 0) }
+  )
 
-  private func bootstrapOneTimeAddressVerification() {
-    if !oneTimeAddressVerification.isInitialized {
-      rustAdmission.withPolicyBarrier { _ = oneTimeAddressVerification.read() }
+  private func bootstrapExperimentalSettings() {
+    for setting in [oneTimeAddressVerification, pqTransparentSigning] where !setting.isInitialized {
+      rustAdmission.withPolicyBarrier { _ = setting.read() }
     }
   }
 
-  private static func oneTimeAddressVerificationResponse(
-    _ value: Result<Bool, IOSPresentationFailure>
+  private func experimentalSetting(_ method: String) -> IOSExperimentalSettings? {
+    switch method {
+    case "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet": return oneTimeAddressVerification
+    case "pqTransparentSigningRead", "pqTransparentSigningSet": return pqTransparentSigning
+    default: return nil
+    }
+  }
+
+  private static func experimentalResponse(
+    _ value: Result<Bool, IOSPresentationFailure>, _ preference: IOSExperimentalPreference
   ) -> Any {
     switch value {
     case .success(let enabled): return ["version": 1, "enabled": enabled]
     case .failure(.busy):
       return flutterError(code: "vault_busy", message: "Finish the current task before changing this setting.")
     case .failure:
-      return flutterError(code: "one_time_address_verification_setting_unavailable",
+      return flutterError(code: preference.unavailableCode,
                           message: "The experimental setting could not be saved or checked.")
     }
   }
@@ -2235,7 +2247,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     credentialMessenger = messenger
     privacyWindow = nil
     _ = qrAutoClose.read()
-    bootstrapOneTimeAddressVerification()
+    bootstrapExperimentalSettings()
     recoveryPresentationSource = presenter
     credentialChannel = IOSCredentialChannel(messenger: messenger,
       handler: { [weak self] method, fields, packet, reply in
@@ -2977,7 +2989,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       return
     }
-    bootstrapOneTimeAddressVerification()
+    bootstrapExperimentalSettings()
     if IOSApplicationSettingsLauncher.route(call, open: { url, completion in
       UIApplication.shared.open(url, options: [:], completionHandler: completion)
     }, result: result) { return }
@@ -3124,13 +3136,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           result(Self.flutterError(code: failure.channelCode, message: "Unified cleanup was not confirmed."))
         }
       }
-    case "oneTimeAddressVerificationRead":
-      guard IOSPresentationRequest.read(call.arguments) else {
+    case "oneTimeAddressVerificationRead", "pqTransparentSigningRead":
+      guard let setting = experimentalSetting(call.method), IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting read.")); return
       }
-      result(Self.oneTimeAddressVerificationResponse(oneTimeAddressVerification.read()))
-    case "oneTimeAddressVerificationSet":
-      guard let enabled = IOSPresentationRequest.oneTimeAddressVerificationSet(call.arguments) else {
+      result(Self.experimentalResponse(setting.read(), setting.preference))
+    case "oneTimeAddressVerificationSet", "pqTransparentSigningSet":
+      guard let setting = experimentalSetting(call.method),
+            let enabled = IOSPresentationRequest.experimentalSet(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting write.")); return
       }
       guard lifecycleGate.ticketIfActive() != nil else {
@@ -3142,8 +3155,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       // Main-thread owners cannot enter while this synchronous transaction holds
       // the same Rust admission barrier used by disclosure and signing work.
-      let observation = rustAdmission.withPolicyBarrier { oneTimeAddressVerification.set(enabled) }
-      result(Self.oneTimeAddressVerificationResponse(observation))
+      let observation = rustAdmission.withPolicyBarrier { setting.set(enabled) }
+      result(Self.experimentalResponse(observation, setting.preference))
     case "qrAutoCloseRead":
       guard IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR setting read.")); return
@@ -4553,9 +4566,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     try? multiWallet.selectedPresentation()
   }
 
-  func securityLogOneTimeAddressVerification() -> Bool? {
-    guard oneTimeAddressVerification.isInitialized else { return nil }
-    return try? oneTimeAddressVerification.read().get()
+  func securityLogExperimentalSetting(_ method: String) -> Bool? {
+    guard let setting = experimentalSetting(method), setting.isInitialized else { return nil }
+    return try? setting.read().get()
   }
 
   func securityLogAutoLockDelay() -> Int? { try? readAutoLockDelay() }

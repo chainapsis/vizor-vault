@@ -3,10 +3,12 @@
 mod address_api;
 mod branch_admission;
 mod display;
+mod experimental_policy;
 mod export_api;
 mod native_api;
 mod one_time_policy;
 mod phrase_api;
+mod pq_transparent_policy;
 mod qr_lifetime;
 mod round_abi;
 pub mod round_api;
@@ -37,6 +39,7 @@ pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
+pub use pq_transparent_policy::vault_pq_transparent_signing_policy_set;
 pub use qr_lifetime::{
     VaultQrLifetimeLeaseResult, VaultQrLifetimePolicyResult, vault_qr_lifetime_policy,
     vault_qr_lifetime_policy_set,
@@ -200,7 +203,8 @@ pub(crate) struct ProcessOwnerTestGuard {
 #[cfg(test)]
 fn reset_process_owner_for_test() {
     qr_lifetime::reset_for_test();
-    one_time_policy::reset_for_test();
+    one_time_policy::POLICY.reset_for_test();
+    pq_transparent_policy::POLICY.reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()

@@ -129,6 +129,8 @@ String controllerMessageText(
     'This setting could not be changed. Check it again.',
   ControllerMessageCode.oneTimeAddressVerificationDisabled =>
     'Enable one-time address verification in Settings to use this request.',
+  ControllerMessageCode.pqTransparentSigningDisabled =>
+    'Enable Quantum-Safe signing in Settings to use this request.',
   ControllerMessageCode.connectionSettingsOpenFailed => 'Connection settings could not be opened. Open system settings manually and check again.',
   ControllerMessageCode.applicationSettingsOpenFailed => "App settings could not be opened. Open this app's settings manually, then retry.",
 };

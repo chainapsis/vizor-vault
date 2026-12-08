@@ -150,6 +150,9 @@ class SecurityLogSourceTest {
                 SecurityLogSource.event("qrAutoCloseSet", mapOf("enabled" to true), mapOf("outcome" to outcome, "enabled" to true, "retryRequired" to false)))
         assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
         assertNull(SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
+        assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
+        assertNull(SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
+        assertNull(SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), null))
     }
     @Test fun autoLockRecordsOnlyAChangedExactNativeReadback() {
         assertTrue("autoLockSet" in SecurityLogSource.methods)

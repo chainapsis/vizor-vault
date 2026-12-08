@@ -509,7 +509,7 @@ fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, Va
 }
 
 /// Uses the established viewing-then-session lock order, without seed access.
-pub(super) fn with_one_time_policy_update(
+pub(super) fn with_experimental_policy_update(
     update: impl FnOnce() -> Result<(), VaultNativeStatus>,
 ) -> VaultNativeStatus {
     let viewing = match healthy_lock() {

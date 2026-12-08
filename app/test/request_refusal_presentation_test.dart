@@ -47,6 +47,7 @@ void main() {
     ControllerMessageCode.unifiedScanNetworkMismatch,
     ControllerMessageCode.unsupportedRequestVersion,
     ControllerMessageCode.oneTimeAddressVerificationDisabled,
+    ControllerMessageCode.pqTransparentSigningDisabled,
     ControllerMessageCode.requestMalformed,
   ]) {
     testWidgets('$code keeps its corrective action style and callback', (
@@ -93,6 +94,7 @@ void main() {
     ControllerMessageCode.unifiedScanNetworkMismatch,
     ControllerMessageCode.unsupportedRequestVersion,
     ControllerMessageCode.oneTimeAddressVerificationDisabled,
+    ControllerMessageCode.pqTransparentSigningDisabled,
     ControllerMessageCode.externalSaplingRecipient,
   };
   const otherRefusals = {

@@ -63,6 +63,7 @@ pub enum VaultNativeStatus {
     OrchardInflow = 28,
     SaplingNewFunds = 29,
     ExpiryOutOfRange = 30,
+    PqTransparentSigningDisabled = 31,
 }
 
 #[repr(C)]
@@ -149,6 +150,7 @@ mod tests {
         assert_eq!(VaultNativeStatus::OrchardInflow as u32, 28);
         assert_eq!(VaultNativeStatus::SaplingNewFunds as u32, 29);
         assert_eq!(VaultNativeStatus::ExpiryOutOfRange as u32, 30);
+        assert_eq!(VaultNativeStatus::PqTransparentSigningDisabled as u32, 31);
     }
 
     #[test]

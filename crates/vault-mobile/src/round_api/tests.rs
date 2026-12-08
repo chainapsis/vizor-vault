@@ -2317,7 +2317,7 @@ fn one_time_policy_mutation_rejected_during_first_round_review() {
         crate::vault_one_time_address_verification_policy_set(0),
         VaultNativeStatus::Pending
     );
-    assert!(crate::one_time_policy::enabled());
+    assert!(crate::one_time_policy::POLICY.enabled());
     assert!(review(begun.review()).is_ok());
     terminal_cancel(begun.terminal_cancel()).unwrap();
     assert_eq!(

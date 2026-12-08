@@ -38,8 +38,7 @@ final class IOSWalletSecurityLogObserver {
           : (before.avatar == 0 ? nil : String(format: "%02d", before.avatar)) != args["avatar"] as? String
       }
     }
-    let previous: Bool? = call.method == "oneTimeAddressVerificationSet"
-      ? bridge.securityLogOneTimeAddressVerification() : nil
+    let previous = bridge.securityLogExperimentalSetting(call.method)
     let previousDelay = initial != nil && call.method == "autoLockSet"
       ? bridge.securityLogAutoLockDelay() : nil
     let deliveredGate = NSLock()

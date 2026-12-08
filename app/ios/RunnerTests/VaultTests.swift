@@ -5979,6 +5979,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.requestRefusal(30), .expiryOutOfRange)
     XCTAssertEqual(IOSVaultFailure.ownerFailure(30), .expiryOutOfRange)
     XCTAssertEqual(IOSVaultFailure.expiryOutOfRange.channelCode, "vault_expiry_out_of_range")
+    // Status 31 has vocabulary only; no request path maps it yet.
+    XCTAssertNil(IOSVaultFailure.requestRefusal(31))
+    XCTAssertEqual(IOSVaultFailure.pqTransparentSigningDisabled.channelCode, "pq_transparent_signing_disabled")
     XCTAssertEqual(IOSVaultFailure.requestRefusal(28), .orchardInflow)
     XCTAssertEqual(IOSVaultFailure.ownerFailure(28), .orchardInflow)
     XCTAssertEqual(IOSVaultFailure.orchardInflow.channelCode, "vault_orchard_inflow")

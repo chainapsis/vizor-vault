@@ -425,7 +425,9 @@ response QR. Other existing local refusals remain `InvalidInput`,
 `ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
 `OneTimeAddressVerificationDisabled` (`21`), `UnsupportedSapling`,
 `ConsensusBranchExpiry`, `ExpiryOutOfRange` (`30`) and the [pool policy](#pool-policy) refusals. These are
-local UI statuses, not wire messages.
+local UI statuses, not wire messages. `PqTransparentSigningDisabled` (`31`) is
+reserved for the [post-quantum transparent signing](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
+setting; no current request returns it.
 
 Account and request admission supports account index 0 only. Shielded and
 transparent ownership is re-derived from the selected account. Transparent

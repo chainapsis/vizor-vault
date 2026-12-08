@@ -168,6 +168,7 @@ class WorkLogObserver {
 class WorkNativeBridge {
     @Implementation fun qrLifetimePolicySet(kind: Int): ByteArray = ByteBuffer.allocate(16).putInt(0).putInt(kind).array()
     @Implementation fun oneTimeAddressVerificationPolicySet(enabled: Int): Int = 0
+    @Implementation fun pqTransparentSigningPolicySet(enabled: Int): Int = 0
     @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(8).putInt(0).putInt(context).array()
     @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
         var outcome = 0

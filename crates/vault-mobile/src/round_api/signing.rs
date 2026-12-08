@@ -365,7 +365,7 @@ pub(super) fn complete_preparation(
         verified_intermediates,
         geometry,
     });
-    let one_time = crate::one_time_policy::Claim::capture(
+    let one_time = crate::one_time_policy::POLICY.capture(
         prepared.member_reviews_with_hashes().any(|(_, review, _)| {
             review.payment().is_some_and(|payment| {
                 payment
@@ -553,7 +553,7 @@ pub(super) fn complete_staged_preparation(
         verified_intermediates,
         geometry,
     });
-    let one_time = crate::one_time_policy::Claim::capture(
+    let one_time = crate::one_time_policy::POLICY.capture(
         prepared.member_reviews_with_hashes().any(|(_, review, _)| {
             review.payment().is_some_and(|payment| {
                 payment
