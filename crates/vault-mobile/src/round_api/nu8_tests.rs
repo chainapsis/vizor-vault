@@ -352,3 +352,22 @@ fn nu7_pczt_relabelled_as_nu8_is_admitted_as_nu8_and_then_refused_by_its_own_sig
     let again = product_begin();
     cancel_intake(again).unwrap();
 }
+
+#[test]
+fn newer_pczt_encoding_asks_for_an_update_before_review() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let mut bytes = fresh_pczt().to_vec();
+    bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
+    let request = final_one_child_round(child(selection.account_commitment, 0x79, bytes));
+    let scan = product_begin();
+    intake_tests::feed(scan, &request);
+    let hidden = camera_stopped(scan).unwrap().hidden;
+    assert!(matches!(
+        acknowledge_hidden(hidden),
+        Err(VaultNativeStatus::UnsupportedVersion)
+    ));
+    // Failure grants no lease and drains enough to admit a fresh exchange.
+    let again = product_begin();
+    cancel_intake(again).unwrap();
+}
