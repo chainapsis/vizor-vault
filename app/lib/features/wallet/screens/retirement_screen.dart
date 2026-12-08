@@ -17,7 +17,8 @@ import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/vault_components.dart'
     show VaultPage, vaultAppBar;
-import '../../../core/design/widgets/step_scaffold.dart' show BackChevron;
+import '../../../core/design/widgets/step_scaffold.dart'
+    show BackChevron, StepScaffold;
 import '../../../core/design/widgets/slide_to_approve.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
@@ -231,7 +232,13 @@ class _RetirementScreenState extends State<RetirementScreen> {
         child: SizedBox.expand(
           child: EdgeFade.whenScrollable(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.only(top: 16, bottom: 40),
+              padding: EdgeInsets.only(
+                top: 16,
+                bottom:
+                    controller.canLaunchRetirement || controller.retirementBusy
+                    ? 40
+                    : StepScaffold.scrollBottomFor(context),
+              ),
               child: Column(
                 key: const ValueKey('retirement-decision-content'),
                 mainAxisSize: MainAxisSize.min,

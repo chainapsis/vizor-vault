@@ -434,7 +434,7 @@ void main() {
         expect(find.byType(Dock), findsOneWidget);
         expect(track.left, 24);
         expect(track.right, width - 24);
-        expect(track.bottom, 1000 - 34 - 12);
+        expect(track.bottom, 1000 - 34 - 16);
         expect(find.text('Summary'), findsOneWidget);
         final label = find.byKey(const ValueKey('slide-to-approve-label'));
         final text = tester.widget<Text>(label);

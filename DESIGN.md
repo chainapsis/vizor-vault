@@ -189,11 +189,17 @@ inset, so scrolling content never paints behind its pinned title or controls.
 Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
 action dock reserves its controls and 12 points between actions. Android's resting
-bottom padding is the greater of the bottom safe-area inset plus 12 points or
+bottom padding is the greater of the bottom safe-area inset plus 16 points or
 16 points; iOS retains the greater of its inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
 actions remain legible and reachable while content moves. The scaffold resizes
 above the reported keyboard; its full-width dock follows it, with the last
 action 12 points above a raised keyboard, matching Vizor's mobile footer.
+Without a dock, StepScaffold's Android scroll content ends with the greater of
+40 points or the navigation-bar inset plus 16 points. Its iOS and docked content
+retain 40 points. Undocked Android result pages use the same clearance;
+iOS result assurance gaps retain their existing spacing.
+Independent undocked lists use the same clearance unless their enclosing
+SafeArea already reserves the navigation inset.
 Interpolate the dock's bottom inset from its resting safe-area value to 12
 using the same keyboard progress as the password components. A per-screen
 `dockHorizontalPadding` override passes through every action and the shared
