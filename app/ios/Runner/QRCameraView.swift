@@ -12,6 +12,11 @@ enum IOSQrFrameValidator {
     }
   }
 
+  /// A UR may be drawn in uppercase, for a smaller code. It is read in lowercase.
+  static func lowercaseUr(_ text: String) -> String {
+    text.hasPrefix("UR:") ? text.lowercased() : text
+  }
+
   static func isValidFragment(_ fragment: String) -> Bool {
     let bytes = fragment.utf8
     return !bytes.isEmpty
@@ -328,11 +333,12 @@ final class IOSQrFrameCoordinator {
     self.stopUnified = stopUnified
   }
 
-  func receive(_ fragment: String, release: @escaping () -> Void = {}) {
+  func receive(_ scanned: String, release: @escaping () -> Void = {}) {
     guard active, !inFlight else {
       release()
       return
     }
+    let fragment = IOSQrFrameValidator.lowercaseUr(scanned)
     let bytes = fragment.utf8
     guard !bytes.isEmpty, bytes.allSatisfy({ $0 < 128 }) else {
       fail("camera_invalid_frame", release: IOSQrFrameRelease(release))

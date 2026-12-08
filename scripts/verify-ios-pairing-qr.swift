@@ -190,9 +190,10 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
           let payload = results[0].payloadStringValue else {
       throw VerificationFailure(description: "macOS Vision did not decode exactly one QR in frame \(index)")
     }
-    try require(payload.hasPrefix(accountPrefix) && payload == payload.lowercased(),
-                "pairing frame \(index) is not a lowercase account UR")
-    decoded.append(payload)
+    let fragment = payload.lowercased()
+    try require(fragment.hasPrefix(accountPrefix) && payload == payload.uppercased(),
+                "pairing frame \(index) is not an uppercase account UR")
+    decoded.append(fragment)
   }
 
   let artifact = root.appendingPathComponent("artifacts/ios-native-pairing", isDirectory: true)

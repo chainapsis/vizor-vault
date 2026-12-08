@@ -243,10 +243,10 @@ Convert only the canonical response of the current completed round lease.
 Verify retained response hash, approved bindings and original lifetime, reserve
 one conversion and recheck owner after generation. Dart cannot supply arbitrary
 response bytes; raw CBOR stays native. EC M, square binary modules and explicit
-white quiet zone are mandatory.
+white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercase.
 
 Round responses are lazy metadata plus one regenerated indexed frame: at most
-32 frames with 400-byte fragment data and 117-module sides. Protocol policy
+12,800 bytes, with 600-byte fragment data and 117-module sides. Protocol policy
 caps the round at 40 members, 96 aggregate signatures, 64 signatures per child
 and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
 Actual encoder frame count is authoritative; not every maximum-member shape fits.
