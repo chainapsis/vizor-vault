@@ -29,6 +29,7 @@ import '../features/account/screens/receive_address_screen.dart';
 import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
+import '../features/wallet/screens/pending_unlock_screen.dart';
 import '../features/address_check/screens/address_screen.dart';
 import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
@@ -182,6 +183,9 @@ class _ProductShellPage extends StatefulWidget {
 
 class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
+  // Reparent only the public frame; display owners remain purpose scoped.
+  final _setupWordSurfaceKey = GlobalKey();
+  final _phraseWordSurfaceKey = GlobalKey();
   final _scanCardKey = GlobalKey<ScanCardTransitionState>();
   bool _closingScan = false;
   final _responseExitKey = GlobalKey<ScanCardTransitionState>();
@@ -189,6 +193,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Rect? _responseExitPlateBounds;
   bool _closingResponse = false;
   bool _backRunning = false;
+  bool _settingsHasEntered = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
@@ -218,6 +223,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       oldWidget.controller.removeListener(_observeSetup);
       _seenSetupSerial = controller.setupCompletionSerial;
       _entrySerial = 0;
+      _settingsHasEntered = false;
       _showHomeIntroduction = controller.homeIntroductionPending;
       controller.addListener(_observeSetup);
     }
@@ -497,6 +503,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return ('setup-flow', frame);
     }
     return switch (controller.stage) {
+      AppStage.welcome => (
+        AppStage.welcome,
+        controller.showingAdditionIntroduction,
+      ),
       AppStage.checklist => (
         AppStage.checklist,
         controller.setupIntroductionPending,
@@ -607,6 +617,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.backupIntroduction => (
         VaultSemanticIds.screenSetupBackupIntroduction,
         SetupBackupIntroductionScreen(
+          surfaceKey: _setupWordSurfaceKey,
           showBiometricReminder:
               frame.biometricNotice == SetupBiometricNotice.later,
           onShowWords: action(SetupBackupAction.revealWords),
@@ -622,6 +633,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.wordsReady => (
         'vault.wordDisplay.setup',
         SetupWordDisplayScreen(
+          surfaceKey: _setupWordSurfaceKey,
           key: ValueKey((frame.id, frame.generation, frame.revision)),
           client: widget.wordClient!,
           registerWordRetirement: _registerWordRetirement,
@@ -660,6 +672,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       homeKey: _homeKey,
       controller: controller,
       connectionState: widget.connectionState,
+      revealSettings: !_settingsHasEntered,
+      onSettingsEntered: () => _settingsHasEntered = true,
       firstRun: _showHomeIntroduction,
       onDismissIntroduction: () {
         controller.acknowledgeHomeIntroduction();
@@ -793,7 +807,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           identity: _pageIdentity,
           fadePage:
               controller.stage != AppStage.checklist &&
-              controller.stage != AppStage.protection,
+              controller.stage != AppStage.protection &&
+              !controller.showingAdditionIntroduction &&
+              !(controller.section == AppSection.settings &&
+                  (controller.stage == AppStage.shell ||
+                      controller.stage == AppStage.offlineUpdate)),
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
@@ -822,6 +840,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               ),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),
+            AppStage.welcome when controller.showingAdditionIntroduction =>
+              HowItWorksScreen(
+                another: true,
+                onBack: () => unawaited(_goBack()),
+                onContinue: controller.busy
+                    ? null
+                    : controller.continueAdditionIntroduction,
+              ),
             AppStage.welcome => _welcome(),
             AppStage.checklist when controller.setupIntroductionPending =>
               HowItWorksScreen(
@@ -842,6 +868,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   ? ReceiveAddressScreen(controller: controller)
                   : AccountScreen(controller: controller),
             AppStage.phraseView => PhraseScreen(
+              surfaceKey: _phraseWordSurfaceKey,
               controller: controller,
               accountName: controller.accountDisplayName,
               preparing: _phraseGround(),
@@ -965,6 +992,7 @@ class StorageScreen extends StatelessWidget {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
     if (loading) {
+      if (controller.preparingExplicitLock) return const PendingUnlockScreen();
       // Cover native biometric admission and preparation without an input form.
       // The platform launch screen keeps its existing native release rules.
       return const WalletEntryPublicScreen(
@@ -975,6 +1003,7 @@ class StorageScreen extends StatelessWidget {
     final explained =
         problem.isPasscodeCaptureRefusal ||
         problem.isPasscodeInactiveRefusal ||
+        problem.isEntryCancelled ||
         problem.kind == VaultProblemKind.networkMismatch ||
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
@@ -1048,10 +1077,14 @@ class MainShell extends StatelessWidget {
     this.firstRun = false,
     this.onDismissIntroduction,
     this.homeKey,
+    this.revealSettings = true,
+    this.onSettingsEntered,
   });
   final Key? homeKey;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
+  final bool revealSettings;
+  final VoidCallback? onSettingsEntered;
 
   final AppController controller;
   final ConnectionStateController? connectionState;
@@ -1062,6 +1095,7 @@ class MainShell extends StatelessWidget {
       color: Theme.of(context).scaffoldBackgroundColor,
       child: VaultSectionStack(
         index: controller.section.index,
+        fadePage: controller.section != AppSection.settings,
         children: [
           Scaffold(
             body: HomeScreen(
@@ -1075,6 +1109,8 @@ class MainShell extends StatelessWidget {
           SettingsScreen(
             controller: controller,
             connectionState: connectionState,
+            revealFirstEntry: revealSettings,
+            onFirstEntry: onSettingsEntered,
           ),
         ],
       ),

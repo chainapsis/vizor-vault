@@ -2023,9 +2023,18 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func continueSetupPreparationAfterEntry(additionalVault: Bool = false) {
-    wait(additionalVault ? "Add more vaults" : "Two phones, one wallet")
-    tap(identifier: "vault.setup.how_continue")
+    if !additionalVault {
+      wait("Two phones, one wallet")
+      tap(identifier: "vault.setup.how_continue")
+    }
     wait("Prepare this phone")
+  }
+
+  private func openAdditionWelcome() {
+    tap(identifier: "vault.settings.add_wallet")
+    wait("Add more vaults")
+    tap(identifier: "vault.setup.how_continue")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
   }
 
   private func runSetupReadinessCheck(expectedAction: String) {
@@ -2099,7 +2108,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func assertDuplicateSetupPINBeforeWords() {
     openSettings()
-    tap(identifier: "vault.settings.add_wallet")
+    openAdditionWelcome()
     openSetupPreparation(entryIdentifier: "vault.setup.create", additionalVault: true)
     runSetupReadinessCheck(expectedAction: "Create Wallet")
     tap(identifier: "vault.setup.create")
@@ -2110,6 +2119,8 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
     exitCredential()
     leaveSetupLock()
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    tap(identifier: "vault.action.back")
     waitForStandalonePIN()
     enterFlowMotionPIN("123456")
     waitForLockedHome()
@@ -5567,20 +5578,17 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("first-add-action-start")
     openSettings()
     tap(identifier: "vault.settings.add_wallet")
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    wait("Add more vaults")
     flowMotionEvent("add-wallet-ready")
     let back = app.buttons["Back"]
     XCTAssertTrue(back.waitForExistence(timeout: 10) && back.isHittable)
     flowMotionEvent("add-back-action-start")
     back.tap()
-    waitForStandalonePIN()
-    flowMotionEvent("add-wallet-back-entry")
-    enterFlowMotionPIN("123456")
-    waitForFlowMotionHome()
-    openSettings()
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    flowMotionEvent("add-wallet-back-settings")
     flowMotionEvent("second-add-action-start")
-    tap(identifier: "vault.settings.add_wallet")
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    openAdditionWelcome()
     flowMotionEvent("second-add-ready")
     restoreFlowMotionWallet(pin: "654321", selectTestnet: false, recordEvents: true, additionalVault: true)
     flowMotionEvent("second-wallet-home")
@@ -5708,16 +5716,14 @@ final class AppFlowUITests: XCTestCase {
     precondition(isGroup1FlowMotionCapture)
     for pin in ["234567", "345678", "456789", "567890"] {
       openSettings()
-      tap(identifier: "vault.settings.add_wallet")
-      waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+      openAdditionWelcome()
       restoreFlowMotionWallet(pin: pin, selectTestnet: false, additionalVault: true)
     }
 
     awaitFlowMotionRecorder(flow: flow)
     flowMotionEvent("five-wallet-home-ready")
     openSettings()
-    tap(identifier: "vault.settings.add_wallet")
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    openAdditionWelcome()
     flowMotionEvent("full-welcome-ready")
 
     flowMotionEvent("full-create-action-start")
@@ -5729,8 +5735,7 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertTrue(done.waitForExistence(timeout: 10) && done.isHittable)
       done.tap()
       waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
-      tap(identifier: "vault.settings.add_wallet")
-      waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+      openAdditionWelcome()
       flowMotionEvent("full-restore-action-start")
       tap(identifier: "vault.setup.restore")
       wait("Can’t add a vault")
@@ -5740,8 +5745,6 @@ final class AppFlowUITests: XCTestCase {
     }
     continueSetupPreparationAfterEntry(additionalVault: true)
     flowMotionCaptureCheckpoint("full-create-prepare")
-    tap(identifier: "vault.action.back")
-    wait("Add more vaults")
     tap(identifier: "vault.action.back")
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
 
@@ -5762,21 +5765,19 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     flowMotionEvent("addition-welcome-action-start")
-    tap(identifier: "vault.settings.add_wallet")
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    openAdditionWelcome()
     flowMotionEvent("addition-welcome-open")
     // Welcome exposes its existing public Back button without a task-row ID.
     let welcomeBack = app.buttons.matching(NSPredicate(format: "label == %@", "Back"))
     XCTAssertEqual(welcomeBack.count, 1)
     XCTAssertTrue(welcomeBack.firstMatch.isHittable)
     welcomeBack.firstMatch.tap()
-    waitForStandalonePIN()
-    flowMotionEvent("addition-back-native-entry")
-    enterFlowMotionPIN("123456")
-    waitForFlowMotionHome()
-    openSettings()
-    tap(identifier: "vault.settings.add_wallet")
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    wait("Add more vaults")
+    tap(identifier: "vault.action.back")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    flowMotionEvent("addition-back-settings")
+    openAdditionWelcome()
     flowMotionEvent("addition-create-transfer-start")
     openSetupPreparation(entryIdentifier: "vault.setup.create", additionalVault: true)
     flowMotionEvent("addition-prepare-ready")
@@ -5788,13 +5789,16 @@ final class AppFlowUITests: XCTestCase {
     wait("Your secret passphrase")
     flowMotionEvent("addition-native-create-ready")
     tap(identifier: "vault.native.recovery.cancel")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    flowMotionEvent("addition-create-cancel-welcome")
+    tap(identifier: "vault.action.back")
     waitForStandalonePIN()
     flowMotionEvent("addition-create-cancel-pin")
     enterFlowMotionPIN("123456")
     waitForFlowMotionHome()
     openSettings()
-    tap(identifier: "vault.settings.add_wallet")
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    openAdditionWelcome()
     flowMotionEvent("addition-restore-transfer-start")
     launchRecoveryFromWelcome(
       entryIdentifier: "vault.setup.restore",
@@ -5803,6 +5807,10 @@ final class AppFlowUITests: XCTestCase {
     wait("Enter your secret passphrase")
     flowMotionEvent("addition-native-restore-ready")
     tap(identifier: "vault.native.recovery.cancel")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    flowMotionEvent("addition-restore-cancel-welcome")
+    tap(identifier: "vault.action.back")
     waitForStandalonePIN()
     flowMotionEvent("addition-restore-cancel-pin")
     awaitFlowMotionRecorderStop(flow: flow)

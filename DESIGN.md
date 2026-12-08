@@ -376,7 +376,8 @@ curve is `(0.77, 0, 0.175, 1)`. The spring uses unit mass, damping ratio
 1 and a 0.4 s response. Use Reveal for entrance, Swap for sequential label
 changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
-the platform HapticFeedback API.
+the platform HapticFeedback API. StepScaffold can disable heading reveal
+separately from content reveal when a frame persists across an in-place update.
 
 ResultBadge keeps a fixed circle: its fill fades over Quick, a transient
 1.6-point perimeter draws over Base and fades away by Entrance, and its existing
@@ -427,6 +428,20 @@ through successful result adoption. Do not return to the keypad or the unlock
 heading between the operating-system biometric prompt and Home. Cancellation
 returns to a fresh empty credential challenge after normal foreground checks.
 
+An explicit Lock retires wallet data immediately and paints the empty PIN
+layout while cleanup and entry admission finish. This public preparation owns
+no editor, focus, credential buffer or input capability; only the admitted
+challenge enables the keypad. It shares keypad geometry with the live form.
+For explicit foreground Lock only, allow at most 100ms for two Flutter frame
+boundaries before the native command. Reporting that opaque PIN frame on the
+Lock call can avoid installing a transient native logo plate. Timeout, lifecycle,
+capture and failure retain the immediate global plate; its appearance and
+removal motion are unchanged.
+Failure guidance and the app-wide protection handshake keep their precedence.
+Closing a hidden vault retains its confirmed public identity with actions
+disabled until the base context and presentation have been checked. Bound
+post-close adoption to 15 seconds and reject late results after expiry.
+
 Account QR and My address release cleared authorization only when their checked
 display is adopted, or their existing close/failure completes. Recovery-word
 viewing retains the originating public screen through admission and the first
@@ -459,6 +474,9 @@ masks in the same option geometry, without word labels or option action ids.
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.
+Keep Settings navigation chrome fully opaque on entry and return, including
+About and update pages. Reveal Settings content only on its first entry;
+returning from a pushed page or switching back does not replay that Reveal.
 Stagger separate header, body and action regions when the screen uses them.
 Keep the setup canvas opaque and the progress value continuous within the
 same setup. Reduce Motion removes travel and stagger, allowing a short fade
@@ -467,7 +485,7 @@ or an immediate change.
 Keep Home still and fully opaque when Scan opens and closes. Fade the scrim and
 card together using ease-in-out on entry and Flutter easeOut on remaining
 progress during return. Rebuilding the shell after concealment must not replay
-a Home fade; actual Home/Settings section switches retain their entrance.
+a Home fade; actual Home section switches retain their entrance.
 Request and address scanner chrome share one 800 ms entry clock: brackets settle from
 1.15 scale over 80–576 ms, the prompt fades and rises 6 points over 260–640 ms,
 and safety/Cancel fades and rises 12 points over 320–720 ms. Looking brackets
@@ -627,7 +645,7 @@ scaffold under the same native owner. Render only fixed decorative placeholders
 before Show words. Authorized W uses the shared Flutter scaffold and a read-only
 dark card with all 24 numbered cells, reflowing from three to one column with
 available width and text scale. Keep word styling and the full warning; expose
-only Word 1–24 semantics and the public accessibility privacy notice. Hide/Back
+only Word 1–24 semantics and the public accessibility privacy notice on the card. Hide/Back
 and Continue dispose before native cleanup or Q handoff, with no snapshot or
 outgoing reveal. Quiz choices use the same Security exception; draft authority and proof stay
 native. Restore keeps its
@@ -789,6 +807,11 @@ design and keep their recovery presentation.
   retaining the exact outcome text, setup actions and any exposure-guide row.
   Welcome with only an explicit Back action keeps its existing responsive
   artwork, text and action layout.
+  After cancelling a claimed additional-vault setup, Create or Import requires
+  fresh credential entry and then continues to the chosen Prepare flow without
+  showing Home. Keep the cleared submitted PIN/password presentation through
+  that transition, including filled public PIN dots; do not insert waiting or
+  logo pages. Preserve the existing entry-presentation timeout and failure UI.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading

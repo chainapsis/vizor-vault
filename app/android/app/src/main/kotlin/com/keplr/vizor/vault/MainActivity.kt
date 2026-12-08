@@ -331,8 +331,10 @@ open class MainActivity : FlutterActivity() {
     private fun publishWalletRetirement(
         method: String,
         retired: Map<String, Any> = nextWalletSelectionRetiredEvent(),
+        publicFramePainted: Boolean = false,
     ) {
-        appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
+        if (!publicFramePainted || !isForeground || appPrivacyCover.held)
+            appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
         accountChannel?.invokeMethod(method, retired)
     }
 
@@ -413,7 +415,7 @@ open class MainActivity : FlutterActivity() {
         }
     }
     /** Explicit Lock settles its request without publishing a self-retirement event. */
-    private fun lockWalletExplicitly(result: MethodChannel.Result) {
+    private fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) {
         val admission = AndroidWalletLockAdmission.process
         val ticket = admission.begin()
         if (ticket == null) {
@@ -421,8 +423,9 @@ open class MainActivity : FlutterActivity() {
             return
         }
         walletLockTicket = ticket
+        val skipPlate = publicFramePainted && isForeground && !appPrivacyCover.held
         walletLockDraining.set(true)
-        appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
+        if (!skipPlate) appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
         fun finished(clean: Boolean) {
             val accepted = admission.complete(ticket, clean)
             runOnUiThread {
@@ -432,7 +435,8 @@ open class MainActivity : FlutterActivity() {
                 } else if (clean) {
                     walletLockDraining.set(false)
                     AndroidViewingBootstrapState.removed()
-                    appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
+                    if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeLockSettlement()
+                    else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                     result.success(mapOf("version" to 1, "status" to "locked"))
                 } else {
                     walletLockDraining.set(true)
@@ -1268,7 +1272,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     internal fun handleBeginWalletAddition(arguments: Any?, result: MethodChannel.Result) {
-        if (!PresentationRequest.read(arguments)) {
+        val painted = PresentationRequest.lockWallet(arguments)
+        if (painted == null) {
             result.error("invalid_argument", "Invalid wallet lock request.", null)
             return
         }
@@ -1312,8 +1317,8 @@ open class MainActivity : FlutterActivity() {
                             result.success(mapOf("version" to 1, "status" to "full"))
                             return@fold
                         }
-                        // Protect before native selection retirement; no rendered-route acknowledgement.
-                        publishWalletRetirement("walletAdditionRetired")
+                        // Cleared public entry paint may already cover this transfer; OS/fault plates still win.
+                        publishWalletRetirement("walletAdditionRetired", publicFramePainted = painted)
                         probeExecutor.execute {
                             var transfer = runCatching { beginNativeWalletAddition(::current) }
                             var lockConfirmed = transfer.isSuccess
@@ -1331,7 +1336,8 @@ open class MainActivity : FlutterActivity() {
                                 val deliveredCurrent = current()
                                 if (lockConfirmed) {
                                     AndroidViewingBootstrapState.removed()
-                                    appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
+                                    if (painted && transfer.isSuccess && deliveredCurrent && !appPrivacyCover.held) appPrivacyCover.observeLockSettlement()
+                                    else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                                 } else {
                                     if (owner.isCurrent) owner.block()
                                     AndroidViewingBootstrapState.invalidated()
@@ -2560,11 +2566,12 @@ open class MainActivity : FlutterActivity() {
                         handleBeginWalletAddition(call.arguments, result)
                     }
                     "lockVaultWallet" -> {
-                        if (!PresentationRequest.read(call.arguments))
+                        val painted = PresentationRequest.lockWallet(call.arguments)
+                        if (painted == null)
                             result.error("invalid_argument", "Invalid wallet lock request.", null)
                         else if (!isForeground || custodyBusy || custodyFault)
                             result.error("vault_busy", "Wallet lock is unavailable now.", null)
-                        else lockWalletExplicitly(result)
+                        else lockWalletExplicitly(result, painted)
                     }
                     "launchVaultPasscodeChange" -> {
                         val id=VaultReviewScanRequest.parse(call.arguments)
@@ -3504,6 +3511,8 @@ open class MainActivity : FlutterActivity() {
         isForeground && WalletSecurityLog.isCurrent(ticket.session, ticket.walletId)
     internal fun securityLogOneTimeAddressVerification(): Boolean? =
         runCatching { oneTimeVerification.read() }.getOrNull()
+    internal fun securityLogAutoLockDelay(): Int? =
+        runCatching { AndroidAutoLock.read(presentationStore) }.getOrNull()
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
 

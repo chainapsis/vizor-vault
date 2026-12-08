@@ -4,6 +4,24 @@ import XCTest
 
 @MainActor
 final class AppPrivacyCoverTests: XCTestCase {
+  func testLockBehindPublicPinUpdatesFactButNeverReleasesLaterOsProtection() throws {
+    let h = PrivacyHarness()
+    h.state = .open
+    h.owner.attach()
+    _ = try h.ready(h.owner.fields)
+    let installs = h.installs
+    h.state = .locked
+    h.owner.observeOperationSettlement()
+    XCTAssertFalse(h.owner.requiresCover)
+    XCTAssertEqual(h.installs, installs)
+    h.owner.require()
+    let old = h.owner.fields
+    h.owner.observeOperationSettlement()
+    XCTAssertTrue(h.owner.requiresCover)
+    XCTAssertEqual(try h.ready(old)["status"] as? String, "stale")
+    h.safe = false
+    XCTAssertEqual(try h.ready(h.owner.fields)["status"] as? String, "unsafe")
+  }
   func testAttachPublishesOneAppTupleAndOnlyMatchingReadyReleases() throws {
     let h = PrivacyHarness()
     h.owner.attach()

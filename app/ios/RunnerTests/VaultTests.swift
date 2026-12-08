@@ -9034,6 +9034,44 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testPublicAdditionPaintNeverReleasesAnExistingPrivacyCover() throws {
+    for covered in [false, true] {
+      let (store, _, directory) = try actualMultiWalletStore()
+      defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+      let admission = IOSRustAdmission()
+      let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+        admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+      let peer = NativeBridgeTestMessenger()
+      peer.automaticPrivacyReady = false
+      let context = try privacyWindow(bridge, peer)
+      defer { onMain { context.close() } }
+      awaitPrivacyTuple(peer)
+      if !covered {
+        onMain { XCTAssertEqual(peer.privacyReady(peer.privacyTuple!)?["status"] as? String, "released") }
+      }
+      var retirements = 0
+      var sceneCoverInstallations = 0
+      let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
+        object: nil, queue: .main) { _ in sceneCoverInstallations += 1 }
+      defer { NotificationCenter.default.removeObserver(observer) }
+      onMain { peer.outbound = { if $0.method == "walletAdditionRetired" { retirements += 1 } } }
+      let response = bridgeCall(peer, "beginWalletAddition",
+        ["version": 1, "publicFramePainted": true]) as? [String: Any]
+      XCTAssertEqual(response?["status"] as? String, "locked")
+      onMain {
+        XCTAssertEqual(retirements, 1)
+        XCTAssertEqual(bridge.requiresPrivacyCover, covered)
+        XCTAssertEqual(sceneCoverInstallations, covered ? 1 : 0,
+          "SceneDelegate must not install a second plate over cleared public paint")
+      }
+      XCTAssertThrowsError(try store.selectedPresentation())
+      XCTAssertNoThrow(try store.claimAdditionRecovery())
+      XCTAssertThrowsError(try store.claimAdditionRecovery())
+      onMain { bridge.willResignActive(); XCTAssertTrue(bridge.requiresPrivacyCover) }
+    }
+  }
+
   func testFullWalletAdditionPrecheckLeavesSelectedWalletOpenWithoutCover() throws {
     let (store, _, directory) = try actualMultiWalletStore()
     defer {

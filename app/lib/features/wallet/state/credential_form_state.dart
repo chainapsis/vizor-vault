@@ -76,11 +76,12 @@ final class CredentialFormState {
   bool get combinedPassword =>
       method == CredentialMethod.password && purpose == CredentialPurpose.set;
   Set<CredentialAction> get actions => {
-    isSetup ||
-            (flow == CredentialFlow.change &&
-                purpose == CredentialPurpose.confirm)
-        ? CredentialAction.back
-        : CredentialAction.cancel,
+    if (flow != CredentialFlow.unlock)
+      isSetup ||
+              (flow == CredentialFlow.change &&
+                  purpose == CredentialPurpose.confirm)
+          ? CredentialAction.back
+          : CredentialAction.cancel,
     if (flow == CredentialFlow.unlock)
       method == CredentialMethod.pin
           ? CredentialAction.switchToPassword

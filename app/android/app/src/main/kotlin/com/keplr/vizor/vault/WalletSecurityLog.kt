@@ -178,12 +178,18 @@ internal class WalletSecurityLog(
 
 internal object SecurityLogSource {
     val methods = setOf("finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
-        "qrAutoCloseSet", "oneTimeAddressVerificationSet", "launchVaultPasscodeChange", "configureVaultBiometrics")
-    fun event(method: String, arguments: Any?, response: Any?, previousEnabled: Boolean? = null, metadataChanged: Boolean = true, eligibleAtStart: Boolean = true): SecurityEventKind? {
+        "qrAutoCloseSet", "oneTimeAddressVerificationSet", "autoLockSet", "launchVaultPasscodeChange", "configureVaultBiometrics")
+    fun event(method: String, arguments: Any?, response: Any?, previousEnabled: Boolean? = null, metadataChanged: Boolean = true, eligibleAtStart: Boolean = true, previousDelaySeconds: Int? = null): SecurityEventKind? {
         if (!eligibleAtStart) return null
         val value = response as? Map<*, *> ?: return null
         val args = arguments as? Map<*, *>
         return when (method) {
+            "autoLockSet" -> if (AutoLockDelay.valid(previousDelaySeconds) &&
+                args?.keys == setOf("version", "delaySeconds") && args["version"] is Int && args["version"] == 1 &&
+                AutoLockDelay.valid(args["delaySeconds"]) && value.keys == args.keys &&
+                value["version"] is Int && value["version"] == 1 && value["delaySeconds"] is Int &&
+                value["delaySeconds"] == args["delaySeconds"] && value["delaySeconds"] != previousDelaySeconds)
+                SecurityEventKind.SETTINGS else null
             "finishSharedSpend" -> if (value["phase"] == "response") SecurityEventKind.SIGNED else null
             "vaultPresentationWrite", "vaultAvatarWrite" -> if (metadataChanged && value["version"] == 2 && value["session"] is String) SecurityEventKind.SETTINGS else null
             "launchVaultPasscodeChange" -> if (value["status"] == "changed") SecurityEventKind.SETTINGS else null

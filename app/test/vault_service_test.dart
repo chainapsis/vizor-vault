@@ -106,6 +106,23 @@ void main() {
     },
   );
 
+  test(
+    'addition reuses the public paint hint without changing authority',
+    () async {
+      mockCredentialMethods(messenger, channel, (call) async {
+        expect(call.method, 'beginWalletAddition');
+        expect(call.arguments, {'version': 1, 'publicFramePainted': true});
+        return {'version': 1, 'status': 'locked'};
+      });
+      expect(
+        await PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).beginWalletAddition(publicFramePainted: true),
+        WalletAdditionResult.locked,
+      );
+    },
+  );
+
   test('inventory accepts only the defined storage states and profiles', () {
     for (final state in const {
       VaultState.empty,
@@ -353,6 +370,20 @@ void main() {
       );
     }
   });
+
+  test(
+    'painted foreground Lock adds only its public boolean to the same command',
+    () async {
+      mockCredentialMethods(messenger, channel, (call) async {
+        expect(call.method, 'lockVaultWallet');
+        expect(call.arguments, {'version': 1, 'publicFramePainted': true});
+        return {'version': 1, 'status': 'locked'};
+      });
+      await PlatformVaultClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      ).lockWallet(publicFramePainted: true);
+    },
+  );
 
   test('unlock settings exposes only current credential metadata', () async {
     final reply = {
