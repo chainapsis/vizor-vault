@@ -49,7 +49,7 @@ void main() {
     'id': id,
     'displayId': displayId,
     'index': index,
-    'count': !coarse || index < 2
+    'count': !coarse || index < 2 || index >= 14
         ? 2
         : index < 6
         ? 4
@@ -126,6 +126,36 @@ void main() {
       expect(identical(medium.response, primary.response), isTrue);
       medium.close();
       expect(finalFrame.isClosed, isTrue);
+    },
+  );
+
+  test(
+    'repair frames follow every cycle and only the first has them',
+    () async {
+      for (final (hasCoarser, slots) in [
+        (false, [2, 3]),
+        (true, [14, 15]),
+      ]) {
+        coarse = hasCoarser;
+        requestedSlots.clear();
+        final primary = await source();
+        expect(primary.hasRepairFrames, isTrue);
+        for (final index in [0, 1]) {
+          (await primary.load(index, repair: true)).close();
+        }
+        expect(requestedSlots, slots);
+        if (!hasCoarser) {
+          primary.close();
+          continue;
+        }
+        final medium = primary.advanceDensity()!;
+        expect(medium.hasRepairFrames, isFalse);
+        await expectLater(
+          medium.load(0, repair: true),
+          throwsA(isA<NativeFailure>()),
+        );
+        expect(requestedSlots, slots);
+      }
     },
   );
 

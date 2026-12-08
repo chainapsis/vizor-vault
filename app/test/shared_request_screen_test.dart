@@ -474,6 +474,12 @@ final class _ScreenRig {
   int exitCalls = 0;
   bool exitCompleted = false;
   List<Map<String, dynamic>>? captureFrames;
+
+  /// Repair frames look like the frames they follow.
+  Map<String, dynamic>? captureFrame(int index) => switch (captureFrames) {
+    final frames? => frames[index % frames.length],
+    null => null,
+  };
   int? responseLifetimeMs;
   bool untimedLifetime = false;
   int reviewLifetimeMs = 300000;
@@ -526,9 +532,9 @@ final class _ScreenRig {
         'displayId': _display,
         'index': arguments['index'],
         'count': captureFrames?.length ?? 1,
-        'size': captureFrames?[arguments['index'] as int]['size'] ?? 21,
+        'size': captureFrame(arguments['index'] as int)?['size'] ?? 21,
         'modules': Uint8List.fromList(
-          (captureFrames?[arguments['index'] as int]['modules'] as String? ??
+          (captureFrame(arguments['index'] as int)?['modules'] as String? ??
                   '1${List.filled(440, '0').join()}')
               .codeUnits,
         ),

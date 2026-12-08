@@ -32,7 +32,8 @@ internal data class RoundResponseMetadata(
     fun countForSlot(index: Int): Int? {
         if (index < 0) return null
         var position = index
-        for (count in listOf(frameCount) + coarserFrameCounts) {
+        // Repair frames for the first cycle come last.
+        for (count in listOf(frameCount) + coarserFrameCounts + frameCount) {
             if (position < count) return count
             position -= count
         }

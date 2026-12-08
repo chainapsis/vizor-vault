@@ -164,19 +164,27 @@ fn response_receiver_rejects_request_and_removed_ur_families() {
 }
 
 #[test]
-fn response_primary_encoder_exhausts_after_one_bounded_cycle() {
+fn response_encoder_exhausts_after_the_frames_upstream_would_emit() {
     let response = Message::SigningRoundResponse(Box::new(fixture_rounds().remove(0).1));
-    let mut encoder = UrFragmentEncoder::new(&response, 128).unwrap();
-    let count = encoder.fragment_count();
-    for _ in 0..count {
-        assert!(
-            encoder
-                .next_fragment()
-                .unwrap()
-                .starts_with(&format!("ur:{}/", UrMessageType::RoundResponse.as_str()))
-        );
+    let body = response.encode().unwrap();
+    for piece in [16, 40, 128] {
+        let mut encoder = UrFragmentEncoder::new(&response, piece).unwrap();
+        let count = encoder.fragment_count();
+        assert!(count > 1);
+        let kind = UrMessageType::RoundResponse.as_str();
+        let mut upstream = ur::Encoder::new(&body, piece, kind).unwrap();
+        // The primary frames, then as many repair frames.
+        for _ in 0..2 * count {
+            assert_eq!(
+                encoder.next_fragment().unwrap(),
+                upstream.next_part().unwrap()
+            );
+        }
+        assert_eq!(encoder.next_fragment(), Err(Error::EncoderExhausted));
     }
-    assert_eq!(encoder.next_fragment(), Err(Error::EncoderExhausted));
+    let mut single = UrFragmentEncoder::new(&response, body.len()).unwrap();
+    single.next_fragment().unwrap();
+    assert_eq!(single.next_fragment(), Err(Error::EncoderExhausted));
 }
 
 #[test]

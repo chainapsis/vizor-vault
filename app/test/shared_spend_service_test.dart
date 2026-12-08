@@ -180,7 +180,7 @@ void main() {
       _failure('invalid_shared_spend_frame'),
     );
     await expectLater(
-      service.responseFrame(_id, response, 2),
+      service.responseFrame(_id, response, 4),
       _failure('invalid_shared_spend_frame'),
     );
     expect(calls, before);

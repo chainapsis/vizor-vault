@@ -449,6 +449,10 @@ final class SharedSpendTests: XCTestCase {
     check(96,mutate:{$0.frame_count=128})
     check(223,mutate:{$0.frame_count=128})
     check(224,mutate:{$0.frame_count=128},expect:.native)
+    // The last 32 are repair frames for the first cycle.
+    check(224)
+    check(255)
+    check(256,expect:.native)
     check(0,mutate:{$0.index=1},expect:.native)
     check(0,mutate:{$0.frame_count=31},expect:.native)
     check(0,mutate:{$0.side=113},expect:.native)
@@ -716,8 +720,8 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(0))?.displayId, displayId)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(31))?.index, 31)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(32))?.index, 32)
-    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(223))?.index, 223)
-    XCTAssertNil(IOSSigningRoundRequest.frame(frame(224)))
+    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(255))?.index, 255)
+    XCTAssertNil(IOSSigningRoundRequest.frame(frame(256)))
     for malformed: Any in [true, 1.5, "0", -1] {
       XCTAssertNil(IOSSigningRoundRequest.frame(frame(malformed)))
     }
