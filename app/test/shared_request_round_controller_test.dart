@@ -170,6 +170,10 @@ void main() {
       'round screen completes 32 frames with one help step for $coarseCounts',
       (tester) async {
         const primaryCount = 32;
+        final repairSlot = coarseCounts.fold(
+          primaryCount,
+          (slot, count) => slot + count,
+        );
         late final RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
           canonicalRound: true,
@@ -190,7 +194,7 @@ void main() {
           }
           if (method == 'sharedSpendResponseFrame') {
             final index = value['index'] as int;
-            value['count'] = index < primaryCount
+            value['count'] = index < primaryCount || index >= repairSlot
                 ? primaryCount
                 : index < primaryCount + coarseCounts.first
                 ? coarseCounts.first
@@ -224,17 +228,20 @@ void main() {
         expect(find.byKey(const ValueKey('qr-frame-next')), findsNothing);
 
         Future<void> expectFullCycle(int count, int offset) async {
+          final slots = [
+            for (var index = 0; index < count; index++) offset + index,
+            // The first cycle's repair frames come after all of its parts.
+            if (offset == 0)
+              for (var index = 0; index < count; index++) repairSlot + index,
+          ];
           final start = service.frameRequests.length;
-          for (var index = 0; index < count; index++) {
+          for (var tick = 0; tick < slots.length; tick++) {
             await tester.pump(const Duration(milliseconds: 250));
             await tester.pump();
           }
           expect(
             service.frameRequests.skip(start).map((request) => request.index),
-            [
-              for (var index = 1; index <= count; index++)
-                offset + index % count,
-            ],
+            [...slots.skip(1), slots.first],
           );
           expect(controller.phase, RequestPhase.responded);
         }
