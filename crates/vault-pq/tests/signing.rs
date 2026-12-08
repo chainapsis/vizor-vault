@@ -302,7 +302,7 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
     assert_eq!(refusal_after_approval(&forged), PqError::NotOwned);
     let foreign = to_change(foreign.commitment(0).unwrap(), foreign.origin(0).unwrap());
     assert_eq!(refusal(&foreign), PqError::KeyOrigin);
-    // Change goes no higher than the spent key, where a restored wallet finds it.
+    // Change goes no higher than a spent key, where a restored wallet finds it.
     for (index, accepted) in [(0, true), (1, true), (2, false), (10, false)] {
         let mut payment = to_change(
             wallet.commitment(index).unwrap(),
@@ -329,9 +329,9 @@ fn unreviewed_bundles_and_inputs_are_refused() {
     mixed.coins.push(wallet.coin(0, 0).unwrap());
     assert_eq!(refusal(&mixed), PqError::InputCount);
 
-    let mut two = wallet.payment().unwrap();
-    two.inputs.push(wallet.input(1).unwrap());
-    assert_eq!(refusal(&two), PqError::InputCount);
+    let mut four = wallet.payment().unwrap();
+    four.inputs = vec![wallet.input(0).unwrap(); 4];
+    assert_eq!(refusal(&four), PqError::InputCount);
 
     let mut many = wallet.payment().unwrap();
     many.outputs = vec![
@@ -373,7 +373,7 @@ fn null_and_duplicate_outpoints_are_refused() {
     let pczt = replace_once(&unsigned.pczt, &[0xa1; 32], &[0xa0; 32]);
     assert_eq!(
         refusal_for(account(), &request(&pczt, &unsigned.funding[0])),
-        PqError::InputCount
+        PqError::Outpoint
     );
 }
 

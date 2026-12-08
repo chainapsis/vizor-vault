@@ -6,7 +6,7 @@
 //! collection, option and bundle must be absent.
 
 use transparent::sighash::SIGHASH_ALL;
-use vault_protocol::pq_transparent::MAX_PQ_TRANSPARENT_INPUTS;
+use vault_protocol::pq_transparent::{MAX_PQ_INPUTS, MAX_PQ_TRANSPARENT_INPUTS};
 use zcash_note_encryption::{ENC_CIPHERTEXT_SIZE, OUT_CIPHERTEXT_SIZE};
 
 use crate::{
@@ -16,6 +16,7 @@ use crate::{
 
 /// Outputs to review: transparent, post-quantum, and one for each Ironwood action.
 pub(crate) const MAX_OUTPUTS: usize = 16;
+const PQ_INPUTS: u64 = MAX_PQ_INPUTS as u64;
 // Standard P2PKH and P2SH scripts are 25 and 23 bytes.
 const MAX_SCRIPT_BYTES: usize = 25;
 const P2PKH_SCRIPT_BYTES: usize = 25;
@@ -97,7 +98,11 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight<'_>, PqError> {
 
     // Post-quantum bundle. One request spends one kind of coin.
     match (transparent_inputs, r.varint()?) {
-        (0, 1) => r.pq_input()?,
+        (0, count @ 1..=PQ_INPUTS) => {
+            for _ in 0..count {
+                r.pq_input()?;
+            }
+        }
         (1.., 0) => (),
         _ => return Err(PqError::InputCount),
     }
@@ -518,11 +523,10 @@ mod tests {
         assert_eq!(pczt(&testnet(&bytes)), Err(PqError::Unsupported));
     }
 
-    /// No transparent part, one post-quantum input and no such output.
-    fn one_pq_input() -> Vec<u8> {
-        [
-            &[0, 0, 1][..],
-            &[7; 32],         // prevout_txid
+    /// No transparent part, some post-quantum inputs and no such output.
+    fn pq_inputs(count: u8) -> Vec<u8> {
+        let one = [
+            &[7; 32][..],     // prevout_txid
             &[1, 0, 9, 0, 0], // prevout_index, sequence, value, format, scheme
             &[7; 32],         // commitment
             &[42],            // body length
@@ -531,9 +535,24 @@ mod tests {
             &[7; 32],         // seed_fingerprint
             &[0, 0, 0, 0, 1], // account, scope, key_index, profile, version
             &[0, 0, 0],       // signature, script_sig, proprietary
-            &[0],             // outputs
         ]
-        .concat()
+        .concat();
+        [&[0, 0, count][..], &one.repeat(count.into()), &[0]].concat()
+    }
+
+    #[test]
+    fn post_quantum_inputs_are_counted() {
+        // Inputs alone pay nothing, which is refused only once they are read.
+        for count in 1..=3 {
+            let bytes = testnet(&[pq_inputs(count), vec![0]].concat());
+            assert_eq!(pczt(&bytes), Err(PqError::Amounts), "{count}");
+            let short = &bytes[..bytes.len() - 2];
+            assert_eq!(pczt(short), Err(PqError::Malformed), "{count}");
+        }
+        for count in [0, 4] {
+            let bytes = testnet(&[pq_inputs(count), vec![0]].concat());
+            assert_eq!(pczt(&bytes), Err(PqError::InputCount), "{count}");
+        }
     }
 
     /// The fields of one Ironwood action, in wire order.
@@ -573,7 +592,7 @@ mod tests {
     #[test]
     fn an_ironwood_bundle_is_walked_field_by_field() {
         let first = bytes_of(&ironwood_action());
-        let head = [&one_pq_input()[..], &[1, 2], &first].concat();
+        let head = [&pq_inputs(1)[..], &[1, 2], &first].concat();
         let mut fields = ironwood_action();
         fields.extend([
             ("flags", vec![7]),
@@ -594,7 +613,7 @@ mod tests {
 
         // Any other number of actions, none of which follow.
         for count in [vec![0], vec![1], vec![3], HUGE.to_vec()] {
-            let bytes = [&one_pq_input()[..], &[1], &count].concat();
+            let bytes = [&pq_inputs(1)[..], &[1], &count].concat();
             assert_eq!(pczt(&testnet(&bytes)), Err(PqError::ResourceLimit));
         }
         // Each field up to one that claims something else, and nothing after it.

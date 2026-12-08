@@ -36,7 +36,7 @@ use pq_protocol::{
 };
 use pq_transparent::{
     address::{Script, TransparentAddress},
-    bundle::{self, OutPoint, TxOut},
+    bundle::{self, OutPoint, TxIn, TxOut},
     keys::{AccountPrivKey, NonHardenedChildIndex, TransparentKeyScope},
     pczt as ordinary,
     pq::{ParameterSet, single_key},
@@ -99,6 +99,8 @@ impl From<Origin> for KeyOrigin {
 
 #[derive(Clone, Debug)]
 pub struct Input {
+    /// Which funding transaction creates the coin.
+    pub source: u32,
     /// The key the coin is really paid to.
     pub key_index: u32,
     /// That key as the signer exported it, instead of as this wallet derives it.
@@ -377,6 +379,7 @@ impl PqWallet {
 
     pub fn input(&self, key_index: u32) -> Result<Input> {
         Ok(Input {
+            source: 0,
             key_index,
             exported_key: None,
             origin: Some(self.origin(key_index)?),
@@ -450,11 +453,12 @@ impl PqWallet {
             .map(|coin| Ok((self.transparent_address(network, coin.key)?, coin.value)))
             .collect::<Result<Vec<_>>>()?;
         let mint = mint(&coins)?;
-        let funding = if payment.inputs.is_empty() {
-            None
-        } else {
-            Some(self.fund(network, payment, &mint)?)
-        };
+        let mut funding: Vec<(u32, Transaction)> = Vec::new();
+        for Input { source, .. } in &payment.inputs {
+            if funding.iter().all(|(funded, _)| funded != source) {
+                funding.push((*source, self.fund(network, payment, &mint, *source)?));
+            }
+        }
 
         let memo = if payment.memo.is_empty() {
             MemoBytes::empty()
@@ -503,8 +507,15 @@ impl PqWallet {
                 let outpoint = match input.claimed_outpoint {
                     Some((txid, index)) => OutPoint::new(txid, index),
                     None => {
-                        let funding = funding.as_ref().context("funding")?;
+                        let (source, funding) = funding
+                            .iter()
+                            .find(|(source, _)| *source == input.source)
+                            .context("funding")?;
                         let before = funding.transparent_bundle().map_or(0, |b| b.vout.len());
+                        let position = payment.inputs[..position]
+                            .iter()
+                            .filter(|earlier| earlier.source == *source)
+                            .count();
                         pq_outpoint(funding.txid(), before, position).context("outpoint")?
                     }
                 };
@@ -594,7 +605,7 @@ impl PqWallet {
             draft: envelope(parts)?.serialize(),
             funding: funding
                 .iter()
-                .map(transaction_bytes)
+                .map(|(_, transaction)| transaction_bytes(transaction))
                 .collect::<Result<_>>()?,
             fee,
             network,
@@ -635,16 +646,24 @@ impl PqWallet {
         Ok((signatures, unsigned.extract_coins(pczt)?))
     }
 
-    /// Pays each coin in one really signed v7 transaction.
+    /// Pays each coin of a source in one really signed v7 transaction.
     fn fund(
         &self,
         network: NetworkType,
         payment: &Payment,
         mint: &Transaction,
+        source: u32,
     ) -> Result<Transaction> {
         let key = legacy_key(1)?;
+        let coins: Vec<_> = payment
+            .inputs
+            .iter()
+            .filter(|input| input.source == source)
+            .collect();
         let add = |remainder: u64| -> Result<Builder<Schedule, ()>> {
-            let mut builder = builder(network, None).with_expiry_height(EXPIRY_HEIGHT.into());
+            // The height makes each source's transaction a different one.
+            let expiry = EXPIRY_HEIGHT + source;
+            let mut builder = builder(network, None).with_expiry_height(expiry.into());
             let memo = MemoBytes::empty();
             builder
                 .add_transparent_p2pkh_input(
@@ -653,7 +672,7 @@ impl PqWallet {
                     mint_output(mint, 0)?,
                 )
                 .map_err(|e| anyhow!("{e}"))?;
-            for input in &payment.inputs {
+            for input in &coins {
                 let to = Receiver::PqTransparent(key_commitment(&self.input_key(network, input)?)?);
                 add_output(&mut builder, to, zatoshis(COIN_VALUE)?, &memo)?;
             }
@@ -662,7 +681,7 @@ impl PqWallet {
         };
         let rule = FeeRule::standard();
         let fee = u64::from(add(1)?.get_fee(&rule).map_err(|e| anyhow!("{e:?}"))?);
-        let remainder = FUNDS - fee - COIN_VALUE * payment.inputs.len() as u64;
+        let remainder = FUNDS - fee - COIN_VALUE * coins.len() as u64;
         let parts = add(remainder)?
             .build_for_pczt(rand::rng(), &rule)
             .map_err(|e| anyhow!("{e:?}"))?
@@ -848,6 +867,33 @@ impl Unsigned {
             .map_err(|e| anyhow!("{e:?}"))?;
         transaction_bytes(&transaction)
     }
+}
+
+/// A transaction's ID, and the transaction without the signatures of its transparent and
+/// post-quantum inputs.
+pub fn without_signatures(transaction: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
+    let signed = Transaction::read(transaction, BranchId::Nu8)?;
+    let transparent = signed.transparent_bundle().cloned().map(|mut bundle| {
+        for input in &mut bundle.vin {
+            *input = TxIn::from_parts(input.prevout().clone(), Script::default(), input.sequence());
+        }
+        bundle
+    });
+    let pq = signed.pq_parts().cloned();
+    let unsigned = TransactionData::<Authorized>::from_parts_v7_with_pq(
+        BranchId::Nu8,
+        signed.lock_time(),
+        signed.expiry_height(),
+        transparent,
+        signed.sapling_bundle().cloned(),
+        signed.orchard_bundle().cloned(),
+        signed.ironwood_bundle().cloned(),
+        signed.v7_fields().context("v7 fields")?.clone(),
+        pq.map(|parts| parts.map_script_sigs(|_| Script::default())),
+    )
+    .map_err(|e| anyhow!("{e:?}"))?
+    .freeze()?;
+    Ok((*signed.txid().as_ref(), transaction_bytes(&unsigned)?))
 }
 
 fn key_commitment(key: &[u8; 40]) -> Result<[u8; 32]> {

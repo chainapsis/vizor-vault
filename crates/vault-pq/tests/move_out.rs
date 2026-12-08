@@ -138,7 +138,7 @@ fn an_own_transparent_address_is_proven_and_shown_as_ours() {
         let payment = wallet.move_out(scope, child).unwrap();
         let unsigned = wallet.build(&payment).unwrap();
         let review = accept(&export(&unsigned));
-        assert_eq!(review.spend(), PqSpend::PqCoin);
+        assert_eq!(review.spend(), PqSpend::PqCoins { inputs: 1 });
         assert_eq!(review.fee(), unsigned.fee);
         assert!(!review.fee_above_standard());
         assert!(!review.change_index_unusual());
@@ -305,7 +305,7 @@ fn an_own_shielded_address_is_proven_and_shown_as_ours() {
         payment.outputs[0].to = to;
         let unsigned = wallet.build(&payment).unwrap();
         let review = accept(&export(&unsigned));
-        assert_eq!(review.spend(), PqSpend::PqCoin);
+        assert_eq!(review.spend(), PqSpend::PqCoins { inputs: 1 });
         // The coin, then two Ironwood actions.
         assert_eq!(unsigned.fee, 275_000);
         assert_eq!(review.fee(), unsigned.fee);

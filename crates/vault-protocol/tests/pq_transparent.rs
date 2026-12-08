@@ -320,7 +320,14 @@ fn sizes_and_counts_are_bounded() {
         request_of(&[3], &[&vec![4; MAX_PQ_FUNDING_BYTES + 1]]),
         Err(Error::ResourceLimit)
     );
-    assert_eq!(request_of(&[3], &[&[4], &[4]]), Err(Error::ResourceLimit));
+    request_of(&[3], &[&[4][..]; 3]).unwrap();
+    assert_eq!(request_of(&[3], &[&[4][..]; 4]), Err(Error::ResourceLimit));
+    // Each within its own limit, but not all in one message.
+    let halves = vec![4; MAX_PQ_FUNDING_BYTES / 2];
+    assert!(matches!(
+        request_of(&pczt, &[&halves[..]; 3]),
+        Err(Error::EnvelopeTooLarge(_))
+    ));
 
     // The same bounds hold for bytes that this crate did not write.
     let decode = |pczt: &[u8], funding: &[&[u8]]| {
@@ -337,7 +344,8 @@ fn sizes_and_counts_are_bounded() {
         Err(Error::PcztTooLarge(_))
     ));
     assert_eq!(decode(&[3], &[&[]]), Err(Error::CborShape));
-    assert_eq!(decode(&[3], &[&[4], &[4]]), Err(Error::ResourceLimit));
+    decode(&[3], &[&[4][..]; 3]).unwrap();
+    assert_eq!(decode(&[3], &[&[4][..]; 4]), Err(Error::ResourceLimit));
     assert_eq!(
         decode(&[3], &[&vec![4; MAX_PQ_FUNDING_BYTES + 1]]),
         Err(Error::ResourceLimit)
@@ -349,7 +357,7 @@ fn sizes_and_counts_are_bounded() {
 }
 
 #[test]
-fn a_response_holds_exactly_one_exact_signature_for_input_zero() {
+fn a_response_holds_one_exact_signature_for_each_input() {
     for length in [0, 64, PQ_SIGNATURE_BYTES - 1, PQ_SIGNATURE_BYTES + 1] {
         assert_eq!(
             PqInputSignature::new(0, &vec![5; length]),
@@ -359,13 +367,18 @@ fn a_response_holds_exactly_one_exact_signature_for_input_zero() {
         );
     }
     assert_eq!(
-        PqInputSignature::new(1, &[5; PQ_SIGNATURE_BYTES]),
+        PqInputSignature::new(3, &[5; PQ_SIGNATURE_BYTES]),
         Err(Error::ResourceLimit)
     );
     assert_eq!(
         PqTransparentResponse::new(&request(), vec![]),
         Err(Error::ActionSignatureCount(0))
     );
+    let of = |indices: &[u32]| {
+        let signature = |index: &u32| PqInputSignature::new(*index, &[5; PQ_SIGNATURE_BYTES]);
+        let signatures = indices.iter().map(signature).collect::<Result<_, _>>();
+        PqTransparentResponse::new(&request(), signatures?)
+    };
     let signatures = |entries: &[(u32, usize)]| {
         PqTransparentResponse::decode(&map(&[
             (2, &byte_string(&[1; 32])),
@@ -379,16 +392,26 @@ fn a_response_holds_exactly_one_exact_signature_for_input_zero() {
             }),
         ]))
     };
-    signatures(&[(0, PQ_SIGNATURE_BYTES)]).unwrap();
-    assert_eq!(signatures(&[]), Err(Error::ActionSignatureCount(0)));
-    assert_eq!(
-        signatures(&[(1, PQ_SIGNATURE_BYTES)]),
-        Err(Error::ResourceLimit)
-    );
-    assert_eq!(
-        signatures(&[(0, PQ_SIGNATURE_BYTES), (0, PQ_SIGNATURE_BYTES)]),
-        Err(Error::ResourceLimit)
-    );
+    let exact = |indices: &[u32]| {
+        let entries: Vec<_> = indices.iter().map(|i| (*i, PQ_SIGNATURE_BYTES)).collect();
+        signatures(&entries)
+    };
+    for (indices, bytes) in [(&[0][..], 7_890), (&[0, 1], 15_707), (&[0, 1, 2], 23_524)] {
+        let body = of(indices).unwrap().encode().unwrap();
+        assert_eq!(body.len(), bytes);
+        let decoded = PqTransparentResponse::decode(&body).unwrap();
+        assert_eq!(decoded, of(indices).unwrap());
+        let signed = decoded.signatures().iter().map(|value| value.input_index());
+        assert_eq!(signed.collect::<Vec<_>>(), indices);
+        exact(indices).unwrap();
+    }
+    for indices in [&[1][..], &[0, 0], &[1, 0], &[0, 2], &[0, 1, 1], &[1, 2]] {
+        assert_eq!(of(indices), Err(Error::NonCanonicalActionOrder));
+        assert_eq!(exact(indices), Err(Error::NonCanonicalActionOrder));
+    }
+    assert_eq!(exact(&[]), Err(Error::ActionSignatureCount(0)));
+    assert_eq!(exact(&[3]), Err(Error::ResourceLimit));
+    assert_eq!(exact(&[0, 1, 2, 3]), Err(Error::ResourceLimit));
     assert!(signatures(&[(0, 64)]).is_err());
 }
 

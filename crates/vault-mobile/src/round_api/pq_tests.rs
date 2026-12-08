@@ -882,6 +882,28 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
     }
 }
 
+/// The response display holds one post-quantum signature.
+#[test]
+fn more_coins_than_the_response_can_show_are_refused_before_review() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_testnet();
+    enable(true);
+    let wallet = wallet();
+    for inputs in [2, 3] {
+        for mut payment in [
+            wallet.payment().unwrap(),
+            wallet.move_out(0, 0).unwrap(),
+            wallet.shield().unwrap(),
+        ] {
+            payment.inputs = vec![wallet.input(0).unwrap(); inputs];
+            let request = request(0x51, &wallet.build(&payment).unwrap());
+            let refused = review(&request).err();
+            assert_eq!(refused, Some(VaultNativeStatus::ResponseLimit));
+            assert_retired();
+        }
+    }
+}
+
 /// Reviews and approves a request that only the seed can show to be false.
 fn refused_at_signing(selection: &InstalledSelection, unsigned: &Unsigned) -> Value {
     let reviewed = review(&request(0x51, unsigned)).unwrap();
