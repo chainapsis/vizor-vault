@@ -24,8 +24,11 @@ final class ConnectionStateController extends ChangeNotifier {
   static int _nextPathGeneration = 0;
   StreamSubscription<ConnectionObservation>? _pathUpdates;
   Completer<void>? _firstPathUpdate;
+  Timer? _firstPathTimer;
 
   void _stopPath() {
+    _firstPathTimer?.cancel();
+    _firstPathTimer = null;
     _firstPathUpdate?.complete();
     _firstPathUpdate = null;
     final updates = _pathUpdates;
@@ -37,11 +40,29 @@ final class ConnectionStateController extends ChangeNotifier {
     _stopPath();
     final first = Completer<void>();
     _firstPathUpdate = first;
+    _firstPathTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (_disposed ||
+          !_foreground ||
+          generation != _generation ||
+          !identical(_firstPathUpdate, first)) {
+        return;
+      }
+      _firstPathTimer = null;
+      _firstPathUpdate = null;
+      _observation = const ConnectionObservation.unknown(
+        ConnectionSupport.iosPath,
+      );
+      _hasObservation = true;
+      first.complete();
+      notifyListeners();
+    });
     _pathUpdates = service.watchPath(++_nextPathGeneration).listen((result) {
       if (_disposed || !_foreground || generation != _generation) return;
       _observation = result;
       _hasObservation = true;
       if (identical(_firstPathUpdate, first)) {
+        _firstPathTimer?.cancel();
+        _firstPathTimer = null;
         _firstPathUpdate = null;
         first.complete();
       }
@@ -78,7 +99,7 @@ final class ConnectionStateController extends ChangeNotifier {
   Future<void> _read(int generation) async {
     ConnectionObservation result;
     try {
-      result = await service.read();
+      result = await service.read().timeout(const Duration(milliseconds: 1500));
       if (result.support != service.support) {
         result = ConnectionObservation.unknown(service.support);
       }
@@ -96,8 +117,7 @@ final class ConnectionStateController extends ChangeNotifier {
     if (!_disposed &&
         _foreground &&
         service.support == ConnectionSupport.iosPath) {
-      await _watchPath(++_generation)
-          .timeout(const Duration(milliseconds: 1500), onTimeout: () {});
+      await _watchPath(++_generation);
       return;
     }
     if (_disposed ||

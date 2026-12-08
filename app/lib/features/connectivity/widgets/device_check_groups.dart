@@ -50,6 +50,7 @@ class DeviceCheckGroups extends StatelessWidget {
     this.setup = false,
     this.preparing = false,
     this.pending = false,
+    this.showPendingIndicators = true,
     this.resolved = 3,
     this.groupGap = 24,
     this.currentUi = false,
@@ -60,6 +61,7 @@ class DeviceCheckGroups extends StatelessWidget {
   final bool Function(DeviceCheckId) confirmed;
   final ValueChanged<DeviceCheckId>? onToggle;
   final bool setup, preparing, pending;
+  final bool showPendingIndicators;
   final int resolved;
   final double groupGap;
   final bool currentUi;
@@ -107,6 +109,7 @@ class DeviceCheckGroups extends StatelessWidget {
       _ => 2,
     };
     final row = StatusRow(
+      showPendingIndicator: showPendingIndicators,
       currentUi: currentUi,
       label: deviceCheckLabel(fact.id, preparing: preparing),
       key: ValueKey(fact.id),

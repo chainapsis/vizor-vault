@@ -161,12 +161,19 @@ class StatusRow extends StatelessWidget {
     required this.state,
     this.value,
     this.currentUi = false,
+    this.showPendingIndicator = true,
   });
 
   final String label;
   final CheckState state;
   final String? value;
   final bool currentUi;
+  final bool showPendingIndicator;
+
+  Widget _glyph({bool currentUi = false}) =>
+      state == CheckState.pending && !showPendingIndicator
+      ? const SizedBox.square(dimension: 26)
+      : StatusGlyph(state, currentUi: currentUi);
 
   @override
   Widget build(BuildContext context) {
@@ -241,7 +248,7 @@ class StatusRow extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    StatusGlyph(state),
+                    _glyph(),
                     const SizedBox(width: 14),
                     Expanded(child: labelText),
                   ],
@@ -253,7 +260,7 @@ class StatusRow extends StatelessWidget {
           }
           return Row(
             children: [
-              StatusGlyph(state),
+              _glyph(),
               const SizedBox(width: 14),
               Expanded(child: labelText),
               if (value != null) ...[
@@ -285,7 +292,7 @@ class StatusRow extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) => Row(
           children: [
-            StatusGlyph(state, currentUi: true),
+            _glyph(currentUi: true),
             const SizedBox(width: 14),
             Expanded(
               child: Text(label, style: t.body.copyWith(color: c.ink)),

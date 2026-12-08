@@ -49,13 +49,20 @@ void main() {
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    for (final unknown in [false, true]) {
-      testWidgets('preparation first readings $platform unknown=$unknown', (
+    for (final result in ['known', 'unknown', 'timeout']) {
+      final unknown = result != 'known';
+      final unanswered = result == 'timeout';
+      testWidgets('preparation first readings $platform result=$result', (
         tester,
       ) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
         final reply = Completer<ConnectionObservation>();
         final ios = platform == TargetPlatform.iOS;
         final service = _ConnectionReading()
@@ -83,8 +90,7 @@ void main() {
             ),
           ),
         );
-        await tester.pump(const Duration(seconds: 1));
-        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(milliseconds: 16));
         final first = <String, Rect>{
           for (final element in find.byType(StatusRow).evaluate())
             (element.widget as StatusRow).label: tester.getRect(
@@ -92,6 +98,7 @@ void main() {
             ),
         };
         expect(first, hasLength(ios ? 3 : 5));
+        expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(
           tester
               .widgetList<StatusRow>(find.byType(StatusRow))
@@ -128,9 +135,11 @@ void main() {
           find.widgetWithText(VaultButton, 'Check this phone'),
         );
         expect(check().onPressed, isNull);
-        lock.reply.complete(
-          unknown ? ScreenLockAdvice.unknown : ScreenLockAdvice.set,
-        );
+        if (!unanswered) {
+          lock.reply.complete(
+            unknown ? ScreenLockAdvice.unknown : ScreenLockAdvice.set,
+          );
+        }
         final reading = unknown
             ? ConnectionObservation.unknown(service.support)
             : ios
@@ -140,13 +149,23 @@ void main() {
                 ConnectionSetting.off,
               )
             : quietConnections;
-        if (ios) {
+        if (unanswered) {
+          await tester.pump(const Duration(milliseconds: 283));
+          expect(find.byType(CircularProgressIndicator), findsNothing);
+          await tester.pump(const Duration(milliseconds: 1));
+          expect(
+            find.byType(CircularProgressIndicator),
+            findsNWidgets(ios ? 3 : 5),
+          );
+          await tester.pump(const Duration(milliseconds: 1200));
+        } else if (ios) {
           service.updates.add(reading);
         } else {
           reply.complete(reading);
         }
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(CircularProgressIndicator), findsNothing);
         if (unknown) {
           expect(find.byType(StatusRow), findsNothing);
           expect(find.byType(ConfirmRow), findsNWidgets(ios ? 8 : 7));
@@ -165,6 +184,28 @@ void main() {
           }
           await tester.pump();
           expect(check().onPressed, isNotNull);
+          if (unanswered) {
+            // A timed-out request cannot publish its late result. iOS path
+            // observation remains live and may publish a later valid sample.
+            lock.reply.complete(ScreenLockAdvice.set);
+            if (ios) {
+              service.updates.add(
+                const ConnectionObservation.networkPath(
+                  NetworkConnectionStatus.notDetected,
+                  {},
+                  ConnectionSetting.off,
+                ),
+              );
+            } else {
+              reply.complete(quietConnections);
+            }
+            await tester.pump();
+            expect(
+              find.byType(StatusRow),
+              ios ? findsNWidgets(2) : findsNothing,
+            );
+            expect(check().onPressed, isNotNull);
+          }
         } else {
           for (final element in find.byType(StatusRow).evaluate()) {
             final row = element.widget as StatusRow;

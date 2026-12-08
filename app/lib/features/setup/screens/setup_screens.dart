@@ -71,6 +71,8 @@ class _PreparationState extends State<_Preparation>
     with WidgetsBindingObserver {
   ScreenLockAdvice _lock = ScreenLockAdvice.unknown;
   bool _lockResolved = false;
+  bool _showPendingIndicators = false;
+  Timer? _pendingIndicatorTimer;
   int _epoch = 0;
   int _resolved = 0;
   Timer? _checkTimer;
@@ -110,6 +112,9 @@ class _PreparationState extends State<_Preparation>
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     controller.addListener(_announceResult);
     widget.connections?.addListener(_observationsChanged);
+    _pendingIndicatorTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() => _showPendingIndicators = true);
+    });
     unawaited(_readLock());
   }
 
@@ -141,6 +146,7 @@ class _PreparationState extends State<_Preparation>
   void dispose() {
     ++_epoch;
     _checkTimer?.cancel();
+    _pendingIndicatorTimer?.cancel();
     controller.removeListener(_announceResult);
     widget.connections?.removeListener(_observationsChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -236,7 +242,9 @@ class _PreparationState extends State<_Preparation>
     final epoch = ++_epoch;
     ScreenLockAdvice lock;
     try {
-      lock = await widget.screenLockAdvice.read();
+      lock = await widget.screenLockAdvice.read().timeout(
+        const Duration(milliseconds: 1500),
+      );
     } catch (_) {
       lock = ScreenLockAdvice.unknown;
     }
@@ -294,6 +302,7 @@ class _PreparationState extends State<_Preparation>
               checks: checks,
               setup: true,
               preparing: true,
+              showPendingIndicators: _showPendingIndicators,
               confirmed: controller.setupConfirmed,
               onToggle: controller.busy
                   ? null

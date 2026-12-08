@@ -922,8 +922,11 @@ design and keep their recovery presentation.
   passcode check are advisory here. Confirmed key protection enables
   native setup.
 - Prepare and its readiness result separate actual observations from personal
-  acknowledgments. Put only known observations in **Vault checks**, with their
-  actual **On/Off** value. On iOS, a known **Network connection** uses
+  acknowledgments. Supported first readings keep their final status-row group
+  and glyph space while pending; hide the initial preparation spinner for
+  300ms. Bound public advice reads to 1500ms, then treat an unanswered reading
+  as unknown and require its manual confirmation. Put known observations in
+  **Vault checks**, with their actual **On/Off** value. On iOS, a known **Network connection** uses
   **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
   switch value. Android reports its individual known switches and location,
   not an all-network-path observation. Split each fact so an active setting
