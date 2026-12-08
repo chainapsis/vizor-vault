@@ -165,7 +165,7 @@ pub struct Payment {
     pub outputs: Vec<Output>,
     /// Keys claimed for transparent outputs, each by its position among them.
     pub paths: Vec<(usize, Derivation)>,
-    /// The memo of every shielded output, or empty for none.
+    /// The memo of the last output, which is shielded, or empty for none.
     pub memo: Vec<u8>,
     /// Also spends a shielded note of this value, which a public key holds.
     pub note: Option<u64>,
@@ -516,9 +516,11 @@ impl PqWallet {
                     )
                     .map_err(|e| anyhow!("{e:?}"))?;
             }
-            for output in &payment.outputs {
+            for (position, output) in payment.outputs.iter().enumerate() {
                 let value = zatoshis(output.value.unwrap_or(remainder))?;
-                add_output(&mut builder, output.to, value, &memo)?;
+                let last = position + 1 == payment.outputs.len();
+                let memo = if last { &memo } else { &MemoBytes::empty() };
+                add_output(&mut builder, output.to, value, memo)?;
             }
             Ok(builder)
         };

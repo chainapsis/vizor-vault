@@ -380,8 +380,8 @@ for a bundle:
   version 3; an anchor and a binding key; no proof, address text or derivation;
 - that spends a note with value, or states a value that its commitments contradict;
 - with no output of value, or with one that the account's external or internal Orchard
-  incoming viewing key does not open, from its ciphertext, as a version 3 note with
-  an empty memo.
+  incoming viewing key does not open, from its ciphertext, as a version 3 note;
+- with a memo in any note that those keys open, whatever its value.
 
 A move-in is also refused for:
 

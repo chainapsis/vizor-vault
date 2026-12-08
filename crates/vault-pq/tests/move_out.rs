@@ -411,8 +411,14 @@ fn a_bundle_that_does_not_only_shield_is_refused() {
         payment.memo = memo;
         assert_eq!(refusal(&payment), PqError::Unsupported);
     }
-    // Nothing of value.
+    // Nor on a note of ours that holds nothing.
     let own = wallet.own_shielded(Scope::Internal, 0).unwrap();
+    let mut payment = wallet.shield().unwrap();
+    payment.outputs.push(pay(own, Some(0)));
+    accept(&export(&wallet.build(&payment).unwrap()));
+    payment.memo = b"hi".to_vec();
+    assert_eq!(refusal(&payment), PqError::Unsupported);
+    // Nothing of value.
     let mut payment = wallet.move_out(0, 0).unwrap();
     payment.outputs.push(pay(own, Some(0)));
     assert_eq!(refusal(&payment), PqError::Unsupported);

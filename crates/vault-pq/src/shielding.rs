@@ -76,14 +76,14 @@ pub(crate) fn check(
     let keys = [Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope).prepare());
     let mut ours = Vec::new();
     for (note, recipient, memo) in notes.iter().filter_map(|note| note.open(&keys)) {
+        // The review shows no memo, so there must be none, even where there is no value.
+        if memo != *MemoBytes::empty().as_array() {
+            return Err(PqError::Unsupported);
+        }
         let value = note.value().inner();
         // Padding.
         if value == 0 {
             continue;
-        }
-        // The review shows no memo, so there must be none.
-        if memo != *MemoBytes::empty().as_array() {
-            return Err(PqError::Unsupported);
         }
         ours.push(IronwoodOutput {
             recipient,
