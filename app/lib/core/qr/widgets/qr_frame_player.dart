@@ -548,7 +548,7 @@ class ResponseQrControls extends StatelessWidget {
                     : foreground,
               ),
               const SizedBox(width: 6),
-              Text(label, semanticsLabel: semanticsLabel),
+              Flexible(child: Text(label, semanticsLabel: semanticsLabel)),
             ],
           ),
         ),
@@ -587,8 +587,11 @@ class ResponseQrControls extends StatelessWidget {
             .toDouble();
         final actionInset = (actionTargetHeight - visibleActionHeight) / 2;
         final bottomPadding = math.max(0.0, 16 - actionInset);
-        final actions = Row(
-          mainAxisSize: MainAxisSize.min,
+        final actions = Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 18,
+          runSpacing: 4,
           children: [
             button(
               id: playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
@@ -598,8 +601,7 @@ class ResponseQrControls extends StatelessWidget {
               glyph: playing ? VaultGlyph.pause : VaultGlyph.play,
               onPressed: onTogglePlaying,
             ),
-            if (!playing) ...[
-              const SizedBox(width: 18),
+            if (!playing)
               button(
                 id: VaultSemanticIds.qrNextFrame,
                 key: const ValueKey('qr-frame-next'),
@@ -608,7 +610,6 @@ class ResponseQrControls extends StatelessWidget {
                 glyph: VaultGlyph.skipNext,
                 onPressed: onNext,
               ),
-            ],
           ],
         );
         final counter = Text(
@@ -616,7 +617,15 @@ class ResponseQrControls extends StatelessWidget {
           style: textStyle.copyWith(color: foreground),
         );
         double buttonWidth(Size size) =>
-            math.max(minimumTarget, 22 + size.width);
+            math.max(minimumTarget, 22 + size.width.ceilToDouble());
+        final widestButton = math.max(
+          buttonWidth(labelSize),
+          playing ? 0 : buttonWidth(nextSize),
+        );
+        final horizontalPadding = math.min(
+          20.0,
+          math.max(0.0, (bounds.maxWidth - widestButton) / 2),
+        );
         final nextWidth = 18 + buttonWidth(nextSize);
         final actionWidth = layoutCount != null
             ? math.max(
@@ -624,13 +633,20 @@ class ResponseQrControls extends StatelessWidget {
                 buttonWidth(textSize(ScreenCopy.play)) + nextWidth,
               )
             : buttonWidth(labelSize) + (playing ? 0 : nextWidth);
-        final wraps = partSize.width + 12 + actionWidth > bounds.maxWidth - 40;
+        final wraps =
+            partSize.width + 12 + actionWidth >
+            bounds.maxWidth - 2 * horizontalPadding;
         if (wraps) {
           return Padding(
             padding: const EdgeInsets.only(top: overlap),
             child: Padding(
               key: const ValueKey('qr-frame-controls'),
-              padding: EdgeInsets.fromLTRB(20, 0, 20, bottomPadding),
+              padding: EdgeInsets.fromLTRB(
+                horizontalPadding,
+                0,
+                horizontalPadding,
+                bottomPadding,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,

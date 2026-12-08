@@ -1006,6 +1006,10 @@ design and keep their recovery presentation.
 - Deliberate approval leads to fresh native authorization and then **Show to
   Vizor Wallet**. Give the response its step or round label. Keep the QR
   whole at large text and place the heading below it when space is limited.
+  Paused QR controls wrap **Play** and **Next** onto separate rows when
+  needed, retaining their labels and at least 44pt touch targets. Reduce
+  their normal 20pt side padding only when a compact QR needs more room
+  for a whole action label.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.
