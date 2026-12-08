@@ -71,7 +71,7 @@ class VaultProblem {
   bool get isEntryCancelled =>
       kind == VaultProblemKind.unavailable &&
       (inspectionCode == VaultInspectionCode.inspectionCancelled ||
-          entryInspectionCode == 'vault_cancelled');
+          (inspectionCode == null && entryInspectionCode == 'vault_cancelled'));
 
   bool get isPasscodeInactiveRefusal =>
       kind == VaultProblemKind.unavailable &&
