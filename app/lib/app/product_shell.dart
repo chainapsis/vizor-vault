@@ -626,6 +626,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   bool get _ordinaryPage =>
       controller.waitingForReceiveAddress ||
+      (controller.stage == AppStage.accountReveal &&
+          controller.showingReceiveAddress) ||
       const {
         AppStage.welcome,
         AppStage.checklist,
