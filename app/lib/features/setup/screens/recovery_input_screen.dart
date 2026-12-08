@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../../app/app_privacy_host.dart';
 import '../../../app/privacy_cover_controller.dart';
@@ -9,6 +10,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/haptics.dart';
 import '../../../core/design/motion/shaker.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
@@ -248,10 +250,32 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   void _acceptWord() {
     if (!_editable) return;
     if (_draft.acceptTypedWord()) {
-      if (_draft.complete) _focus.unfocus();
-    } else if (!VaultMotion.reduced(context)) {
-      setState(() => _shake++);
+      _wordAccepted();
+    } else {
+      _announce('Choose a matching word or keep typing.');
+      if (!VaultMotion.reduced(context)) setState(() => _shake++);
     }
+  }
+
+  void _wordAccepted() {
+    Haptics.tick();
+    _announce(
+      _draft.complete
+          ? 'Word 24 accepted. All 24 words entered.'
+          : 'Word ${_draft.count} accepted.',
+    );
+    if (_draft.complete) _focus.unfocus();
+  }
+
+  void _announce(String message) {
+    if (!_current) return;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        message,
+        Directionality.of(context),
+      ),
+    );
   }
 
   void _dismissEntered() {
@@ -329,6 +353,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           _invalidWords = true;
           _binding = null;
         });
+        _announce("These words don't form a valid secret passphrase.");
       }
       // Accepted input waits on the setup owner's existing terminal exchange.
     } on NativeFailure catch (failure) {
@@ -382,9 +407,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           : const <int>[];
       void choose(int slot, int index) {
         if (!_editable || _viewEntered) return;
-        if (_draft.chooseSuggestion(slot, expectedIndex: index) &&
-            _draft.complete) {
-          _focus.unfocus();
+        if (_draft.chooseSuggestion(slot, expectedIndex: index)) {
+          _wordAccepted();
         }
       }
 

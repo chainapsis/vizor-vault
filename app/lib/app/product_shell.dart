@@ -278,7 +278,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _goBack() async {
-    if (_backRunning) return;
+    if (_backRunning ||
+        (controller.setupFlow.active && !controller.setupFlowCanGoBack)) {
+      return;
+    }
     _backRunning = true;
     _retireWords?.call();
     try {
