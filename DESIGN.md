@@ -370,12 +370,20 @@ radius and a 3-point stroke.
   permits, shrinking toward the canonical compact plate on constrained layouts.
   Its reserved row initially shows **Scan not working?** only. That action
   selects the first coarser level once and replaces the row with Previous,
-  Pause/Play and Next icons, with Pause/Play centered on the screen; Previous
-  and Next pause and wrap. Show a small part label at the right edge only when
-  it fits beside the centered icons. Center wrapped help text. Keep the row
-  height stable across this transition, including at large text. Other multipart displays retain
+  Pause/Play and Next icons; Previous and Next pause and wrap. When it fits,
+  show a small part label beside the icons and center the complete group by
+  its visible drawing/text edges. Reserve the widest tabular part label so
+  numbering and Pause/Play do not shift the group. Center wrapped help text. Keep the row
+  height stable across this transition, including at large text. Separate the
+  plate, control highlight and following metadata by 8pt each. Center visible
+  label ink within the highlight using even leading and measured, text-scaled
+  SF/Roboto optical adjustments. Other multipart displays retain
   their visible part and playback controls. Preserve applicable receipt and
   time controls.
+- **My address QR.** Keep the existing order and actions. Size the plate from
+  the room left after the actual address/owner content, capped at 240pt. Retain
+  the 200pt compact limit on narrow or larger-text layouts, the four-module
+  quiet zone, and at least 24pt between Rotate address and Check an address.
 
 ### Motion
 

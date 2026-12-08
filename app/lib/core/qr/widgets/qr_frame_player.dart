@@ -12,16 +12,29 @@ import '../../design/widgets/task_components.dart';
 import '../../design/accessibility/vault_identified_semantics.dart';
 import '../../design/accessibility/vault_semantic_ids.dart';
 import '../../design/widgets/vault_icon.dart';
+import '../../design/widgets/vault_icon_paths.g.dart' show vaultIconPath;
 
 class QrFramePlayer extends StatefulWidget {
+  // Equal leading centers line boxes, but these labels' visible SF/Roboto ink
+  // still differs from the box center. Measured at 16pt; scale with the text.
+  static double _accountLabelOffset(BuildContext context, {bool part = false}) {
+    final apple = switch (Theme.of(context).platform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => true,
+      _ => false,
+    };
+    final emScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return emScale * (part ? (apple ? 0 : 7 / 6) : (apple ? -4 / 3 : -2 / 3));
+  }
+
   static TextStyle _accountHelpStyle(BuildContext context) =>
       context.type.callout.copyWith(
+        leadingDistribution: TextLeadingDistribution.even,
         fontWeight: MediaQuery.boldTextOf(context)
             ? FontWeight.bold
             : FontWeight.w500,
       );
 
-  /// Reserve the same readable help/control row at every account density.
+  /// Reserve the same readable row and plate separation at every density.
   static double accountControlsExtent(BuildContext context, double width) {
     final text = TextPainter(
       text: TextSpan(
@@ -31,7 +44,7 @@ class QrFramePlayer extends StatefulWidget {
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
     )..layout(maxWidth: math.max(1, width - 16));
-    final height = math.max(48.0, text.height + 8);
+    final height = 8.0 + math.max(48.0, text.height + 8);
     text.dispose();
     return height;
   }
@@ -194,10 +207,11 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
             mainAxisSize: MainAxisSize.min,
             children: [
               plate,
+              const SizedBox(height: 8),
               SizedBox(
                 key: const ValueKey('account-qr-controls-slot'),
                 width: double.infinity,
-                height: controlExtent,
+                height: controlExtent - 8,
                 child: widget.scanHelpOpen
                     ? _AccountPlaybackControls(
                         index: _index,
@@ -222,9 +236,15 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                           onPressed: widget.preparing
                               ? null
                               : widget.onCoarserDensity,
-                          child: const Text(
-                            ScreenCopy.scanNotWorking,
-                            textAlign: TextAlign.center,
+                          child: Transform.translate(
+                            offset: Offset(
+                              0,
+                              QrFramePlayer._accountLabelOffset(context),
+                            ),
+                            child: const Text(
+                              ScreenCopy.scanNotWorking,
+                              textAlign: TextAlign.center,
+                            ),
                           ),
                         ),
                       ),
@@ -286,18 +306,28 @@ class _AccountPlaybackControls extends StatelessWidget {
     builder: (context, bounds) {
       final part = ScreenCopy.qrPart(index + 1, count);
       final style = Theme.of(context).textTheme.bodySmall!.copyWith(
+        leadingDistribution: TextLeadingDistribution.even,
         fontFeatures: const [FontFeature.tabularFigures()],
         fontWeight: MediaQuery.boldTextOf(context)
             ? FontWeight.bold
             : Theme.of(context).textTheme.bodySmall!.fontWeight,
       );
       final measure = TextPainter(
-        text: TextSpan(text: part, style: style),
+        text: TextSpan(text: ScreenCopy.qrPart(count, count), style: style),
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
       )..layout();
+      final partWidth = measure.width;
+      // Balance the drawing's inset within Previous's 48pt target at the
+      // group's far end, rather than centering the invisible button padding.
+      final previousInset =
+          (48 - 22) / 2 +
+          (24 - vaultIconPath(VaultGlyph.skipNext).getBounds().right) * 22 / 24;
+      final trailingInkInset = style.fontFamily == 'CupertinoSystemText'
+          ? MediaQuery.textScalerOf(context).scale(16) / 24
+          : 0.0;
       final showPart =
-          2 * (measure.width + 12) + 3 * 48 <= bounds.maxWidth &&
+          partWidth + 12 + 3 * 48 + previousInset <= bounds.maxWidth &&
           measure.height <= 48;
       measure.dispose();
       Widget button(
@@ -327,10 +357,12 @@ class _AccountPlaybackControls extends StatelessWidget {
           ),
         ),
       );
-      return Stack(
-        alignment: Alignment.center,
-        children: [
-          Row(
+      return Center(
+        child: Padding(
+          padding: EdgeInsets.only(
+            right: showPart ? previousInset - trailingInkInset : 0,
+          ),
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               button(
@@ -355,10 +387,25 @@ class _AccountPlaybackControls extends StatelessWidget {
                 VaultGlyph.skipNext,
                 onNext,
               ),
+              if (showPart) ...[
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: partWidth,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Transform.translate(
+                      offset: Offset(
+                        0,
+                        QrFramePlayer._accountLabelOffset(context, part: true),
+                      ),
+                      child: Text(part, style: style),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
-          if (showPart) Positioned(right: 0, child: Text(part, style: style)),
-        ],
+        ),
       );
     },
   );

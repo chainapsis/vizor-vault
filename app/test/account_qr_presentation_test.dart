@@ -333,6 +333,13 @@ void main() {
         final plateRect = tester.getRect(plate),
             metadataRect = tester.getRect(metadata),
             slotRect = tester.getRect(slot);
+        expect(slotRect.top - plateRect.bottom, 8);
+        if (!timed) expect(metadataRect.top - slotRect.bottom, 8);
+        final helpButton = find.ancestor(
+          of: find.text(ScreenCopy.scanNotWorking),
+          matching: find.byType(TextButton),
+        );
+        expect(tester.getRect(helpButton).height, greaterThanOrEqualTo(44));
         expect(plateRect.width, inInclusiveRange(272, 327));
         if (!timed) {
           expect(plateRect.width, inInclusiveRange(272, 327));
@@ -361,6 +368,11 @@ void main() {
         expect(tester.getRect(plate), plateRect);
         expect(tester.getRect(metadata), metadataRect);
         expect(tester.getRect(slot), slotRect);
+        for (final key in ['previous', 'play-pause', 'next']) {
+          final control = tester.getRect(find.byKey(ValueKey('qr-frame-$key')));
+          expect(control.top - plateRect.bottom, 8);
+          if (!timed) expect(metadataRect.top - control.bottom, 8);
+        }
         expect(find.text('Part 1 of 4'), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('qr-frame-next')));
         await _pump(tester);
@@ -453,15 +465,17 @@ void main() {
           final pause = tester.getRect(
             find.byKey(const ValueKey('qr-frame-play-pause')),
           );
-          expect(pause.center.dx, closeTo(viewport.size.width / 2, 0.01));
           final part = find.textContaining('Part ');
           if (part.evaluate().isNotEmpty) {
+            expect(pause.center.dx, lessThan(viewport.size.width / 2));
             final partRect = tester.getRect(part);
             final nextRect = tester.getRect(
               find.byKey(const ValueKey('qr-frame-next')),
             );
             expect(partRect.left, greaterThanOrEqualTo(nextRect.right + 12));
-            expect(partRect.right, closeTo(beforeSlot.right, 0.01));
+            expect(partRect.right, lessThan(beforeSlot.right));
+          } else {
+            expect(pause.center.dx, closeTo(viewport.size.width / 2, 0.01));
           }
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
