@@ -40,7 +40,6 @@ class RecoveryInputScreen extends StatefulWidget {
     required this.onBack,
     this.client,
     this.registerRetirement,
-    this.registerProgress,
   });
 
   final SetupFlowController flow;
@@ -48,7 +47,6 @@ class RecoveryInputScreen extends StatefulWidget {
   final VoidCallback? onBack;
   final RecoveryInputClient? client;
   final VoidCallback Function(VoidCallback)? registerRetirement;
-  final VoidCallback Function(bool Function())? registerProgress;
 
   @override
   State<RecoveryInputScreen> createState() => _RecoveryInputScreenState();
@@ -149,7 +147,6 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   RecoveryInputBinding? _binding;
   CredentialToken? _token;
   VoidCallback? _unregister;
-  VoidCallback? _unregisterProgress;
   PrivacyCoverController? _privacy;
   var _started = false;
   var _retired = false;
@@ -173,7 +170,6 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _unregister = widget.registerRetirement?.call(_retire);
-    _unregisterProgress = widget.registerProgress?.call(() => _draft.count > 0);
   }
 
   @override
@@ -384,7 +380,6 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   @override
   void dispose() {
     _unregister?.call();
-    _unregisterProgress?.call();
     _privacy?.removeListener(_privacyChanged);
     WidgetsBinding.instance.removeObserver(this);
     // Do not schedule paint from a departing element.

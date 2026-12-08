@@ -272,20 +272,6 @@ on restart, independently of Dart progress. Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
 Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
 
-Back from revealed words, the quiz, confirmed backup, or a nonempty restore
-draft first asks whether to discard setup. Keeping it preserves the same owner
-and content; OS/capture/lifecycle retirement bypasses this prompt. Confirmed
-Back retires the local word/quiz surface before requesting exact native cleanup.
-Repeated cancellation joins one native receipt and does not republish the retired
-surface during widget disposal. Setup shows public Welcome immediately with
-its actions disabled; Settings phrase closure retains its public origin through
-cleanup and any required inventory observation. After three seconds they offer
-public restart instructions; this timer does not close
-an owner, release the OS privacy cover, or grant another private action. A late
-authoritative receipt resumes the normal return. A failed or malformed cleanup
-receipt keeps custody blocked and opens recovery guidance without another read
-against the unconfirmed native storage owner.
-
 After implementation, cutover requires paired native/Flutter accessibility,
 capture and keyboard comparisons on the same public fixture, device/OS,
 viewport/scale/locale, IME/provider and tool/non-tool observer configuration:
@@ -543,14 +529,11 @@ inventory alone grants no setup authority. Empty storage retains ordinary
 Create/Restore. No setup token crosses Dart.
 
 Before recovery claims that ticket, Back from preparation returns to Welcome
-within the same locked addition session. Confirmed cancellation after recovery
-claims it immediately paints public Welcome while native cleanup finishes,
-with Back, Create and Import disabled. This paint holds no secret, native claim
-or retry authority. Only exact cleanup enables those actions; the source vault
-stays locked and each requires ordinary fresh credential entry. A missing
-receipt retains the owner and disabled actions, with public restart guidance;
-a late authoritative receipt removes that guidance. Failed or uncertain cleanup
-remains blocked and offers recovery guidance.
+within the same locked addition session. After a claimed recovery is explicitly
+cancelled and exact cleanup succeeds, show a public Welcome while the source
+vault stays locked. This page retains no native claim or retry authority; Back,
+Create or Import requires ordinary fresh credential entry. Failed or uncertain
+cleanup cannot publish this page and remains blocked.
 An explicit Create or Import may retain only that public mode and the local
 wallet epoch through fresh entry. After native `opened` proof, check capacity
 and perform a new native addition transfer before entering the chosen setup

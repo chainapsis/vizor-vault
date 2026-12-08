@@ -27,13 +27,9 @@ class QuizDisplayScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.preparing,
-    this.onBack,
-    this.allowBack = true,
   });
   final QuizDisplayController controller;
   final Widget? preparing;
-  final VoidCallback? onBack;
-  final bool allowBack;
   @override
   State<QuizDisplayScreen> createState() => _QuizDisplayScreenState();
 }
@@ -155,9 +151,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
         headingGap: 0,
         animateContent: false,
         handlesSystemBack: false,
-        onBack: widget.allowBack
-            ? widget.onBack ?? () => unawaited(controller.close())
-            : null,
+        onBack: () => unawaited(controller.close()),
         content: [
           _QuizHeading(round: frame.round!),
           const SizedBox(height: 44),
@@ -421,13 +415,11 @@ class SetupQuizDisplayScreen extends StatefulWidget {
     required this.flow,
     required this.frame,
     this.registerWordRetirement,
-    this.onBack,
   });
   final WordDisplayClient client;
   final SetupFlowController flow;
   final SetupFlowSnapshot frame;
   final VoidCallback Function(VoidCallback)? registerWordRetirement;
-  final VoidCallback? onBack;
   @override
   State<SetupQuizDisplayScreen> createState() => _SetupQuizDisplayScreenState();
 }
@@ -481,11 +473,6 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen> {
     );
     return _quiz == null
         ? preparing
-        : QuizDisplayScreen(
-            controller: _quiz!,
-            preparing: preparing,
-            onBack: widget.onBack,
-            allowBack: widget.flow.canGoBack,
-          );
+        : QuizDisplayScreen(controller: _quiz!, preparing: preparing);
   }
 }

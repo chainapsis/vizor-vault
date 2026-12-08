@@ -4,12 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
-import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
-import 'package:vizor_vault/features/setup/model/recovery_dictionary.dart';
 import 'package:vizor_vault/features/setup/screens/recovery_input_screen.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -17,7 +15,6 @@ import 'recovery_input_screen_test.dart' show enterPublicFixture;
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'setup_flow_controller_test.dart' show ControlledSetupClient;
 import 'support/design_capture.dart' show loadCaptureFonts;
-import 'support/vault_semantic_finders.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -195,89 +192,6 @@ void main() {
         expect(tester.takeException(), isNull);
       },
       timeout: const Timeout(Duration(seconds: 20)),
-    );
-  }
-
-  for (final hasWord in [false, true]) {
-    testWidgets(
-      'restore Back asks to discard only after an entered word: $hasWord',
-      (tester) async {
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-        final native = ControlledSetupClient();
-        final rig = RetirementRig(recoveryClient: native)..empty();
-        messenger.setMockMessageHandler(credentialChannelName, (packet) async {
-          final call = codec.decodeMethodCall(packet!);
-          final fields = Map<Object?, Object?>.from(call.arguments as Map);
-          if (call.method == 'recoveryInput.begin') {
-            return codec.encodeSuccessEnvelope({
-              ...fields,
-              'status': 'input',
-              'token': Uint8List(32)..fillRange(0, 32, 7),
-            });
-          }
-          if (call.method == 'recoveryInput.cancel') {
-            return codec.encodeSuccessEnvelope({...fields, 'status': 'closed'});
-          }
-          fail(
-            'Only bounded public input admission and cancellation are expected',
-          );
-        });
-        addTearDown(() async {
-          await tester.pumpWidget(const SizedBox.shrink());
-          await rig.dispose();
-        });
-        await rig.app.refreshInventory();
-        await rig.app.beginRestore();
-        rig.app.continueSetupIntroduction();
-        await rig.app.inspectProtection();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: ProductShell(controller: rig.app),
-          ),
-        );
-        final launched = rig.app.launchRecovery(RecoveryMode.restore);
-        await tester.pumpAndSettle();
-        native.continueReply = Completer<SetupFlowSnapshot>()
-          ..complete(native.receipt(SetupFlowPhase.restoreInput));
-        await rig.app.setupFlow.continueFlow();
-        await tester.pumpAndSettle();
-        final inputState = tester.state(find.byType(RecoveryInputScreen));
-        if (hasWord) {
-          final field = tester.widget<VaultSecretTextField>(
-            find.byType(VaultSecretTextField),
-          );
-          field.controller.replaceRecoveryPrefix(recoveryDictionary.first);
-          field.onSubmitted!();
-          await tester.pumpAndSettle();
-        }
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        if (hasWord) {
-          expect(vaultControl('vault.setup.discard.keep'), findsOneWidget);
-          expect(native.cancellations, 0);
-          await tester.tap(vaultControl('vault.setup.discard.keep'));
-          await tester.pumpAndSettle();
-          expect(
-            tester.state(find.byType(RecoveryInputScreen)),
-            same(inputState),
-          );
-          expect(native.cancellations, 0);
-          await tester.binding.handlePopRoute();
-          await tester.pumpAndSettle();
-          await tester.tap(vaultControl('vault.setup.discard.confirm'));
-          await tester.pumpAndSettle();
-          expect(rig.app.stage, AppStage.welcome);
-        } else {
-          expect(vaultControl('vault.setup.discard.keep'), findsNothing);
-        }
-        await launched;
-        expect(native.cancellations, 1);
-        expect(find.byType(RecoveryInputScreen), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
     );
   }
 }

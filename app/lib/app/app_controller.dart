@@ -735,37 +735,8 @@ class AppController extends ChangeNotifier {
       _privateOwner.isKind(PrivateOperationKind.vaultSigningSettings);
   final SignerNetworkClient _network;
   final SetupFlowController setupFlow;
-  bool _recoveryClosing = false;
-  bool _setupResetToWelcome = false;
-  bool _recoveryCloseDelayed = false;
-  Timer? _recoveryCloseTimer;
-  bool get recoveryClosing => _recoveryClosing;
-  bool get recoveryCloseDelayed => _recoveryCloseDelayed;
-  bool _phrasePresentationClosing = false;
-  bool _phraseCloseDelayed = false;
-  Timer? _phraseCloseTimer;
-  bool get phrasePresentationClosing => _phrasePresentationClosing;
-  bool get phraseCloseDelayed => _phraseCloseDelayed;
 
   void _forwardSetupFlowChange() {
-    if (!_disposed &&
-        recoveryBusy &&
-        setupFlow.cancelling &&
-        _recoveryCloseTimer == null) {
-      _recoveryClosing =
-          _setupResetToWelcome ||
-          const {
-            SetupFlowPhase.wordsReady,
-            SetupFlowPhase.quizReady,
-            SetupFlowPhase.backupConfirmed,
-          }.contains(setupFlow.cancellationSource);
-      _recoveryCloseTimer = Timer(const Duration(seconds: 3), () {
-        if (_disposed) return;
-        _recoveryClosing = true;
-        _recoveryCloseDelayed = true;
-        notifyListeners();
-      });
-    }
     if (!_disposed) notifyListeners();
   }
 
@@ -3436,20 +3407,6 @@ class AppController extends ChangeNotifier {
 
   Future<void> launchRecovery(RecoveryMode mode) async {
     if (!canAttemptRecovery) return;
-    _setupResetToWelcome = false;
-    try {
-      await _launchRecovery(mode);
-    } finally {
-      _recoveryCloseTimer?.cancel();
-      _recoveryCloseTimer = null;
-      _recoveryClosing = false;
-      _recoveryCloseDelayed = false;
-      _setupResetToWelcome = false;
-      if (!_disposed) notifyListeners();
-    }
-  }
-
-  Future<void> _launchRecovery(RecoveryMode mode) async {
     final profile = selectedProfile!;
     final lease = _beginOperation(PrivateOperationKind.recovery);
     if (lease == null) return;
@@ -3520,12 +3477,7 @@ class AppController extends ChangeNotifier {
         _resume ??= Completer<void>();
         await _resume!.future;
       }
-      _settleOperation(
-        lease,
-        setupFlow.cleanupUncertain
-            ? PrivateCloseOutcome.failed
-            : PrivateCloseOutcome.released,
-      );
+      _settleOperation(lease, PrivateCloseOutcome.released);
       final completedInventoryBeforeReturn = _completedInventorySerial;
       final cancelledAdditionWelcome =
           !_disposed &&
@@ -3556,15 +3508,8 @@ class AppController extends ChangeNotifier {
         notifyListeners();
       }
       if (!_disposed && !cancelledAdditionWelcome) {
-        if (setupFlow.cleanupUncertain) {
-          // An unconfirmed owner may still hold native storage. Keep custody
-          // blocked without queuing another read behind that same owner.
-          _pendingInventory = null;
-          _dispatch(AppEvent.storageFault);
-        } else {
-          await _requestInventory(_InventoryReason.protectedReadReturn);
-        }
-        if (!_active && !setupFlow.cleanupUncertain) {
+        await _requestInventory(_InventoryReason.protectedReadReturn);
+        if (!_active) {
           final waiting = _beginOperation(PrivateOperationKind.recovery);
           _resume ??= Completer<void>();
           await _resume!.future;
@@ -3576,19 +3521,7 @@ class AppController extends ChangeNotifier {
       }
       if (!_disposed && !cancelledAdditionWelcome) {
         final sameAttempt = attemptEpoch == _navigationEpoch;
-        if (mode == RecoveryMode.create &&
-            outcome == RecoveryOutcome.cancelled &&
-            _setupResetToWelcome &&
-            sameAttempt &&
-            !setupFlow.cleanupUncertain &&
-            !_setupCleanupFault &&
-            custodyFault == null &&
-            _inventoryFailure == null &&
-            _canSetUpObservedStore) {
-          selectedProfile = null;
-          recoveryMessage = null;
-          _dispatch(AppEvent.setupCancelled);
-        } else if (((mode == RecoveryMode.restore &&
+        if (((mode == RecoveryMode.restore &&
                     (outcome == RecoveryOutcome.cancelled ||
                         presentationFailure != null)) ||
                 outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) &&
@@ -3598,8 +3531,7 @@ class AppController extends ChangeNotifier {
               _inventoryFailure == null &&
               _canSetUpObservedStore) {
             if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion ||
-                presentationFailure != null ||
-                _setupResetToWelcome) {
+                presentationFailure != null) {
               selectedProfile = null;
               if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
                 recoveryMessage = null;
@@ -3834,9 +3766,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> closePhraseView() {
-    if (_phraseClosing || _phrasePresentationClosing) {
-      return _phraseCleanup ?? Future<void>.value();
-    }
+    if (_phraseClosing) return _phraseCleanup ?? Future<void>.value();
     if (_disposed || stage != AppStage.phraseView) return Future<void>.value();
     final lease = _privateOwner.isKind(PrivateOperationKind.phrase)
         ? _privateOwner.current
@@ -3846,13 +3776,6 @@ class AppController extends ChangeNotifier {
     final done = Completer<void>();
     _phraseCleanup = done.future;
     final epoch = ++_phraseEpoch;
-    _phrasePresentationClosing = true;
-    _phraseCloseTimer?.cancel();
-    _phraseCloseTimer = Timer(const Duration(seconds: 3), () {
-      if (_disposed || !_phrasePresentationClosing) return;
-      _phraseCloseDelayed = true;
-      notifyListeners();
-    });
 
     phraseAcknowledged = false;
     final id = _phraseId;
@@ -3867,63 +3790,44 @@ class AppController extends ChangeNotifier {
       read.cleanupRoute = _privateRouteEpoch;
     }
     notifyListeners();
-    unawaited(
-      () async {
-        try {
-          if (id != null) await _phrase.cancel(id);
-        } catch (_) {
-          _setupCleanupFault = true;
-        }
-        if (!_disposed && epoch == _phraseEpoch) {
-          _phraseId = null;
-          _phraseAttemptFailure = null;
-          _settleOperation(
-            lease,
-            _setupCleanupFault
-                ? PrivateCloseOutcome.failed
-                : PrivateCloseOutcome.released,
-          );
-          // A passive read on the storage-problem origin must not become a
-          // startup retry that routes to Home. Observe while still on the phrase
-          // route, then restore that origin through its existing route fence.
-          if (!_setupCleanupFault &&
-              _phraseOrigin == AppStage.storageBlocked &&
-              read != null) {
-            await _observePhraseRead(read);
-            if (_disposed || epoch != _phraseEpoch) {
-              done.complete();
-              return;
-            }
-          }
-          _dispatch(
-            _phraseOrigin == AppStage.storageBlocked
-                ? AppEvent.storageFault
-                : AppEvent.closePhrase,
-            from: route,
-          );
-          _blockAfterCleanup();
-          if (_setupCleanupFault) {
-            recoveryMessage = AppMessage.custodyCleanupUncertain;
-          }
-          notifyListeners();
-        }
-        if (!_disposed &&
-            epoch == _phraseEpoch &&
-            read != null &&
-            !_setupCleanupFault) {
+    unawaited(() async {
+      try {
+        if (id != null) await _phrase.cancel(id);
+      } catch (_) {
+        _setupCleanupFault = true;
+      }
+      if (!_disposed && epoch == _phraseEpoch) {
+        _phraseId = null;
+        _phraseAttemptFailure = null;
+        _settleOperation(lease, PrivateCloseOutcome.released);
+        // A passive read on the storage-problem origin must not become a
+        // startup retry that routes to Home. Observe while still on the phrase
+        // route, then restore that origin through its existing route fence.
+        if (_phraseOrigin == AppStage.storageBlocked && read != null) {
           await _observePhraseRead(read);
+          if (_disposed || epoch != _phraseEpoch) {
+            done.complete();
+            return;
+          }
         }
-        read?.presented();
-        done.complete();
-      }().whenComplete(() {
-        if (!identical(_phraseCleanup, done.future)) return;
-        _phraseCloseTimer?.cancel();
-        _phraseCloseTimer = null;
-        _phrasePresentationClosing = false;
-        _phraseCloseDelayed = false;
-        if (!_disposed) notifyListeners();
-      }),
-    );
+        _dispatch(
+          _phraseOrigin == AppStage.storageBlocked
+              ? AppEvent.storageFault
+              : AppEvent.closePhrase,
+          from: route,
+        );
+        _blockAfterCleanup();
+        if (_setupCleanupFault) {
+          recoveryMessage = AppMessage.custodyCleanupUncertain;
+        }
+        notifyListeners();
+      }
+      if (!_disposed && epoch == _phraseEpoch && read != null) {
+        await _observePhraseRead(read);
+      }
+      read?.presented();
+      done.complete();
+    }());
     return done.future;
   }
 
@@ -5345,10 +5249,9 @@ class AppController extends ChangeNotifier {
       _privateOwner.isIdle &&
       (stage == AppStage.protection || stage == AppStage.checklist);
 
-  Future<void> goBack({bool resetSetup = false}) async {
+  Future<void> goBack() async {
     if (setupFlow.active) {
       if (setupFlow.saving) return;
-      if (resetSetup) _setupResetToWelcome = true;
       await setupFlow.cancel();
       return;
     }
@@ -5521,8 +5424,6 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _recoveryCloseTimer?.cancel();
-    _phraseCloseTimer?.cancel();
     _inventoryFlight?.presented();
     _phraseRead?.presented();
     _accountRead?.presented();

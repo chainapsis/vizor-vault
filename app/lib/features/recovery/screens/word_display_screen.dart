@@ -34,7 +34,7 @@ class WordDisplayScreen extends StatelessWidget {
        preparing = null;
   final Key? surfaceKey;
   final WordDisplayController? controller;
-  final VoidCallback? onClose;
+  final VoidCallback onClose;
   final VoidCallback? onContinue;
   final String? vaultLabel;
   final bool showBiometricReminder;
@@ -75,14 +75,12 @@ class SetupWordDisplayScreen extends StatefulWidget {
     required this.flow,
     required this.frame,
     this.registerWordRetirement,
-    this.onBack,
   });
   final Key? surfaceKey;
   final WordDisplayClient client;
   final SetupFlowController flow;
   final SetupFlowSnapshot frame;
   final VoidCallback Function(VoidCallback)? registerWordRetirement;
-  final VoidCallback? onBack;
   @override
   State<SetupWordDisplayScreen> createState() => _SetupWordDisplayScreenState();
 }
@@ -144,9 +142,7 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
   Widget build(BuildContext context) => WordDisplayScreen(
     surfaceKey: widget.surfaceKey,
     controller: _words,
-    onClose: widget.flow.canGoBack
-        ? widget.onBack ?? () => unawaited(_words.close())
-        : null,
+    onClose: () => unawaited(_words.close()),
     onContinue: _continue,
     showBiometricReminder: widget.flow.biometricReminder,
     preparing:
