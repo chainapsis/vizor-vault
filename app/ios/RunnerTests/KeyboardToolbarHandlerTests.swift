@@ -17,13 +17,10 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     XCTAssertEqual(input.textContentType, .oneTimeCode)
     XCTAssertFalse(input.isFirstResponder)
     input.simulatesFirstResponder = true
-    fixture.messenger.update(visible: false, hideAccessories: true)
     fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
     XCTAssertEqual(input.textContentType, .oneTimeCode)
     XCTAssertTrue(input.isSecureTextEntry)
     XCTAssertNil(fixture.button)
-    fixture.messenger.update(visible: true, hideAccessories: true)
-    XCTAssertNil(fixture.button, "A stale show cannot add a control above a focused secure input")
     XCTAssertEqual(input.reloads, 0, "Preparation must not reload an already visible keyboard")
     fixture.messenger.prepareSecretInput()
     fixture.notifications.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
@@ -45,19 +42,6 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     XCTAssertNil(fixture.button)
   }
 
-  func testDefaultAppPasswordKeepsItsContentTypeAndDismissControl() throws {
-    let fixture = KeyboardToolbarFixture()
-    let input = KeyboardToolbarSecretInput()
-    input.isSecureTextEntry = true
-    input.textContentType = .password
-    input.simulatesFirstResponder = true
-    fixture.view.addSubview(input)
-    fixture.messenger.update(visible: true)
-    XCTAssertEqual(input.textContentType, .password)
-    XCTAssertEqual(input.reloads, 0)
-    XCTAssertFalse(try XCTUnwrap(fixture.button).isHidden)
-  }
-
   func testReplacementClientIsPreparedWhileOutgoingResponderIsStillPresent() {
     let fixture = KeyboardToolbarFixture()
     let primary = KeyboardToolbarSecretInput(), confirmation = KeyboardToolbarSecretInput()
@@ -66,7 +50,6 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     fixture.view.addSubview(primary)
     fixture.messenger.prepareSecretInput()
     primary.simulatesFirstResponder = true
-    fixture.messenger.update(visible: false, hideAccessories: true)
     XCTAssertEqual(primary.textContentType, .oneTimeCode)
     XCTAssertNotEqual(confirmation.textContentType, .oneTimeCode)
     fixture.view.addSubview(confirmation)
@@ -74,7 +57,6 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     XCTAssertEqual(confirmation.textContentType, .oneTimeCode)
     XCTAssertFalse(confirmation.isFirstResponder)
     XCTAssertTrue(primary.isFirstResponder)
-    fixture.messenger.update(visible: true, hideAccessories: true)
     XCTAssertNil(fixture.button)
   }
 
@@ -92,56 +74,44 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     XCTAssertNotEqual(incoming.textContentType, .oneTimeCode)
   }
 
-  func testRequestWithoutKeyboard() {
-    let fixture = KeyboardToolbarFixture(keyboardPresent: false)
-    fixture.view.layoutIfNeeded()
-    fixture.messenger.update(visible: true)
-    XCTAssertTrue(fixture.button?.isHidden != false)
-  }
-
-  func testStaleRequestAfterHide() {
+  func testKeyboardMethodsRejectArgumentsWithoutPreparingOrReporting() async {
     let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    fixture.notifications.post(name: UIResponder.keyboardWillHideNotification, object: nil)
-    fixture.messenger.update(visible: true, dark: true)
-    XCTAssertTrue(fixture.button?.isHidden != false)
-  }
-
-  func testStaleShowAfterGeometryCollapses() throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    fixture.geometry.frame = .zero
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
-    fixture.notifications.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
-    XCTAssertTrue(button.isHidden)
-  }
-
-  func testGuideLayoutChanges() async throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    fixture.geometry.frame = CGRect(x: 0, y: 852, width: 393, height: 0)
-    fixture.layout()
+    let input = KeyboardToolbarSecretInput()
+    input.isSecureTextEntry = true; input.textContentType = .password
+    fixture.view.addSubview(input)
+    for method in ["prepareSecretInput", "attachKeyboardFrame"] {
+      fixture.messenger.invoke(method, arguments: ["unexpected": true])
+    }
     await fixture.drain()
-    XCTAssertTrue(button.isHidden)
-    fixture.geometry.frame = CGRect(x: 0, y: 552, width: 393, height: 300)
-    fixture.layout()
-    await fixture.drain()
-    XCTAssertTrue(!button.isHidden)
+    XCTAssertEqual(input.textContentType, .password)
+    XCTAssertEqual(input.reloads, 0)
+    XCTAssertTrue(fixture.messenger.outgoingCalls.isEmpty)
   }
 
-  func testForeignKeyboard() throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    fixture.notifications.post(name: UIResponder.keyboardWillHideNotification, object: nil)
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil,
-      userInfo: [UIResponder.keyboardIsLocalUserInfoKey: false])
-    XCTAssertTrue(button.isHidden)
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil,
-      userInfo: [UIResponder.keyboardIsLocalUserInfoKey: true])
-    XCTAssertTrue(!button.isHidden)
+  func testSuspendedNativeParentAllowsOnlyTheActiveFlutterHost() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let previous = scene.windows.first { $0.isKeyWindow }
+    let root = UIViewController(), parent = KeyboardToolbarNativeParent()
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = root; window.makeKeyAndVisible()
+    root.loadViewIfNeeded(); window.layoutIfNeeded()
+    defer {
+      root.dismiss(animated: false)
+      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+    }
+    parent.modalPresentationStyle = .overFullScreen
+    await withCheckedContinuation { continuation in
+      root.present(parent, animated: false) { continuation.resume() }
+    }
+    let container = try XCTUnwrap(parent.presentationController?.containerView)
+    XCTAssertNil(VaultKeyboardToolbarHandler.flutterHostView(root))
+    parent.view.isHidden = true; parent.view.isUserInteractionEnabled = false
+    container.isHidden = true; container.isUserInteractionEnabled = false
+    container.accessibilityElementsHidden = true
+    XCTAssertTrue(VaultKeyboardToolbarHandler.flutterHostView(root) === root.view)
+    parent.view.isHidden = false
+    XCTAssertNil(VaultKeyboardToolbarHandler.flutterHostView(root))
   }
 
   func testGeometryPolicy() {
@@ -227,156 +197,6 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     await fixture.drain()
     XCTAssertEqual(fixture.messenger.keyboardFrames.last, ["startInset": 0, "endInset": 0])
   }
-
-  func testKeyboardReplacement() throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true, dark: true)
-    let button = try XCTUnwrap(fixture.button)
-    XCTAssertTrue(!button.isHidden)
-
-    fixture.notifications.post(name: UIResponder.keyboardWillHideNotification, object: nil)
-    XCTAssertTrue(button.isHidden)
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
-
-    XCTAssertTrue(!button.isHidden)
-    XCTAssertTrue(button.overrideUserInterfaceStyle == .dark)
-    XCTAssertTrue(fixture.button === button)
-  }
-
-  func testExplicitHide() throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    fixture.messenger.update(visible: false)
-    fixture.notifications.post(name: UIResponder.keyboardWillHideNotification, object: nil)
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
-    XCTAssertTrue(button.isHidden)
-  }
-
-  func testShowBeforeRequest() throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
-    XCTAssertTrue(fixture.button == nil)
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    XCTAssertTrue(!button.isHidden)
-  }
-
-  func testLateShowAfterDismissal() throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    button.sendActions(for: .touchUpInside)
-    XCTAssertTrue(button.isHidden)
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
-    XCTAssertTrue(button.isHidden)
-    XCTAssertTrue(fixture.messenger.outgoingMethods.filter { $0 == "dismiss" } == ["dismiss"])
-  }
-
-  func testUnavailableHost() throws {
-    var hostAvailable = true
-    let fixture = KeyboardToolbarFixture(hostAvailable: { hostAvailable })
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    hostAvailable = false
-    fixture.notifications.post(name: UIApplication.willResignActiveNotification, object: nil)
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
-    XCTAssertTrue(button.isHidden)
-    hostAvailable = true
-    fixture.notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
-    XCTAssertTrue(!button.isHidden)
-  }
-  func testDoneNeverEndsNativeEditingOrSubmitsInput() throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    button.sendActions(for: .touchUpInside)
-    XCTAssertTrue(button.isHidden)
-    XCTAssertEqual(fixture.view.endEditingCalls, 0)
-    XCTAssertEqual(fixture.messenger.outgoingMethods.filter { $0 == "dismiss" }, ["dismiss"])
-  }
-
-  func testResignActiveFencesAStaleFlutterRequest() throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    fixture.notifications.post(name: UIApplication.willResignActiveNotification, object: nil)
-    fixture.messenger.update(visible: true)
-    XCTAssertTrue(button.isHidden)
-  }
-
-  func testAccessibilityProjectionUsesOnlyActualVisibleControlGeometry() async throws {
-    let fixture = KeyboardToolbarFixture()
-    fixture.messenger.update(visible: true)
-    let button = try XCTUnwrap(fixture.button)
-    XCTAssertFalse(button.isAccessibilityElement)
-    XCTAssertEqual((fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])?["visible"] as? Bool,
-      false, "A synthetic keyboard hint cannot expose an offscreen control in an unattached host")
-    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive })
-    let previous = scene.windows.first { $0.isKeyWindow }
-    let window = UIWindow(windowScene: scene), root = UIViewController()
-    root.view = fixture.view; window.rootViewController = root
-    window.makeKeyAndVisible(); window.layoutIfNeeded(); fixture.view.layoutIfNeeded()
-    defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    await fixture.drain()
-    window.layoutIfNeeded(); fixture.view.layoutIfNeeded()
-    fixture.geometry.frame = CGRect(x: 0, y: fixture.view.bounds.maxY - 300,
-      width: fixture.view.bounds.width, height: 300)
-    fixture.messenger.update(visible: true)
-    let fields = try XCTUnwrap(fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])
-    XCTAssertEqual(Set(fields.keys), ["visible", "left", "top", "width", "height"])
-    XCTAssertEqual(fields["visible"] as? Bool, true)
-    XCTAssertEqual(fields["left"] as? Double, Double(button.frame.minX))
-    XCTAssertEqual(fields["top"] as? Double, Double(button.frame.minY))
-    XCTAssertEqual(fields["width"] as? Double, 48)
-    XCTAssertEqual(fields["height"] as? Double, 48)
-    let count = fixture.messenger.outgoingCalls.count
-    fixture.notifications.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
-    XCTAssertEqual(fixture.messenger.outgoingCalls.count, count)
-    fixture.notifications.post(name: UIResponder.keyboardWillHideNotification, object: nil)
-    let hidden = try XCTUnwrap(fixture.messenger.outgoingCalls.last?.arguments as? [String: Any])
-    XCTAssertEqual(Set(hidden.keys), ["visible"])
-    XCTAssertEqual(hidden["visible"] as? Bool, false)
-  }
-
-  func testSuspendedNativeWordParentAllowsOnlyTheFlutterHostControl() async throws {
-    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive })
-    let previous = scene.windows.first { $0.isKeyWindow }
-    let root = UIViewController(), parent = KeyboardToolbarNativeParent()
-    let window = UIWindow(windowScene: scene)
-    window.rootViewController = root; window.makeKeyAndVisible()
-    root.loadViewIfNeeded(); window.layoutIfNeeded()
-    defer {
-      root.dismiss(animated: false)
-      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-    }
-    parent.modalPresentationStyle = .overFullScreen
-    await withCheckedContinuation { continuation in
-      root.present(parent, animated: false) { continuation.resume() }
-    }
-    let container = try XCTUnwrap(parent.presentationController?.containerView)
-    let notifications = NotificationCenter(), messenger = KeyboardToolbarMessenger()
-    let handler = VaultKeyboardToolbarHandler(messenger: messenger, notificationCenter: notifications,
-      hostViewProvider: { VaultKeyboardToolbarHandler.flutterHostView(root) },
-      keyboardFrame: { view in CGRect(x: 0, y: view.bounds.height - 300,
-        width: view.bounds.width, height: 300) })
-    defer { withExtendedLifetime(handler) {} }
-    messenger.update(visible: true)
-    XCTAssertNil(root.view.subviews.compactMap { $0 as? UIButton }.first)
-    parent.view.isHidden = true; parent.view.isUserInteractionEnabled = false
-    container.isHidden = true; container.isUserInteractionEnabled = false
-    container.accessibilityElementsHidden = true
-    notifications.post(name: UIResponder.keyboardDidShowNotification, object: nil)
-    let button = try XCTUnwrap(root.view.subviews.compactMap { $0 as? UIButton }.first)
-    XCTAssertFalse(button.isHidden)
-    XCTAssertTrue(root.presentedViewController === parent)
-    parent.view.isHidden = false; container.isHidden = false
-    notifications.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
-    XCTAssertTrue(button.isHidden, "The native word successor never receives a Flutter dismiss control")
-  }
-
 }
 
 @MainActor
@@ -398,9 +218,6 @@ private final class KeyboardToolbarFixture {
     )
   }
 
-  func layout() {
-    view.subviews.filter { !($0 is UIButton) }.forEach { $0.setNeedsLayout(); $0.layoutIfNeeded() }
-  }
   func drain() async {
     await withCheckedContinuation { continuation in
       DispatchQueue.main.async { continuation.resume() }
@@ -432,6 +249,10 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
     handler?(codec.encode(FlutterMethodCall(methodName: "attachKeyboardFrame", arguments: nil)), { _ in replied() })
   }
 
+  func invoke(_ method: String, arguments: Any) {
+    handler?(codec.encode(FlutterMethodCall(methodName: method, arguments: arguments)), { _ in })
+  }
+
   @discardableResult
   func prepareSecretInput() -> Bool {
     var accepted = false
@@ -440,12 +261,6 @@ private final class KeyboardToolbarMessenger: NSObject, FlutterBinaryMessenger {
       accepted = $0?.first == 0
     })
     return accepted
-  }
-
-  func update(visible: Bool, dark: Bool = false, hideAccessories: Bool = false) {
-    let call = FlutterMethodCall(methodName: "update", arguments: [
-      "visible": visible, "dark": dark, "hideAccessories": hideAccessories])
-    handler?(codec.encode(call), { _ in })
   }
 
   func send(onChannel channel: String, message: Data?) {

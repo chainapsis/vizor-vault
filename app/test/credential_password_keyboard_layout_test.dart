@@ -108,6 +108,72 @@ void main() {
     return actor;
   }
 
+  for (final flow in [CredentialFlow.setupCreate, CredentialFlow.change]) {
+    testWidgets('${flow.name} empty paired form follows only actual overflow', (
+      tester,
+    ) async {
+      await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
+      await tester.pumpAndSettle();
+      final resting = tester.getRect(_fields.first);
+      Future<void> move(double inset, {required bool rising}) async {
+        final before = tester.getRect(_fields.first);
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pump(const Duration(milliseconds: 16));
+        final after = tester.getRect(_fields.first);
+        expect(after.height, 76);
+        expect(tester.getSize(_fields.last).height, 76);
+        expect(
+          after.top,
+          rising
+              ? lessThanOrEqualTo(before.top + .01)
+              : greaterThanOrEqualTo(before.top - .01),
+        );
+        expect(tester.takeException(), isNull);
+      }
+
+      await announceKeyboardFrame(tester, startInset: 0, endInset: 334);
+      for (final inset in [40.0, 80.0, 140.0, 200.0, 240.0]) {
+        await move(inset, rising: true);
+      }
+      final beforeRetarget = tester.getRect(_fields.first);
+      await announceKeyboardFrame(tester, startInset: 240, endInset: 378);
+      await tester.pump();
+      expect(
+        tester.getRect(_fields.first),
+        beforeRetarget,
+        reason: 'An announced Passwords row cannot move the current layout',
+      );
+      for (final inset in [260.0, 300.0, 340.0, 378.0]) {
+        await move(inset, rising: true);
+      }
+      final settled = tester.getRect(_fields.first);
+      await tester.tap(_fields.last);
+      await _paint(tester);
+      expect(
+        tester.getRect(_fields.first),
+        settled,
+        reason: 'Switching between two visible fields needs no correction',
+      );
+      await announceKeyboardFrame(tester, startInset: 378, endInset: 0);
+      for (final inset in [340.0, 300.0]) {
+        await move(inset, rising: false);
+      }
+      final beforeReversal = tester.getRect(_fields.first);
+      await announceKeyboardFrame(tester, startInset: 300, endInset: 378);
+      await tester.pump();
+      expect(tester.getRect(_fields.first), beforeReversal);
+      for (final inset in [330.0, 360.0, 378.0]) {
+        await move(inset, rising: true);
+      }
+      expect(tester.getRect(_fields.first), settled);
+      await announceKeyboardFrame(tester, startInset: 378, endInset: 0);
+      for (final inset in [340.0, 280.0, 200.0, 100.0, 0.0]) {
+        await move(inset, rising: false);
+      }
+      expect(tester.getRect(_fields.first), resting);
+    });
+  }
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     if (platform == TargetPlatform.iOS) {
       for (final flow in [

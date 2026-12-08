@@ -10,7 +10,6 @@ import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/retired_secret_field.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/keyboard_inset_motion.dart';
 import '../../../core/native/secret_payload.dart';
 import '../native/extra_word_contract.dart';
 import '../state/extra_word_route_controller.dart';
@@ -137,23 +136,16 @@ class _ExtraWordScreenState extends State<ExtraWordScreen> {
           ],
         ],
         actions: [
-          Padding(
-            padding: EdgeInsets.only(
-              right: Theme.of(context).platform == TargetPlatform.iOS
-                  ? 64 * KeyboardInsetScope.progressOf(context)
-                  : 0,
-            ),
-            child: VaultButton(
-              identifier: 'vault.extraWord.submit',
-              label: 'Open',
-              onPressed: submit,
-              icon: checking
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : null,
-            ),
+          VaultButton(
+            identifier: 'vault.extraWord.submit',
+            label: 'Open',
+            onPressed: submit,
+            icon: checking
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
           ),
         ],
       ),

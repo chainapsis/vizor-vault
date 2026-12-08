@@ -513,16 +513,21 @@ Its platform keyboard configuration stays obscured during deliberate app reveal.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
-body scrolling, spacing and dock geometry, with no independent
+body scrolling, spacing and vertical dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
-Keep the password card at its 76-point ordinary minimum. With that same keyboard
-progress, compact the prompt mark from 56 to 36 points and its following gap
+Keep the password card at its 76-point ordinary minimum. On single-field forms,
+with that same keyboard progress, compact the prompt mark from 56 to 36 points and its following gap
 from 28 to 12 points. Keep the mark, title, description, full card, feedback and
 actions visible on an ordinary 375×812 unlock screen including the Passwords row.
 Scroll only the remaining overflow on smaller windows or enlarged text; fade
 the mark before it reaches the viewport clip. Reserve full feedback space in
 both normal and failed single-field states. Paired password-setting forms omit
 empty feedback; a failure retains the full guidance and scrolls as needed.
+Paired forms keep the heading, both cards and rules in one scrolling tree with
+fixed spacing throughout keyboard travel. Reveal only current viewport overflow,
+without predicting a future keyboard endpoint or changing between card and rules
+targets. Fade the whole heading before its first line clips. Switching between
+two fully visible fields does not move the form.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
@@ -593,25 +598,29 @@ Fields set `showPasswordSuggestions: false` independently of
 `showKeyboardDismissAction`, which remains enabled. On iOS, attach the
 obscured input client, prepare its public `oneTimeCode` content type, and only
 then show the keyboard; Flutter autofill remains disabled. This suppresses
-the Passwords bar while retaining the floating Done control. Open reserves the
-same 64-point trailing space as the password action while the keyboard is shown.
+the Passwords bar while retaining the shared Done control. Open uses the same
+shared dismiss dock as the password action.
 A late preparation cannot show a
 retired, unfocused or replaced client. The shared default remains `true` for
 app-password entry, preserving its existing keyboard accessories.
 
-On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
+On iOS, `VaultKeyboardToolbar` permits a Flutter keyboard-dismiss checkmark only
 for focused Flutter password, extra-word or editable text input with a positive keyboard
-inset that has settled at the announced endpoint. Hide the request during show,
-hide, reversal or a new endpoint change. The native control also requires a docked keyboard guide in the active
-Flutter host, below its window privacy cover and outside native modal screens.
-Use the Vizor Wallet control: a 48-point glass capsule, 19-point semibold blue
+inset that has settled at the announced endpoint. Keep actions full width during
+keyboard opening. Then `VaultKeyboardDismissDock` uses one reversible ease-out
+progress, at most 180ms, to reserve 64 points and fade/scale in the check together.
+Reverse from the current painted progress on dismissal or endpoint changes;
+Reduce Motion and inactivity apply their destination immediately. The last
+action shares the row with the check; a secondary method switch keeps symmetric
+clearance while the primary action above remains full width. Use the app's
+raised 48-point round button and press feedback, with a 19-point semibold blue
 checkmark (`#0088FF`), 11 points from the trailing safe edge and 16 points above
-the keyboard. Its accessible name is **Done**. Flutter hosts its value-free
-accessibility node at the native-reported visible control rectangle; hidden or
-offscreen native controls have no accessible proxy. It requests Flutter unfocus only,
-without submission, validation or reading input. Hide on native keyboard hide
-and inactivity. The toolbar preserves the content's viewport, keyboard inset
-and action widths; screen layout owns scrolling and bottom action placement.
+the keyboard. Its accessible name is **Done**. Enable pointer and accessibility
+actions only when fully shown. It requests Flutter unfocus only, without
+submission, validation or reading input. Native code reports keyboard frames and
+prepares suppression traits; Flutter owns the check's layout and semantics.
+The toolbar preserves the content's viewport and keyboard inset; screen layout
+owns scrolling and bottom action placement.
 PIN's own keypad and remaining native word screens are excluded.
 
 Credential automation roles are static public semantics identifiers. PIN keys

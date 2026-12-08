@@ -17,6 +17,7 @@ import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'vault_toast.dart';
 import 'keyboard_inset_motion.dart';
+import 'keyboard_dismiss_dock.dart';
 import '../theme/vault_icons.dart';
 
 /// The frame every setup screen shares: a back button and progress at the
@@ -353,20 +354,34 @@ class Dock extends StatelessWidget {
     return VaultToastAnchor(
       edge: VaultToastEdge.dock,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          VaultSpace.page,
-          4,
-          VaultSpace.page,
-          bottom,
-        ),
+        padding: EdgeInsets.fromLTRB(0, 4, 0, bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             for (var i = 0; i < children.length; i++) ...[
               if (i > 0) const SizedBox(height: gap),
-              children[i],
+              if (i == children.length - 1)
+                VaultKeyboardDismissDock(
+                  centerAction: children.length > 1,
+                  child: children[i],
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: VaultSpace.page,
+                  ),
+                  child: children[i],
+                ),
             ],
-            if (below != null) ...[const SizedBox(height: belowGap), below!],
+            if (below != null) ...[
+              const SizedBox(height: belowGap),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: VaultSpace.page,
+                ),
+                child: below!,
+              ),
+            ],
           ],
         ),
       ),

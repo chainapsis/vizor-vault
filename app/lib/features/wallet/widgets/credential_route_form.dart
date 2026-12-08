@@ -357,7 +357,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     double width, {
     double markOpacity = 1,
   }) {
-    final progress = KeyboardInsetScope.progressOf(context);
+    final progress = frame.combinedPassword
+        ? 0.0
+        : KeyboardInsetScope.progressOf(context);
     final markSize = VaultLogoMetal.promptSize - 20 * progress;
     Widget mark() => SizedBox(
       key: _passwordMark,
@@ -666,12 +668,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     double rulePadding,
     bool pinHeading,
   })
-  _pairedPasswordSpacing(
-    BuildContext context,
-    double width,
-    double height,
-    double progress,
-  ) {
+  _pairedPasswordSpacing(double progress) {
     final headingInset = 16 - 8 * progress;
     if (!frame.combinedPassword) {
       return (
@@ -681,65 +678,14 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         pinHeading: frame.isSetup,
       );
     }
-    double textHeight(String text, TextStyle style, double maxWidth) {
-      final painter = TextPainter(
-        text: TextSpan(text: text, style: style),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-      )..layout(maxWidth: math.max(1, maxWidth));
-      final result = painter.height;
-      painter.dispose();
-      return result;
-    }
-
-    final labelHeight = math.max(
-      textHeight('Password', context.type.footnote, width - 72),
-      textHeight('Enter it again', context.type.footnote, width - 72),
-    );
-    // Same fixed card minimum, padding, outline and growing text roles as the
-    // secret field. Feedback never enters this budget: showing a failure must
-    // not change the card spacing chosen for the current viewport.
-    final fieldHeight = math.max(
-      76.0,
-      23 +
-          math.max(
-            48,
-            labelHeight +
-                8 +
-                textHeight(' ', context.type.body, double.infinity),
-          ),
-    );
-    final rulesHeight = _passwordChecks.fold<double>(
-      0,
-      (total, rule) =>
-          total +
-          math.max(
-            20,
-            textHeight(rule.label, context.type.callout, width - 38),
-          ),
-    );
-    final titleHeight = textHeight(_prompt, context.type.title, width);
-    final detail = _detail;
-    final headingHeight =
-        titleHeight +
-        (detail == null
-            ? 0
-            : 10 + textHeight(detail, context.type.body, width));
-    final available = height - headingHeight;
-    final required = 2 * fieldHeight + 10 + 8 + rulesHeight + 12;
-    // Preserve at least 12pt under the title and 4pt between 20pt rule rings.
-    // Spend remaining room on rule spacing before restoring the 28pt title gap.
-    final top = frame.isSetup
-        ? math.min(headingInset, math.max(0.0, available - required - 18))
-        : 0.0;
-    final spare = available - top - required;
-    final rulePadding = ((spare - 12) / 6).clamp(1.0, 5.0);
-    final gap = (spare - 6 * rulePadding).clamp(12.0, 28.0);
+    // Keep one layout while the keyboard moves. Re-budgeting gaps and moving
+    // the heading between pinned/scrolling trees changes the reveal target
+    // underneath the same input. Only the actual overflow should move.
     return (
-      headingInset: top,
-      headingGap: gap,
-      rulePadding: rulePadding,
-      pinHeading: available - top - gap >= fieldHeight + 12,
+      headingInset: 16,
+      headingGap: 16,
+      rulePadding: 2,
+      pinHeading: false,
     );
   }
 
@@ -761,6 +707,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     SliverConstraints constraints,
     double progress,
   ) {
+    if (frame.combinedPassword) {
+      return _pairedPasswordScrollTail(context, constraints, progress);
+    }
     final fieldKey = _focusedPasswordField ?? _primaryField;
     final field = _passwordContentRect(fieldKey);
     if (field == null) return const SliverToBoxAdapter();
@@ -886,6 +835,50 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return SliverToBoxAdapter(child: SizedBox(height: tail));
   }
 
+  Widget _pairedPasswordScrollTail(
+    BuildContext context,
+    SliverConstraints constraints,
+    double progress,
+  ) {
+    final field = _passwordContentRect(_focusedPasswordField ?? _primaryField);
+    if (field == null) return const SliverToBoxAdapter();
+    final current = _passwordScroll.position.pixels;
+    final rules = _passwordContentRect(_passwordRules);
+    // Do not switch between the card and rules as the viewport crosses a
+    // fit threshold: that reverses the scroll target during a rising IME.
+    final end = rules?.bottom ?? field.bottom;
+    final minimum = math.min(
+      field.top,
+      math.max(0.0, end - constraints.viewportMainAxisExtent + 12),
+    );
+    final resized =
+        _lastViewport != constraints.viewportMainAxisExtent ||
+        _lastViewportWidth != constraints.crossAxisExtent ||
+        _lastTextScaler != MediaQuery.textScalerOf(context);
+    if (_lastProgress == 0 && progress > 0) _restOffset = current;
+    final closing = progress < _lastProgress;
+    final reveal = _revealRequested || resized || current < minimum;
+    _passwordScroll.layoutOffset = closing
+        ? _restOffset.clamp(minimum, math.max(minimum, field.top))
+        : reveal
+        ? current.clamp(minimum, math.max(minimum, field.top))
+        : null;
+    _lastProgress = progress;
+    _lastViewport = constraints.viewportMainAxisExtent;
+    _lastViewportWidth = constraints.crossAxisExtent;
+    _lastTextScaler = MediaQuery.textScalerOf(context);
+    _revealRequested = false;
+    // Keep the user's offset when feedback disappears; reducing the scroll
+    // extent must not move a card on the first character of a retry.
+    final tail = math.max(
+      0.0,
+      constraints.viewportMainAxisExtent +
+          math.max(current, minimum) -
+          constraints.precedingScrollExtent,
+    );
+    return SliverToBoxAdapter(child: SizedBox(height: tail));
+  }
+
   @override
   Widget build(BuildContext context) {
     _remainingMs = widget.controller.remainingDelayMs;
@@ -973,12 +966,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                 520.0,
                 math.max(0.0, bounds.maxWidth - 48),
               );
-              final spacing = _pairedPasswordSpacing(
-                context,
-                width,
-                bounds.maxHeight,
-                progress,
-              );
+              final spacing = _pairedPasswordSpacing(progress);
               // A pinned title must leave room for one complete growing card
               // plus its bottom clearance. Otherwise scroll the whole heading.
               _setupHeadingPinned = frame.isSetup && spacing.pinHeading;
@@ -1006,11 +994,25 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 if (!_setupHeadingPinned) ...[
-                                  _heading(
-                                    context,
-                                    width,
-                                    markOpacity: (1 - sliver.scrollOffset / 16)
-                                        .clamp(0.0, 1.0),
+                                  Opacity(
+                                    opacity: frame.combinedPassword
+                                        ? (((_passwordContentRect(
+                                                            _passwordTitle,
+                                                          )?.top ??
+                                                          16) -
+                                                      sliver.scrollOffset) /
+                                                  12)
+                                              .clamp(0.0, 1.0)
+                                        : 1,
+                                    child: _heading(
+                                      context,
+                                      width,
+                                      markOpacity:
+                                          (1 - sliver.scrollOffset / 16).clamp(
+                                            0.0,
+                                            1.0,
+                                          ),
+                                    ),
                                   ),
                                   SizedBox(height: spacing.headingGap),
                                 ],
@@ -1179,48 +1181,28 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           actions: pin
               ? const []
               : [
-                  Padding(
-                    padding: EdgeInsets.only(
-                      right:
-                          Theme.of(context).platform == TargetPlatform.iOS &&
-                              _switches(context).isEmpty
-                          ? 64 * progress
-                          : 0,
-                    ),
-                    child: _entry(
-                      VaultButton(
-                        key: _submitShape,
-                        identifier: VaultSemanticIds.credentialSubmit,
-                        label: frame.purpose == CredentialPurpose.unlock
-                            ? 'Unlock'
-                            : 'Continue',
-                        icon: _checking
-                            ? TickerMode(
-                                enabled: !MediaQuery.disableAnimationsOf(
-                                  context,
+                  _entry(
+                    VaultButton(
+                      key: _submitShape,
+                      identifier: VaultSemanticIds.credentialSubmit,
+                      label: frame.purpose == CredentialPurpose.unlock
+                          ? 'Unlock'
+                          : 'Continue',
+                      icon: _checking
+                          ? TickerMode(
+                              enabled: !MediaQuery.disableAnimationsOf(context),
+                              child: const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
-                                child: const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                              )
-                            : null,
-                        onPressed: _canSubmitPassword ? _submitPassword : null,
-                      ),
+                              ),
+                            )
+                          : null,
+                      onPressed: _canSubmitPassword ? _submitPassword : null,
                     ),
                   ),
-                  for (final action in _switches(context))
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal:
-                            Theme.of(context).platform == TargetPlatform.iOS
-                            ? 64 * progress
-                            : 0,
-                      ),
-                      child: action,
-                    ),
+                  ..._switches(context),
                 ],
         ),
       ),
