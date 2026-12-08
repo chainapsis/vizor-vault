@@ -218,34 +218,37 @@ void main() {
       expect(app.securityLogSession, isNull);
       await mount(tester, SettingsScreen(controller: app));
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
-      final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
-      await tester.ensureVisible(row);
-      await tester.pumpAndSettle();
-      expect(find.text('Security log'), findsOneWidget);
-      expect(
-        tester.getSemantics(row).getSemanticsData().flagsCollection.isEnabled,
-        Tristate.isFalse,
-      );
-      expect(
-        find.descendant(
-          of: row,
-          matching: find.byWidgetPredicate(
-            (widget) => widget is Opacity && widget.opacity == .4,
+      try {
+        final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        expect(find.text('Security log'), findsOneWidget);
+        expect(
+          tester.getSemantics(row).getSemanticsData().flagsCollection.isEnabled,
+          Tristate.isFalse,
+        );
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is Opacity && widget.opacity == .4,
+            ),
           ),
-        ),
-        findsOneWidget,
-      );
-      expect(log.reads, isEmpty);
-      await tester.tap(row);
-      await tester.pumpAndSettle();
-      expect(find.byType(SecurityLogScreen), findsNothing);
-      expect(app.section, AppSection.settings);
-      expect(app.securityLogSession, isNull);
-      expect(log.reads, isEmpty);
-      expect(find.text('1 event'), findsNothing);
-      expect(find.text('Signed request'), findsNothing);
-      expect(tester.getSemantics(row).getSemanticsData().value, isEmpty);
+          findsOneWidget,
+        );
+        expect(log.reads, isEmpty);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(find.byType(SecurityLogScreen), findsNothing);
+        expect(app.section, AppSection.settings);
+        expect(app.securityLogSession, isNull);
+        expect(log.reads, isEmpty);
+        expect(find.text('1 event'), findsNothing);
+        expect(find.text('Signed request'), findsNothing);
+        expect(tester.getSemantics(row).getSemanticsData().value, isEmpty);
+      } finally {
+        semantics.dispose();
+      }
     },
   );
   testWidgets(
