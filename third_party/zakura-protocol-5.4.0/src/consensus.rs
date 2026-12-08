@@ -547,7 +547,7 @@ impl Parameters for TestNetwork {
             NetworkUpgrade::Nu6_2 => Some(BlockHeight(4_052_000)),
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(4_134_000)),
             NetworkUpgrade::Nu7 => Some(BlockHeight(4_465_026)),
-            NetworkUpgrade::Nu8 => None,
+            NetworkUpgrade::Nu8 => Some(BlockHeight(4_726_000)),
         }
     }
 }

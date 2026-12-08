@@ -45,8 +45,8 @@ impl SupportedConsensusBranch {
         }
         if self == Self::Nu8 {
             // Zero (no expiry) and anything above the node's maximum are refused as
-            // out of range. NU8 is unscheduled and cannot activate before NU7, so an
-            // expiry below the NU7 activation height expires before NU8 can start.
+            // out of range. NU8 cannot activate before NU7, so an expiry below the NU7
+            // activation height expires before NU8 can start on any chain.
             if expiry == 0 || expiry > MAX_EXPIRY_HEIGHT {
                 return Err(Error::ExpiryOutOfRange);
             }

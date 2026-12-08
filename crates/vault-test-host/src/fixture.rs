@@ -58,7 +58,7 @@ pub fn signer_view_bytes(original: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The original synthetic target selects NU7 and is retained as an explicit-height case.
-pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 10_000_000;
+pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 4_600_000;
 const SYNTHETIC_NU6_3_ACTIVATION_OFFSET: u32 = 20;
 const SYNTHETIC_NU7_ACTIVATION_OFFSET: u32 = 20;
 
@@ -119,9 +119,8 @@ const SYNTHETIC_NU8_ACTIVATION_OFFSET: u32 = 20;
 
 /// The standard network schedule plus a synthetic NU8 activation height.
 ///
-/// The NU8 backport leaves NU8 unscheduled on Mainnet and Testnet, so no
-/// standard height selects it. Below the synthetic height this schedule is
-/// identical to the standard one.
+/// Mainnet has no NU8 height, so both networks use the same synthetic one.
+/// Below NU8's own height this schedule is identical to the standard one.
 #[derive(Clone, Copy, Debug)]
 pub struct SyntheticNu8Schedule(pub Network);
 

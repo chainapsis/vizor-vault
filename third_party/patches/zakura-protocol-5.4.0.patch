@@ -1,5 +1,5 @@
 diff --git a/src/consensus.rs b/src/consensus.rs
-index 273ecb83840fce2498e75560ac193da328560240..757069ff266c0787dc779d8b04f204bd29dc6974 100644
+index 273ecb83840fce2498e75560ac193da328560240..4d1e38ff280739f035096428c1f65d158ab577e7 100644
 --- a/src/consensus.rs
 +++ b/src/consensus.rs
 @@ -517,6 +517,7 @@ impl Parameters for MainNetwork {
@@ -14,7 +14,7 @@ index 273ecb83840fce2498e75560ac193da328560240..757069ff266c0787dc779d8b04f204bd
              NetworkUpgrade::Nu6_2 => Some(BlockHeight(4_052_000)),
              NetworkUpgrade::Nu6_3 => Some(BlockHeight(4_134_000)),
              NetworkUpgrade::Nu7 => Some(BlockHeight(4_465_026)),
-+            NetworkUpgrade::Nu8 => None,
++            NetworkUpgrade::Nu8 => Some(BlockHeight(4_726_000)),
          }
      }
  }
