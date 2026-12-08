@@ -682,6 +682,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: 'Unlock method',
                     value: hidden ? null : _currentUnlockSettings?.methodLabel,
                     identifier: VaultSemanticIds.settingsUnlockMethod,
+                    keepTitleOnOneLine: true,
                     disabledReason: hiddenReason,
                     onDisabledPressed: explainHidden,
                     onPressed: controller.canManageWalletSecurity
@@ -704,6 +705,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     ? ShellCopy.couldnTLoadTapToRetry
                                     : ShellCopy.loading),
                       identifier: VaultSemanticIds.settingsSigning,
+                      keepTitleOnOneLine: true,
                       disabledReason: hiddenReason,
                       onDisabledPressed: explainHidden,
                       onPressed: controller.canManageWalletSecurity
@@ -890,7 +892,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               gap,
               _Section(
-                footer: 'Removes only $walletName. Other vaults stay.',
+                footer: controller.hasPassphraseWallet
+                    ? null
+                    : 'Removes only $walletName. Other vaults stay.',
                 children: [
                   _Row(
                     icon: VaultIcons.delete,
@@ -1166,6 +1170,7 @@ class _Row extends StatelessWidget {
     this.icon,
     this.leading,
     this.value,
+    this.keepTitleOnOneLine = false,
     this.iconColor,
     this.titleColor,
     this.pressedTitleColor,
@@ -1184,6 +1189,7 @@ class _Row extends StatelessWidget {
   final Widget? leading;
   final String? value;
   static const valueMaxWidth = 132.0;
+  final bool keepTitleOnOneLine;
   final Color? iconColor;
   final Color? titleColor;
   final Color? pressedTitleColor;
@@ -1231,6 +1237,7 @@ class _Row extends StatelessWidget {
         icon: icon,
         value: value,
         valueMaxWidth: valueMaxWidth,
+        keepTitleOnOneLine: keepTitleOnOneLine,
         iconColor: iconColor,
         titleColor: titleColor,
         pressedTitleColor: pressedTitleColor,
@@ -1333,13 +1340,27 @@ class _Row extends StatelessWidget {
                 if (text == null) return label;
                 final markWidth = valueMark == null ? 0.0 : 26.0;
                 final naturalValue = widthOf(text, valueStyle) + markWidth;
-                final valueWidth = naturalValue.clamp(0.0, valueMaxWidth);
+                final preserveTitle =
+                    keepTitleOnOneLine &&
+                    MediaQuery.textScalerOf(context).scale(16) <= 20;
+                final valueBudget = preserveTitle
+                    ? (box.maxWidth - widthOf(title, titleStyle) - 12).clamp(
+                        0.0,
+                        valueMaxWidth,
+                      )
+                    : valueMaxWidth;
+                final valueWidth = naturalValue.clamp(0.0, valueBudget);
+                final longestValueWord = text
+                    .split(RegExp(r'\s+'))
+                    .map((word) => widthOf(word, valueStyle))
+                    .fold(0.0, (a, b) => a > b ? a : b);
                 final titleWidth = box.maxWidth - valueWidth - 12;
                 final largestWord = title
                     .split(RegExp(r'\s+'))
                     .map((word) => widthOf(word, titleStyle))
                     .fold(0.0, (a, b) => a > b ? a : b);
                 final stacked =
+                    (preserveTitle && valueBudget < longestValueWord) ||
                     titleWidth < largestWord ||
                     (MediaQuery.textScalerOf(context).scale(16) > 20 &&
                         widthOf(title, titleStyle) + naturalValue + 12 >
@@ -1378,7 +1399,7 @@ class _Row extends StatelessWidget {
                     Expanded(child: label),
                     const SizedBox(width: 12),
                     ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: valueMaxWidth),
+                      constraints: BoxConstraints(maxWidth: valueBudget),
                       child: valueView(),
                     ),
                   ],
@@ -2059,6 +2080,7 @@ class _CurrentSettingsRow extends StatelessWidget {
     this.icon,
     this.value,
     this.valueMaxWidth = 132,
+    this.keepTitleOnOneLine = false,
     this.iconColor,
     this.titleColor,
     this.pressedTitleColor,
@@ -2072,6 +2094,7 @@ class _CurrentSettingsRow extends StatelessWidget {
   final IconData? icon;
   final String? value;
   final double valueMaxWidth;
+  final bool keepTitleOnOneLine;
   final Color? iconColor;
   final Color? titleColor;
   final Color? pressedTitleColor;
@@ -2123,14 +2146,30 @@ class _CurrentSettingsRow extends StatelessWidget {
                 bounds.maxWidth - (icon == null ? 0 : 40) - (chevron ? 30 : 0);
             final text = value;
             final naturalValue = text == null ? 0.0 : widthOf(text, valueStyle);
-            final valueWidth = naturalValue.clamp(0.0, valueMaxWidth);
+            final preserveTitle =
+                keepTitleOnOneLine &&
+                MediaQuery.textScalerOf(context).scale(16) <= 20;
+            final valueBudget = preserveTitle
+                ? (contentWidth - widthOf(title, titleStyle) - 12).clamp(
+                    0.0,
+                    valueMaxWidth,
+                  )
+                : valueMaxWidth;
+            final valueWidth = naturalValue.clamp(0.0, valueBudget);
+            final longestValueWord = text == null
+                ? 0.0
+                : text
+                      .split(RegExp(r'\s+'))
+                      .map((word) => widthOf(word, valueStyle))
+                      .fold(0.0, (a, b) => a > b ? a : b);
             final largestWord = title
                 .split(RegExp(r'\s+'))
                 .map((word) => widthOf(word, titleStyle))
                 .fold(0.0, (a, b) => a > b ? a : b);
             final stacked =
                 text != null &&
-                (largestWord > contentWidth - valueWidth - 12 ||
+                ((preserveTitle && valueBudget < longestValueWord) ||
+                    largestWord > contentWidth - valueWidth - 12 ||
                     (MediaQuery.textScalerOf(context).scale(16) > 20 &&
                         widthOf(title, titleStyle) + naturalValue + 12 >
                             contentWidth));
@@ -2155,7 +2194,7 @@ class _CurrentSettingsRow extends StatelessWidget {
                       Expanded(child: label),
                       const SizedBox(width: 12),
                       ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: valueMaxWidth),
+                        constraints: BoxConstraints(maxWidth: valueBudget),
                         child: fact,
                       ),
                     ],

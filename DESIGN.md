@@ -278,7 +278,9 @@ radius and a 3-point stroke.
   Open uses the connection notice and ignored-risk policy; Close stays available.
   A full five-slot inventory dims Add. Temporary busy states retain resting ink.
   Unlock method and Ask before signing share the same wrapping value layout and
-  credential/biometric step wording; the inner credential-change value stays plain.
+  credential/biometric step wording. At standard text size reserve each full title
+  before wrapping its value; large text may stack the pair. The inner credential-change
+  value stays plain. Hidden contexts omit the base-vault removal footer.
 - **Hidden vault identity.** Home and Settings retain the confirmed base vault
   name and picture as display-only identity while the hidden context is open.
   Home uses the non-interactive Hidden vault badge with the solid keyhole-safe

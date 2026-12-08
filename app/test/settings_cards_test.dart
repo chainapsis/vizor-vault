@@ -351,6 +351,22 @@ void main() {
               final text = tester.widget<Text>(value);
               expect(text.maxLines, isNull);
               expect(text.overflow, isNot(TextOverflow.ellipsis));
+              if (scale == 1 && platform == TargetPlatform.android) {
+                final title = find.descendant(
+                  of: row,
+                  matching: find.text(
+                    id == VaultSemanticIds.settingsUnlockMethod
+                        ? 'Unlock method'
+                        : 'Ask before signing',
+                  ),
+                );
+                expect(
+                  tester.getRect(title).height,
+                  lessThanOrEqualTo(24),
+                  reason:
+                      'At standard text size the value wraps before the title',
+                );
+              }
               expect(
                 tester.getRect(value).width,
                 lessThanOrEqualTo(tester.getRect(row).width),
@@ -621,6 +637,7 @@ void main() {
             }
             expect(find.textContaining('Restarts on Mainnet'), findsNothing);
             if (hidden) {
+              expect(find.textContaining('Removes only'), findsNothing);
               expect(reads, (0, 0, 0));
               expect(app.canViewRecoveryWords, isFalse);
               app.openPhraseView();
@@ -1136,9 +1153,9 @@ void main() {
             final factParagraph = tester.renderObject<RenderParagraph>(
               find.descendant(of: row, matching: find.text(value)),
             );
-            final minLabel = titleParagraph.getMinIntrinsicWidth(
-              double.infinity,
-            );
+            final minLabel = id == VaultSemanticIds.settingsUnlockMethod
+                ? titleParagraph.getMaxIntrinsicWidth(double.infinity)
+                : titleParagraph.getMinIntrinsicWidth(double.infinity);
             final naturalValue = factParagraph
                 .getMaxIntrinsicWidth(double.infinity)
                 .clamp(0.0, 132.0);
