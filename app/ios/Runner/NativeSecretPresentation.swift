@@ -88,18 +88,6 @@ enum IOSRecoveryStyle {
     button.layer.cornerRadius = 22
   }
 
-  static func registerFonts() throws {
-    for name in ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "GeistMono-Regular",
-                 serifPostScriptName] {
-      if UIFont(name: name, size: 16) != nil { continue }
-      guard let frameworks = Bundle.main.privateFrameworksURL,
-            let bundle = Bundle(url: frameworks.appendingPathComponent("App.framework")),
-            let url = bundle.url(forResource: name, withExtension: "ttf", subdirectory: "flutter_assets/assets/fonts")
-      else { throw IOSVaultFailure.unavailable }
-      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-      guard UIFont(name: name, size: 16) != nil else { throw IOSVaultFailure.unavailable }
-    }
-  }
   static func serif(
     _ size: CGFloat,
     compatibleWith traits: UITraitCollection? = nil
