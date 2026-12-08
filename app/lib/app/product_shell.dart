@@ -1533,13 +1533,14 @@ class _HomeScreenState extends State<HomeScreen> {
         ));
         final name = controller.homeAccessUnavailable
             ? AppCopy.walletUnavailable
-            : passphrase
-            ? AppCopy.passphraseWallet
-            : controller.homeWalletName;
-        final avatar = passphrase
-            ? const PassphraseWalletAvatar()
-            : controller.homeAvatarReady
-            ? AccountAvatarImage(avatar: controller.homeAvatar, size: 40)
+            : controller.hiddenBaseProfile?.name ?? controller.homeWalletName;
+        final avatar = passphrase || controller.homeAvatarReady
+            ? AccountAvatarImage(
+                avatar: passphrase
+                    ? controller.hiddenBaseProfile?.avatar
+                    : controller.homeAvatar,
+                size: 40,
+              )
             : const SizedBox.shrink();
         final VoidCallback? onSettings =
             controller.busy || _attentionShowing || attention != null
@@ -1550,9 +1551,6 @@ class _HomeScreenState extends State<HomeScreen> {
             : null;
         final VoidCallback? onAddress = enabled
             ? controller.openReceiveAddress
-            : null;
-        final VoidCallback? closePassphrase = passphrase && enabled
-            ? () => unawaited(controller.closePassphraseWallet())
             : null;
         final VoidCallback? warning = showsWarning
             ? () => unawaited(_showConnectionWarning())
@@ -1581,7 +1579,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       onConnect: onConnect,
                       onAddress: onAddress,
                       onScan: enabled ? controller.openUnifiedScan : null,
-                      passphraseClose: closePassphrase,
                       warning: warning,
                       autoShowWarning:
                           observation != null &&
@@ -1606,7 +1603,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   'home-status-scroll',
                   controller.walletPresentationEpoch,
                 )),
-                passphraseClose: closePassphrase,
+                isHidden: passphrase,
                 warning: warning,
                 admittedWithRisk: showsWarning && !connectionBlocked,
                 unavailable: controller.homeAccessUnavailable

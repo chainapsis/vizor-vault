@@ -34,6 +34,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/warn_mark.dart';
+import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/haptics.dart';
 import '../../connectivity/widgets/connection_signal_panel.dart';
@@ -288,7 +289,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         controller.hasViewingContext && !controller.hasPassphraseWallet;
     return (
       name: controller.hasPassphraseWallet
-          ? 'Hidden vault'
+          ? controller.hiddenBaseProfile?.name ?? controller.homeWalletName
           : controller.accountNames.busy
           ? ShellCopy.loading
           : controller.accountNameAvailable
@@ -304,7 +305,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               !controller.accountAvatars.loading
           ? ShellCopy.imageUnavailableTapToRetry
           : 'Name and picture',
-      avatar: controller.hasPassphraseWallet ? null : controller.accountAvatar,
+      avatar: controller.hasPassphraseWallet
+          ? controller.hiddenBaseProfile?.avatar
+          : controller.accountAvatar,
       nameIsNotice:
           unavailable &&
           !controller.accountNames.busy &&
@@ -596,6 +599,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 avatar: profile.avatar,
                 avatarSize: _avatarSize,
                 nameIsNotice: profile.nameIsNotice,
+                isHidden: controller.hasPassphraseWallet,
                 onPressed:
                     controller.canManageWallet &&
                         controller.hasViewingContext &&
@@ -632,7 +636,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : null,
                   ),
                   _Row(
-                    icon: VaultIcons.layers,
+                    leading: Swap(
+                      child: VaultIcon(
+                        hiddenPresentation
+                            ? VaultGlyph.hiddenVaultOpen
+                            : VaultGlyph.hiddenVaultClosed,
+                        key: ValueKey(hiddenPresentation),
+                      ),
+                    ),
                     title: hiddenPresentation
                         ? ShellCopy.closePassphraseWallet
                         : ShellCopy.openAPassphraseWallet,
@@ -1074,12 +1085,14 @@ class _ProfileCard extends StatelessWidget {
     required this.avatar,
     required this.avatarSize,
     required this.nameIsNotice,
+    required this.isHidden,
     required this.onPressed,
   });
   final String name, detail;
   final AccountAvatar? avatar;
   final double avatarSize;
   final bool nameIsNotice;
+  final bool isHidden;
   final VoidCallback? onPressed;
 
   @override
@@ -1090,7 +1103,7 @@ class _ProfileCard extends StatelessWidget {
       identifier: VaultSemanticIds.settingsName,
       semanticLabel: [
         name,
-        detail,
+        if (isHidden) 'Hidden vault' else detail,
         if (avatar case final picture?) picture.label,
       ].join('. '),
       scale: .98,
@@ -1122,14 +1135,23 @@ class _ProfileCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    detail,
+                    isHidden ? 'Hidden vault' : detail,
                     style: t.callout.copyWith(color: c.inkSecondary),
                   ),
                 ],
               ),
             ),
             const SizedBox(width: 6),
-            Icon(VaultIcons.chevronRight, size: 24, color: c.inkSecondary),
+            SizedBox.square(
+              dimension: 24,
+              child: isHidden
+                  ? null
+                  : Icon(
+                      VaultIcons.chevronRight,
+                      size: 24,
+                      color: c.inkSecondary,
+                    ),
+            ),
           ],
         ),
       ),
@@ -1143,6 +1165,7 @@ class _Row extends StatelessWidget {
     required this.title,
     this.identifier,
     this.icon,
+    this.leading,
     this.value,
     this.valueMaxWidth = 132,
     this.iconColor,
@@ -1160,6 +1183,7 @@ class _Row extends StatelessWidget {
   final String title;
   final String? identifier;
   final IconData? icon;
+  final Widget? leading;
   final String? value;
   final double valueMaxWidth;
   final Color? iconColor;
@@ -1233,7 +1257,15 @@ class _Row extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         child: LayoutBuilder(
           builder: (context, outer) {
-            final leading = icon == null
+            final leading = this.leading != null
+                ? SizedBox(
+                    width: 26,
+                    child: IconTheme(
+                      data: IconThemeData(size: 24, color: c.ink),
+                      child: this.leading!,
+                    ),
+                  )
+                : icon == null
                 ? null
                 : SizedBox(
                     width: 26,

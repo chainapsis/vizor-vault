@@ -272,6 +272,17 @@ radius and a 3-point stroke.
   danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
   pressed Offline value. Against the sunken fill, these pairs are respectively
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
+- **Hidden vault identity.** Home and Settings retain the confirmed base vault
+  name and picture as display-only identity while the hidden context is open.
+  Home uses the non-interactive Hidden vault badge with the solid keyhole-safe
+  glyph in its existing 44-point notice row. The Settings profile uses plain
+  Hidden vault text in the same place, size and secondary ink as Name and picture.
+  Keep its layout and height, with no chip, icon or special gap.
+  Settings alone closes the hidden vault. Its Open row uses the symmetric dashed keyhole safe; Close and
+  the badge use its solid form with a transparent keyhole cut-out. Use the
+  existing Swap motion. Both share a 19-point optical box on the 24-point grid,
+  with a 2-point dashed outline that centers one dash on every rounded corner.
+  Scale to the badge's 13-point mark and inherit the current theme's ink.
 - **Glyphs.** Use filled Material Symbols Rounded for matched shared glyphs.
   Use approved vectors for the brand and unmatched glyphs, including the
   scan flashlight. Store the vectors in `design/icons/` and declare their
