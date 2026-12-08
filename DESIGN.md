@@ -136,6 +136,11 @@ appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
 storyboard. Android uses `vault_launch_ground` for the launch drawable, the
 Android 12+ system splash background and the window behind Flutter. The
 Android adaptive launcher icon uses a fixed `#151515` background behind its mark.
+Android keeps its system starting window until the initial inventory observation
+and the existing privacy-cover release, with a three-second upper bound. Flutter's
+opaque SurfaceView continues rendering beneath this first-draw hold. Fault guidance,
+pause and destruction end only the draw hold; they never release the privacy cover.
+After the first draw, ordinary foreground return uses the existing cover normally.
 
 ## Typography
 
@@ -183,14 +188,19 @@ Clip the body viewport below the measured top bar, including the status-bar
 inset, so scrolling content never paints behind its pinned title or controls.
 Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
-action dock reserves its controls, 12 points between actions and the greater of the
-bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
+action dock reserves its controls and 12 points between actions. Android's resting
+bottom padding is the greater of the bottom safe-area inset plus 12 points or
+16 points; iOS retains the greater of its inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
 actions remain legible and reachable while content moves. The scaffold resizes
 above the reported keyboard; its full-width dock follows it, with the last
 action 12 points above a raised keyboard, matching Vizor's mobile footer.
 Interpolate the dock's bottom inset from its resting safe-area value to 12
-using the same keyboard progress as the password components. At rest the dock
-retains the bottom safe-area inset or 16 points. The body stays
+using the same keyboard progress as the password components. A per-screen
+`dockHorizontalPadding` override passes through every action and the shared
+dismiss wrapper; full-bleed rows may use zero without an extra reservation.
+At rest the dock
+uses that platform's resting padding, shared with credential viewport prediction
+and PIN layout. The body stays
 above the dock and, when needed, the iOS dismiss control's 48-point height and
 16-point gap. A shared outside-tap action unfocuses editable input on touch
 as well as pointer devices; composite input regions preserve their hit groups
@@ -272,6 +282,26 @@ radius and a 3-point stroke.
   danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
   pressed Offline value. Against the sunken fill, these pairs are respectively
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
+- **Unavailable Settings rows.** Keep hidden-vault restrictions in place at
+  40% opacity, including danger ink. A tap explains Close the hidden vault first.
+  Do not load or display base-vault security values while hidden. Network-blocked
+  Open uses the connection notice and ignored-risk policy; Close stays available.
+  A full five-slot inventory dims Add. Temporary busy states retain resting ink.
+  Unlock method and Ask before signing share the same wrapping value layout and
+  credential/biometric step wording. At standard text size reserve each full title
+  before wrapping its value; large text may stack the pair. The inner credential-change
+  value stays plain. Hidden contexts omit the base-vault removal footer.
+- **Hidden vault identity.** Home and Settings retain the confirmed base vault
+  name and picture as display-only identity while the hidden context is open.
+  Home uses the non-interactive Hidden vault badge with the solid keyhole-safe
+  glyph in its existing 44-point notice row. The Settings profile uses plain
+  Hidden vault text in the same place, size and secondary ink as Name and picture.
+  Keep its layout and height, with no chip, icon or special gap.
+  Settings alone closes the hidden vault. Its Open row uses the symmetric dashed keyhole safe; Close and
+  the badge use its solid form with a transparent keyhole cut-out. Use the
+  existing Swap motion. Both share a 19-point optical box on the 24-point grid,
+  with a 2-point dashed outline that centers one dash on every rounded corner.
+  Scale to the badge's 13-point mark and inherit the current theme's ink.
 - **Glyphs.** Use filled Material Symbols Rounded for matched shared glyphs.
   Use approved vectors for the brand and unmatched glyphs, including the
   scan flashlight. Store the vectors in `design/icons/` and declare their
@@ -356,7 +386,8 @@ curve is `(0.77, 0, 0.175, 1)`. The spring uses unit mass, damping ratio
 1 and a 0.4 s response. Use Reveal for entrance, Swap for sequential label
 changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
-the platform HapticFeedback API.
+the platform HapticFeedback API. StepScaffold can disable heading reveal
+separately from content reveal when a frame persists across an in-place update.
 
 ResultBadge keeps a fixed circle: its fill fades over Quick, a transient
 1.6-point perimeter draws over Base and fades away by Entrance, and its existing
@@ -406,6 +437,20 @@ Once checking has crossed an inactive interval, keep that same centered cover
 through successful result adoption. Do not return to the keypad or the unlock
 heading between the operating-system biometric prompt and Home. Cancellation
 returns to a fresh empty credential challenge after normal foreground checks.
+
+An explicit Lock retires wallet data immediately and paints the empty PIN
+layout while cleanup and entry admission finish. This public preparation owns
+no editor, focus, credential buffer or input capability; only the admitted
+challenge enables the keypad. It shares keypad geometry with the live form.
+For explicit foreground Lock only, allow at most 100ms for two Flutter frame
+boundaries before the native command. Reporting that opaque PIN frame on the
+Lock call can avoid installing a transient native logo plate. Timeout, lifecycle,
+capture and failure retain the immediate global plate; its appearance and
+removal motion are unchanged.
+Failure guidance and the app-wide protection handshake keep their precedence.
+Closing a hidden vault retains its confirmed public identity with actions
+disabled until the base context and presentation have been checked. Bound
+post-close adoption to 15 seconds and reject late results after expiry.
 
 Account QR and My address release cleared authorization only when their checked
 display is adopted, or their existing close/failure completes. Recovery-word
@@ -471,7 +516,9 @@ The 24-word display may render in Flutter only under the
 [recovery-word display contract](docs/SECURITY.md#flutter-recovery-word-display),
 with position-only semantics. The backup quiz uses the same display-word
 exception and its platform-specific accessibility rules. Keep recovery-word
-entry and extra-word screens native. Privacy cover/capture handling,
+entry native. Extra-word entry uses the
+[bounded Flutter input contract](docs/SECURITY.md#flutter-extra-word-entry).
+Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 
 The shared PIN/password components render through the global credential route;
@@ -497,6 +544,12 @@ dot (approximately 7-point diameter and 10-point advance), inside the same
 the displayed style for caret placement and horizontal scrolling. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
+The caret becomes visible immediately after focus, input or selection changes.
+Match Flutter's platform caret timing: Android toggles every 500 ms; iOS holds
+then fades on a one-second cycle. As with Flutter text fields, Reduce Motion
+keeps this editing feedback. Blink updates repaint only the value-free caret,
+without rebuilding text or changing semantics. Stop and hide it on blur,
+inactive lifecycle, disabled tickers and disposal.
 The recovery-word variant paints the current lowercase ASCII prefix visibly,
 without an eye control or an accessible value. Bound that prefix to eight
 letters; Space or Next accepts an exact dictionary word or a unique completion,
@@ -507,16 +560,27 @@ clears and seals the field before any asynchronous work.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
-body scrolling, spacing and dock geometry, with no independent
+body scrolling, spacing and vertical dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
-Keep the password card at its 76-point ordinary minimum. With that same keyboard
-progress, compact the prompt mark from 56 to 36 points and its following gap
+Keep the password card at its 76-point ordinary minimum. On single-field forms,
+with that same keyboard progress, compact the prompt mark from 56 to 36 points and its following gap
 from 28 to 12 points. Keep the mark, title, description, full card, feedback and
 actions visible on an ordinary 375×812 unlock screen including the Passwords row.
 Scroll only the remaining overflow on smaller windows or enlarged text; fade
 the mark before it reaches the viewport clip. Reserve full feedback space in
 both normal and failed single-field states. Paired password-setting forms omit
 empty feedback; a failure retains the full guidance and scrolls as needed.
+Paired forms retain their resting layout and their existing compact keyboard
+layout, including the heading position, card spacing and rule spacing. Calculate
+those two budgets for the window and text scale, using the OS-announced inset;
+interpolate between them from the engine's current inset. Reanchor a changed
+endpoint or reversal from the layout already painted, without a second clock,
+overshoot or a late correction. Choose the heading's pinned policy from both
+endpoint budgets, rather than changing it at an intermediate fit threshold.
+The title, cards and rules shrink together in one direction and expand together
+on closing. Keep the whole title, both cards and all rules visible on an ordinary
+375×812 screen with its Passwords row. Reveal focused input on constrained
+layouts; switching between two fully visible fields does not move the form.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
@@ -572,30 +636,54 @@ ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Platform replacement edits and focused Backspace/Delete share the same bounded
 current value and selection; key repeats never add editing history.
+An empty editor starts and clears with a collapsed cursor at zero; publish a
+valid selection to the platform before accepting hardware character input.
 For every purpose, enable password submission only when each submitted field
 meets the native password format. Native still compares confirmation and
 credentials under the existing attempt policy.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
-cleanup remain the route owner's responsibility. Recovery and extra-word UI
-remain native.
+cleanup remain the route owner's responsibility. Recovery input remains native;
+extra-word input reuses the value-excluded field with Unicode/raw-byte bounds.
 
-On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
-for focused Flutter password or editable text input with a positive keyboard
-inset that has settled at the announced endpoint. Hide the request during show,
-hide, reversal or a new endpoint change. The native control also requires a docked keyboard guide in the active
-Flutter host, below its window privacy cover and outside native modal screens.
-Use the Vizor Wallet control: a 48-point glass capsule, 19-point semibold blue
-checkmark (`#0088FF`), 11 points from the trailing safe edge and 16 points above
-the keyboard. Its accessible name is **Done**. Flutter hosts its value-free
-accessibility node at the native-reported visible control rectangle; hidden or
-offscreen native controls have no accessible proxy. It requests Flutter unfocus only,
-without submission, validation or reading input. Hide on native keyboard hide
-and inactivity. The toolbar preserves the content's viewport, keyboard inset
-and action widths; screen layout owns scrolling and bottom action placement.
-PIN's own keypad and native word/extra-word
-screens are excluded.
+Extra-word fields require exact raw confirmation equality before Open or keyboard
+Done can submit. Rust retains authoritative normalization and validation.
+Fields set `showPasswordSuggestions: false` independently of
+`showKeyboardDismissAction`, which remains enabled. On iOS, attach the
+obscured input client, prepare its public `oneTimeCode` content type, and only
+then show the keyboard; Flutter autofill remains disabled. This suppresses
+the Passwords bar while retaining the shared Done control. Open uses the same
+shared dismiss dock as the password action.
+A late preparation cannot show a
+retired, unfocused or replaced client. The shared default remains `true` for
+app-password entry, preserving its existing keyboard accessories.
+
+On iOS, `VaultKeyboardToolbar` permits a Flutter keyboard-dismiss checkmark only
+for focused Flutter password, extra-word or editable text input with a positive keyboard
+inset that has settled at the announced endpoint. Keep actions full width during
+keyboard opening. Then `VaultKeyboardDismissDock` uses one reversible ease-out
+progress, at most 180ms, to reserve 64 points and fade/scale in the check together.
+Keep a shown check steady through positive-inset accessory resizes and field
+transfers. Hold the largest settled positive viewport inset during that eligible
+iOS keyboard session so the footer and check do not dip with a transient shorter
+accessory row. Clear that floor on window-size changes, closing, zero inset,
+focus exit or inactivity; accept a new settled floor only from keyboard geometry
+reported for the current window size;
+animation overshoot never sets it. Reverse from the current painted progress on focus exit or closing;
+Reduce Motion and inactivity apply their destination immediately. The last
+action shares the row with the check; a secondary method switch keeps symmetric
+clearance while the primary action above remains full width. Use the app's
+raised 48-point round button and press feedback, with a 0.5-point outline and
+the tall system check's approximately 21×20-point blue ink bounds (`#0088FF`)
+drawn with round caps and a 2.7-point stroke, 11 points from the trailing safe edge and 16 points above
+the keyboard. Its accessible name is **Done**. Enable pointer and accessibility
+actions only when fully shown. It requests Flutter unfocus only, without
+submission, validation or reading input. Native code reports keyboard frames and
+prepares suppression traits; Flutter owns the check's layout and semantics.
+The toolbar publishes this viewport inset to its content; screen layout owns
+scrolling and bottom action placement.
+PIN's own keypad and remaining native word screens are excluded.
 
 Credential automation roles are static public semantics identifiers. PIN keys
 use `vault.credential.pin.key.0` through `.9`, and Delete uses
@@ -617,7 +705,7 @@ scaffold under the same native owner. Render only fixed decorative placeholders
 before Show words. Authorized W uses the shared Flutter scaffold and a read-only
 dark card with all 24 numbered cells, reflowing from three to one column with
 available width and text scale. Keep word styling and the full warning; expose
-only Word 1–24 semantics and the public accessibility privacy notice. Hide/Back
+only Word 1–24 semantics and the public accessibility privacy notice on the card. Hide/Back
 and Continue dispose before native cleanup or Q handoff, with no snapshot or
 outgoing reveal. Quiz choices use the same Security exception; draft authority and proof stay
 native. Restore keeps its
@@ -709,7 +797,7 @@ Show no additional paper instruction. Keep the shield note **Anyone who sees
 these words can take your funds.** Dock **Hide** below the approved all-24 grid;
 hiding immediately conceals words and completes the same native owner cleanup.
 Use 24 pt content/action sides, a 54 pt minimum primary action and bottom padding
-of max(safe-area bottom, 16). Use three columns when they fit, then two or one at larger text sizes;
+from the shared platform Dock rule above. Use three columns when they fit, then two or one at larger text sizes;
 scroll and keep complete words legible. Show the range once
 on the setup backup card; place each backup ordinal above its word with a
 rule below. Settings retains its existing word-card layout. Put the shield and dashed
@@ -767,15 +855,18 @@ input capability after both drafts have been erased. Restoring does not collect
 a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
-**extra word**. Its native entry has two obscured fields and a leading cancel
+**extra word**. Its Flutter entry has two obscured fields and a leading Back
 action. Fold the typo warning into the introduction instead of a separate
 dashed notice. Open becomes available after both fields contain input. Keep
 the exact-match, composition, required-input, invalid-input, resource-limit
 and extra-space feedback. After accepted input, retain the entry page with
 an indeterminate spinner inside the disabled Open button and disabled fields.
-The native Cancel action keeps its existing cancellation and drain owner;
-there is no separate finishing page or completed-open claim.
-Reveal native content over an opaque cover with a 200 ms, 24-point rise.
+Back keeps the existing native cancellation and drain owner; it is fenced while
+checking. Retire entered values immediately and retain empty disabled field
+shapes until the selected hidden context is adopted. Use the ordinary
+`VaultPageTransition`; keep the app Navigator mounted and add no native modal,
+finishing page or completed-open claim.
+Remaining native content reveals over an opaque cover with a 200 ms, 24-point rise.
 Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
@@ -802,6 +893,11 @@ design and keep their recovery presentation.
   retaining the exact outcome text, setup actions and any exposure-guide row.
   Welcome with only an explicit Back action keeps its existing responsive
   artwork, text and action layout.
+  After cancelling a claimed additional-vault setup, Create or Import requires
+  fresh credential entry and then continues to the chosen Prepare flow without
+  showing Home. Keep the cleared submitted PIN/password presentation through
+  that transition, including filled public PIN dots; do not insert waiting or
+  logo pages. Preserve the existing entry-presentation timeout and failure UI.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
@@ -945,6 +1041,10 @@ design and keep their recovery presentation.
 - Deliberate approval leads to fresh native authorization and then **Show to
   Vizor Wallet**. Give the response its step or round label. Keep the QR
   whole at large text and place the heading below it when space is limited.
+  Paused QR controls wrap **Play** and **Next** onto separate rows when
+  needed, retaining their labels and at least 44pt touch targets. Reduce
+  their normal 20pt side padding only when a compact QR needs more room
+  for a whole action label.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.

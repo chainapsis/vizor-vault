@@ -17,6 +17,7 @@ import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'vault_toast.dart';
 import 'keyboard_inset_motion.dart';
+import 'keyboard_dismiss_dock.dart';
 import '../theme/vault_icons.dart';
 
 /// The frame every setup screen shares: a back button and progress at the
@@ -40,6 +41,7 @@ class StepScaffold extends StatelessWidget {
     this.showBack = true,
     this.centered = false,
     this.animateContent = true,
+    this.animateHeading = true,
     this.hero,
     this.body,
     this.close = false,
@@ -65,8 +67,6 @@ class StepScaffold extends StatelessWidget {
   final String? subtitle;
   final List<Widget> content;
   final List<Widget> actions;
-
-  /// Full-bleed scrolling actions can own their own content insets.
   final double dockHorizontalPadding;
   final bool showBack;
 
@@ -76,6 +76,9 @@ class StepScaffold extends StatelessWidget {
 
   /// Opt out when content already owns its reveal, such as a live QR surface.
   final bool animateContent;
+
+  /// Disable when the heading stays in place while its contents update.
+  final bool animateHeading;
 
   /// Optional mark above the title (result badge, illustration).
   final Widget? hero;
@@ -140,6 +143,7 @@ class StepScaffold extends StatelessWidget {
       if (eyebrow != null)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -157,6 +161,7 @@ class StepScaffold extends StatelessWidget {
       if (title != null && !titleInBar)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Semantics(
               header: true,
@@ -177,6 +182,7 @@ class StepScaffold extends StatelessWidget {
       if (subtitle != null)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -353,34 +359,52 @@ class Dock extends StatelessWidget {
   static const gap = VaultSpace.sm;
   static const belowGap = VaultSpace.xl;
 
+  /// Android controls clear the navigation bar by 12pt; iOS keeps its inset.
+  static double restingBottomFor(BuildContext context, {double? safeBottom}) =>
+      math.max(
+        (safeBottom ?? MediaQuery.viewPaddingOf(context).bottom) +
+            (Theme.of(context).platform == TargetPlatform.android
+                ? VaultSpace.sm
+                : 0),
+        VaultSpace.md,
+      );
+
   @override
   Widget build(BuildContext context) {
     // The resized scaffold places the last action 12pt above a docked IME,
-    // matching Vizor's mobile footer. At rest retain the home-indicator inset.
-    final restingBottom = math.max(
-      MediaQuery.viewPaddingOf(context).bottom,
-      VaultSpace.md,
-    );
+    // matching Vizor's mobile footer. At rest also clear Android navigation.
+    final restingBottom = restingBottomFor(context);
     final bottom =
         restingBottom +
         (12 - restingBottom) * KeyboardInsetScope.progressOf(context);
     return VaultToastAnchor(
       edge: VaultToastEdge.dock,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          horizontalPadding,
-          4,
-          horizontalPadding,
-          bottom,
-        ),
+        padding: EdgeInsets.fromLTRB(0, 4, 0, bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             for (var i = 0; i < children.length; i++) ...[
               if (i > 0) const SizedBox(height: gap),
-              children[i],
+              if (i == children.length - 1)
+                VaultKeyboardDismissDock(
+                  centerAction: children.length > 1,
+                  horizontalPadding: horizontalPadding,
+                  child: children[i],
+                )
+              else
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                  child: children[i],
+                ),
             ],
-            if (below != null) ...[const SizedBox(height: belowGap), below!],
+            if (below != null) ...[
+              const SizedBox(height: belowGap),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                child: below!,
+              ),
+            ],
           ],
         ),
       ),

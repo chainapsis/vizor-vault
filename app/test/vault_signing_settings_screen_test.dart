@@ -10,10 +10,12 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/motion/reveal.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/settings/screens/vault_signing_settings_screen.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
@@ -45,9 +47,12 @@ void main() {
     TextDirection direction = TextDirection.ltr,
     Future<VaultSigningSettings> Function()? read,
     TargetPlatform? platform,
+    bool reduced = true,
   }) async {
     final view = viewport ?? remainingScreenViewports.first;
     configureCaptureViewport(tester, view, safeArea: true);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        FakeAccessibilityFeatures(disableAnimations: reduced);
     final rig = RetirementRig();
     addTearDown(rig.dispose);
     rig.vault
@@ -90,6 +95,180 @@ void main() {
     await tester.tap(choice);
     await tester.pump();
   }
+
+  Finder bodyReveal() => find
+      .descendant(
+        of: find.byType(VaultSigningSettingsScreen),
+        matching: find.byType(Reveal),
+      )
+      .first;
+
+  double bodyOpacity(WidgetTester tester) => tester
+      .widget<Opacity>(
+        find.descendant(of: bodyReveal(), matching: find.byType(Opacity)).first,
+      )
+      .opacity;
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'signing body enters once and stays visible after updates reduced=$reduced',
+      (tester) async {
+        final pending = Completer<VaultSigningSettings>();
+        final viewport = (
+          name: reduced ? '375-reduced' : '375-standard',
+          size: const Size(375, 812),
+          textScale: 1.0,
+          brightness: Brightness.light,
+        );
+        final (rig, boundary) = await mount(
+          tester,
+          viewport: viewport,
+          read: () => pending.future,
+          reduced: reduced,
+        );
+        final row = vaultControl(VaultSemanticIds.settingsSigning);
+        await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(row);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 90));
+        final entryOpacity = bodyOpacity(tester);
+        final translation = tester
+            .widget<Transform>(
+              find
+                  .descendant(
+                    of: bodyReveal(),
+                    matching: find.byType(Transform),
+                  )
+                  .first,
+            )
+            .transform
+            .storage[13];
+
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'signing-entry-090ms',
+          viewport: viewport,
+          primaryControls: const ['Save'],
+        );
+        expect(entryOpacity, reduced ? 1 : inExclusiveRange(0, 1));
+        expect(translation, reduced ? 0 : greaterThan(0));
+        await tester.pumpAndSettle();
+        final body = tester.element(bodyReveal());
+        expect(bodyOpacity(tester), 1);
+
+        pending.complete(_pin);
+        for (var frame = 0; frame < 10; frame++) {
+          await tester.pump();
+          if (vaultControl(VaultSemanticIds.settingsSigningBiometrics)
+              .evaluate()
+              .isNotEmpty) {
+            break;
+          }
+        }
+        expect(
+          vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+          findsOneWidget,
+        );
+        expect(tester.element(bodyReveal()), same(body));
+        expect(
+          bodyOpacity(tester),
+          1,
+          reason: 'Metadata does not replay entry.',
+        );
+        await chooseBoth(tester);
+        expect(
+          bodyOpacity(tester),
+          1,
+          reason: 'Draft changes do not replay entry.',
+        );
+        expect(rig.vault.signingSettingsChanges, isEmpty);
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'signing-entry-settled',
+          viewport: viewport,
+          primaryControls: const ['Save'],
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('cached signing body enters with its choices', (tester) async {
+    const viewport = (
+      name: '375-cached',
+      size: Size(375, 812),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    );
+    final (_, boundary) = await mount(
+      tester,
+      viewport: viewport,
+      reduced: false,
+    );
+    final row = vaultControl(VaultSemanticIds.settingsSigning);
+    await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final opacity = bodyOpacity(tester);
+    expect(
+      vaultControl(VaultSemanticIds.settingsSigningCredential),
+      findsOneWidget,
+    );
+    await captureDesignSurface(
+      tester,
+      boundaryKey: boundary,
+      scenario: 'signing-entry-090ms',
+      viewport: viewport,
+      primaryControls: const ['Save'],
+    );
+    await tester.pumpAndSettle();
+    await captureDesignSurface(
+      tester,
+      boundaryKey: boundary,
+      scenario: 'signing-entry-settled',
+      viewport: viewport,
+      primaryControls: const ['Save'],
+    );
+    expect(opacity, inExclusiveRange(0, 1));
+    expect(bodyOpacity(tester), 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('signing body does not replay after Unlock method returns', (
+    tester,
+  ) async {
+    const disabled = VaultSigningSettings(
+      usesPassword: false,
+      biometricName: 'Face ID',
+      biometricEnabled: false,
+      biometricAvailable: true,
+      policy: VaultSigningPolicy.credential,
+    );
+    final (rig, _) = await mount(tester, settings: disabled);
+    await open(tester);
+    final body = tester.element(bodyReveal());
+    final link = vaultControl(VaultSemanticIds.settingsSigningUnlockMethod);
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(find.text('Unlock method'), findsOneWidget);
+    final reads = rig.vault.signingSettingsReads;
+    await tester.tap(find.byType(BackChevron));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 45));
+    expect(tester.element(bodyReveal()), same(body));
+    expect(bodyOpacity(tester), 1);
+    await tester.pumpAndSettle();
+    expect(rig.vault.signingSettingsReads, greaterThan(reads));
+    expect(rig.vault.signingSettingsChanges, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {

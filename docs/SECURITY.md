@@ -127,14 +127,14 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-Roots, seeds, slot keys, entropy, derived keys, passphrases/extra words,
-read grants and native setup tokens never cross Dart. Recovery input has the
-bounded one-way dictionary-index exception below.
-Recovery words cross Dart only as individual display words under the
-recovery-word display and backup quiz exception below, and Dart never assembles
-a phrase string. Kotlin/Swift passes their secret bytes or opaque native
-sessions directly across the JNI/C ABI to Rust. PIN/app-password input, recovery-word input and the
-recovery-word display/backup quiz have the limited Flutter exceptions below;
+Roots, seeds, slot keys, entropy, derived keys, read grants and native setup
+tokens never cross Dart. Recovery input has the bounded one-way dictionary-index
+exception below; extra-word input has its separate transient exception and is
+never returned from native. Recovery words cross Dart only as individual
+display words under the display/quiz exception; Dart never assembles a phrase
+string. Kotlin/Swift passes secret bytes or opaque native sessions directly
+across JNI/C ABI to Rust. PIN/app-password input, recovery-word input,
+recovery-word display/backup quiz and extra-word entry have the limited Flutter exceptions below;
 other Dart traffic remains opaque public handles, fixed statuses, non-secret
 review data and selected-vault display metadata.
 Entry and inventory responses expose no slot count, vault names, IDs or
@@ -195,6 +195,14 @@ Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
 cover in place before the first Flutter frame. The one global privacy tuple,
 matching opaque app frame and native recheck control that cover. Ordinary
 unlock and same-vault credential changes add no new rendered-frame dependency.
+An explicit foreground Lock retires wallet presentation immediately and may
+wait at most 100ms for a value-free, disabled opaque PIN frame. The existing
+Lock call may then carry `publicFramePainted: true`. Native omits only that
+Lock's transient logo plate while active and already uncovered; an existing
+required plate is never released by this flag. Lock executes in either case.
+OS background/capture protection, Auto-lock and failures remain immediate and
+independent, including after Lock begins. The flag grants no input capability,
+selection or custody authority and introduces no new privacy handshake.
 Native lifecycle and
 capture handlers cover and revoke first, independently of Dart callbacks;
 background or capture never restores an old input or authorization on resume.
@@ -329,6 +337,38 @@ This approach leaves Dart/framework/IME memory residue that cannot be
 reliably zeroized. Erase every owned mutable index, token, submission and packet
 buffer on success, rejection and cancellation; reference retirement is not heap
 erasure. The extra-word entry exception is owned by its separate migration.
+
+### Flutter extra-word entry
+
+Flutter owns the hidden-vault entry page and its two transient, obscured fields.
+Use the value-excluded `VaultSecretTextField` input client. Its static purpose
+button activates editing; it deliberately exposes no native editable-text proxy
+or entered value. This changes the screen-reader field role and requires actual
+usability verification. It has no `EditableText`, undo history, restoration, autofill, clipboard actions,
+suggestions, personalized learning or handwriting. Input stays raw: do not trim,
+case-fold or normalize in Dart. Bound each field to 1024 well-formed UTF-16 units
+before retaining a platform edit and 256 raw UTF-8 bytes for submission. Active
+composition blocks submission. Rust retains NFKD comparison, its 1024-byte
+normalized bound, hidden-context selection, authentication and the shared
+attempt policy. Flutter cannot establish that an extra word is correct.
+
+Begin only after the existing global privacy cover is released. Bind each
+submission to the current native-issued 32-byte one-use capability and existing
+operation ID. Encode the pair once through the bounded secret channel. Clear
+and seal both editors synchronously before async work; wipe owned source,
+packet and native direct buffers on every exit. Keep only a disabled, value-free
+field shape until native completion and selected-context adoption. A retry uses
+fresh editors and a fresh capability. Privacy interruption, cancellation, Lock
+and disposal retire the editors/capability and request existing verified native
+cleanup. Ambiguous cleanup blocks further input and wallet actions.
+
+Typed text can remain in Dart memory until reused and cannot be reliably wiped.
+Engine/IME copies and codec internals cannot be reliably erased either.
+Zeroization claims apply only to explicitly owned mutable buffers. Accessibility value exclusion,
+keyboard configuration and global capture protection require actual platform
+verification. Host widget tests alone do not establish OS/IME/service behavior,
+screen-reader usability or physical-device custody acceptance. Public-fixture
+input is kept outside recordings and retained accessibility observations.
 
 ## Authorization and shared attempt budget
 
@@ -494,6 +534,18 @@ cancelled and exact cleanup succeeds, show a public Welcome while the source
 vault stays locked. This page retains no native claim or retry authority; Back,
 Create or Import requires ordinary fresh credential entry. Failed or uncertain
 cleanup cannot publish this page and remains blocked.
+An explicit Create or Import may retain only that public mode and the local
+wallet epoch through fresh entry. After native `opened` proof, check capacity
+and perform a new native addition transfer before entering the chosen setup
+flow. Do not publish Home or reuse the cancelled claim. Failed/cancelled entry,
+unavailable context, actual background, selection retirement or the existing
+entry-presentation expiry discards the mode. A transferred result arriving after
+expiry or interruption must drain and revoke under its current owner.
+Only this successor reuses explicit Lock's `publicFramePainted` hint to retain
+the already-cleared, callback-free credential paint. The hint grants no native
+authority and cannot release an existing OS, capture, background or fault cover;
+native transfer admission, retirement, capacity and stale-result checks remain
+mandatory. Transfer failure restores the required cover.
 
 Setup confirms and checks the new credential before word display or optional
 biometric enrollment. The method-page biometric switch is the explicit
@@ -745,6 +797,10 @@ Protected reads, authentication and signing keep a 120-second action cap.
 Recovery/passphrase input, authentication-retry-ready state and successful
 phrase display have no app timer, but their protected actions and cleanup
 budgets remain finite. Follow [QR presentation lifetime](QR_TRANSPORT.md#qr-presentation-lifetime).
+Extra-word input reserves only its platform capability and scope; start the
+Rust passphrase context on submission. Retire an unsuccessful input attempt
+before admitting a fresh capability, so correction time does not consume the
+120-second protected-action budget.
 
 ### Experimental one-time address verification
 

@@ -40,6 +40,8 @@ final class IOSWalletSecurityLogObserver {
     }
     let previous: Bool? = call.method == "oneTimeAddressVerificationSet"
       ? bridge.securityLogOneTimeAddressVerification() : nil
+    let previousDelay = initial != nil && call.method == "autoLockSet"
+      ? bridge.securityLogAutoLockDelay() : nil
     let deliveredGate = NSLock()
     var delivered = false
     return { [weak self] value in
@@ -48,7 +50,7 @@ final class IOSWalletSecurityLogObserver {
          let kind = IOSSecurityLogSource.event(
           method: call.method, arguments: call.arguments, response: value,
           previousEnabled: previous, metadataChanged: metadataChanged,
-          eligibleAtStart: initial != nil),
+          eligibleAtStart: initial != nil, previousDelaySeconds: previousDelay),
          let current = call.method == "finishSharedSpend" ? initial :
             IOSSecurityLogSource.completionSession(
               method: call.method, initial: initial?.session, response: value)

@@ -4669,41 +4669,49 @@ enum IOSAppE2E {
         "com.keplr.vizor.vault.passphrase-e2e.capture-\(phase)" as CFString,
         nil, .deliverImmediately)
     }
-    CFNotificationCenterAddObserver(
-      CFNotificationCenterGetDarwinNotifyCenter(), nil,
-      iosPassphraseE2ENotificationCallback,
-      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture" as CFString,
-      nil, .deliverImmediately)
-    if IOSSigningRoundE2E.usesHiddenContext {
-      CFNotificationCenterAddObserver(
-        CFNotificationCenterGetDarwinNotifyCenter(), nil,
-        iosPassphraseE2ENotificationCallback,
-        "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase" as CFString,
-        nil, .deliverImmediately)
+    for name in [
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-primary",
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-confirmation",
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-mismatch-confirmation",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-primary",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-confirmation",
+    ] {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        iosPassphraseE2ENotificationCallback, name as CFString, nil, .deliverImmediately)
     }
+  }
+
+  // The UI actor focuses each public field separately. Literal newline is
+  // text insertion, not a substitute for pressing the keyboard's Next key.
+  private static func fillExtraWordPublicFixture(value: String, notification: String) {
+    guard let root = NativeBridge.shared.selectedAuthorizationPresentationSource()?.viewIfLoaded?.window else {
+      preconditionFailure("Public input host is absent")
+    }
+    func visit(_ view: UIView) -> UIKeyInput? {
+      if view.isFirstResponder, let input = view as? UIKeyInput { return input }
+      return view.subviews.lazy.compactMap { visit($0) }.first
+    }
+    guard let input = visit(root), !input.hasText else {
+      preconditionFailure("Public input requires an empty focused field")
+    }
+    input.insertText(value)
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName("\(notification)-written" as CFString), nil, nil, true)
   }
 
   fileprivate static func handlePassphraseNotification(_ name: CFNotificationName?) {
     guard passphraseE2E || IOSSigningRoundE2E.usesHiddenContext,
           let raw = name?.rawValue as String? else { return }
     let prefix = "com.keplr.vizor.vault.passphrase-e2e.capture-"
-    if raw == "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase" {
-      DispatchQueue.main.async {
-        precondition(IOSSigningRoundE2E.usesHiddenContext)
-        precondition(NativeBridge.shared.appE2EFillSigningRoundNfkdFixture())
-        CFNotificationCenterPostNotification(
-          CFNotificationCenterGetDarwinNotifyCenter(),
-          CFNotificationName("\(raw)-written" as CFString), nil, nil, true)
-      }
-      return
-    }
-    if raw == "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture" {
-      DispatchQueue.main.async {
-        precondition(NativeBridge.shared.appE2EFillPassphrasePublicFixture())
-        CFNotificationCenterPostNotification(
-          CFNotificationCenterGetDarwinNotifyCenter(),
-          CFNotificationName("\(raw)-written" as CFString), nil, nil, true)
-      }
+    let publicInputs = [
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-primary": " public café passphrase ",
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-confirmation": " public café passphrase ",
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-mismatch-confirmation": " public cafe passphrase ",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-primary": "Café",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-confirmation": "Cafe\u{301}",
+    ]
+    if let value = publicInputs[raw] {
+      DispatchQueue.main.async { fillExtraWordPublicFixture(value: value, notification: raw) }
       return
     }
     guard passphraseE2E else { return }
@@ -5509,7 +5517,7 @@ private enum IOSPhraseLifecycleE2E {
   }
 
   private static func phraseController() -> UIViewController? {
-    NativeBridge.shared.hasPhrasePresentation ? NativeBridge.shared.appE2EPassphrasePresentationSource() : nil
+    NativeBridge.shared.hasPhrasePresentation ? NativeBridge.shared.selectedAuthorizationPresentationSource() : nil
   }
 
   private static func applicationState(_ state: UIApplication.State) -> String {
@@ -5591,7 +5599,7 @@ private final class IOSAppE2EAuthentication {
       guard !completed else { return }
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-      guard let source = NativeBridge.shared.appE2EPassphrasePresentationSource()
+      guard let source = NativeBridge.shared.selectedAuthorizationPresentationSource()
         ?? scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
         self.finish(errSecNotAvailable); return
       }

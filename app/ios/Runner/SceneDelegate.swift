@@ -102,7 +102,8 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   private func removePrivacyCoverIfSafe() {
-    guard let window else { return }
+    nativeBridge.retryPrivacyCoverIfSafe()
+    guard let window, !nativeBridge.requiresPrivacyCover else { return }
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
       captureSafe: captureObserver?.isSafe == true,
       cleanupRequiresCover: nativeBridge.requiresPrivacyCover)

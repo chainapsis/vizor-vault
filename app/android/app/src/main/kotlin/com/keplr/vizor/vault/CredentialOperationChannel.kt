@@ -31,8 +31,10 @@ internal class CredentialOperationChannel(
             var decoded: Any? = null
             try {
                 // Bounds, flat shape, duplicate keys and declared lengths precede codec allocation.
-                val maxKeys = if (CredentialCodecBounds.methodName(message) == "recoveryInput.submit") 7 else 6
-                if (closed || !CredentialCodecBounds.methodCall(message, maxKeys)) response.send(null)
+                val method = CredentialCodecBounds.methodName(message)
+                val maxKeys = when (method) { "recoveryInput.submit" -> 7; "extraWord.submit" -> 5; else -> 6 }
+                val maxInputBytes = if (method == "extraWord.submit") 256 else 64
+                if (closed || !CredentialCodecBounds.methodCall(message, maxKeys, maxInputBytes)) response.send(null)
                 else {
                     val call = codec.decodeMethodCall(message!!.asReadOnlyBuffer())
                     decoded = call.arguments

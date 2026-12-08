@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
+import '../features/wallet/screens/pending_unlock_screen.dart';
 import 'privacy_cover_controller.dart';
 
-/// Private Flutter input joins the existing app-wide cover. This does not
-/// introduce a route-specific rendering receipt or native acknowledgment.
+/// Private input joins the existing global cover without a new rendering ACK.
 class AppPrivacyScope extends InheritedWidget {
   const AppPrivacyScope({
     super.key,
@@ -28,12 +28,18 @@ class AppPrivacyHost extends StatefulWidget {
     required this.child,
     this.retrying = false,
     this.retryFailed = false,
+    this.preparingExplicitLock = false,
+    this.explicitLockFrameKey,
+    this.onExplicitLockPresented,
     this.onRetry,
   });
   final PrivacyCoverController privacy;
   final bool lockFailure;
   final bool retrying;
   final bool retryFailed;
+  final bool preparingExplicitLock;
+  final Key? explicitLockFrameKey;
+  final VoidCallback? onExplicitLockPresented;
   final VoidCallback? onRetry;
   final Widget child;
   @override
@@ -50,7 +56,8 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
       final tuple = privacy.current;
       final failure =
           widget.lockFailure || widget.retrying || widget.retryFailed;
-      final covered = privacy.covered || failure;
+      final covered =
+          privacy.covered || failure || widget.preparingExplicitLock;
       if (privacy.covered &&
           tuple != null &&
           _queuedGeneration != privacy.frameGeneration) {
@@ -80,7 +87,12 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
               ),
             ),
           ),
-          if (covered)
+          if (!failure && widget.preparingExplicitLock)
+            PendingUnlockScreen(
+              key: widget.explicitLockFrameKey,
+              onPresented: widget.onExplicitLockPresented,
+            )
+          else if (covered)
             WalletEntryPublicScreen(
               state: failure
                   ? WalletEntryPublicState.lockFailure

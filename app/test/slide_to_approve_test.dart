@@ -395,7 +395,7 @@ void main() {
 
   for (final width in [320.0, 900.0]) {
     testWidgets(
-      'foundation dock uses source gutters and full caption at width $width',
+      'android foundation dock clears navigation with full caption at width $width',
       (tester) async {
         tester.view.physicalSize = Size(width, 1000);
         tester.view.devicePixelRatio = 1;
@@ -403,7 +403,10 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         await tester.pumpWidget(
           MaterialApp(
-            theme: buildAppTheme(Brightness.light),
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.android,
+            ),
             home: MediaQuery(
               data: MediaQueryData(
                 size: Size(width, 1000),
@@ -431,7 +434,7 @@ void main() {
         expect(find.byType(Dock), findsOneWidget);
         expect(track.left, 24);
         expect(track.right, width - 24);
-        expect(track.bottom, 1000 - 34);
+        expect(track.bottom, 1000 - 34 - 12);
         expect(find.text('Summary'), findsOneWidget);
         final label = find.byKey(const ValueKey('slide-to-approve-label'));
         final text = tester.widget<Text>(label);

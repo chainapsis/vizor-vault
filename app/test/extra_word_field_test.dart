@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -21,6 +22,66 @@ void main() {
     );
     await tester.tap(find.bySemanticsLabel('Extra word'));
     await tester.pump();
+  }
+
+  for (final character in ['😀', 'e\u0301', '👩‍💻']) {
+    for (final forward in [false, true]) {
+      testWidgets(
+        'hardware delete forward=$forward preserves $character boundaries',
+        (tester) async {
+          final input = VaultPasswordController.extraWord();
+          await mount(tester, input);
+          final raw = 'a${character}b';
+          tester.testTextInput.updateEditingValue(
+            TextEditingValue(
+              text: raw,
+              selection: TextSelection.collapsed(
+                offset: forward ? 1 : 1 + character.length,
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.sendKeyEvent(
+            forward ? LogicalKeyboardKey.delete : LogicalKeyboardKey.backspace,
+          );
+          await tester.pump();
+          final bytes = input.takeBytes();
+          expect(bytes, utf8.encode('ab'));
+          bytes.fillRange(0, bytes.length, 0);
+          await tester.pumpWidget(const SizedBox.shrink());
+          input.dispose();
+        },
+      );
+    }
+  }
+
+  for (final selection in [
+    const TextSelection(baseOffset: 1, extentOffset: 2),
+    const TextSelection.collapsed(offset: 2),
+  ]) {
+    for (final key in [
+      LogicalKeyboardKey.backspace,
+      LogicalKeyboardKey.delete,
+    ]) {
+      testWidgets(
+        'hardware deletion expands partial Unicode selection $selection $key',
+        (tester) async {
+          final input = VaultPasswordController.extraWord();
+          await mount(tester, input);
+          tester.testTextInput.updateEditingValue(
+            TextEditingValue(text: 'a😀b', selection: selection),
+          );
+          await tester.pump();
+          await tester.sendKeyEvent(key);
+          await tester.pump();
+          final bytes = input.takeBytes();
+          expect(bytes, utf8.encode('ab'));
+          bytes.fillRange(0, bytes.length, 0);
+          await tester.pumpWidget(const SizedBox.shrink());
+          input.dispose();
+        },
+      );
+    }
   }
 
   testWidgets(

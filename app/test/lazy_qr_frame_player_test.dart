@@ -414,6 +414,106 @@ void main() {
     },
   );
 
+  testWidgets('narrow paused response controls wrap and retain both actions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final brightness in Brightness.values) {
+      var toggles = 0;
+      var advances = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 220,
+                  child: ResponseQrControls(
+                    index: 1,
+                    count: 32,
+                    playing: false,
+                    onTogglePlaying: () => toggles++,
+                    onNext: () => advances++,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final bounds = tester.getRect(_controls).deflate(20);
+      final play = tester.getRect(_playPause);
+      final next = tester.getRect(_next);
+      expect(next.top, greaterThanOrEqualTo(play.bottom + 4));
+      for (final button in [play, next]) {
+        expect(button.left, greaterThanOrEqualTo(bounds.left));
+        expect(button.right, lessThanOrEqualTo(bounds.right));
+        expect(button.width, greaterThanOrEqualTo(44));
+        expect(button.height, greaterThanOrEqualTo(44));
+      }
+      await tester.tap(_playPause);
+      await tester.tap(_next);
+      expect(toggles, 1);
+      expect(advances, 1);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('compact response controls retain whole play and pause labels', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final playing in [false, true]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 147,
+                  child: ResponseQrControls(
+                    index: 1,
+                    count: 32,
+                    playing: playing,
+                    onTogglePlaying: () {},
+                    onNext: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final label = playing ? 'Pause' : 'Play';
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(label), matching: find.byType(RichText)),
+      );
+      expect(
+        paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: label.length),
+        ),
+        hasLength(1),
+      );
+      final bounds = tester.getRect(_controls);
+      for (final target in [_playPause, if (!playing) _next]) {
+        final button = tester.getRect(target);
+        expect(button.left, greaterThanOrEqualTo(bounds.left));
+        expect(button.right, lessThanOrEqualTo(bounds.right));
+        expect(button.width, greaterThanOrEqualTo(44));
+        expect(button.height, greaterThanOrEqualTo(44));
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('one response frame keeps the existing response presentation', (
     tester,
   ) async {

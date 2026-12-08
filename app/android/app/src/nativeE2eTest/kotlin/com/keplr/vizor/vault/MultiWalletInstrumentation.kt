@@ -533,9 +533,8 @@ class MultiWalletInstrumentation : Instrumentation() {
             check((result!!.exceptionOrNull() as? VaultFailure)?.code == expected)
             check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY)
             onMain {
-                check(descendants(activity.window.decorView).none {
-                    it is AndroidPassphraseOverlay
-                })
+                check(!RecoveryInputUi(this, activity).isVisible())
+                check(!ExtraWordUi(this, activity).isVisible())
                 activity.clearGeneratedWords()
             }
         }

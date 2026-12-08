@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
@@ -241,8 +242,9 @@ void main() {
             );
           }
           if (scene == 'home' || scene == 'hidden-home') {
+            expect(find.text('Close now').hitTestable(), findsNothing);
             expect(
-              find.text('Close now').hitTestable(),
+              find.byType(PassphraseWalletBadge).hitTestable(),
               scene == 'hidden-home' ? findsOneWidget : findsNothing,
             );
           }

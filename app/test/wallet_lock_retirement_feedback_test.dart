@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
+import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig, settle;
 
@@ -164,11 +166,18 @@ void main() {
       await tester.pump();
       expect(find.byType(HomeScreen), findsNothing);
       expect(rig.app.hasViewingContext, isFalse);
+      expect(find.text("Enter a vault's PIN"), findsOneWidget);
+      expect(find.byType(CredentialRouteForm), findsNothing);
+      expect(
+        tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).enabled,
+        isFalse,
+      );
       lock.complete();
       await tester.pump();
       await tester.pump();
       expect(rig.vault.walletLocks, 1);
       expect(find.byType(HomeScreen), findsNothing);
+      expect(find.text("Enter a vault's PIN"), findsOneWidget);
       entry.complete(const VaultEntryCancelled());
       await tester.pump();
       await pending;

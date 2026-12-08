@@ -115,25 +115,7 @@ class MainActivitySecretLockTest {
         assertEquals(1, RecoveryFlutterBackShadow.forwarded)
     }
 
-    @Test @Config(sdk = [32])
-    @Suppress("DEPRECATION")
-    fun legacySystemBackHidesImeBeforeClosingNativeExtraWordEntry() {
-        val f = Fixture()
-        var completions = 0
-        val overlay = AndroidPassphraseOverlay(f.activity, "public-back-test", f.coordinator, { true }) { completions++ }
-        f.parent.addView(overlay)
-        set(f.activity, "passphraseOverlay", overlay)
-        f.showWindow()
-        setImeVisible(f.activity, true)
-        f.activity.onBackPressed()
-        assertSame("Back must preserve the current native input owner while hiding the IME", f.parent, overlay.parent)
-        assertEquals(0, completions)
-        setImeVisible(f.activity, false)
-        f.activity.onBackPressed()
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertNull(overlay.parent)
-        assertEquals(1, completions)
-    }
+
 
     @Test fun screenOffReleasesQrAndScanWakeGrantsWithoutActivityPause() {
         val f = Fixture()
@@ -858,45 +840,9 @@ class MainActivitySecretLockTest {
         checkedSetup.close()
     }
 
-    @Test fun screenOffClearsBothPassphraseFieldsWithoutActivityPause() {
-        val f = Fixture()
-        var completions = 0
-        val overlay = AndroidPassphraseOverlay(f.activity, "public-lock-test", f.coordinator, { true }) {
-            completions++
-        }
-        f.parent.addView(overlay)
-        set(f.activity, "passphraseOverlay", overlay)
-        val inputs = descendants(overlay).filterIsInstance<EditText>()
-        assertEquals(2, inputs.size)
-        inputs.forEach { it.setText("public synthetic input") }
-        f.lock()
-        assertTrue(inputs.all { it.text.isEmpty() })
-        f.scheduler.drain()
-        assertNull(overlay.parent)
-        f.lock()
-        assertEquals(1, completions)
-    }
 
-    @Test fun inactiveRetirementErasesPrivateInputWithoutLockingTheSelectedWalletDuringGrace() {
-        val f = Fixture()
-        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
-        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
-        var locks = 0
-        f.activity.lifecycleWalletLock = { locks++; true }
-        val overlay = AndroidPassphraseOverlay(f.activity, "public-grace-test", f.coordinator, { true }) {}
-        f.parent.addView(overlay)
-        set(f.activity, "passphraseOverlay", overlay)
-        val fields = descendants(overlay).filterIsInstance<EditText>()
-        fields.forEach { it.setText("public synthetic input") }
-        MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }.invoke(f.activity, false, false)
-        assertTrue(fields.all { it.text.isEmpty() })
-        f.scheduler.drain()
-        assertNull(overlay.parent)
-        assertFalse(f.coordinator.isBusy)
-        assertFalse(f.coordinator.hasCleanupFault)
-        assertEquals(0, locks)
-    }
+
+
 
     @Test fun temporaryInactivePreservesOperationButActualStopRevokesBothCredentialMethods() {
         for (method in WalletCredentialMethod.entries) {

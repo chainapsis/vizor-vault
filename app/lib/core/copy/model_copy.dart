@@ -127,6 +127,8 @@ abstract final class ModelCopy {
       ScreenCopy.screenRecordingOrMirroringIsOn,
     VaultProblemKind.unavailable when problem.isPasscodeInactiveRefusal =>
       ScreenCopy.enterWalletPasscode,
+    VaultProblemKind.unavailable when problem.isEntryCancelled =>
+      ScreenCopy.enterWalletPasscode,
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
     VaultProblemKind.corrupt => "Your wallet data didn't pass its check",
@@ -148,6 +150,8 @@ abstract final class ModelCopy {
       passcodeScreenCaptureActive,
     VaultProblemKind.unavailable when problem.requiresRestart =>
       'Close this app completely, then reopen it to check your wallet.',
+    VaultProblemKind.unavailable when problem.isEntryCancelled =>
+      'Unlock was cancelled. Try again to open a vault.',
     VaultProblemKind.unavailable =>
       'Return to this app and check wallet access again.',
     VaultProblemKind.missing => 'Your wallet data could not be found. Keep your secret passphrase and review recovery steps before making changes.',

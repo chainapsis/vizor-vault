@@ -12,9 +12,6 @@ void main() {
         .readAsStringSync();
     const keys = [
       'native_recovery_protecting_title',
-      'native_passphrase_invalid',
-      'native_passphrase_mismatch',
-      'native_passphrase_too_long',
     ];
     for (final (iosKey, androidKey, text) in [
       (

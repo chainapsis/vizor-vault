@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
+import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -78,7 +79,6 @@ class HomeContent extends StatefulWidget {
     this.effects,
     this.isHidden = false,
     this.scrollStorageKey,
-    this.passphraseClose,
     this.warning,
     this.autoShowWarning = true,
     this.admittedWithRisk = false,
@@ -91,7 +91,6 @@ class HomeContent extends StatefulWidget {
   final FutureOr<void> Function()? onScan;
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
-  final VoidCallback? passphraseClose;
   final bool animateEntrance;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
@@ -181,6 +180,7 @@ class _HomeContentState extends State<HomeContent>
   bool _shown = false;
   bool _arrivalFinished = false;
   bool _scanOpening = false;
+  bool _relocking = false;
   int _scanEpoch = 0;
   Timer? _scanTimer;
 
@@ -493,13 +493,16 @@ class _HomeContentState extends State<HomeContent>
       _scanTimer?.cancel();
       _lastFrame = null;
       _stopEffects();
-      if (!_scanOpening && _stage != _Stage.home) _resetToHome();
+      if (!_scanOpening && (_stage != _Stage.home || _relocking)) {
+        _resetToHome();
+      }
       return;
     }
     if (!wasShown && _scanOpening) {
       _scanOpening = false;
-      _resetToHome();
+      _returnToHome();
     }
+    if (reduced && _relocking) _resetToHome();
     if (!_effectsPrepared && !_preparingEffects) unawaited(_prepareEffects());
     if (_ready && !_lockFade.isCompleted) _lockFade.forward();
     if (reduced) {
@@ -832,6 +835,11 @@ class _HomeContentState extends State<HomeContent>
       return;
     }
     // Fit the key to the current scrolled slot before its first moving frame.
+    if (_relocking) {
+      _relocking = false;
+      _scanEpoch++;
+      _insert.stop();
+    }
     _measureSlot();
     unawaited(Haptics.knock());
     setState(() {
@@ -864,6 +872,7 @@ class _HomeContentState extends State<HomeContent>
   // ---- Stage 1: drag the key in ---------------------------------------------
 
   void _onDragStart(DragStartDetails details) {
+    if (_relocking) _presentKey();
     if (_stage != _Stage.locked) return;
     _insert.stop();
     _dragStartValue = _insert.value.clamp(0.0, 1.0);
@@ -929,7 +938,9 @@ class _HomeContentState extends State<HomeContent>
       _openScanner();
       return;
     }
-    _unlock.forward(from: 0).then((_) {
+    _soundFired = false;
+    _shackleHapticFired = false;
+    _unlock.forward().then((_) {
       if (!mounted || !_shown || _stage != _Stage.unlocking) return;
       setState(() => _stage = _Stage.unlocked);
       _scanTimer = Timer(UnlockMotion.scanDelay, _openScanner);
@@ -938,7 +949,9 @@ class _HomeContentState extends State<HomeContent>
 
   void _onUnlockTick() {
     final t = _unlock.value;
-    if (!_soundFired && t >= UnlockMotion.soundCuePoint) {
+    if (_stage == _Stage.unlocking &&
+        !_soundFired &&
+        t >= UnlockMotion.soundCuePoint) {
       _soundFired = true;
       if (_shown && _soundAvailable) {
         unawaited(
@@ -948,7 +961,9 @@ class _HomeContentState extends State<HomeContent>
         );
       }
     }
-    if (!_shackleHapticFired && t >= UnlockMotion.shackleReleasePoint) {
+    if (_stage == _Stage.unlocking &&
+        !_shackleHapticFired &&
+        t >= UnlockMotion.shackleReleasePoint) {
       _shackleHapticFired = true;
       // Full-power clunk + rumble + landing hit, on the shackle popping.
       unawaited(Haptics.unlock());
@@ -970,12 +985,13 @@ class _HomeContentState extends State<HomeContent>
       await WidgetsBinding.instance.endOfFrame;
       if (mounted && _shown && epoch == _scanEpoch) {
         _scanOpening = false;
-        _resetToHome();
+        _returnToHome();
       }
     }
   }
 
   void _resetToHome() {
+    _relocking = false;
     _scanEpoch++;
     _scanTimer?.cancel();
     _unlock.stop();
@@ -988,6 +1004,32 @@ class _HomeContentState extends State<HomeContent>
     _shackleHapticFired = false;
     _stopEffects();
     setState(() => _stage = _Stage.home);
+  }
+
+  void _returnToHome() {
+    if (!_shown || _reduceMotion) {
+      _resetToHome();
+      return;
+    }
+    final epoch = ++_scanEpoch;
+    _scanTimer?.cancel();
+    _unlock.stop();
+    _insert.stop();
+    _present.stop();
+    _stopEffects();
+    _relocking = true;
+    setState(() => _stage = _Stage.home);
+    unawaited(
+      UnlockMotion.relock(
+        unlock: _unlock,
+        insert: _insert,
+        present: _present,
+        duration: _presentOut,
+        isCurrent: () => mounted && _shown && _relocking && epoch == _scanEpoch,
+      ).then((_) {
+        if (mounted && epoch == _scanEpoch) _relocking = false;
+      }),
+    );
   }
 
   void _onAccessibilityUnlock() {
@@ -1207,7 +1249,7 @@ class _HomeContentState extends State<HomeContent>
     final c = context.colors;
     final t = context.type;
     final blocked = widget.warning != null && !widget.admittedWithRisk;
-    final passphrase = widget.isHidden || widget.passphraseClose != null;
+    final passphrase = widget.isHidden;
     final ignoredStatusHeight =
         widget.warning != null && widget.admittedWithRisk
         ? 12 +
@@ -1454,39 +1496,7 @@ class _HomeContentState extends State<HomeContent>
             maintainSize: true,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    'Closes when Vizor Vault locks.',
-                    style: t.callout.copyWith(color: c.inkSecondary),
-                  ),
-                  Pressable(
-                    semanticLabel: 'Close hidden vault now',
-                    scale: 0.94,
-                    onPressed: widget.passphraseClose == null
-                        ? null
-                        : () {
-                            Haptics.tap();
-                            widget.passphraseClose!.call();
-                          },
-                    builder: (context, pressed) => Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 8,
-                      ),
-                      child: Text(
-                        'Close now',
-                        style: t.callout.copyWith(
-                          color: pressed ? c.inkSecondary : c.ink,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              child: const Center(child: PassphraseWalletBadge()),
             ),
           ),
         ],
@@ -1919,24 +1929,4 @@ class _ShockRing extends CustomPainter {
   @override
   bool shouldRepaint(_ShockRing old) =>
       old.centre != centre || old.radius != radius || old.color != color;
-}
-
-/// Fades its child in once, when first built.
-class PassphraseWalletAvatar extends StatelessWidget {
-  const PassphraseWalletAvatar({super.key});
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 40,
-    height: 40,
-    decoration: BoxDecoration(
-      color: context.colors.darkCard,
-      shape: BoxShape.circle,
-    ),
-    child: Icon(
-      VaultIcons.password,
-      size: 22,
-      color: context.colors.onDarkCard,
-    ),
-  );
 }

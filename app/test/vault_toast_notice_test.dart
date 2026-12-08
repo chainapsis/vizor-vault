@@ -9,6 +9,7 @@ enum _OtherCode { vaultCredentialChanged }
 
 void main() {
   const neutral = <Enum>{
+    AppMessage.closeHiddenVaultFirst,
     AppMessage.vaultCredentialChanged,
     ControllerMessageCode.addressCheckClosed,
     ControllerMessageCode.requestClosed,

@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
-import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/motion/shaker.dart';
@@ -15,6 +14,7 @@ import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/keyboard_inset_motion.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
+import '../../../core/design/widgets/retired_secret_field.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
@@ -25,6 +25,14 @@ import '../state/credential_route_controller.dart';
 import '../state/credential_form_state.dart';
 import 'credential_heading_layout.dart';
 import 'pin_entry_widgets.dart';
+import 'credential_pin_layout.dart';
+
+typedef _PasswordSpacing = ({
+  double headingInset,
+  double headingGap,
+  double rulePadding,
+  bool pinHeading,
+});
 
 /// The one mounted form owns current input; route state owns no credential.
 class CredentialRouteForm extends StatefulWidget {
@@ -78,6 +86,30 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   int _scrollDirection = 0;
   bool _revealRequested = true;
   bool _setupHeadingPinned = true;
+  late _PasswordSpacing _pairedCurrentSpacing, _pairedEndpointSpacing;
+  bool _pairedSeenKeyboard = false;
+  bool _pairedHadFeedback = false, _pairedRetainingFeedback = false;
+  double? _pairedLastDestination, _pairedLastInset, _pairedLastTarget;
+  final _pairedSpacingMotion = _InsetLayoutValue<_PasswordSpacing>(
+    (a, b, t) => (
+      headingInset: a.headingInset + (b.headingInset - a.headingInset) * t,
+      headingGap: a.headingGap + (b.headingGap - a.headingGap) * t,
+      rulePadding: a.rulePadding + (b.rulePadding - a.rulePadding) * t,
+      pinHeading: b.pinHeading,
+    ),
+    (a, b) =>
+        (a.headingInset - b.headingInset).abs() < .01 &&
+        (a.headingGap - b.headingGap).abs() < .01 &&
+        (a.rulePadding - b.rulePadding).abs() < .01 &&
+        a.pinHeading == b.pinHeading,
+  );
+  final _pairedScrollMotion = _InsetLayoutValue<double>(
+    (a, b, t) => a + (b - a) * t,
+    (a, b) => (a - b).abs() < .01,
+  );
+  double _pairedViewportInset = 0;
+  Size? _pairedViewportSize;
+  bool _holdPairedViewport = false;
   double? _lastViewport;
   double? _lastViewportWidth;
   TextScaler? _lastTextScaler;
@@ -161,10 +193,21 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       return;
     }
     if (_primaryFocus.hasFocus || _confirmationFocus.hasFocus) {
-      _focusedPasswordField = _confirmationFocus.hasFocus
+      final next = _confirmationFocus.hasFocus
           ? _confirmationField
           : _primaryField;
+      if (_focusedPasswordField != null &&
+          _focusedPasswordField != next &&
+          _pairedViewportInset > 0) {
+        _holdPairedViewport = true;
+      }
+      _focusedPasswordField = next;
       setState(() => _revealRequested = true);
+    } else if (_pairedViewportInset > 0) {
+      setState(() {
+        _pairedViewportInset = 0;
+        _holdPairedViewport = false;
+      });
     }
   }
 
@@ -613,114 +656,34 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return height;
   }
 
-  Widget _pinBody(BuildContext context, BoxConstraints bounds) {
-    final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
-    final widthSide = ((width - 48) / 3).clamp(44.0, 76.0);
-    final bottom = math.max(MediaQuery.paddingOf(context).bottom, 16.0);
-    final switchHeight = _pinSwitchHeight(context, width);
-    final statusHeight = _pinStatusHeight(context, width);
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            // Keep the keypad's resting geometry while the public heading
-            // follows the closing IME. Heading shrink (36pt) and top overlap
-            // (52pt on unlock) never resize or move the keypad.
-            padding: EdgeInsets.fromLTRB(
-              24,
-              16,
-              24,
-              (36 + (frame.purpose == CredentialPurpose.unlock ? 52 : 0)) *
-                  KeyboardInsetScope.progressOf(context),
-            ),
-            child: Center(
-              child: SizedBox(width: width, child: _heading(context, width)),
+  Widget _pinBody(BuildContext context, BoxConstraints bounds) =>
+      CredentialPinLayout(
+        heading: _heading,
+        dots: _entry(
+          Shaker(
+            key: _shake,
+            child: VaultPinDots(
+              length: _checking ? _submittedPinCount : _count,
+              error: _visibleFeedback != CredentialFeedback.none,
             ),
           ),
         ),
-        SliverLayoutBuilder(
-          builder: (context, constraints) {
-            // Like the native keypad, fit keys into the actual space left
-            // after the rendered heading. Keep scrolling when even 44pt keys
-            // and full-size guidance cannot fit at enlarged text or short height.
-            final remaining = math.max(
-              0.0,
-              constraints.viewportMainAxisExtent -
-                  constraints.precedingScrollExtent,
-            );
-            final heightSide =
-                (remaining - bottom - switchHeight - statusHeight - 48 - 32) /
-                4;
-            final side = math.min(widthSide, math.max(44.0, heightSide));
-            final keypadHeight = side * 4 + 48 + 32;
-            final height = math.max(
-              remaining,
-              statusHeight + keypadHeight + switchHeight + bottom,
-            );
-            return SliverToBoxAdapter(
-              child: SizedBox(
-                height: height,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(24, 0, 24, bottom),
-                  child: Center(
-                    child: SizedBox(
-                      width: width,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _entry(
-                                    Shaker(
-                                      key: _shake,
-                                      child: VaultPinDots(
-                                        length: _checking
-                                            ? _submittedPinCount
-                                            : _count,
-                                        error:
-                                            _visibleFeedback !=
-                                            CredentialFeedback.none,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  _status(context),
-                                ],
-                              ),
-                            ),
-                          ),
-                          Center(
-                            child: SizedBox(
-                              width: side * 3 + 48,
-                              height: keypadHeight,
-                              child: _entry(
-                                VaultPinKeypad(
-                                  key: _keypadShape,
-                                  onDigit: _digit,
-                                  onDelete: _delete,
-                                  enabled: _enabled,
-                                  canDelete: _enabled && _count > 0,
-                                  focusNode: _primaryFocus,
-                                ),
-                              ),
-                            ),
-                          ),
-                          ..._switches(context),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
+        status: _status(context),
+        keypad: _entry(
+          VaultPinKeypad(
+            key: _keypadShape,
+            onDigit: _digit,
+            onDelete: _delete,
+            enabled: _enabled,
+            canDelete: _enabled && _count > 0,
+            focusNode: _primaryFocus,
+          ),
         ),
-      ],
-    );
-  }
+        switches: _switches(context),
+        switchExtent: _pinSwitchHeight,
+        statusExtent: _pinStatusHeight,
+        unlock: frame.purpose == CredentialPurpose.unlock,
+      );
 
   double _passwordStatusHeight(BuildContext context, double width) {
     var height = 42.0;
@@ -744,7 +707,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     double rulePadding,
     bool pinHeading,
   })
-  _pairedPasswordSpacing(
+  _passwordSpacingAt(
     BuildContext context,
     double width,
     double height,
@@ -821,6 +784,42 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     );
   }
 
+  _PasswordSpacing _pairedPasswordSpacing(
+    BuildContext context,
+    double width,
+    double height,
+    double progress,
+  ) {
+    if (!frame.combinedPassword) {
+      return _passwordSpacingAt(context, width, height, progress);
+    }
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final target = KeyboardInsetScope.targetInsetOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final footerTravel = Dock.restingBottomFor(context) - 12;
+    final restingHeight = height + inset - footerTravel * progress;
+    final closed = _passwordSpacingAt(context, width, restingHeight, 0);
+    final open = _passwordSpacingAt(
+      context,
+      width,
+      restingHeight - shown + footerTravel,
+      1,
+    );
+    _pairedEndpointSpacing = open;
+    _pairedCurrentSpacing = _pairedSpacingMotion.resolve(
+      inset: inset,
+      targetInset: target,
+      initial: closed,
+      target: target > 0 ? open : closed,
+    );
+    return (
+      headingInset: _pairedCurrentSpacing.headingInset,
+      headingGap: _pairedCurrentSpacing.headingGap,
+      rulePadding: _pairedCurrentSpacing.rulePadding,
+      pinHeading: closed.pinHeading && open.pinHeading,
+    );
+  }
+
   Rect? _passwordContentRect(GlobalKey key) {
     final box = key.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.attached) return null;
@@ -839,13 +838,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     SliverConstraints constraints,
     double progress,
   ) {
+    if (frame.combinedPassword) {
+      return _pairedPasswordScrollTail(context, constraints, progress);
+    }
     final fieldKey = _focusedPasswordField ?? _primaryField;
     final field = _passwordContentRect(fieldKey);
     if (field == null) return const SliverToBoxAdapter();
     final current = _passwordScroll.position.pixels;
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final shown = KeyboardInsetScope.shownInsetOf(context);
-    final restBottom = math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0);
+    final restBottom = Dock.restingBottomFor(context);
     // Predict the same viewport at the OS-announced docked endpoint. Body
     // overlap, header gap and dock footer also follow this single progress.
     final endpointViewport = progress == 0
@@ -964,8 +966,204 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return SliverToBoxAdapter(child: SizedBox(height: tail));
   }
 
+  Widget _pairedPasswordScrollTail(
+    BuildContext context,
+    SliverConstraints constraints,
+    double progress,
+  ) {
+    final field = _passwordContentRect(_focusedPasswordField ?? _primaryField);
+    final primary = _passwordContentRect(_primaryField);
+    final rules = _passwordContentRect(_passwordRules);
+    if (field == null || primary == null || rules == null) {
+      return const SliverToBoxAdapter();
+    }
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final targetInset = KeyboardInsetScope.targetInsetOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final current = _passwordScroll.position.pixels;
+    if (!_pairedSeenKeyboard && targetInset > 0) {
+      _restOffset = current;
+      _pairedSeenKeyboard = true;
+    }
+    final returningToRest =
+        _pairedSeenKeyboard && inset == 0 && targetInset == 0;
+    if (inset == 0 && targetInset == 0) _pairedSeenKeyboard = false;
+    final spacing = _pairedCurrentSpacing;
+    final endpoint = _pairedEndpointSpacing;
+    final footerTravel = Dock.restingBottomFor(context) - 12;
+    final headingTravel = _setupHeadingPinned
+        ? spacing.headingInset -
+              endpoint.headingInset +
+              spacing.headingGap -
+              endpoint.headingGap
+        : 0.0;
+    final viewport =
+        constraints.viewportMainAxisExtent -
+        (shown - inset) +
+        footerTravel * (1 - progress) +
+        headingTravel;
+    final markTravel = frame.isSetup ? 0.0 : 36 * (1 - progress);
+    final gapTravel = _setupHeadingPinned
+        ? 0.0
+        : spacing.headingGap - endpoint.headingGap;
+    final topTravel = frame.isSetup && !_setupHeadingPinned
+        ? spacing.headingInset - endpoint.headingInset
+        : 0.0;
+    final ruleTravel = 6 * (spacing.rulePadding - endpoint.rulePadding);
+    final openRulesBottom =
+        rules.bottom - markTravel - gapTravel - topTravel - ruleTravel;
+    final openPrimaryTop = primary.top - markTravel - gapTravel - topTravel;
+    final openFieldTop = field.top - markTravel - gapTravel - topTravel;
+    final title = _passwordContentRect(_passwordTitle);
+    final titleOffset = frame.isSetup
+        ? 0.0
+        : math.max(0.0, (title?.top ?? 0) - markTravel);
+    final spare = viewport - (openRulesBottom - openPrimaryTop);
+    final clearance = spare >= 4 ? spare.clamp(4.0, 12.0) : 12.0;
+    var end = openRulesBottom;
+    if (_setupHeadingPinned &&
+        openRulesBottom - openPrimaryTop > viewport - 4) {
+      // Do not switch reveal groups while the keyboard travels. If the whole
+      // pair cannot fit at the endpoint, reveal the focused card instead.
+      end = field.bottom;
+    }
+    final message = _statusText.isNotEmpty
+        ? _passwordContentRect(_passwordMessage)
+        : null;
+    if (message != null && message.bottom - field.top <= viewport - 12) {
+      end = math.max(end, message.bottom);
+      if (openRulesBottom - openFieldTop <= viewport - 12) {
+        end = math.max(end, openRulesBottom);
+      }
+    }
+    var destination = math.max(
+      titleOffset,
+      math.max(0.0, end - viewport + clearance),
+    );
+    destination = math.min(destination, math.max(0.0, openFieldTop));
+    final resized =
+        _lastViewport != constraints.viewportMainAxisExtent ||
+        _lastViewportWidth != constraints.crossAxisExtent ||
+        _lastTextScaler != MediaQuery.textScalerOf(context);
+    if (inset == 0 &&
+        targetInset == 0 &&
+        !returningToRest &&
+        (_revealRequested || resized)) {
+      var restingEnd = field.bottom;
+      if (rules.bottom - field.top <= constraints.viewportMainAxisExtent - 12) {
+        restingEnd = rules.bottom;
+      }
+      if (message != null &&
+          message.bottom - field.top <=
+              constraints.viewportMainAxisExtent - 12) {
+        restingEnd = math.max(restingEnd, message.bottom);
+      }
+      final minimum = math.max(
+        0.0,
+        restingEnd - constraints.viewportMainAxisExtent + 12,
+      );
+      _restOffset = current.clamp(minimum, math.max(minimum, field.top));
+    }
+    final hasFeedback = _statusText.isNotEmpty;
+    if (hasFeedback) {
+      _pairedRetainingFeedback = false;
+    } else if (_pairedHadFeedback) {
+      _pairedRetainingFeedback = true;
+    }
+    if (_revealRequested ||
+        resized ||
+        inset != _pairedLastInset ||
+        targetInset != _pairedLastTarget) {
+      _pairedRetainingFeedback = false;
+    }
+    if (_pairedRetainingFeedback && targetInset > 0) {
+      destination = math.max(destination, current);
+    }
+    final stable =
+        !_revealRequested &&
+        !resized &&
+        inset == _pairedLastInset &&
+        targetInset == _pairedLastTarget &&
+        _pairedLastDestination != null &&
+        (destination - _pairedLastDestination!).abs() < .01;
+    final offset = _pairedScrollMotion.resolve(
+      inset: inset,
+      targetInset: targetInset,
+      initial: current,
+      target: targetInset > 0 ? destination : _restOffset,
+    );
+    _passwordScroll.layoutOffset = stable ? null : offset;
+    if (stable) _pairedScrollMotion.retain(current, inset);
+    _pairedHadFeedback = hasFeedback;
+    _pairedLastDestination = destination;
+    _pairedLastInset = inset;
+    _pairedLastTarget = targetInset;
+    _lastProgress = progress;
+    _lastViewport = constraints.viewportMainAxisExtent;
+    _lastViewportWidth = constraints.crossAxisExtent;
+    _lastTextScaler = MediaQuery.textScalerOf(context);
+    _revealRequested = false;
+    return SliverToBoxAdapter(
+      child: SizedBox(
+        height: math.max(
+          0.0,
+          constraints.viewportMainAxisExtent +
+              math.max(current, offset) -
+              constraints.precedingScrollExtent,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final inset = media.viewInsets.bottom;
+    final progress = KeyboardInsetScope.progressOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final target = KeyboardInsetScope.targetInsetOf(context);
+    final paired =
+        frame.combinedPassword &&
+        Theme.of(context).platform == TargetPlatform.iOS;
+    final focused = _primaryFocus.hasFocus || _confirmationFocus.hasFocus;
+    if (!paired ||
+        !_enabled ||
+        !focused ||
+        inset == 0 ||
+        progress < .999 ||
+        _pairedViewportSize != media.size) {
+      _pairedViewportInset = 0;
+      _holdPairedViewport = false;
+    }
+    _pairedViewportSize = media.size;
+    if (!paired) return _buildForm(context);
+    if (_enabled &&
+        focused &&
+        !_holdPairedViewport &&
+        progress >= .999 &&
+        (inset - shown).abs() < .5) {
+      _pairedViewportInset = math.max(_pairedViewportInset, inset);
+    }
+    // The same password keyboard can briefly resize its accessory row on a
+    // field transfer. Keep this form's settled geometry until closing starts.
+    return MediaQuery(
+      data: media.copyWith(
+        viewInsets: media.viewInsets.copyWith(
+          bottom: _holdPairedViewport ? _pairedViewportInset : inset,
+        ),
+      ),
+      child: KeyboardInsetScope(
+        progress: progress,
+        shownInset: _holdPairedViewport ? _pairedViewportInset : shown,
+        targetInset: _holdPairedViewport && target > 0
+            ? _pairedViewportInset
+            : target,
+        child: Builder(builder: _buildForm),
+      ),
+    );
+  }
+
+  Widget _buildForm(BuildContext context) {
     _remainingMs = widget.controller.remainingDelayMs;
     if (_concealmentGeneration != widget.controller.concealmentGeneration) {
       _concealmentGeneration = widget.controller.concealmentGeneration;
@@ -1143,7 +1341,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                                     ),
                                   ],
                                 ] else ...[
-                                  _RetiredPasswordField(
+                                  VaultRetiredSecretField(
                                     key: _primaryField,
                                     label: 'Password',
                                     obscuredLength: _submittedPasswordLength,
@@ -1151,7 +1349,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                                   ),
                                   if (frame.combinedPassword) ...[
                                     const SizedBox(height: 10),
-                                    _RetiredPasswordField(
+                                    VaultRetiredSecretField(
                                       key: _confirmationField,
                                       label: 'Enter it again',
                                       obscuredLength:
@@ -1257,48 +1455,28 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           actions: pin
               ? const []
               : [
-                  Padding(
-                    padding: EdgeInsets.only(
-                      right:
-                          Theme.of(context).platform == TargetPlatform.iOS &&
-                              _switches(context).isEmpty
-                          ? 64 * progress
-                          : 0,
-                    ),
-                    child: _entry(
-                      VaultButton(
-                        key: _submitShape,
-                        identifier: VaultSemanticIds.credentialSubmit,
-                        label: frame.purpose == CredentialPurpose.unlock
-                            ? 'Unlock'
-                            : 'Continue',
-                        icon: _checking
-                            ? TickerMode(
-                                enabled: !MediaQuery.disableAnimationsOf(
-                                  context,
+                  _entry(
+                    VaultButton(
+                      key: _submitShape,
+                      identifier: VaultSemanticIds.credentialSubmit,
+                      label: frame.purpose == CredentialPurpose.unlock
+                          ? 'Unlock'
+                          : 'Continue',
+                      icon: _checking
+                          ? TickerMode(
+                              enabled: !MediaQuery.disableAnimationsOf(context),
+                              child: const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
-                                child: const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                              )
-                            : null,
-                        onPressed: _canSubmitPassword ? _submitPassword : null,
-                      ),
+                              ),
+                            )
+                          : null,
+                      onPressed: _canSubmitPassword ? _submitPassword : null,
                     ),
                   ),
-                  for (final action in _switches(context))
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal:
-                            Theme.of(context).platform == TargetPlatform.iOS
-                            ? 64 * progress
-                            : 0,
-                      ),
-                      child: action,
-                    ),
+                  ..._switches(context),
                 ],
         ),
       ),
@@ -1338,6 +1516,44 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
 /// Corrects the viewport during layout so the first painted frame already
 /// matches the current OS keyboard inset, without a post-frame scroll jump.
+/// Interpolates the existing endpoint layouts from the inset already painted.
+/// A changed OS target or reversal reanchors instead of changing that frame.
+class _InsetLayoutValue<T> {
+  _InsetLayoutValue(this.lerp, this.same);
+  final T Function(T, T, double) lerp;
+  final bool Function(T, T) same;
+  T? _value, _from, _target;
+  double _lastInset = 0, _anchorInset = 0, _targetInset = 0;
+
+  T resolve({
+    required double inset,
+    required double targetInset,
+    required T initial,
+    required T target,
+  }) {
+    _value ??= initial;
+    if (_target == null ||
+        (_targetInset - targetInset).abs() > .001 ||
+        !same(_target as T, target)) {
+      _from = _value;
+      _anchorInset = _lastInset;
+      _target = target;
+      _targetInset = targetInset;
+    }
+    final travel = _targetInset - _anchorInset;
+    final t = travel.abs() < .001
+        ? 1.0
+        : ((inset - _anchorInset) / travel).clamp(0.0, 1.0);
+    _lastInset = inset;
+    return _value = lerp(_from as T, _target as T, t);
+  }
+
+  void retain(T value, double inset) {
+    _value = value;
+    _lastInset = inset;
+  }
+}
+
 class _CredentialScrollController extends ScrollController {
   double? layoutOffset;
 
@@ -1408,7 +1624,7 @@ class CredentialMethodShape extends StatelessWidget {
         if (password case final rect?)
           Positioned.fromRect(
             rect: rect,
-            child: const _RetiredPasswordField(label: 'Password'),
+            child: const VaultRetiredSecretField(label: 'Password'),
           ),
         if (submit case final rect?)
           Positioned.fromRect(
@@ -1457,90 +1673,3 @@ class CredentialMethodShape extends StatelessWidget {
 }
 
 /// Submitted values and editing widgets have already been removed.
-class _RetiredPasswordField extends StatelessWidget {
-  const _RetiredPasswordField({
-    super.key,
-    required this.label,
-    this.semanticLabel,
-    this.error = false,
-    this.obscuredLength = 0,
-  });
-  final String label;
-  final String? semanticLabel;
-  final bool error;
-  final int obscuredLength;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 76),
-      padding: const EdgeInsets.fromLTRB(16, 10, 8, 7),
-      decoration: ShapeDecoration(
-        color: context.colors.surface,
-        shadows: VaultShadows.raised(context.colors),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(VaultRadius.row),
-          side: BorderSide(
-            color: error ? context.colors.danger : Colors.transparent,
-            width: VaultStroke.outline,
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              label: semanticLabel ?? label,
-              enabled: false,
-              excludeSemantics: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    label,
-                    style: context.type.footnote.copyWith(
-                      color: context.colors.inkSecondary,
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: ClipRect(
-                      child: Text(
-                        obscuredLength > 0 ? '•' * obscuredLength : '\u200b',
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.clip,
-                        style: Theme.of(context).platform == TargetPlatform.iOS
-                            ? context.type.body.copyWith(
-                                fontSize: 34,
-                                height: 24 / 34,
-                                letterSpacing: -6,
-                              )
-                            : context.type.body,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Semantics(
-            button: true,
-            enabled: false,
-            label: 'Show ${(semanticLabel ?? label).toLowerCase()}',
-            excludeSemantics: true,
-            child: SizedBox.square(
-              dimension: 48,
-              child: Icon(
-                VaultIcons.eye,
-                size: 22,
-                color: context.colors.inkSecondary,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

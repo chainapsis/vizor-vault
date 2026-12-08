@@ -34,10 +34,9 @@ Native production code is limited to these six responsibilities:
    Use one cover for the whole app, not a cover per screen.
 4. **Lifecycle authority.** Observe actual background, device-lock and capture
    state, enforce Auto-lock timing, and revoke tokens when locking.
-5. **Remaining native secret-word surface.** Extra-word entry remains native
-   until its atomic cutover. Recovery-word entry and its indexed review use the
-   Flutter input exception; word display and backup quiz use the separate
-   Flutter display-word exception in Security.
+5. **Flutter secret presentation.** Recovery input and indexed review,
+   extra-word input, word display and backup quiz use their separate
+   bounded Flutter exceptions in Security. Native owns their authority.
 6. **Minimal glue** required for the five responsibilities above.
 
 Native code must not own screen selection, transitions, copy, layout, error
@@ -113,8 +112,9 @@ the security phase machine, candidate/confirmation comparison, durable attempts,
 biometrics, storage, original deadlines and actual worker drain. The security
 exception in [SECURITY.md](SECURITY.md#flutter-credential-entry) remains bounded to
 whole PIN/app-password input. Individual recovery display words have the separate
-W exception below. Recovery input has a separate one-way index submission below;
-roots, seed bytes, extra words and Rust read grants never cross this boundary.
+W exception below. Recovery input has a separate one-way index submission;
+extra-word input has its bounded transient exception. Roots, seed bytes
+and Rust read grants never cross this boundary.
 
 Use the existing `com.keplr.vizor.vault/secret` channel and StandardMethodCodec.
 Cap every request, reply and incoming event at 4 KiB **before decoding**. Reject
@@ -126,6 +126,31 @@ single-submission capabilities issued internally by native, never read grants.
 Do not log tokens or credential bytes. `operation` is the existing 64-lowercase-hex
 request ID. No credential route ticket, screen revision, activation or rendered
 ACK exists in this protocol.
+
+#### Extra-word input wire
+
+The [extra-word exception](SECURITY.md#flutter-extra-word-entry) uses the same
+4 KiB secret channel. All four methods carry integer `version:1` and a
+64-lowercase-hex `id`. `extraWord.begin`, `extraWord.await` and `extraWord.cancel`
+carry no other fields. `extraWord.submit` carries exactly `token` (32 bytes),
+`primary` and `confirmation` (each at most 256 raw UTF-8 bytes) in addition.
+Only this method's two input byte fields get the 256-byte decoder allowance;
+other credential scalar limits remain unchanged.
+
+Begin and retry return exactly `{version,id,status:"input",token,feedback}`;
+feedback is `none`, `mismatch`, `invalid` or `limit`. Submit may instead return
+`{version,id,status:"accepted"}`. Native registers and retains terminal truth
+before publishing input. Await returns `{version,id,status:"opened"|"cancelled"}`;
+it does not wait for rendering. Cancel confirms `{version,id,status:"closed"|"absent"}`.
+Closed failures use exactly `{version,id,status:"failed",code}`, with code in
+`vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_expired`, `vault_denied`,
+`vault_unavailable`, `vault_storage`. Unknown shape/type/identity fails closed.
+Capabilities never expose a Rust token or authorize a different operation.
+
+Flutter keeps the empty checking form until context, inventory and name adoption
+finish, bounded by the existing 15-second presentation deadline. Native custody
+and attempt deadlines remain authoritative. There is no per-route frame ACK,
+display ticket, native modal or extra channel.
 
 #### Exact operation wire
 

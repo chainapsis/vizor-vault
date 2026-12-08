@@ -42,11 +42,11 @@ a crafted signing request or by getting around Vault's own authentication.
   Individual words displayed only within the conditions of the
   [display-word exception](docs/SECURITY.md#flutter-recovery-word-display)
   for recovery-word display and backup quiz are exempt from this item.
-  Recovery input has the separate bounded one-way
-  [input exception](docs/SECURITY.md#flutter-recovery-word-entry).
-  These exemptions cover no whole-phrase string, seed, spending key,
-  passphrase/extra word, or disclosure
-  outside those display conditions, including logs, storage, export or QR.
+  Transient extra-word input and recovery-word input have separate bounded
+  [extra-word](docs/SECURITY.md#flutter-extra-word-entry) and
+  [recovery-input](docs/SECURITY.md#flutter-recovery-word-entry) exceptions.
+  No exception permits a whole-phrase string, seed, spending key or
+  disclosure outside its conditions, including logs, storage, export or QR.
 - A signature over a transaction other than the one the user reviewed and
   approved, including a different recipient, amount, fee, network or account.
 

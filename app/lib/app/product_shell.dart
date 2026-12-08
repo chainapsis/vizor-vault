@@ -30,6 +30,9 @@ import '../features/account/screens/receive_address_screen.dart';
 import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
+import '../features/wallet/screens/pending_unlock_screen.dart';
+import '../features/wallet/screens/extra_word_screen.dart';
+import '../features/wallet/state/extra_word_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
 import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
@@ -183,6 +186,9 @@ class _ProductShellPage extends StatefulWidget {
 
 class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
+  // Reparent only the public frame; display owners remain purpose scoped.
+  final _setupWordSurfaceKey = GlobalKey();
+  final _phraseWordSurfaceKey = GlobalKey();
   final _scanCardKey = GlobalKey<ScanCardTransitionState>();
   bool _closingScan = false;
   final _responseExitKey = GlobalKey<ScanCardTransitionState>();
@@ -291,6 +297,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _performBack() async {
+    if (controller.extraWords.presented) {
+      if (controller.extraWords.phase == ExtraWordPhase.checking) return;
+      await controller.extraWords.cancel();
+      return;
+    }
     if (_closingScan || _closingResponse) return;
     if (controller.stage == AppStage.retirement && controller.retirementBusy) {
       return;
@@ -494,6 +505,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Object get _pageIdentity {
+    if (controller.extraWords.presented) return 'extra-word';
     if (controller.waitingForReceiveAddress) return AppStage.shell;
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
@@ -533,7 +545,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         AppStage.storageBlocked,
       }.contains(controller.stage);
 
-  bool get _allowsIosEdgeBack => controller.setupFlow.publicFrame != null
+  bool get _allowsIosEdgeBack => controller.extraWords.presented
+      ? controller.extraWords.inputEnabled
+      : controller.setupFlow.publicFrame != null
       ? controller.setupFlowCanGoBack &&
             controller.setupFlow.publicFrame!.phase !=
                 SetupFlowPhase.backupExhausted
@@ -614,6 +628,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.backupIntroduction => (
         VaultSemanticIds.screenSetupBackupIntroduction,
         SetupBackupIntroductionScreen(
+          surfaceKey: _setupWordSurfaceKey,
           showBiometricReminder:
               frame.biometricNotice == SetupBiometricNotice.later,
           onShowWords: action(SetupBackupAction.revealWords),
@@ -639,6 +654,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       SetupFlowPhase.wordsReady => (
         'vault.wordDisplay.setup',
         SetupWordDisplayScreen(
+          surfaceKey: _setupWordSurfaceKey,
           key: ValueKey((frame.id, frame.generation, frame.revision)),
           client: widget.wordClient!,
           registerWordRetirement: _registerWordRetirement,
@@ -820,22 +836,26 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
-              controller.stage == AppStage.phraseView ||
-              controller.setupFlow.active ||
-              (controller.stage == AppStage.shell && _entrySerial != 0) ||
-              _pageIdentity == 'shared-scan' ||
-              _pageIdentity == 'response-exit' ||
-              (controller.stage == AppStage.requestReview &&
-                  (controller.requests.phase == RequestPhase.permission ||
-                      isScanPermissionNotice(
-                        controller.requests.message?.code,
-                      ))),
+              !controller.extraWords.presented &&
+              (controller.stage == AppStage.phraseView ||
+                  controller.setupFlow.active ||
+                  (controller.stage == AppStage.shell && _entrySerial != 0) ||
+                  _pageIdentity == 'shared-scan' ||
+                  _pageIdentity == 'response-exit' ||
+                  (controller.stage == AppStage.requestReview &&
+                      (controller.requests.phase == RequestPhase.permission ||
+                          isScanPermissionNotice(
+                            controller.requests.message?.code,
+                          )))),
           animate:
               _ordinaryPage &&
               _entrySerial == 0 &&
               !(controller.stage == AppStage.requestReview &&
                   controller.requests.phase == RequestPhase.responded),
           child: switch (controller.stage) {
+            _ when controller.extraWords.presented => ExtraWordScreen(
+              controller: controller.extraWords,
+            ),
             _ when controller.setupFlow.publicFrame != null =>
               _setupPublicFrame(controller.setupFlow.publicFrame!),
             _ when controller.recoveryPresentationCovered => _setupGround(),
@@ -873,6 +893,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   ? ReceiveAddressScreen(controller: controller)
                   : AccountScreen(controller: controller),
             AppStage.phraseView => PhraseScreen(
+              surfaceKey: _phraseWordSurfaceKey,
               controller: controller,
               accountName: controller.accountDisplayName,
               preparing: _phraseGround(),
@@ -996,6 +1017,7 @@ class StorageScreen extends StatelessWidget {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
     if (loading) {
+      if (controller.preparingExplicitLock) return const PendingUnlockScreen();
       // Cover native biometric admission and preparation without an input form.
       // The platform launch screen keeps its existing native release rules.
       return const WalletEntryPublicScreen(
@@ -1006,6 +1028,7 @@ class StorageScreen extends StatelessWidget {
     final explained =
         problem.isPasscodeCaptureRefusal ||
         problem.isPasscodeInactiveRefusal ||
+        problem.isEntryCancelled ||
         problem.kind == VaultProblemKind.networkMismatch ||
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
@@ -1535,13 +1558,14 @@ class _HomeScreenState extends State<HomeScreen> {
         ));
         final name = controller.homeAccessUnavailable
             ? AppCopy.walletUnavailable
-            : passphrase
-            ? AppCopy.passphraseWallet
-            : controller.homeWalletName;
-        final avatar = passphrase
-            ? const PassphraseWalletAvatar()
-            : controller.homeAvatarReady
-            ? AccountAvatarImage(avatar: controller.homeAvatar, size: 40)
+            : controller.hiddenBaseProfile?.name ?? controller.homeWalletName;
+        final avatar = passphrase || controller.homeAvatarReady
+            ? AccountAvatarImage(
+                avatar: passphrase
+                    ? controller.hiddenBaseProfile?.avatar
+                    : controller.homeAvatar,
+                size: 40,
+              )
             : const SizedBox.shrink();
         final VoidCallback? onSettings =
             controller.busy || _attentionShowing || attention != null
@@ -1552,9 +1576,6 @@ class _HomeScreenState extends State<HomeScreen> {
             : null;
         final VoidCallback? onAddress = enabled
             ? controller.openReceiveAddress
-            : null;
-        final VoidCallback? closePassphrase = passphrase && enabled
-            ? () => unawaited(controller.closePassphraseWallet())
             : null;
         final VoidCallback? warning = showsWarning
             ? () => unawaited(_showConnectionWarning())
@@ -1583,7 +1604,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       onConnect: onConnect,
                       onAddress: onAddress,
                       onScan: enabled ? controller.openUnifiedScan : null,
-                      passphraseClose: closePassphrase,
                       warning: warning,
                       autoShowWarning:
                           observation != null &&
@@ -1608,7 +1628,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   'home-status-scroll',
                   controller.walletPresentationEpoch,
                 )),
-                passphraseClose: closePassphrase,
+                isHidden: passphrase,
                 warning: warning,
                 admittedWithRisk: showsWarning && !connectionBlocked,
                 unavailable: controller.homeAccessUnavailable

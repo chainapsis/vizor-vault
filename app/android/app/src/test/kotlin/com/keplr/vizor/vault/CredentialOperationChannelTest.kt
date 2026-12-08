@@ -9,6 +9,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CredentialOperationChannelTest {
+    @Test fun extraWordSubmitAloneAdmits256ByteInputsWithoutExpandingOtherScalars() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        var purposes = 0
+        CredentialOperationChannel(messenger, endpoint, secretInput = { _, _, reply ->
+            purposes++
+            reply(mapOf("version" to 1, "id" to operation, "status" to "accepted"))
+        })
+        val extra = mapOf("version" to 1, "id" to operation, "token" to ByteArray(32) { 1 },
+            "primary" to ByteArray(256) { 65 }, "confirmation" to ByteArray(256) { 66 })
+        messenger.receive(packet("extraWord.submit", extra))
+        assertEquals(1, purposes)
+        for (invalid in listOf(
+            extra + ("primary" to ByteArray(257)),
+            extra + ("confirmation" to "x".repeat(256)),
+            extra + ("token" to ByteArray(65)),
+            extra + ("unexpected" to 1),
+        )) messenger.receive(packet("extraWord.submit", invalid))
+        messenger.receive(packet("extraWord.begin", extra))
+        messenger.receive(packet("recoveryInput.submit", extra))
+        messenger.receive(packet("verify", fields() + ("primary" to ByteArray(65))))
+        assertEquals(1, purposes)
+        assertEquals(0, endpoint.calls)
+        assertEquals(0, endpoint.failed)
+        assertTrue(messenger.replies.drop(1).all { codec.decodeEnvelope(ByteBuffer.wrap(it)) == null })
+    }
+
     @Test fun purposeInputAdoptsBeforePacketErasureAndErasesOnlyOwnedReplyBytes() {
         val messenger = Messenger(); val endpoint = Endpoint()
         var borrowed: ByteArray? = null

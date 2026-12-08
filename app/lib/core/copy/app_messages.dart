@@ -12,6 +12,7 @@ enum AppMessage {
   establishedProfileChanged,
   passphraseExpired,
   passphraseUnavailable,
+  closeHiddenVaultFirst,
   walletChangeFailed,
   vaultCredentialChanged,
   vaultCredentialChangeFailed,

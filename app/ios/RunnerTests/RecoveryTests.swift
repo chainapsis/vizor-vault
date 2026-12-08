@@ -643,14 +643,14 @@ final class RecoveryTests: XCTestCase {
       try IOSRecoveryStyle.registerFonts()
       for (size, line) in [(CGFloat(15), CGFloat(22)), (14, 21), (14, 20)] {
         let label = IOSNativeTextLabel(size: size, lineHeight: line)
-        label.text = IOSNativeCopy.passphraseExplanation
+        label.text = "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault."
         for category in [UIContentSizeCategory.large, .accessibilityLarge] {
           let traits = UITraitCollection(preferredContentSizeCategory: category)
           label.font = IOSRecoveryStyle.font(size, "Regular", compatibleWith: traits)
           _ = label.sizeThatFits(CGSize(width: 288, height: 2000))
           let paragraph = label.attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
           XCTAssertEqual(paragraph?.maximumLineHeight ?? 0, label.font.pointSize * line / size, accuracy: 0.01)
-          XCTAssertEqual(label.attributedText?.string, IOSNativeCopy.passphraseExplanation)
+          XCTAssertEqual(label.attributedText?.string, "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault.")
         }
       }
     }
