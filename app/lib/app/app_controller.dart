@@ -2226,14 +2226,10 @@ class AppController extends ChangeNotifier {
   }
 
   void _backFromOpenAdditionWelcome() {
-    if (_additionIntroduction) {
-      _additionIntroduction = false;
-      _additionWelcome = false;
-      section = AppSection.settings;
-      _dispatch(AppEvent.walletSetupReturned);
-    } else {
-      _additionIntroduction = true;
-    }
+    _additionIntroduction = false;
+    _additionWelcome = false;
+    section = AppSection.settings;
+    _dispatch(AppEvent.walletSetupReturned);
     notifyListeners();
   }
 
