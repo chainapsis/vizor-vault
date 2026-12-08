@@ -11,6 +11,7 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
@@ -136,6 +137,25 @@ Future<void> _pump(WidgetTester tester) async {
   await tester.pump();
 }
 
+Future<void> _observeNetwork(int network) async {
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
+  messenger.setMockMethodCallHandler(
+    channel,
+    (_) async => {
+      'version': 1,
+      'network': network,
+      'epoch': signerNetworkState.epoch + 1,
+    },
+  );
+  try {
+    await verifyNativeSignerNetwork();
+  } finally {
+    messenger.setMockMethodCallHandler(channel, null);
+  }
+}
+
 VaultInventory _lockedInventory() => VaultInventory.fromNative({
   'version': 1,
   'state': VaultState.locked.name,
@@ -217,150 +237,251 @@ void main() {
     );
   }
 
-  testWidgets('density cycles restart without reacquiring the account lease', (
-    tester,
-  ) async {
-    final rig = _Rig();
-    rig.account.onReveal = () async {
-      return AccountDisplay.fromNative(fixture(), lifetime: rig.lifetime);
-    };
-    await rig.open();
-    await rig.reveal();
-    await tester.pumpWidget(_host(rig));
-    await _pump(tester);
-    expect(
-      find.byKey(const ValueKey('account-share-metadata')),
-      findsOneWidget,
-    );
-    final fallback = find.text('Scan not working?');
-    expect(fallback, findsOneWidget);
-    expect(find.text('Part 1 of 2'), findsOneWidget);
-    await tester.ensureVisible(fallback);
-    await tester.tap(fallback);
-    await _pump(tester);
-    expect(find.text('Part 1 of 4'), findsOneWidget);
-    await tester.ensureVisible(fallback);
-    await tester.tap(fallback);
-    await _pump(tester);
-    expect(find.text('Part 1 of 8'), findsOneWidget);
-    expect(fallback.hitTestable(), findsNothing);
-    expect(rig.presentation.begins, hasLength(1));
-    expect(rig.presentation.ends, isEmpty);
-
-    final display = rig.app.accountDisplay!;
-    await tester.pumpWidget(const SizedBox.shrink());
-    await rig.dispose();
-    expect(
-      display.coarserFrames
-          .expand((frames) => frames)
-          .every((frame) => frame.isClosed),
-      isTrue,
-    );
-  });
-
-  for (final (size, timed) in [
-    (const Size(375, 812), false),
-    (const Size(393, 852), false),
-    (const Size(375, 812), true),
-    (const Size(393, 852), true),
-  ]) {
-    testWidgets('all account densities stay reachable at $size, timed: $timed', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = size;
-      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
-      tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
-      addTearDown(tester.view.reset);
+  testWidgets(
+    'help changes density once without reacquiring the lease or moving content',
+    (tester) async {
       final rig = _Rig();
-      addTearDown(rig.dispose);
-      if (!timed) rig.lifetime = const UntimedQrLifetime();
-      rig.account.onReveal = () async {
-        return AccountDisplay.fromNative(fixture(), lifetime: rig.lifetime);
-      };
       await rig.open();
       await rig.reveal();
       await tester.pumpWidget(_host(rig));
       await _pump(tester);
-
-      expect(rig.app.hasTimedAccountDisplay, timed);
-      if (timed) {
-        final card = tester
-            .widgetList<DecoratedBox>(
-              find.descendant(
-                of: find.byKey(const ValueKey('account-share-metadata')),
-                matching: find.byType(DecoratedBox),
-              ),
-            )
-            .map((box) => box.decoration)
-            .whereType<ShapeDecoration>()
-            .first;
-        expect(card.shadows, hasLength(4));
-      }
-      final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
-      final initialPlate = tester.getRect(
-        find.byKey(const ValueKey('qr-plate-square')),
-      );
-      expect(initialPlate.top - heading.bottom, closeTo(31, .1));
-
-      final scrollable = find.byType(Scrollable);
-      final start = find.byKey(const ValueKey('account-wallet-start'));
-      final caution = find.text(ScreenCopy.accountQrAccessCaution);
-      final fallback = find.text(ScreenCopy.scanNotWorking);
+      final display = rig.app.accountDisplay!;
       final plate = find.byKey(const ValueKey('qr-plate-square'));
-      final initialPlateSize = tester.getSize(plate);
-      expect(initialPlateSize, const Size.square(272));
-      const frameCounts = [2, 4, 8];
-      for (var level = 0; level < 3; level++) {
-        expect(
-          tester.getSize(plate),
-          initialPlateSize,
-          reason: 'density $level',
+      final slot = find.byKey(const ValueKey('account-qr-controls-slot'));
+      final metadata = find.byKey(const ValueKey('account-share-metadata'));
+      final initialPlate = tester.getRect(plate);
+      final initialSlot = tester.getRect(slot);
+      final initialMetadata = tester.getRect(metadata);
+      expect(find.text('Part 1 of 2'), findsNothing);
+      expect(find.bySemanticsLabel(ScreenCopy.pauseQr), findsNothing);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(1)),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(2)),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(ScreenCopy.scanNotWorking));
+      await _pump(tester);
+      expect(
+        tester.widget<QrFramePlayer>(find.byType(QrFramePlayer)).frames,
+        same(display.coarserFrames.first),
+      );
+      expect(find.text(ScreenCopy.scanNotWorking), findsNothing);
+      expect(
+        tester
+            .widget<QrFramePlayer>(find.byType(QrFramePlayer))
+            .onCoarserDensity,
+        isNull,
+      );
+      expect(tester.getRect(plate), initialPlate);
+      expect(tester.getRect(slot), initialSlot);
+      expect(tester.getRect(metadata), initialMetadata);
+      expect(find.text('Part 1 of 4'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
+      await _pump(tester);
+      expect(find.text('Part 4 of 4'), findsOneWidget);
+      expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 750));
+      expect(find.text('Part 4 of 4'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('qr-frame-next')));
+      await _pump(tester);
+      expect(find.text('Part 1 of 4'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('qr-frame-play-pause')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Part 2 of 4'), findsOneWidget);
+      expect(rig.presentation.begins, hasLength(1));
+      expect(rig.presentation.ends, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await rig.dispose();
+      expect(
+        display.coarserFrames
+            .expand((frames) => frames)
+            .every((frame) => frame.isClosed),
+        isTrue,
+      );
+    },
+  );
+
+  for (final (size, timed) in [
+    (const Size(375, 812), false),
+    (const Size(412, 915), false),
+    (const Size(375, 812), true),
+    (const Size(412, 915), true),
+  ]) {
+    testWidgets(
+      'account help keeps plate and guidance fixed at $size timed=$timed',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = size
+          ..padding = const FakeViewPadding(top: 47, bottom: 34)
+          ..viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+        addTearDown(tester.view.reset);
+        final rig = _Rig();
+        addTearDown(rig.dispose);
+        if (!timed) rig.lifetime = const UntimedQrLifetime();
+        await rig.open();
+        await rig.reveal();
+        await tester.pumpWidget(_host(rig));
+        await _pump(tester);
+        final plate = find.byKey(const ValueKey('qr-plate-square'));
+        final metadata = find.byKey(const ValueKey('account-share-metadata'));
+        final slot = find.byKey(const ValueKey('account-qr-controls-slot'));
+        final plateRect = tester.getRect(plate),
+            metadataRect = tester.getRect(metadata),
+            slotRect = tester.getRect(slot);
+        expect(slotRect.top - plateRect.bottom, 8);
+        if (!timed) expect(metadataRect.top - slotRect.bottom, 8);
+        final helpButton = find.ancestor(
+          of: find.text(ScreenCopy.scanNotWorking),
+          matching: find.byType(TextButton),
         );
-        final position = tester.state<ScrollableState>(scrollable).position;
-        position.jumpTo(0);
-        await _pump(tester);
-        final viewport = tester.getRect(scrollable);
-        expect(viewport.contains(tester.getRect(plate).topLeft), isTrue);
-        expect(viewport.contains(tester.getRect(plate).bottomRight), isTrue);
-        // Full source-size metadata and the complete warning may scroll.
-        // They must remain reachable without reducing the QR or its quiet zone.
-        for (final fact in [start, caution]) {
-          await tester.ensureVisible(fact);
-          await _pump(tester);
-          final rect = tester.getRect(fact);
-          expect(rect.top, greaterThanOrEqualTo(viewport.top));
-          expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
-        }
-        final pause = find.byKey(const ValueKey('qr-frame-play-pause'));
-        final next = find.byKey(const ValueKey('qr-frame-next'));
-        expect(find.text('Part 1 of ${frameCounts[level]}'), findsOneWidget);
-        expect(find.bySemanticsLabel(ScreenCopy.pauseQr), findsOneWidget);
-        expect(tester.getSize(pause).shortestSide, greaterThanOrEqualTo(48));
-        await tester.ensureVisible(pause);
-        await _pump(tester);
-        await tester.tap(pause);
-        await _pump(tester);
-        expect(find.bySemanticsLabel(ScreenCopy.nextFrame), findsOneWidget);
-        expect(tester.getSize(next).shortestSide, greaterThanOrEqualTo(48));
-        await tester.tap(next);
-        await _pump(tester);
-        expect(find.text('Part 2 of ${frameCounts[level]}'), findsOneWidget);
-        expect(tester.getSize(plate), initialPlateSize);
-        if (level < 2) {
-          await tester.ensureVisible(fallback);
-          await _pump(tester);
-          await tester.tap(fallback);
-          await _pump(tester);
+        expect(tester.getRect(helpButton).height, greaterThanOrEqualTo(44));
+        expect(plateRect.width, inInclusiveRange(272, 327));
+        if (!timed) {
+          expect(plateRect.width, inInclusiveRange(272, 327));
           expect(
-            find.text('Part 1 of ${frameCounts[level + 1]}'),
-            findsOneWidget,
+            tester
+                .state<ScrollableState>(find.byType(Scrollable))
+                .position
+                .maxScrollExtent,
+            0,
           );
         }
-      }
-      expect(fallback.hitTestable(), findsNothing);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+        expect(find.byType(ResponseQrPresentation), findsNothing);
+        expect(find.text('Part 1 of 2'), findsNothing);
+        await tester.tap(find.text(ScreenCopy.scanNotWorking));
+        await _pump(tester);
+        for (final action in [
+          'qr-frame-previous',
+          'qr-frame-play-pause',
+          'qr-frame-next',
+        ]) {
+          expect(
+            tester.getSize(find.byKey(ValueKey(action))).shortestSide,
+            greaterThanOrEqualTo(48),
+          );
+        }
+        expect(tester.getRect(plate), plateRect);
+        expect(tester.getRect(metadata), metadataRect);
+        expect(tester.getRect(slot), slotRect);
+        for (final key in ['previous', 'play-pause', 'next']) {
+          final control = tester.getRect(find.byKey(ValueKey('qr-frame-$key')));
+          expect(control.top - plateRect.bottom, 8);
+          if (!timed) expect(metadataRect.top - control.bottom, 8);
+        }
+        expect(find.text('Part 1 of 4'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('qr-frame-next')));
+        await _pump(tester);
+        expect(find.text('Part 2 of 4'), findsOneWidget);
+        expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
+        expect(tester.getRect(metadata), metadataRect);
+        final warning = find.text(ScreenCopy.accountQrAccessCaution);
+        await tester.ensureVisible(warning);
+        await _pump(tester);
+        expect(warning.hitTestable(), findsOneWidget);
+        expect(rig.presentation.begins, hasLength(1));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final imported in [false, true]) {
+    for (final viewport in [
+      (size: const Size(375, 812), scale: 1.0),
+      (size: const Size(412, 915), scale: 1.0),
+      (size: const Size(320, 740), scale: 2.0),
+    ]) {
+      testWidgets(
+        'account date guidance and fixed help slot imported=$imported $viewport',
+        (tester) async {
+          final previousNetwork = signerNetworkState.network;
+          await _observeNetwork(1);
+          addTearDown(() => _observeNetwork(previousNetwork));
+          configureCaptureViewport(tester, (
+            name: 'account-layout',
+            size: viewport.size,
+            textScale: viewport.scale,
+            brightness: Brightness.light,
+          ), safeArea: true);
+          final rig = _Rig()..lifetime = const UntimedQrLifetime();
+          addTearDown(rig.dispose);
+          await rig.open();
+          rig.app.setupMetadata = VaultSetupMetadata(
+            origin: imported
+                ? VaultSetupOrigin.restored
+                : VaultSetupOrigin.created,
+            month: '2026-05',
+            network: PresentationNetwork.mainnet,
+            session: WalletSelectionController.latest,
+          );
+          rig.app.setupMetadataKnown = true;
+          await rig.reveal();
+          await tester.pumpWidget(_host(rig));
+          await _pump(tester);
+          expect(find.text(ScreenCopy.networkLabel), findsNothing);
+          expect(
+            find.byKey(const ValueKey('account-birthdate')),
+            imported ? findsNothing : findsOneWidget,
+          );
+          expect(
+            find.text('Pick when you first created this vault.'),
+            imported ? findsOneWidget : findsNothing,
+          );
+          final plate = find.byKey(const ValueKey('qr-plate-square'));
+          final slot = find.byKey(const ValueKey('account-qr-controls-slot'));
+          final help = find.text(ScreenCopy.scanNotWorking);
+          if (viewport.scale == 1) {
+            expect(tester.getSize(plate).width, 327);
+            expect(
+              tester
+                  .state<ScrollableState>(find.byType(Scrollable))
+                  .position
+                  .maxScrollExtent,
+              0,
+            );
+          } else {
+            expect(tester.getSize(plate).width, 272);
+          }
+          if (help.hitTestable().evaluate().isEmpty) {
+            await tester.ensureVisible(help);
+          }
+          await _pump(tester);
+          final beforeSlot = tester.getRect(slot),
+              beforePlate = tester.getRect(plate);
+          final label = tester.getRect(help);
+          expect(tester.widget<Text>(help).textAlign, TextAlign.center);
+          expect(label.top, greaterThanOrEqualTo(beforeSlot.top));
+          expect(label.bottom, lessThanOrEqualTo(beforeSlot.bottom));
+          await tester.tap(help);
+          await _pump(tester);
+          expect(tester.getRect(slot), beforeSlot);
+          expect(tester.getRect(plate), beforePlate);
+          expect(find.bySemanticsLabel('Previous frame'), findsOneWidget);
+          final pause = tester.getRect(
+            find.byKey(const ValueKey('qr-frame-play-pause')),
+          );
+          final part = find.textContaining('Part ');
+          if (part.evaluate().isNotEmpty) {
+            expect(pause.center.dx, lessThan(viewport.size.width / 2));
+            final partRect = tester.getRect(part);
+            final nextRect = tester.getRect(
+              find.byKey(const ValueKey('qr-frame-next')),
+            );
+            expect(partRect.left, greaterThanOrEqualTo(nextRect.right + 12));
+            expect(partRect.right, lessThan(beforeSlot.right));
+          } else {
+            expect(pause.center.dx, closeTo(viewport.size.width / 2, 0.01));
+          }
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
   }
 
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -586,7 +707,7 @@ void main() {
           network: PresentationNetwork.testnet,
         ),
         'Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not January 2024.',
-        'Wallet start: its original date, not January 2024',
+        'Pick when you first created this vault.',
       ),
       (
         null,
@@ -644,8 +765,24 @@ void main() {
           final player = tester.widget<QrFramePlayer>(
             find.byType(QrFramePlayer).last,
           );
-          expect(player.maxSide, 272);
-          expect(player.platePadding, 20);
+          expect(player.maxSide, 327);
+          if (kSignerNetwork == 'testnet') {
+            final metadata = find.byKey(
+              const ValueKey('account-share-metadata'),
+            );
+            final network = tester.widget<DetailRow>(
+              find.descendant(
+                of: metadata,
+                matching: find.byWidgetPredicate(
+                  (widget) =>
+                      widget is DetailRow &&
+                      widget.label == ScreenCopy.networkLabel,
+                ),
+              ),
+            );
+            expect(network.valueColor, tester.element(metadata).colors.warnInk);
+          }
+          expect(player.platePadding, 16);
           expect(player.quietZoneInPlate, isTrue);
           final plate = tester.getRect(
             find.byKey(const ValueKey('qr-plate-square')),
@@ -655,19 +792,19 @@ void main() {
               (w) => w is CustomPaint && w.painter is QrMatrixPainter,
             ),
           );
-          expect(plate.width, closeTo(272, .001));
-          expect(plate.height, closeTo(272, .001));
-          expect(matrix.width, closeTo(232, .001));
-          expect(matrix.height, closeTo(232, .001));
-          expect(matrix.left - plate.left, 20);
+          expect(plate.width, inInclusiveRange(272, 327));
+          expect(plate.height, plate.width);
+          expect(matrix.width, closeTo(plate.width - 32, .001));
+          expect(matrix.height, matrix.width);
+          expect(matrix.left - plate.left, 16);
           final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
           expect(rig.app.hasTimedAccountDisplay, isTrue);
           // Timed and untimed exports use the same navigation heading.
-          expect(plate.top - heading.bottom, closeTo(31, .1));
+          expect(plate.top - heading.bottom, closeTo(23, .1));
           final viewportRect = tester.getRect(find.byType(Scrollable).first);
           expect(viewportRect.contains(plate.topLeft), isTrue);
           expect(viewportRect.contains(plate.bottomRight), isTrue);
-          expect(find.text('Part 1 of 2'), findsOneWidget);
+          expect(find.text('Part 1 of 2'), findsNothing);
           expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
           expect(tester.takeException(), isNull);
           await tester.runAsync(rig.app.closeAccountReveal);
@@ -941,8 +1078,8 @@ void main() {
       final caution = find.text(ScreenCopy.accountQrAccessCaution);
       expect(caution, findsOneWidget);
       expect(rig.app.accountDisplay!.frames.length, 2);
-      expect(find.text('Part 1 of 2'), findsOneWidget);
-      expect(find.byType(ResponseQrPresentation), findsOneWidget);
+      expect(find.text('Part 1 of 2'), findsNothing);
+      expect(find.byType(ResponseQrPresentation), findsNothing);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -1017,10 +1154,10 @@ void main() {
           final player = tester.widget<QrFramePlayer>(
             find.byType(QrFramePlayer).last,
           );
-          expect(player.maxSide, 272);
+          expect(player.maxSide, 327);
           expect(
             tester.getSize(find.byKey(const ValueKey('qr-plate-square'))).width,
-            272,
+            inInclusiveRange(272, 327),
           );
           final rows = find.descendant(
             of: metadata,
@@ -1097,11 +1234,9 @@ void main() {
             expect(text.style!.fontSize, 16);
             expect(text.style!.height, 22 / 16);
           }
-          // The prototype separates its QR region from metadata by 20pt.
-          // The native timed presentation retains its compact 12pt variant.
           expect(
             tester.getRect(metadata).top - tester.getRect(controls).bottom,
-            timed ? 12 : 20,
+            greaterThanOrEqualTo(8),
           );
           expect(rig.presentation.begins, hasLength(1));
           expect(rig.presentation.ends, isEmpty);

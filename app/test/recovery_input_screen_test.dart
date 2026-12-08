@@ -178,6 +178,13 @@ void main() {
       input.submitReply.complete(RecoveryInputSubmit.invalidWords);
       await tester.pump();
       expect(flow.saving, isFalse);
+      expect(find.text("These words don't work"), findsOneWidget);
+      expect(
+        find.text('A word may be wrong or out of order. Enter all 24 again.'),
+        findsOneWidget,
+      );
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
       expect(find.text('Start over'), findsOneWidget);
       await tester.tap(find.text('Start over'));
       await tester.pump();

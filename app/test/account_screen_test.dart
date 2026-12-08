@@ -170,18 +170,27 @@ void main() {
         find.byType(QrFramePlayer).last,
       );
       expect(player.showControls, isTrue);
-      expect(find.byKey(const ValueKey('qr-frame-controls')), findsOneWidget);
-      expect(find.textContaining('of 2'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('account-qr-controls-slot')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('of 2'), findsNothing);
+      final help = find.text('Scan not working?');
+      if (help.hitTestable().evaluate().isEmpty) {
+        await tester.ensureVisible(help);
+      }
+      await tester.tap(help);
+      await tester.pumpAndSettle();
       final pause = vaultControl(VaultSemanticIds.qrPause);
       final next = find.byKey(const ValueKey('qr-frame-next'));
       expect(pause, findsOneWidget);
-      expect(next, findsNothing);
+      expect(next, findsOneWidget);
       await tester.ensureVisible(pause);
       await tester.pump();
       await tester.tap(pause);
       await tester.pumpAndSettle();
       expect(next, findsOneWidget);
-      final part = find.text('Part 1 of 2');
+      final part = find.text('Part 1 of 4');
       final wasFirst = part.evaluate().isNotEmpty;
       await tester.ensureVisible(next);
       await tester.pump();
@@ -368,10 +377,10 @@ void main() {
           );
           expect(plateRect.size, qrRect.size);
           expect(
-            find.byKey(const ValueKey('qr-frame-controls')),
+            find.byKey(const ValueKey('account-qr-controls-slot')),
             findsOneWidget,
           );
-          expect(find.textContaining('of 2'), findsOneWidget);
+          expect(find.textContaining('of 2'), findsNothing);
           expect(
             find.text(
               'Use your wallet app to scan this QR and connect your account.',

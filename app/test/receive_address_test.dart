@@ -297,7 +297,11 @@ void main() {
           semantics.dispose();
         }
         final qr = find.byType(QrFramePlayer);
-        expect(tester.widget<QrFramePlayer>(qr).maxSide, 200);
+        expect(tester.widget<QrFramePlayer>(qr).maxSide, 240);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('qr-plate-square'))).width,
+          scale > 1 ? 200 : inInclusiveRange(200, 240),
+        );
         final owner = find.text(
           ScreenCopy.shieldedReceiveWallet(controller.homeWalletName),
         );

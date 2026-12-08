@@ -49,11 +49,13 @@ class ResultScaffold extends StatelessWidget {
     this.onBack,
     this.handlesSystemBack = true,
     this.supplement,
+    this.announceTitle = true,
   });
 
   /// The picture: a [ResultBadge], or the logo.
   final Widget hero;
   final String title;
+  final bool announceTitle;
 
   /// The title's type, for a brand moment (the serif); the title role
   /// unless set.
@@ -129,7 +131,7 @@ class ResultScaffold extends StatelessWidget {
           index: 2,
           child: Semantics(
             header: true,
-            liveRegion: true,
+            liveRegion: announceTitle,
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(textScaler: titleScaler),
               child: BalancedText(
