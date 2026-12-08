@@ -646,6 +646,13 @@ Platform replacement edits and focused Backspace/Delete share the same bounded
 current value and selection; key repeats never add editing history.
 An empty editor starts and clears with a collapsed cursor at zero; publish a
 valid selection to the platform before accepting hardware character input.
+Tap positions the caret at the finger; long-press dragging moves it without
+selection handles or menus. A normal horizontal swipe scrolls the text. Measure
+against the painted text, style and scale, retaining one mask dot per UTF-16
+unit while snapping caret movement to whole graphemes. iOS spacebar dragging
+previews the caret and commits once on release, without accumulated overshoot
+at either edge. Revealing or hiding the value preserves its cursor position.
+Send an editing state only when it differs from the last platform exchange.
 For every purpose, enable password submission only when each submitted field
 meets the native password format. Native still compares confirmation and
 credentials under the existing attempt policy.

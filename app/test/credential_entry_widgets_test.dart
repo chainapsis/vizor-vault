@@ -419,7 +419,12 @@ void main() {
           );
           expect(focus.hasFocus, isTrue);
           expect(input.length, _fixture.length);
-          expect(tester.testTextInput.editingState!['text'], _fixture);
+          expect(
+            (tester.state(
+              find.byType(VaultSecretTextField),
+            ) as TextInputClient).currentTextEditingValue!.text,
+            _fixture,
+          );
           expect(tester.testTextInput.hasAnyClients, isTrue);
           expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
           expect(tester.getRect(field), bounds);
@@ -760,7 +765,12 @@ void main() {
         final firstBytes = first.takeBytes();
         firstBytes.fillRange(0, firstBytes.length, 0);
         expect(tester.testTextInput.hasAnyClients, isTrue);
-        expect(tester.testTextInput.editingState!['text'], 'PublicConfirm2!');
+        expect(
+          (tester.state(
+            find.byType(VaultSecretTextField).last,
+          ) as TextInputClient).currentTextEditingValue!.text,
+          'PublicConfirm2!',
+        );
         expect(second.length, 15);
         final secondBytes = second.takeBytes();
         secondBytes.fillRange(0, secondBytes.length, 0);
@@ -827,7 +837,12 @@ void main() {
           tester.testTextInput.setClientArgs!['inputAction'],
           'TextInputAction.done',
         );
-        expect(tester.testTextInput.editingState!['text'], 'PublicConfirm2!');
+        expect(
+          (tester.state(
+            find.byType(VaultSecretTextField).last,
+          ) as TextInputClient).currentTextEditingValue!.text,
+          'PublicConfirm2!',
+        );
         expect(second.length, 15);
         expect(tester.takeException(), isNull);
       },
@@ -1219,7 +1234,12 @@ void main() {
         ]);
         expect(second.length, _fixture.length);
         expect(tester.testTextInput.hasAnyClients, isTrue);
-        expect(tester.testTextInput.editingState!['text'], _fixture);
+        expect(
+          (tester.state(
+            find.byType(VaultSecretTextField),
+          ) as TextInputClient).currentTextEditingValue!.text,
+          _fixture,
+        );
         expect(tester.takeException(), isNull);
       },
     );

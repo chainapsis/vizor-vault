@@ -369,9 +369,15 @@ Begin only after the existing global privacy cover is released. Bind each
 submission to the current native-issued 32-byte one-use capability and existing
 operation ID. Encode the pair once through the bounded secret channel. Clear
 and seal both editors synchronously before async work; wipe owned source,
-packet and native direct buffers on every exit. Keep only a disabled, value-free
-field shape until native completion and selected-context adoption. A retry uses
-fresh editors and a fresh capability. Privacy interruption, cancellation, Lock
+packet and native direct buffers on every exit. Keep the same page frame and
+disabled field shapes while checking, retaining only the two bounded UTF-16
+mask counts in the UI, never submitted text or counts in the route controller.
+Keep the counts behind the existing opaque cover during temporary inactivity
+(such as system authentication), so checking resumes with the same masks.
+Clear them on result, retry, cancellation, real background (`hidden`/`paused`)
+or exit. Typed values still retire immediately on inactivity or cover. A retry
+replaces only the field slots with fresh editors and a fresh
+capability. Privacy interruption, cancellation, Lock
 and disposal retire the editors/capability and request existing verified native
 cleanup. Ambiguous cleanup blocks further input and wallet actions.
 
