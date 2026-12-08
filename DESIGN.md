@@ -273,6 +273,8 @@ radius and a 3-point stroke.
   the sunken surface and secondary ink, with activation removed. Fill, text
   and icon colors share one 120 ms ease-out interpolation on press and
   release; preserve the palette endpoints.
+  A temporary busy action may retain its resting paint while removing
+  pointer, keyboard and accessibility activation.
   Give each Pressable its own semantics boundary so its label and action do
   not become a page or sheet action. Preserve the visible name, identifier,
   enabled/tap state, checked/selected role and enclosing MergeSemantics group.
