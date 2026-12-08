@@ -5755,8 +5755,10 @@ void main() {
           );
           expect(
             find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-            findsOneWidget,
+            findsNothing,
           );
+          expect(find.byType(CircularProgressIndicator), findsNothing);
+          expect(find.byType(ScanProgressBar), findsOneWidget);
           expect(
             tester
                 .widget<SharedScanViewport>(find.byType(SharedScanViewport))

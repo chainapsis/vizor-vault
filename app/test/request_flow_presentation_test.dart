@@ -234,7 +234,7 @@ void main() {
   );
 
   for (final viewport in _viewports) {
-    testWidgets('polish3 visible checking indicator ${viewport.name}', (
+    testWidgets('checking status without a loader ${viewport.name}', (
       tester,
     ) async {
       configureCaptureViewport(
@@ -260,13 +260,13 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(findVaultIcon(VaultGlyph.hourglass), findsOneWidget);
+      expect(findVaultIcon(VaultGlyph.hourglass), findsNothing);
+      expect(find.text(ScreenCopy.checkingRequest), findsOneWidget);
       expect(
-        tester.getSize(
-          find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-        ),
-        const Size(36, 36),
+        find.byKey(const ValueKey('shared-scan-verifying-indicator')),
+        findsNothing,
       );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       if (_capture) {
         await captureDesignSurface(
           tester,

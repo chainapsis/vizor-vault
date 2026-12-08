@@ -426,11 +426,15 @@ void main() {
         find.byKey(const ValueKey('protection-heading-mark')),
         findsNothing,
       );
-      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Other options'), findsNothing);
       expect(find.text('Check again'), findsNothing);
       expect(tester.takeException(), isNull);
       pending.complete(native.observation);
+      await tester.pump();
+      for (var row = 0; row < 3; row++) {
+        await tester.pump(const Duration(milliseconds: 420));
+      }
       await tester.pumpAndSettle();
       expect(find.text('This phone is ready for Vizor Vault'), findsOneWidget);
       expect(native.probeCalls, 1);
@@ -918,9 +922,9 @@ void main() {
       expect(busyHome.onSettings, isNull);
       expect(busyHome.onConnect, isNull);
       expect(busyHome.onAddress, isNull);
-      expect(find.text(ShellCopy.loading), findsOneWidget);
+      expect(find.text('Preparing scanner…'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-scan-busy')), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsNothing);
       for (final id in [
         VaultSemanticIds.homeConnectWallet,
@@ -940,7 +944,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.state(homeFinder), same(originalHome));
       expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
-      expect(find.text(ShellCopy.loading), findsNothing);
+      expect(find.text('Preparing scanner…'), findsNothing);
       app
         ..recoveryMessage = AppMessage.phraseInterrupted
         ..notifyListeners();
