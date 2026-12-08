@@ -194,6 +194,14 @@ Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
 cover in place before the first Flutter frame. The one global privacy tuple,
 matching opaque app frame and native recheck control that cover. Ordinary
 unlock and same-vault credential changes add no new rendered-frame dependency.
+An explicit foreground Lock retires wallet presentation immediately and may
+wait at most 100ms for a value-free, disabled opaque PIN frame. The existing
+Lock call may then carry `publicFramePainted: true`. Native omits only that
+Lock's transient logo plate while active and already uncovered; an existing
+required plate is never released by this flag. Lock executes in either case.
+OS background/capture protection, Auto-lock and failures remain immediate and
+independent, including after Lock begins. The flag grants no input capability,
+selection or custody authority and introduces no new privacy handshake.
 Native lifecycle and
 capture handlers cover and revoke first, independently of Dart callbacks;
 background or capture never restores an old input or authorization on resume.
@@ -430,15 +438,22 @@ It never gates setup, Home, review or signing.
 
 An occupied store exposes only PIN/password entry under the native
 authorization owner. Addition starts from an opened vault's Settings action,
-which opens Welcome without retiring the selection; Back from Welcome locks
-the selection and returns to fresh
-credential entry. A full precheck can still return to the opened source's
-Settings without entering setup. Welcome reads public capacity,
+which opens the public addition explanation and Welcome without retiring the
+selection. Back returns through the explanation to Settings before native
+transfer, without authentication. A full precheck can likewise return to the
+opened source's Settings without entering setup. Welcome reads public capacity,
 then native atomically transfers the exact selected-vault action into a keyless,
 post-lock, one-use setup ticket and locks the selection.
 Both native recovery paths and Rust kind-6 reservation consume it. Locked
 inventory alone grants no setup authority. Empty storage retains ordinary
 Create/Restore. No setup token crosses Dart.
+
+Before recovery claims that ticket, Back from preparation returns to Welcome
+within the same locked addition session. After a claimed recovery is explicitly
+cancelled and exact cleanup succeeds, show a public Welcome while the source
+vault stays locked. This page retains no native claim or retry authority; Back,
+Create or Import requires ordinary fresh credential entry. Failed or uncertain
+cleanup cannot publish this page and remains blocked.
 
 Setup confirms and checks the new credential before word display or optional
 biometric enrollment. The method-page biometric switch is the explicit

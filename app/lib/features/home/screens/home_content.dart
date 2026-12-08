@@ -180,6 +180,7 @@ class _HomeContentState extends State<HomeContent>
   bool _shown = false;
   bool _arrivalFinished = false;
   bool _scanOpening = false;
+  bool _relocking = false;
   int _scanEpoch = 0;
   Timer? _scanTimer;
 
@@ -492,13 +493,16 @@ class _HomeContentState extends State<HomeContent>
       _scanTimer?.cancel();
       _lastFrame = null;
       _stopEffects();
-      if (!_scanOpening && _stage != _Stage.home) _resetToHome();
+      if (!_scanOpening && (_stage != _Stage.home || _relocking)) {
+        _resetToHome();
+      }
       return;
     }
     if (!wasShown && _scanOpening) {
       _scanOpening = false;
-      _resetToHome();
+      _returnToHome();
     }
+    if (reduced && _relocking) _resetToHome();
     if (!_effectsPrepared && !_preparingEffects) unawaited(_prepareEffects());
     if (_ready && !_lockFade.isCompleted) _lockFade.forward();
     if (reduced) {
@@ -831,6 +835,11 @@ class _HomeContentState extends State<HomeContent>
       return;
     }
     // Fit the key to the current scrolled slot before its first moving frame.
+    if (_relocking) {
+      _relocking = false;
+      _scanEpoch++;
+      _insert.stop();
+    }
     _measureSlot();
     unawaited(Haptics.knock());
     setState(() {
@@ -863,6 +872,7 @@ class _HomeContentState extends State<HomeContent>
   // ---- Stage 1: drag the key in ---------------------------------------------
 
   void _onDragStart(DragStartDetails details) {
+    if (_relocking) _presentKey();
     if (_stage != _Stage.locked) return;
     _insert.stop();
     _dragStartValue = _insert.value.clamp(0.0, 1.0);
@@ -928,7 +938,9 @@ class _HomeContentState extends State<HomeContent>
       _openScanner();
       return;
     }
-    _unlock.forward(from: 0).then((_) {
+    _soundFired = false;
+    _shackleHapticFired = false;
+    _unlock.forward().then((_) {
       if (!mounted || !_shown || _stage != _Stage.unlocking) return;
       setState(() => _stage = _Stage.unlocked);
       _scanTimer = Timer(UnlockMotion.scanDelay, _openScanner);
@@ -937,7 +949,9 @@ class _HomeContentState extends State<HomeContent>
 
   void _onUnlockTick() {
     final t = _unlock.value;
-    if (!_soundFired && t >= UnlockMotion.soundCuePoint) {
+    if (_stage == _Stage.unlocking &&
+        !_soundFired &&
+        t >= UnlockMotion.soundCuePoint) {
       _soundFired = true;
       if (_shown && _soundAvailable) {
         unawaited(
@@ -947,7 +961,9 @@ class _HomeContentState extends State<HomeContent>
         );
       }
     }
-    if (!_shackleHapticFired && t >= UnlockMotion.shackleReleasePoint) {
+    if (_stage == _Stage.unlocking &&
+        !_shackleHapticFired &&
+        t >= UnlockMotion.shackleReleasePoint) {
       _shackleHapticFired = true;
       // Full-power clunk + rumble + landing hit, on the shackle popping.
       unawaited(Haptics.unlock());
@@ -969,12 +985,13 @@ class _HomeContentState extends State<HomeContent>
       await WidgetsBinding.instance.endOfFrame;
       if (mounted && _shown && epoch == _scanEpoch) {
         _scanOpening = false;
-        _resetToHome();
+        _returnToHome();
       }
     }
   }
 
   void _resetToHome() {
+    _relocking = false;
     _scanEpoch++;
     _scanTimer?.cancel();
     _unlock.stop();
@@ -987,6 +1004,32 @@ class _HomeContentState extends State<HomeContent>
     _shackleHapticFired = false;
     _stopEffects();
     setState(() => _stage = _Stage.home);
+  }
+
+  void _returnToHome() {
+    if (!_shown || _reduceMotion) {
+      _resetToHome();
+      return;
+    }
+    final epoch = ++_scanEpoch;
+    _scanTimer?.cancel();
+    _unlock.stop();
+    _insert.stop();
+    _present.stop();
+    _stopEffects();
+    _relocking = true;
+    setState(() => _stage = _Stage.home);
+    unawaited(
+      UnlockMotion.relock(
+        unlock: _unlock,
+        insert: _insert,
+        present: _present,
+        duration: _presentOut,
+        isCurrent: () => mounted && _shown && _relocking && epoch == _scanEpoch,
+      ).then((_) {
+        if (mounted && epoch == _scanEpoch) _relocking = false;
+      }),
+    );
   }
 
   void _onAccessibilityUnlock() {

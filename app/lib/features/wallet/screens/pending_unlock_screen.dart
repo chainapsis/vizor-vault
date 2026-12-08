@@ -1,0 +1,133 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_logo.dart';
+import '../widgets/credential_heading_layout.dart';
+import '../widgets/credential_pin_layout.dart';
+import '../widgets/pin_entry_widgets.dart';
+
+/// Empty public paint while explicit Lock drains and native admits entry.
+/// No editor, secret buffer, focus or credential operation exists here.
+class PendingUnlockScreen extends StatefulWidget {
+  const PendingUnlockScreen({super.key, this.onPresented});
+
+  final VoidCallback? onPresented;
+
+  @override
+  State<PendingUnlockScreen> createState() => _PendingUnlockScreenState();
+}
+
+class _PendingUnlockScreenState extends State<PendingUnlockScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // One frame has painted this opaque, value-free surface before another
+    // frame boundary admits the optional foreground Lock optimization.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      WidgetsBinding.instance.scheduleFrame();
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) widget.onPresented?.call();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => BlockSemantics(
+    child: ExcludeSemantics(
+      child: ExcludeFocus(
+        child: IgnorePointer(
+          child: StepScaffold(
+            showBack: false,
+            handlesSystemBack: false,
+            body: CredentialPinLayout(
+              unlock: true,
+              heading: (context, width) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const VaultLogoMetal(size: VaultLogoMetal.promptSize),
+                  const SizedBox(height: 28),
+                  CredentialTitle('Vizor Vault', availableWidth: width),
+                  const SizedBox(height: 10),
+                  Text(
+                    "Enter a vault's PIN",
+                    textAlign: TextAlign.center,
+                    style: context.type.body.copyWith(
+                      color: context.colors.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              dots: const VaultPinDots(length: 0),
+              status: Text('', style: context.type.footnote),
+              keypad: VaultPinKeypad(
+                onDigit: (_) {},
+                onDelete: () {},
+                enabled: false,
+              ),
+              switches: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 96,
+                    minHeight: 44,
+                  ),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            VaultIcons.password,
+                            size: 16,
+                            color: context.colors.inkTertiary,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Use a password',
+                              textAlign: TextAlign.center,
+                              style: context.type.caption.copyWith(
+                                fontSize: 14,
+                                height: 16 / 14,
+                                fontWeight: FontWeight.w500,
+                                color: context.colors.inkTertiary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              switchExtent: (context, width) {
+                final text = TextPainter(
+                  text: TextSpan(
+                    text: 'Use a password',
+                    style: context.type.caption.copyWith(
+                      fontSize: 14,
+                      height: 16 / 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                )..layout(maxWidth: (width - 44).clamp(1, double.infinity));
+                final extent = (text.height + 8)
+                    .clamp(44, double.infinity)
+                    .toDouble();
+                text.dispose();
+                return extent;
+              },
+              statusExtent: (_, _) => 96,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}

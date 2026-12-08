@@ -1564,7 +1564,7 @@ void main() {
     );
 
     testWidgets(
-      'additional-wallet Welcome Back clears old guidance through fresh entry',
+      'additional-wallet explanation Back keeps Settings and existing guidance hidden',
       (tester) async {
         await pumpLockedHome(tester);
         final app = tester
@@ -1603,8 +1603,8 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
-        expect(app.section, AppSection.home);
-        expect(app.recoveryMessage, isNull);
+        expect(app.section, AppSection.settings);
+        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
         expect(find.text(guidance), findsNothing);
       },
     );
