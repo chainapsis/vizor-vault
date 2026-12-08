@@ -162,10 +162,68 @@ void main() {
         tester
             .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
             .progress,
+        1,
+        reason: 'Closing geometry has not moved yet',
+      );
+      tester.view.viewInsets = const FakeViewPadding(bottom: 150);
+      await tester.pump();
+      expect(
+        tester
+            .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
+            .progress,
         lessThan(1),
       );
     },
   );
+
+  testWidgets('an opted-out input cancels a pending dismiss reversal', (
+    tester,
+  ) async {
+    final first = FocusNode(), imported = FocusNode();
+    final password = VaultPasswordController(),
+        word = VaultPasswordController.extraWord();
+    for (final value in [first, imported, password, word]) {
+      addTearDown(value.dispose);
+    }
+    await _mount(
+      tester,
+      Column(
+        children: [
+          VaultSecretTextField(
+            label: 'Password',
+            controller: password,
+            focusNode: first,
+            enabled: true,
+          ),
+          VaultSecretTextField(
+            label: 'Recovery input',
+            controller: word,
+            focusNode: imported,
+            enabled: true,
+            showKeyboardDismissAction: false,
+          ),
+        ],
+      ),
+    );
+    first.requestFocus();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    await _dismiss(tester);
+    expect(
+      tester
+          .widget<KeyboardDismissScope>(find.byType(KeyboardDismissScope))
+          .progress,
+      1,
+    );
+    imported.requestFocus();
+    await tester.pumpAndSettle();
+    final state = tester.widget<KeyboardDismissScope>(
+      find.byType(KeyboardDismissScope),
+    );
+    expect(state.progress, 0);
+    expect(state.enabled, isFalse);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final (resized, paintResizeFirst) in [
     (const Size(1366, 1024), true),

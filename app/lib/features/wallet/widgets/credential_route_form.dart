@@ -538,16 +538,19 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   ];
 
   List<({String label, bool satisfied})> get _passwordChecks {
+    // Submission requires every rule. Retain that constant public verdict
+    // with the submitted mask, without reading the synchronously wiped input.
+    final submitted = _checking && _submittedPasswordLength > 0;
     final rules = _password.rules;
     return [
-      (label: '8–64 characters', satisfied: rules.length),
+      (label: '8–64 characters', satisfied: submitted || rules.length),
       (
         label: 'English letters, numbers and symbols',
-        satisfied: rules.letter && rules.digit && rules.symbol,
+        satisfied: submitted || (rules.letter && rules.digit && rules.symbol),
       ),
       (
         label: 'Both entries match',
-        satisfied: _password.matches(_confirmation),
+        satisfied: submitted || _password.matches(_confirmation),
       ),
     ];
   }
