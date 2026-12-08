@@ -1445,7 +1445,7 @@ internal class AndroidRecoveryOverlay(
         return progress
     }
 
-    private fun dockBottomMargin() = if (usesNativeResultLayout || imeVisible) dp(16) else maxOf(dp(16) - safeBottom, 0)
+    private fun dockBottomMargin() = if (usesNativeResultLayout || imeVisible) dp(16) else maxOf(dp(16) - safeBottom, dp(12))
 
     private fun pinPrimary(control: Button) {
         primary = control

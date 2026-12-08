@@ -54,6 +54,45 @@ class RecoveryInputPresentationTest {
     }
     private val errorCopy = "Type a full word, or choose a suggestion."
 
+    @Test fun restoreDockKeepsNavigationGapAndReturnsAfterKeyboardCloses() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val checkedSetup = CheckedRecoverySetup()
+        val session = AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
+            AndroidRecoverySession.Mode.RESTORE)
+        val overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.entries.first(),
+            checkedSetup.coordinator, mode = AndroidRecoverySession.Mode.RESTORE, publicPhase = { _, _ -> }) {}
+        val density = activity.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).roundToInt()
+        try {
+            checkedSetup.present(overlay, root)
+            for (bar in listOf(0, 24, 48)) {
+                var restingBottom = 0
+                for (keyboard in listOf(0, 220, 0)) {
+                    overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
+                        .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, dp(24), 0, dp(bar)))
+                        .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, dp(keyboard)))
+                        .setVisible(WindowInsets.Type.ime(), keyboard > 0).build())
+                    settle(root, dp(375), dp(812))
+                    val action = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                    assertNotNull(action)
+                    val expectedGap = if (keyboard > 0) dp(keyboard + 16) else maxOf(dp(bar + 12), dp(16))
+                    assertEquals("bar=$bar keyboard=$keyboard", expectedGap, overlay.height - action.bottom)
+                    if (keyboard == 0) {
+                        if (restingBottom == 0) restingBottom = action.bottom
+                        assertEquals(restingBottom, action.bottom)
+                    }
+                }
+            }
+        } finally {
+            overlay.close()
+            checkedSetup.close()
+            controller.pause().stop().destroy()
+        }
+    }
+
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun readOnlyPhraseFitsOneUnbrokenWordAtNarrowWidth() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()

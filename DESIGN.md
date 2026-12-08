@@ -136,6 +136,10 @@ appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
 storyboard. Android uses `vault_launch_ground` for the launch drawable, the
 Android 12+ system splash background and the window behind Flutter. The
 Android adaptive launcher icon uses a fixed `#151515` background behind its mark.
+Android's starting window matches the privacy cover's centered 88dp tile with
+20dp corners, rendered from that same launcher mark. Android 12+ places the tile
+inside a transparent 288dp splash-icon canvas; earlier versions use the same tile
+in the launch background. The light/dark ground and cover lifecycle stay unchanged.
 
 ## Typography
 
