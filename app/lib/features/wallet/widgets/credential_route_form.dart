@@ -25,6 +25,7 @@ import '../state/credential_route_controller.dart';
 import '../state/credential_form_state.dart';
 import 'credential_heading_layout.dart';
 import 'pin_entry_widgets.dart';
+import 'credential_pin_layout.dart';
 
 /// The one mounted form owns current input; route state owns no credential.
 class CredentialRouteForm extends StatefulWidget {
@@ -613,114 +614,34 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return height;
   }
 
-  Widget _pinBody(BuildContext context, BoxConstraints bounds) {
-    final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
-    final widthSide = ((width - 48) / 3).clamp(44.0, 76.0);
-    final bottom = math.max(MediaQuery.paddingOf(context).bottom, 16.0);
-    final switchHeight = _pinSwitchHeight(context, width);
-    final statusHeight = _pinStatusHeight(context, width);
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            // Keep the keypad's resting geometry while the public heading
-            // follows the closing IME. Heading shrink (36pt) and top overlap
-            // (52pt on unlock) never resize or move the keypad.
-            padding: EdgeInsets.fromLTRB(
-              24,
-              16,
-              24,
-              (36 + (frame.purpose == CredentialPurpose.unlock ? 52 : 0)) *
-                  KeyboardInsetScope.progressOf(context),
-            ),
-            child: Center(
-              child: SizedBox(width: width, child: _heading(context, width)),
+  Widget _pinBody(BuildContext context, BoxConstraints bounds) =>
+      CredentialPinLayout(
+        heading: _heading,
+        dots: _entry(
+          Shaker(
+            key: _shake,
+            child: VaultPinDots(
+              length: _checking ? _submittedPinCount : _count,
+              error: _visibleFeedback != CredentialFeedback.none,
             ),
           ),
         ),
-        SliverLayoutBuilder(
-          builder: (context, constraints) {
-            // Like the native keypad, fit keys into the actual space left
-            // after the rendered heading. Keep scrolling when even 44pt keys
-            // and full-size guidance cannot fit at enlarged text or short height.
-            final remaining = math.max(
-              0.0,
-              constraints.viewportMainAxisExtent -
-                  constraints.precedingScrollExtent,
-            );
-            final heightSide =
-                (remaining - bottom - switchHeight - statusHeight - 48 - 32) /
-                4;
-            final side = math.min(widthSide, math.max(44.0, heightSide));
-            final keypadHeight = side * 4 + 48 + 32;
-            final height = math.max(
-              remaining,
-              statusHeight + keypadHeight + switchHeight + bottom,
-            );
-            return SliverToBoxAdapter(
-              child: SizedBox(
-                height: height,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(24, 0, 24, bottom),
-                  child: Center(
-                    child: SizedBox(
-                      width: width,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _entry(
-                                    Shaker(
-                                      key: _shake,
-                                      child: VaultPinDots(
-                                        length: _checking
-                                            ? _submittedPinCount
-                                            : _count,
-                                        error:
-                                            _visibleFeedback !=
-                                            CredentialFeedback.none,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  _status(context),
-                                ],
-                              ),
-                            ),
-                          ),
-                          Center(
-                            child: SizedBox(
-                              width: side * 3 + 48,
-                              height: keypadHeight,
-                              child: _entry(
-                                VaultPinKeypad(
-                                  key: _keypadShape,
-                                  onDigit: _digit,
-                                  onDelete: _delete,
-                                  enabled: _enabled,
-                                  canDelete: _enabled && _count > 0,
-                                  focusNode: _primaryFocus,
-                                ),
-                              ),
-                            ),
-                          ),
-                          ..._switches(context),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
+        status: _status(context),
+        keypad: _entry(
+          VaultPinKeypad(
+            key: _keypadShape,
+            onDigit: _digit,
+            onDelete: _delete,
+            enabled: _enabled,
+            canDelete: _enabled && _count > 0,
+            focusNode: _primaryFocus,
+          ),
         ),
-      ],
-    );
-  }
+        switches: _switches(context),
+        switchExtent: _pinSwitchHeight,
+        statusExtent: _pinStatusHeight,
+        unlock: frame.purpose == CredentialPurpose.unlock,
+      );
 
   double _passwordStatusHeight(BuildContext context, double width) {
     var height = 42.0;

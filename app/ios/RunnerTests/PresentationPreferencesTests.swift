@@ -66,6 +66,16 @@ private struct PresentationPreferencesEmptyExpectations: IOSVaultExpectations {
 }
 
 final class PresentationPreferencesTests: XCTestCase {
+  func testLockPaintFlagIsOptionalStrictBooleanAndHasNoOtherFields() {
+    XCTAssertEqual(IOSPresentationRequest.lockWallet(["version": 1]), false)
+    for painted in [false, true] {
+      XCTAssertEqual(IOSPresentationRequest.lockWallet(["version": 1, "publicFramePainted": painted]), painted)
+    }
+    for bad: [String: Any] in [["version": true], ["version": 1, "publicFramePainted": 1],
+      ["version": 1, "publicFramePainted": true, "extra": 0]] {
+      XCTAssertNil(IOSPresentationRequest.lockWallet(bad))
+    }
+  }
   func testNativeBridgeRejectsRemovedPresentationRoutesWithoutMutatingStoredValues() throws {
     let keys = ["vault_ui_theme", "vault_ui_home_art"]
     let defaults = UserDefaults.standard

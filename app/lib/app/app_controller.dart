@@ -403,6 +403,7 @@ class AppController extends ChangeNotifier {
     CameraPermissionClient? unifiedCameraService,
     WalletSelectionEventClient? walletSelectionEvents,
     Future<void> Function()? waitForHiddenFrame,
+    this.prepareExplicitLock,
     Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
   }) : securityLog = securityLogService ?? const PlatformSecurityLogClient(),
@@ -747,8 +748,12 @@ class AppController extends ChangeNotifier {
   AccountDisplayName? _homePresentationName;
   bool _foregroundPresentationRefresh = false;
   bool _homePresentationRefreshFailed = false;
+  bool _closingPassphrasePresentation = false;
+  bool get closingPassphrasePresentation =>
+      _closingPassphrasePresentation && _active && stage == AppStage.shell;
   bool get passphraseBusy =>
-      _privateOwner.isKind(PrivateOperationKind.passphrase);
+      _privateOwner.isKind(PrivateOperationKind.passphrase) ||
+      closingPassphrasePresentation;
   AppMessage? passphraseMessage;
   String? _passphraseId;
   int _passphraseEpoch = 0;
@@ -757,6 +762,7 @@ class AppController extends ChangeNotifier {
   final AccountClient _account;
   final SetupMetadataClient? _setupMetadata;
   final Future<void> Function() _waitForHiddenFrame;
+  final Future<bool> Function()? prepareExplicitLock;
   final Duration Function() _accountNow;
   static const _accountExpiredMessage = AppMessage.accountQrExpired;
   static const _setupCompletedMessage = AppMessage.setupCompleted;
@@ -870,6 +876,15 @@ class AppController extends ChangeNotifier {
   bool _privacyLockPending = false;
   bool _privacyUnavailable = false;
   bool get privacyLockFailure => _walletLockFailed;
+  bool _explicitLockPresentation = false;
+
+  /// Value-free PIN chrome only. Native admission still owns the live form.
+  bool get preparingExplicitLock =>
+      _explicitLockPresentation &&
+      _active &&
+      stage == AppStage.loading &&
+      !_walletLockFailed &&
+      !_privacyUnavailable;
 
   void _failPrivacyLock() {
     _privacyLockPending = false;
@@ -2175,7 +2190,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> lockWallet() => _lockAndEnterWallet();
+  Future<void> lockWallet() => _lockAndEnterWallet(publicAction: true);
   Future<void> addWallet() async {
     if (!canManageWallet) return;
     _consumeSetupCompletedMessage();
@@ -2249,6 +2264,8 @@ class AppController extends ChangeNotifier {
   /// Drops display caches and publication epochs, without editing stored metadata
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
+    _explicitLockPresentation = false;
+    _closingPassphrasePresentation = false;
     _walletLockObservation?.settle(false);
     _privacyLockPending = false;
     _walletLockFailed = false;
@@ -2294,7 +2311,7 @@ class AppController extends ChangeNotifier {
     section = AppSection.home;
   }
 
-  Future<void> _lockAndEnterWallet() async {
+  Future<void> _lockAndEnterWallet({bool publicAction = false}) async {
     if (!_walletLockPending && !canManageWallet) return;
     if (_disposed || !_active || walletEntryBusy || !_privateOwner.isIdle) {
       return;
@@ -2303,9 +2320,20 @@ class AppController extends ChangeNotifier {
     if (lease == null) return;
     _walletLockPending = true;
     _retireWalletPresentation();
+    _explicitLockPresentation = true;
     _dispatch(AppEvent.walletEntryClosed);
     final epoch = _walletEntryEpoch;
     notifyListeners();
+    // The frame optimization is optional and bounded from retirement, not
+    // from eventual native admission. Cleanup and OS protection never wait on it.
+    final painted = publicAction && prepareExplicitLock != null
+        ? Future<bool>.sync(prepareExplicitLock!)
+              .timeout(
+                const Duration(milliseconds: 100),
+                onTimeout: () => false,
+              )
+              .catchError((Object _) => false)
+        : Future<bool>.value(false);
     var locked = false;
     try {
       // An explicit wallet switch terminally retires accepted round prefixes too.
@@ -2326,7 +2354,13 @@ class AppController extends ChangeNotifier {
       _walletLockInFlight = true;
       try {
         try {
-          await _vault.lockWallet();
+          final publicFramePainted = await painted;
+          await _vault.lockWallet(
+            publicFramePainted:
+                publicFramePainted &&
+                preparingExplicitLock &&
+                epoch == _walletEntryEpoch,
+          );
         } on NativeFailure catch (failure) {
           if (failure.code != 'vault_busy') rethrow;
           // Both native selection-drain paths have a 120-second budget. Busy
@@ -3061,6 +3095,26 @@ class AppController extends ChangeNotifier {
 
   Future<void> closePassphraseWallet() => _changePassphraseWallet(close: true);
 
+  void _expirePassphrasePresentation(int epoch, PrivateOperationLease lease) {
+    if (_disposed || epoch != _passphraseEpoch) return;
+    // Native closure already completed. Retire only its unadopted public
+    // successor; a late status/name/inventory read cannot publish over Retry.
+    ++_passphraseEpoch;
+    _passphraseId = null;
+    final flight = _inventoryFlight;
+    _inventoryFlight = null;
+    flight?.presented();
+    _retireWalletPresentation();
+    _settleOperation(lease, PrivateCloseOutcome.released);
+    _inventoryRequiresAuthentication = true;
+    _entryInspectionFailure = _EntryInspectionFailure.fromNative(
+      const NativeFailure('vault_expired'),
+    );
+    _dispatch(AppEvent.storageFault);
+    ++_completedInventorySerial;
+    notifyListeners();
+  }
+
   Future<void> _changePassphraseWallet({required bool close}) async {
     if (!canManagePassphraseWallet || close != hasPassphraseWallet) return;
     if (requests.hasOwner) {
@@ -3071,6 +3125,7 @@ class AppController extends ChangeNotifier {
     if (lease == null) return;
     if (close) {
       _retainHomePresentationForForegroundRefresh(endsPassphraseContext: false);
+      _closingPassphrasePresentation = true;
     }
     final epoch = ++_passphraseEpoch;
     ++_walletContextEpoch;
@@ -3079,6 +3134,7 @@ class AppController extends ChangeNotifier {
     final id = newPrivateOperationId();
     _passphraseId = id;
     var readReturn = ProtectedReadReturn.notAttempted;
+    Timer? presentationDeadline;
 
     _walletContext = WalletContextKind.unavailable;
     _settingsNamePresentation = null;
@@ -3094,6 +3150,12 @@ class AppController extends ChangeNotifier {
       var opened = false;
       if (close) {
         await _passphrase.close(id);
+        if (!_disposed && epoch == _passphraseEpoch) {
+          presentationDeadline = Timer(
+            const Duration(seconds: 15),
+            () => _expirePassphrasePresentation(epoch, lease),
+          );
+        }
       } else {
         final result = await NativeOutcome.capture(
           () => _passphrase.launch(id),
@@ -3181,11 +3243,21 @@ class AppController extends ChangeNotifier {
           _blockAfterCleanup();
           if (stage == AppStage.shell &&
               (readReturn.requiresObservation || close)) {
+            // Known terminal close failures still reconcile the selected
+            // context. Bound that public paint too, without timing native close.
+            if (close) {
+              presentationDeadline ??= Timer(
+                const Duration(seconds: 15),
+                () => _expirePassphrasePresentation(epoch, lease),
+              );
+            }
             await _requestInventory(_InventoryReason.protectedReadReturn);
           }
+          _closingPassphrasePresentation = false;
           if (!_disposed) notifyListeners();
         }
       }
+      presentationDeadline?.cancel();
     }
   }
 
@@ -3721,6 +3793,8 @@ class AppController extends ChangeNotifier {
       _privateOwner.isKind(PrivateOperationKind.account);
 
   void _retireWalletForBackground({bool selectionRetired = false}) {
+    _explicitLockPresentation = false;
+    _closingPassphrasePresentation = false;
     if (_disposed || _restartAfterBackground) return;
     _walletLockObservation?.settle(false);
     if (setupFlow.active) unawaited(setupFlow.cancel());

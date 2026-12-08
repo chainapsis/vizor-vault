@@ -275,6 +275,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   _ProfileSummary _currentProfile() {
+    if (controller.closingPassphrasePresentation &&
+        controller.homeShowsPassphraseBadge) {
+      return (
+        name: 'Hidden vault',
+        detail: 'Name and picture',
+        avatar: null,
+        nameIsNotice: false,
+      );
+    }
     final unavailable =
         controller.hasViewingContext && !controller.hasPassphraseWallet;
     return (
@@ -529,7 +538,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     builder: (context, _) {
       final c = context.colors;
       final profile = _currentProfile();
-      final walletName = controller.hasPassphraseWallet
+      final hiddenPresentation =
+          controller.hasPassphraseWallet ||
+          (controller.closingPassphrasePresentation &&
+              controller.homeShowsPassphraseBadge);
+      final walletName = hiddenPresentation
           ? 'Hidden vault'
           : controller.homeWalletName;
       final count = controller.savedWalletCount;
@@ -620,7 +633,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _Row(
                     icon: VaultIcons.layers,
-                    title: controller.hasPassphraseWallet
+                    title: hiddenPresentation
                         ? ShellCopy.closePassphraseWallet
                         : ShellCopy.openAPassphraseWallet,
                     identifier: VaultSemanticIds.passphraseEntry,
