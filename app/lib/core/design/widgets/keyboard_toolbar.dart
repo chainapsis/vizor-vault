@@ -137,6 +137,7 @@ class _VaultKeyboardToolbarState extends State<VaultKeyboardToolbar>
       active: _active,
       onDismiss: () => FocusManager.instance.primaryFocus?.unfocus(),
       child: KeyboardInsetScope(
+        targetInset: _motion?.endInset ?? 0,
         shownInset: _motion?.shownInset ?? 0,
         progress: _motion?.progressAt(inset) ?? 0,
         child: widget.child,

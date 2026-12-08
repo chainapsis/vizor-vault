@@ -113,115 +113,130 @@ void main() {
     CredentialFlow.setupRestore,
     CredentialFlow.change,
   ]) {
-    testWidgets(
-      '${flow.name} mini keyboard keeps the title and paired form visible',
-      (tester) async {
-        await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
-        for (final inset in [310.0, 337.0]) {
-          await announceKeyboardFrame(tester, startInset: 0, endInset: inset);
-          tester.view.viewInsets = FakeViewPadding(bottom: inset);
-          await _paint(tester);
-          final title = find.byType(CredentialTitle);
-          final scroll = Scrollable.of(
-            tester.element(_fields.first),
-            axis: Axis.vertical,
-          );
-          final viewport = tester.getRect(find.byWidget(scroll.widget));
-          expect(tester.getRect(title).top, greaterThanOrEqualTo(viewport.top));
-          for (final opacity in tester.widgetList<Opacity>(
-            find.ancestor(of: title, matching: find.byType(Opacity)),
-          )) {
-            expect(
-              opacity.opacity,
-              1,
-              reason: 'A wholly visible title must not fade.',
-            );
-          }
-          expect(
-            tester.getRect(_fields.first).top,
-            greaterThan(tester.getRect(title).bottom),
-          );
-          expect(
-            tester.getRect(_fields.last).bottom,
-            lessThanOrEqualTo(viewport.bottom),
-          );
-          expect(
-            tester.getRect(find.text(_ruleLabels.last)).bottom,
-            lessThanOrEqualTo(viewport.bottom - 4),
-          );
-          await tester.tap(_fields.last);
-          await _paint(tester);
-          expect(tester.getRect(title).top, greaterThanOrEqualTo(viewport.top));
-          expect(tester.takeException(), isNull);
-        }
-      },
-    );
-  }
-
-  for (final flow in [CredentialFlow.setupCreate, CredentialFlow.change]) {
-    testWidgets('${flow.name} empty paired form follows only actual overflow', (
+    testWidgets('${flow.name} preserves the original closed and open layout', (
       tester,
     ) async {
       await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
-      await tester.pumpAndSettle();
-      final resting = tester.getRect(_fields.first);
-      Future<void> move(double inset, {required bool rising}) async {
-        final before = tester.getRect(_fields.first);
-        tester.view.viewInsets = FakeViewPadding(bottom: inset);
-        await tester.pump(const Duration(milliseconds: 16));
-        final after = tester.getRect(_fields.first);
-        expect(after.height, 76);
-        expect(tester.getSize(_fields.last).height, 76);
-        expect(
-          after.top,
-          rising
-              ? lessThanOrEqualTo(before.top + .01)
-              : greaterThanOrEqualTo(before.top - .01),
+      final change = flow == CredentialFlow.change;
+      // Measured on the parent layout before this motion change, at 375×812.
+      final samples = change
+          ? [
+              (0.0, 202.0, 266.0, 352.0, [441.0, 473.0, 505.0]),
+              (310.0, 102.0, 154.0, 240.0, [329.0, 361.0, 393.0]),
+              (337.0, 102.0, 150.0, 236.0, [321 + 1 / 6, 345.5, 369 + 5 / 6]),
+            ]
+          : [
+              (0.0, 118.0, 182.0, 268.0, [357.0, 389.0, 421.0]),
+              (310.0, 110.0, 158.0, 244.0, [332 + 1 / 3, 363.0, 393 + 2 / 3]),
+              (337.0, 103.0, 151.0, 237.0, [322.0, 346.0, 370.0]),
+            ];
+      for (final (inset, title, primary, confirmation, rules) in samples) {
+        await announceKeyboardFrame(
+          tester,
+          startInset: tester.view.viewInsets.bottom,
+          endInset: inset,
         );
-        expect(tester.takeException(), isNull);
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getTopLeft(find.byType(CredentialTitle)).dy,
+          closeTo(title, .01),
+        );
+        expect(tester.getTopLeft(_fields.first).dy, closeTo(primary, .01));
+        expect(tester.getTopLeft(_fields.last).dy, closeTo(confirmation, .01));
+        for (var i = 0; i < rules.length; i++) {
+          expect(
+            tester.getTopLeft(find.text(_ruleLabels[i])).dy,
+            closeTo(rules[i], .01),
+          );
+        }
+        expect(tester.getSize(_fields.first), const Size(327, 76));
+        final button = tester.getRect(find.byType(VaultButton));
+        expect(
+          button,
+          Rect.fromLTWH(
+            24,
+            inset == 0 ? 724 : 746 - inset,
+            inset == 0 ? 327 : 263,
+            54,
+          ),
+        );
       }
-
-      await announceKeyboardFrame(tester, startInset: 0, endInset: 334);
-      for (final inset in [40.0, 80.0, 140.0, 200.0, 240.0]) {
-        await move(inset, rising: true);
-      }
-      final beforeRetarget = tester.getRect(_fields.first);
-      await announceKeyboardFrame(tester, startInset: 240, endInset: 378);
-      await tester.pump();
-      expect(
-        tester.getRect(_fields.first),
-        beforeRetarget,
-        reason: 'An announced Passwords row cannot move the current layout',
-      );
-      for (final inset in [260.0, 300.0, 340.0, 378.0]) {
-        await move(inset, rising: true);
-      }
-      final settled = tester.getRect(_fields.first);
-      await tester.tap(_fields.last);
-      await _paint(tester);
-      expect(
-        tester.getRect(_fields.first),
-        settled,
-        reason: 'Switching between two visible fields needs no correction',
-      );
-      await announceKeyboardFrame(tester, startInset: 378, endInset: 0);
-      for (final inset in [340.0, 300.0]) {
-        await move(inset, rising: false);
-      }
-      final beforeReversal = tester.getRect(_fields.first);
-      await announceKeyboardFrame(tester, startInset: 300, endInset: 378);
-      await tester.pump();
-      expect(tester.getRect(_fields.first), beforeReversal);
-      for (final inset in [330.0, 360.0, 378.0]) {
-        await move(inset, rising: true);
-      }
-      expect(tester.getRect(_fields.first), settled);
-      await announceKeyboardFrame(tester, startInset: 378, endInset: 0);
-      for (final inset in [340.0, 280.0, 200.0, 100.0, 0.0]) {
-        await move(inset, rising: false);
-      }
-      expect(tester.getRect(_fields.first), resting);
     });
+    testWidgets(
+      '${flow.name} paired form shrinks monotonically between the existing endpoints',
+      (tester) async {
+        await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
+        await tester.pumpAndSettle();
+        final resting = tester.getRect(_fields.first);
+        Future<void> move(double inset, {required bool rising}) async {
+          final tracked = [
+            find.byType(CredentialTitle),
+            _fields.first,
+            _fields.last,
+            for (final label in _ruleLabels) find.text(label),
+          ];
+          final before = [
+            for (final finder in tracked) tester.getTopLeft(finder).dy,
+          ];
+          tester.view.viewInsets = FakeViewPadding(bottom: inset);
+          await tester.pump(const Duration(milliseconds: 16));
+          final after = tester.getRect(_fields.first);
+          expect(after.height, closeTo(76, .01));
+          expect(tester.getSize(_fields.last).height, closeTo(76, .01));
+          for (var i = 0; i < tracked.length; i++) {
+            expect(
+              tester.getTopLeft(tracked[i]).dy,
+              rising
+                  ? lessThanOrEqualTo(before[i] + .01)
+                  : greaterThanOrEqualTo(before[i] - .01),
+            );
+          }
+          expect(tester.takeException(), isNull);
+        }
+
+        await announceKeyboardFrame(tester, startInset: 0, endInset: 334);
+        for (final inset in [40.0, 80.0, 140.0, 200.0, 240.0]) {
+          await move(inset, rising: true);
+        }
+        final beforeRetarget = tester.getRect(_fields.first);
+        await announceKeyboardFrame(tester, startInset: 240, endInset: 378);
+        await tester.pump();
+        expect(
+          tester.getRect(_fields.first),
+          beforeRetarget,
+          reason: 'An announced Passwords row cannot move the current layout',
+        );
+        for (final inset in [260.0, 300.0, 340.0, 378.0]) {
+          await move(inset, rising: true);
+        }
+        final settled = tester.getRect(_fields.first);
+        await tester.tap(_fields.last);
+        await _paint(tester);
+        expect(
+          tester.getRect(_fields.first),
+          settled,
+          reason: 'Switching between two visible fields needs no correction',
+        );
+        await announceKeyboardFrame(tester, startInset: 378, endInset: 0);
+        for (final inset in [340.0, 300.0]) {
+          await move(inset, rising: false);
+        }
+        final beforeReversal = tester.getRect(_fields.first);
+        await announceKeyboardFrame(tester, startInset: 300, endInset: 378);
+        await tester.pump();
+        expect(tester.getRect(_fields.first), beforeReversal);
+        for (final inset in [330.0, 360.0, 378.0]) {
+          await move(inset, rising: true);
+        }
+        expect(tester.getRect(_fields.first), settled);
+        await announceKeyboardFrame(tester, startInset: 378, endInset: 0);
+        for (final inset in [340.0, 280.0, 200.0, 100.0, 0.0]) {
+          await move(inset, rising: false);
+        }
+        expect(tester.getRect(_fields.first), resting);
+      },
+    );
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
@@ -256,7 +271,7 @@ void main() {
                   'Both cards and all rules fit after reducing the empty footer gap: $first / $viewport / $rules',
             );
             expect(first.height, 76);
-            expect(tester.getSize(_fields.last).height, 76);
+            expect(tester.getSize(_fields.last).height, closeTo(76, .01));
             expect(rules.bottom, lessThanOrEqualTo(viewport.bottom - 4));
             expect(
               tester.getRect(_fields.last).bottom,
@@ -384,7 +399,7 @@ void main() {
                 .hasFocus,
             isTrue,
           );
-          expect(tester.getSize(_fields.last).height, 76);
+          expect(tester.getSize(_fields.last).height, closeTo(76, .01));
           expect(tester.takeException(), isNull);
         },
       );

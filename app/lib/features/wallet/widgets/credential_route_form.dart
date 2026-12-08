@@ -27,6 +27,13 @@ import 'credential_heading_layout.dart';
 import 'pin_entry_widgets.dart';
 import 'credential_pin_layout.dart';
 
+typedef _PasswordSpacing = ({
+  double headingInset,
+  double headingGap,
+  double rulePadding,
+  bool pinHeading,
+});
+
 /// The one mounted form owns current input; route state owns no credential.
 class CredentialRouteForm extends StatefulWidget {
   const CredentialRouteForm({
@@ -79,6 +86,27 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   int _scrollDirection = 0;
   bool _revealRequested = true;
   bool _setupHeadingPinned = true;
+  late _PasswordSpacing _pairedCurrentSpacing, _pairedEndpointSpacing;
+  bool _pairedSeenKeyboard = false;
+  bool _pairedHadFeedback = false, _pairedRetainingFeedback = false;
+  double? _pairedLastDestination, _pairedLastInset, _pairedLastTarget;
+  final _pairedSpacingMotion = _InsetLayoutValue<_PasswordSpacing>(
+    (a, b, t) => (
+      headingInset: a.headingInset + (b.headingInset - a.headingInset) * t,
+      headingGap: a.headingGap + (b.headingGap - a.headingGap) * t,
+      rulePadding: a.rulePadding + (b.rulePadding - a.rulePadding) * t,
+      pinHeading: b.pinHeading,
+    ),
+    (a, b) =>
+        (a.headingInset - b.headingInset).abs() < .01 &&
+        (a.headingGap - b.headingGap).abs() < .01 &&
+        (a.rulePadding - b.rulePadding).abs() < .01 &&
+        a.pinHeading == b.pinHeading,
+  );
+  final _pairedScrollMotion = _InsetLayoutValue<double>(
+    (a, b, t) => a + (b - a) * t,
+    (a, b) => (a - b).abs() < .01,
+  );
   double? _lastViewport;
   double? _lastViewportWidth;
   TextScaler? _lastTextScaler;
@@ -356,9 +384,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     double width, {
     double markOpacity = 1,
   }) {
-    final progress = frame.combinedPassword
-        ? 0.0
-        : KeyboardInsetScope.progressOf(context);
+    final progress = KeyboardInsetScope.progressOf(context);
     final markSize = VaultLogoMetal.promptSize - 20 * progress;
     Widget mark() => SizedBox(
       key: _passwordMark,
@@ -667,7 +693,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     double rulePadding,
     bool pinHeading,
   })
-  _pairedPasswordSpacing(double progress) {
+  _passwordSpacingAt(
+    BuildContext context,
+    double width,
+    double height,
+    double progress,
+  ) {
     final headingInset = 16 - 8 * progress;
     if (!frame.combinedPassword) {
       return (
@@ -677,10 +708,103 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         pinHeading: frame.isSetup,
       );
     }
-    // Keep one layout while the keyboard moves. Re-budgeting gaps and moving
-    // the heading between pinned/scrolling trees changes the reveal target
-    // underneath the same input. Only the actual overflow should move.
-    return (headingInset: 0, headingGap: 12, rulePadding: 1, pinHeading: false);
+    double textHeight(String text, TextStyle style, double maxWidth) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: math.max(1, maxWidth));
+      final result = painter.height;
+      painter.dispose();
+      return result;
+    }
+
+    final labelHeight = math.max(
+      textHeight('Password', context.type.footnote, width - 72),
+      textHeight('Enter it again', context.type.footnote, width - 72),
+    );
+    // Same fixed card minimum, padding, outline and growing text roles as the
+    // secret field. Feedback never enters this budget: showing a failure must
+    // not change the card spacing chosen for the current viewport.
+    final fieldHeight = math.max(
+      76.0,
+      23 +
+          math.max(
+            48,
+            labelHeight +
+                8 +
+                textHeight(' ', context.type.body, double.infinity),
+          ),
+    );
+    final rulesHeight = _passwordChecks.fold<double>(
+      0,
+      (total, rule) =>
+          total +
+          math.max(
+            20,
+            textHeight(rule.label, context.type.callout, width - 38),
+          ),
+    );
+    final titleHeight = textHeight(_prompt, context.type.title, width);
+    final detail = _detail;
+    final headingHeight =
+        titleHeight +
+        (detail == null
+            ? 0
+            : 10 + textHeight(detail, context.type.body, width));
+    final available = height - headingHeight;
+    final required = 2 * fieldHeight + 10 + 8 + rulesHeight + 12;
+    // Preserve at least 12pt under the title and 4pt between 20pt rule rings.
+    // Spend remaining room on rule spacing before restoring the 28pt title gap.
+    final top = frame.isSetup
+        ? math.min(headingInset, math.max(0.0, available - required - 18))
+        : 0.0;
+    final spare = available - top - required;
+    final rulePadding = ((spare - 12) / 6).clamp(1.0, 5.0);
+    final gap = (spare - 6 * rulePadding).clamp(12.0, 28.0);
+    return (
+      headingInset: top,
+      headingGap: gap,
+      rulePadding: rulePadding,
+      pinHeading: available - top - gap >= fieldHeight + 12,
+    );
+  }
+
+  _PasswordSpacing _pairedPasswordSpacing(
+    BuildContext context,
+    double width,
+    double height,
+    double progress,
+  ) {
+    if (!frame.combinedPassword) {
+      return _passwordSpacingAt(context, width, height, progress);
+    }
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final target = KeyboardInsetScope.targetInsetOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final footerTravel =
+        math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0) - 12;
+    final restingHeight = height + inset - footerTravel * progress;
+    final closed = _passwordSpacingAt(context, width, restingHeight, 0);
+    final open = _passwordSpacingAt(
+      context,
+      width,
+      restingHeight - shown + footerTravel,
+      1,
+    );
+    _pairedEndpointSpacing = open;
+    _pairedCurrentSpacing = _pairedSpacingMotion.resolve(
+      inset: inset,
+      targetInset: target,
+      initial: closed,
+      target: target > 0 ? open : closed,
+    );
+    return (
+      headingInset: _pairedCurrentSpacing.headingInset,
+      headingGap: _pairedCurrentSpacing.headingGap,
+      rulePadding: _pairedCurrentSpacing.rulePadding,
+      pinHeading: closed.pinHeading && open.pinHeading,
+    );
   }
 
   Rect? _passwordContentRect(GlobalKey key) {
@@ -835,42 +959,117 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     double progress,
   ) {
     final field = _passwordContentRect(_focusedPasswordField ?? _primaryField);
-    if (field == null) return const SliverToBoxAdapter();
-    final current = _passwordScroll.position.pixels;
+    final primary = _passwordContentRect(_primaryField);
     final rules = _passwordContentRect(_passwordRules);
-    // Do not switch between the card and rules as the viewport crosses a
-    // fit threshold: that reverses the scroll target during a rising IME.
-    final end = rules?.bottom ?? field.bottom;
-    final minimum = math.min(
-      field.top,
-      math.max(0.0, end - constraints.viewportMainAxisExtent + 12),
+    if (field == null || primary == null || rules == null) {
+      return const SliverToBoxAdapter();
+    }
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final targetInset = KeyboardInsetScope.targetInsetOf(context);
+    final shown = KeyboardInsetScope.shownInsetOf(context);
+    final current = _passwordScroll.position.pixels;
+    if (!_pairedSeenKeyboard && targetInset > 0) {
+      _restOffset = current;
+      _pairedSeenKeyboard = true;
+    }
+    if (inset == 0 && targetInset == 0) _pairedSeenKeyboard = false;
+    final spacing = _pairedCurrentSpacing;
+    final endpoint = _pairedEndpointSpacing;
+    final footerTravel =
+        math.max(MediaQuery.viewPaddingOf(context).bottom, 16.0) - 12;
+    final headingTravel = _setupHeadingPinned
+        ? spacing.headingInset -
+              endpoint.headingInset +
+              spacing.headingGap -
+              endpoint.headingGap
+        : 0.0;
+    final viewport =
+        constraints.viewportMainAxisExtent -
+        (shown - inset) +
+        footerTravel * (1 - progress) +
+        headingTravel;
+    final markTravel = frame.isSetup ? 0.0 : 36 * (1 - progress);
+    final gapTravel = _setupHeadingPinned
+        ? 0.0
+        : spacing.headingGap - endpoint.headingGap;
+    final topTravel = frame.isSetup && !_setupHeadingPinned
+        ? spacing.headingInset - endpoint.headingInset
+        : 0.0;
+    final ruleTravel = 6 * (spacing.rulePadding - endpoint.rulePadding);
+    final openRulesBottom =
+        rules.bottom - markTravel - gapTravel - topTravel - ruleTravel;
+    final openPrimaryTop = primary.top - markTravel - gapTravel - topTravel;
+    final openFieldTop = field.top - markTravel - gapTravel - topTravel;
+    final title = _passwordContentRect(_passwordTitle);
+    final titleOffset = frame.isSetup
+        ? 0.0
+        : math.max(0.0, (title?.top ?? 0) - markTravel);
+    final spare = viewport - (openRulesBottom - openPrimaryTop);
+    final clearance = spare >= 4 ? spare.clamp(4.0, 12.0) : 12.0;
+    var end = openRulesBottom;
+    if (_setupHeadingPinned &&
+        openRulesBottom - openPrimaryTop > viewport - 4) {
+      // Do not switch reveal groups while the keyboard travels. If the whole
+      // pair cannot fit at the endpoint, reveal the focused card instead.
+      end = field.bottom;
+    }
+    var destination = math.max(
+      titleOffset,
+      math.max(0.0, end - viewport + clearance),
     );
+    destination = math.min(destination, math.max(0.0, openFieldTop));
     final resized =
-        _lastViewport != constraints.viewportMainAxisExtent ||
         _lastViewportWidth != constraints.crossAxisExtent ||
         _lastTextScaler != MediaQuery.textScalerOf(context);
-    if (_lastProgress == 0 && progress > 0) _restOffset = current;
-    final closing = progress < _lastProgress;
-    final reveal = _revealRequested || resized || current < minimum;
-    _passwordScroll.layoutOffset = closing
-        ? _restOffset.clamp(minimum, math.max(minimum, field.top))
-        : reveal
-        ? current.clamp(minimum, math.max(minimum, field.top))
-        : null;
+    final hasFeedback = _statusText.isNotEmpty;
+    if (hasFeedback) {
+      _pairedRetainingFeedback = false;
+    } else if (_pairedHadFeedback) {
+      _pairedRetainingFeedback = true;
+    }
+    if (_revealRequested ||
+        resized ||
+        inset != _pairedLastInset ||
+        targetInset != _pairedLastTarget) {
+      _pairedRetainingFeedback = false;
+    }
+    if (_pairedRetainingFeedback && targetInset > 0) {
+      destination = math.max(destination, current);
+    }
+    final stable =
+        !_revealRequested &&
+        !resized &&
+        inset == _pairedLastInset &&
+        targetInset == _pairedLastTarget &&
+        _pairedLastDestination != null &&
+        (destination - _pairedLastDestination!).abs() < .01;
+    final offset = _pairedScrollMotion.resolve(
+      inset: inset,
+      targetInset: targetInset,
+      initial: current,
+      target: targetInset > 0 ? destination : _restOffset,
+    );
+    _passwordScroll.layoutOffset = stable ? null : offset;
+    if (stable) _pairedScrollMotion.retain(current, inset);
+    _pairedHadFeedback = hasFeedback;
+    _pairedLastDestination = destination;
+    _pairedLastInset = inset;
+    _pairedLastTarget = targetInset;
     _lastProgress = progress;
     _lastViewport = constraints.viewportMainAxisExtent;
     _lastViewportWidth = constraints.crossAxisExtent;
     _lastTextScaler = MediaQuery.textScalerOf(context);
     _revealRequested = false;
-    // Keep the user's offset when feedback disappears; reducing the scroll
-    // extent must not move a card on the first character of a retry.
-    final tail = math.max(
-      0.0,
-      constraints.viewportMainAxisExtent +
-          math.max(current, minimum) -
-          constraints.precedingScrollExtent,
+    return SliverToBoxAdapter(
+      child: SizedBox(
+        height: math.max(
+          0.0,
+          constraints.viewportMainAxisExtent +
+              math.max(current, offset) -
+              constraints.precedingScrollExtent,
+        ),
+      ),
     );
-    return SliverToBoxAdapter(child: SizedBox(height: tail));
   }
 
   @override
@@ -960,7 +1159,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                 520.0,
                 math.max(0.0, bounds.maxWidth - 48),
               );
-              final spacing = _pairedPasswordSpacing(progress);
+              final spacing = _pairedPasswordSpacing(
+                context,
+                width,
+                bounds.maxHeight,
+                progress,
+              );
               // A pinned title must leave room for one complete growing card
               // plus its bottom clearance. Otherwise scroll the whole heading.
               _setupHeadingPinned = frame.isSetup && spacing.pinHeading;
@@ -988,26 +1192,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 if (!_setupHeadingPinned) ...[
-                                  Opacity(
-                                    opacity: frame.combinedPassword
-                                        ? (((_passwordContentRect(
-                                                            _passwordTitle,
-                                                          )?.top ??
-                                                          16) -
-                                                      sliver.scrollOffset +
-                                                      12) /
-                                                  12)
-                                              .clamp(0.0, 1.0)
-                                        : 1,
-                                    child: _heading(
-                                      context,
-                                      width,
-                                      markOpacity:
-                                          (1 - sliver.scrollOffset / 16).clamp(
-                                            0.0,
-                                            1.0,
-                                          ),
-                                    ),
+                                  _heading(
+                                    context,
+                                    width,
+                                    markOpacity: (1 - sliver.scrollOffset / 16)
+                                        .clamp(0.0, 1.0),
                                   ),
                                   SizedBox(height: spacing.headingGap),
                                 ],
@@ -1237,6 +1426,44 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
 /// Corrects the viewport during layout so the first painted frame already
 /// matches the current OS keyboard inset, without a post-frame scroll jump.
+/// Interpolates the existing endpoint layouts from the inset already painted.
+/// A changed OS target or reversal reanchors instead of changing that frame.
+class _InsetLayoutValue<T> {
+  _InsetLayoutValue(this.lerp, this.same);
+  final T Function(T, T, double) lerp;
+  final bool Function(T, T) same;
+  T? _value, _from, _target;
+  double _lastInset = 0, _anchorInset = 0, _targetInset = 0;
+
+  T resolve({
+    required double inset,
+    required double targetInset,
+    required T initial,
+    required T target,
+  }) {
+    _value ??= initial;
+    if (_target == null ||
+        (_targetInset - targetInset).abs() > .001 ||
+        !same(_target as T, target)) {
+      _from = _value;
+      _anchorInset = _lastInset;
+      _target = target;
+      _targetInset = targetInset;
+    }
+    final travel = _targetInset - _anchorInset;
+    final t = travel.abs() < .001
+        ? 1.0
+        : ((inset - _anchorInset) / travel).clamp(0.0, 1.0);
+    _lastInset = inset;
+    return _value = lerp(_from as T, _target as T, t);
+  }
+
+  void retain(T value, double inset) {
+    _value = value;
+    _lastInset = inset;
+  }
+}
+
 class _CredentialScrollController extends ScrollController {
   double? layoutOffset;
 

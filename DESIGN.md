@@ -550,14 +550,17 @@ Scroll only the remaining overflow on smaller windows or enlarged text; fade
 the mark before it reaches the viewport clip. Reserve full feedback space in
 both normal and failed single-field states. Paired password-setting forms omit
 empty feedback; a failure retains the full guidance and scrolls as needed.
-Paired forms keep the heading, both cards and rules in one scrolling tree with
-fixed spacing throughout keyboard travel. Reveal only current viewport overflow,
-without predicting a future keyboard endpoint or changing between card and rules
-targets. Keep the whole title visible alongside both cards and all three rules
-on a 375×812 screen with the ordinary iOS keyboard and Passwords row. A title
-that fits at the viewport edge stays opaque; only fade after it scrolls beyond
-that edge on constrained layouts. Switching between two fully visible fields
-does not move the form.
+Paired forms retain their resting layout and their existing compact keyboard
+layout, including the heading position, card spacing and rule spacing. Calculate
+those two budgets for the window and text scale, using the OS-announced inset;
+interpolate between them from the engine's current inset. Reanchor a changed
+endpoint or reversal from the layout already painted, without a second clock,
+overshoot or a late correction. Choose the heading's pinned policy from both
+endpoint budgets, rather than changing it at an intermediate fit threshold.
+The title, cards and rules shrink together in one direction and expand together
+on closing. Keep the whole title, both cards and all rules visible on an ordinary
+375×812 screen with its Passwords row. Reveal focused input on constrained
+layouts; switching between two fully visible fields does not move the form.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
