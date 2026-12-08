@@ -223,7 +223,6 @@ void main() {
         await tester.pumpAndSettle();
         final month = switch (kind) {
           'created' => 'November 2026',
-          'month' => 'May 2022',
           _ => null,
         };
         expect(
@@ -232,7 +231,7 @@ void main() {
         );
         if (month != null) {
           expect(find.text(month), findsOneWidget);
-          expect(find.text(ScreenCopy.walletStarted), findsOneWidget);
+          expect(find.text('Start date to pick'), findsOneWidget);
           expect(
             find.byKey(const ValueKey('account-wallet-start')),
             findsNothing,
@@ -240,7 +239,7 @@ void main() {
         } else {
           final summary = switch (kind) {
             'height' => ScreenCopy.walletStartHeightSummary(height!),
-            'none' => ScreenCopy.restoredWalletStartSummary('November 2026'),
+            'month' || 'none' => 'Pick when you first created this vault.',
             _ => ScreenCopy.unknownWalletStartSummary,
           };
           expect(
@@ -251,9 +250,20 @@ void main() {
           final startLine = tester.widget<Text>(find.text(summary));
           expect(startLine.style!.fontSize, 16);
           expect(startLine.style!.height, 22 / 16);
+          if (kind == 'month' || kind == 'none') {
+            expect(find.text('May 2022'), findsNothing);
+            expect(find.text('November 2026'), findsNothing);
+          }
         }
         expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
-        expect(find.textContaining('Shared as block'), findsNothing);
+        if (kind == 'month') {
+          expect(
+            find.text(ScreenCopy.sharedWalletStartHeight(height!)),
+            findsOneWidget,
+          );
+        } else {
+          expect(find.textContaining('Shared as block'), findsNothing);
+        }
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
