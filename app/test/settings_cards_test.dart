@@ -275,12 +275,16 @@ void main() {
           return opacity;
         }
 
-        Future<void> expectStationaryContent() async {
+        Future<void> expectStationaryContent({bool firstEntry = false}) async {
           await tester.pump();
           final positions = [
             for (final id in ids) tester.getTopLeft(vaultControl(id)),
           ];
-          expect(opacityOf(vaultControl(ids.first)), lessThan(1));
+          expect(
+            opacityOf(vaultControl(ids.first)),
+            firstEntry ? lessThan(1) : 1,
+          );
+          expect(opacityOf(vaultControl(VaultSemanticIds.actionBack)), 1);
           for (var frame = 0; frame < 56; frame++) {
             await tester.pump(const Duration(milliseconds: 16));
             for (final (index, id) in ids.indexed) {
@@ -296,7 +300,7 @@ void main() {
         unlock.complete(vault.unlockSettings);
         signing.complete(vault.signingSettings);
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
-        await expectStationaryContent();
+        await expectStationaryContent(firstEntry: true);
         await tester.pumpAndSettle();
         for (final id in [
           VaultSemanticIds.settingsName,
