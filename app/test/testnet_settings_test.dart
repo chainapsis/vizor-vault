@@ -67,7 +67,10 @@ void main() {
     () => binding.defaultBinaryMessenger.setMockMethodCallHandler(native, null),
   );
 
-  Future<AppController> makeApp({RequestCamera? camera}) async {
+  Future<AppController> makeApp({
+    RequestCamera? camera,
+    EditorStore? names,
+  }) async {
     final signer = VaultController(CustodyObservationNative());
     final app = AppController(
       signer,
@@ -77,8 +80,10 @@ void main() {
         profile: 'ios-keychain-device-passcode',
       ),
       passphraseService: PassphraseFake(),
-      accountDisplayNameStore: EditorStore()
-        ..stored = AccountDisplayName.fromLocalInput('Daily spending'),
+      accountDisplayNameStore:
+          names ??
+          (EditorStore()
+            ..stored = AccountDisplayName.fromLocalInput('Daily spending')),
       accountAvatarStore: MemoryAvatarStore()..stored = AccountAvatar.profile06,
       requestCameraService: camera,
     );
@@ -131,6 +136,40 @@ void main() {
       .properties;
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      'Mainnet return keeps Settings geometry during metadata reads $platform',
+      (tester) async {
+        final names = EditorStore()
+          ..stored = AccountDisplayName.fromLocalInput('Daily spending');
+        final app = await makeApp(names: names);
+        await app.switchNetwork(true);
+        await mount(tester, app, platform);
+        final row = vaultControl(VaultSemanticIds.settingsTestnet);
+        final original = tester.getRect(row);
+        final profile = Completer<AccountDisplayName?>();
+        names.onLoad = () => profile.future;
+        await tester.tap(row);
+        for (var frame = 0; frame < 24; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            tester.getRect(row),
+            original,
+            reason: 'Settings row moved on frame $frame',
+          );
+          expect(find.text('Daily spending'), findsOneWidget);
+        }
+        expect(app.accountNames.busy, isTrue);
+        profile.complete(names.stored);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row), original);
+        expect(state(tester).toggled, isFalse);
+        expect(
+          calls.where((call) => call.method == 'networkSwitch'),
+          hasLength(2),
+        );
+      },
+    );
+
     testWidgets(
       'Testnet is explicit and stays old until native activation $platform',
       (tester) async {

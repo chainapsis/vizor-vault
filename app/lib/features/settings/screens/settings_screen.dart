@@ -82,6 +82,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
   bool _networkSelectionFailed = false;
+  ({int epoch, _ProfileSummary profile, String walletName})? _networkProfile;
+  bool get _retainingNetworkProfile =>
+      _networkProfile?.epoch == controller.walletPresentationEpoch &&
+      controller.isActive &&
+      controller.stage == AppStage.shell;
   ConnectionStateController? get connections =>
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
@@ -281,6 +286,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   _ProfileSummary _currentProfile() {
+    if (_retainingNetworkProfile) return _networkProfile!.profile;
     if (controller.closingPassphrasePresentation &&
         controller.homeShowsPassphraseBadge) {
       return (
@@ -330,6 +336,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _loadUnlockSettingsWhenAvailable() {
+    // Native owns a temporary network transition, not a new selected vault.
+    // Keep confirmed row values until its target context can be read again.
+    if (controller.networkBusy) return;
     _applyCachedMetadata();
     unawaited(_loadSecurityLog());
     _loadSigningSettingsWhenAvailable();
@@ -541,7 +550,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     final epoch = controller.walletPresentationEpoch;
-    setState(() => _networkSelectionFailed = false);
+    setState(() {
+      _networkSelectionFailed = false;
+      // The native switch keeps this exact vault selected. Retain only public
+      // profile paint while inventory and target-network metadata are reread.
+      _networkProfile = (
+        epoch: epoch,
+        profile: _currentProfile(),
+        walletName: controller.homeWalletName,
+      );
+    });
     try {
       final session = await controller.captureNetworkEdit();
       if (!mounted || epoch != controller.walletPresentationEpoch) return;
@@ -554,6 +572,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted && epoch == controller.walletPresentationEpoch) {
         setState(() => _networkSelectionFailed = true);
       }
+    } finally {
+      if (mounted) setState(() => _networkProfile = null);
     }
   }
 
@@ -574,6 +594,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               controller.homeShowsPassphraseBadge);
       final walletName = hiddenPresentation
           ? 'Hidden vault'
+          : _retainingNetworkProfile
+          ? _networkProfile!.walletName
           : controller.homeWalletName;
       final count = controller.savedWalletCount;
       final signal = connections?.observation;

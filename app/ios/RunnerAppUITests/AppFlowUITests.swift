@@ -6255,6 +6255,14 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.setup.backup.save")
     waitForLockedHome(selectFixtureNetwork: false)
     openSettings()
+    tap(identifier: "vault.settings.name")
+    let nameInput = element(identifier: "vault.settings.name.input")
+    let oldName = nameInput.value as? String ?? ""
+    nameInput.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    nameInput.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: oldName.utf16.count))
+    nameInput.typeText("Public Testnet signer")
+    tap(identifier: "vault.settings.name.save")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     reveal(identifier: "vault.settings.testnet")
     toggleTestnet()
     wait("Enter your PIN")
@@ -6270,11 +6278,17 @@ final class AppFlowUITests: XCTestCase {
     reveal(identifier: "vault.settings.testnet")
     XCTAssertEqual(identifiedSettingsSwitch(identifier: "vault.settings.testnet")?.value as? String, "1")
 
+    recordDesignScreen("testnet-mainnet-before.png")
+    print("VAULT_TESTNET_OFF_RECORDING_BEGIN")
+    Thread.sleep(forTimeInterval: 1)
     toggleTestnet()
     XCTAssertFalse(element(identifier: "vault.credential.pin.key.1").exists)
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     reveal(identifier: "vault.settings.testnet")
     XCTAssertEqual(identifiedSettingsSwitch(identifier: "vault.settings.testnet")?.value as? String, "0")
+    Thread.sleep(forTimeInterval: 1)
+    print("VAULT_TESTNET_OFF_RECORDING_END")
+    recordDesignScreen("testnet-mainnet-after.png")
   }
 
   private func captureMainnetSurfaces() {
