@@ -219,10 +219,20 @@ void main() {
                 vaultControl(VaultSemanticIds.recoveryDetails),
               );
               await tester.pumpAndSettle();
-              expect(find.text('Details').hitTestable(), findsOneWidget);
+              expect(
+                find.text(ScreenCopy.fullRecoverySteps).hitTestable(),
+                findsOneWidget,
+              );
               await tester.tap(vaultControl(VaultSemanticIds.recoveryDetails));
               await tester.pumpAndSettle();
               expect(find.byType(BottomSheet), findsOneWidget);
+              expect(
+                find.descendant(
+                  of: find.byType(BottomSheet),
+                  matching: find.text(ScreenCopy.fullRecoverySteps),
+                ),
+                findsOneWidget,
+              );
               await tester.scrollUntilVisible(
                 find.textContaining('If protected access still works'),
                 250,
