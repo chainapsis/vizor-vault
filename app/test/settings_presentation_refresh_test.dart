@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
+import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
 import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -50,28 +50,17 @@ final class _Metadata implements SetupMetadataClient {
   Future<VaultSetupMetadata?> load() => read();
 }
 
-final class _HeldQr implements QrAutoCloseClient {
-  final reply = Completer<QrAutoCloseResult>();
+final class _HeldPreference implements OneTimeAddressVerificationClient {
+  final reply = Completer<OneTimeAddressVerificationPreference>();
   int writes = 0;
-  static const current = QrAutoClosePreference(
-    enabled: true,
-    revision: 1,
-    retryRequired: false,
-  );
+  static const current = OneTimeAddressVerificationPreference(enabled: true);
   @override
-  Future<QrAutoClosePreference> read() async => current;
+  Future<OneTimeAddressVerificationPreference> read() async => current;
   @override
-  Future<QrAutoCloseResult> set(
-    String id, {
-    required bool enabled,
-    required int expectedRevision,
-  }) {
+  Future<OneTimeAddressVerificationPreference> set({required bool enabled}) {
     writes++;
     return reply.future;
   }
-
-  @override
-  Future<void> cancel(String id) async {}
 }
 
 Future<Uint8List> _pixels(WidgetTester tester, GlobalKey boundary) async =>
@@ -98,7 +87,7 @@ void main() {
     for (final wait in [64, 384]) {
       for (final committed in [false, true]) {
         testWidgets(
-          'QR switch keeps pending paint ${platform.name} ${wait}ms commit=$committed',
+          'Policy switch keeps pending paint ${platform.name} ${wait}ms commit=$committed',
           (tester) async {
             binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
             tester.view.physicalSize = const Size(400, 1000);
@@ -131,7 +120,7 @@ void main() {
             );
             await verifyNativeSignerNetwork();
             final signer = VaultController(CustodyObservationNative());
-            final qr = _HeldQr();
+            final qr = _HeldPreference();
             final app = AppController(
               signer,
               vaultService: MemoryVaultService(
@@ -139,7 +128,7 @@ void main() {
                 profile: RecoveryProfile.iosKeychain.wireId,
               ),
               passphraseService: PassphraseFake(),
-              qrAutoCloseService: qr,
+              oneTimeAddressVerificationService: qr,
               accountDisplayNameStore: _Names(),
               accountAvatarStore: MemoryAvatarStore()
                 ..stored = AccountAvatar.profile01,
@@ -150,7 +139,7 @@ void main() {
               signer.dispose();
             });
             await app.refreshInventory();
-            await app.qrAutoClose.load();
+            await app.oneTimeAddressVerification.load();
             await app.refreshAccountAvatar();
             app.selectSection(AppSection.settings);
             final theme = buildAppTheme(Brightness.light)
@@ -169,7 +158,9 @@ void main() {
             await tester.pumpAndSettle();
             await precacheVisibleImages(tester);
             await tester.pumpAndSettle();
-            final tile = vaultControl(VaultSemanticIds.settingsQrAutoClose);
+            final tile = vaultControl(
+              VaultSemanticIds.settingsOneTimeAddressVerification,
+            );
             final other = vaultControl(VaultSemanticIds.settingsProtection);
             await tester.ensureVisible(tile);
             await tester.pumpAndSettle();
@@ -193,7 +184,7 @@ void main() {
                   textScale: 1,
                   brightness: Brightness.light,
                 ),
-                primaryControls: const ['Back', 'Auto-close QR screens'],
+                primaryControls: const ['Back', 'One-time address signing'],
                 evidence: const {
                   'surface': 'Host Flutter pixels; held synthetic native preference response',
                 },
@@ -251,18 +242,8 @@ void main() {
             }
             qr.reply.complete(
               committed
-                  ? const QrAutoCloseResult(
-                      QrAutoClosePreference(
-                        enabled: false,
-                        revision: 2,
-                        retryRequired: false,
-                      ),
-                      QrAutoCloseOutcome.committed,
-                    )
-                  : const QrAutoCloseResult(
-                      _HeldQr.current,
-                      QrAutoCloseOutcome.cancelled,
-                    ),
+                  ? const OneTimeAddressVerificationPreference(enabled: false)
+                  : _HeldPreference.current,
             );
             await tester.pumpAndSettle();
             final cancelled = properties(tile);

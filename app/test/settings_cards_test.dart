@@ -12,7 +12,6 @@ import 'package:vizor_vault/features/wallet/state/account_display_name_controlle
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/features/settings/native/security_log_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -48,36 +47,6 @@ class _Names implements AccountDisplayNameClient {
   Future<void> save(AccountDisplayName name) async {}
   @override
   Future<void> clear() async {}
-}
-
-class _Qr implements QrAutoCloseClient {
-  _Qr(this.fail);
-  final bool fail;
-  @override
-  Future<QrAutoClosePreference> read() async {
-    if (fail) throw const NativeFailure('qr_preference_unavailable');
-    return const QrAutoClosePreference(
-      enabled: false,
-      revision: 1,
-      retryRequired: false,
-    );
-  }
-
-  @override
-  Future<QrAutoCloseResult> set(
-    String id, {
-    required bool enabled,
-    required int expectedRevision,
-  }) async => QrAutoCloseResult(
-    QrAutoClosePreference(
-      enabled: enabled,
-      revision: expectedRevision + 1,
-      retryRequired: false,
-    ),
-    QrAutoCloseOutcome.committed,
-  );
-  @override
-  Future<void> cancel(String id) async {}
 }
 
 class _Verification implements OneTimeAddressVerificationClient {
@@ -129,11 +98,6 @@ const _groups = <String, List<(String, String, IconData?)>>{
   'Security': [
     ('Unlock method', VaultSemanticIds.settingsUnlockMethod, VaultIcons.pin),
     ('Offline check', VaultSemanticIds.settingsProtection, VaultIcons.airplane),
-    (
-      'Auto-close QR screens',
-      VaultSemanticIds.settingsQrAutoClose,
-      VaultIcons.timer,
-    ),
   ],
   'Experimental': [
     (
@@ -184,7 +148,6 @@ Future<GlobalKey> _mount(
       ..selected = hidden
           ? WalletContextKind.passphrase
           : WalletContextKind.base,
-    qrAutoCloseService: _Qr(fail),
     oneTimeAddressVerificationService: _Verification(fail),
   );
   addTearDown(() {
@@ -435,7 +398,7 @@ void main() {
         find.ancestor(
           of: row,
           matching: find.byWidgetPredicate(
-            (w) => w is Opacity && w.opacity == .4,
+            (w) => w is AnimatedOpacity && w.opacity == .4,
           ),
         ),
         findsOneWidget,
@@ -471,7 +434,7 @@ void main() {
       find.descendant(
         of: find.byType(SettingsScreen),
         matching: find.byWidgetPredicate(
-          (w) => w is Opacity && w.opacity == .4,
+          (w) => w is AnimatedOpacity && w.opacity == .4,
         ),
       ),
       findsNothing,
@@ -590,7 +553,6 @@ void main() {
             VaultSemanticIds.settingsSecurityLog,
             VaultSemanticIds.settingsProtection,
             VaultSemanticIds.settingsAutoLock,
-            VaultSemanticIds.settingsQrAutoClose,
             VaultSemanticIds.settingsOneTimeAddressVerification,
             VaultSemanticIds.settingsOfflineUpdate,
             VaultSemanticIds.retirementEntry,
@@ -611,7 +573,7 @@ void main() {
                 final dim = find.descendant(
                   of: row,
                   matching: find.byWidgetPredicate(
-                    (w) => w is Opacity && w.opacity == .4,
+                    (w) => w is AnimatedOpacity && w.opacity == .4,
                   ),
                 );
                 expect(dim, findsOneWidget, reason: '$id must look disabled');
@@ -637,7 +599,15 @@ void main() {
             }
             expect(find.textContaining('Restarts on Mainnet'), findsNothing);
             if (hidden) {
-              expect(find.textContaining('Removes only'), findsNothing);
+              expect(
+                find.ancestor(
+                  of: find.textContaining('Removes only'),
+                  matching: find.byWidgetPredicate(
+                    (w) => w is AnimatedOpacity && w.opacity == 0,
+                  ),
+                ),
+                findsOneWidget,
+              );
               expect(reads, (0, 0, 0));
               expect(app.canViewRecoveryWords, isFalse);
               app.openPhraseView();
@@ -1190,7 +1160,9 @@ void main() {
               ),
             );
           }
-          final qr = vaultControl(VaultSemanticIds.settingsQrAutoClose);
+          final qr = vaultControl(
+            VaultSemanticIds.settingsOneTimeAddressVerification,
+          );
           await tester.ensureVisible(qr);
           await tester.pumpAndSettle();
           final toggle = tester.getRect(
@@ -1363,9 +1335,7 @@ void main() {
     );
   }
 
-  testWidgets('enlarged switch explanation keeps complete words', (
-    tester,
-  ) async {
+  testWidgets('enlarged passphrase label keeps complete words', (tester) async {
     final connections = ConnectionStateController(ConnectionFake())
       ..onLifecycle(AppLifecycleState.resumed);
     addTearDown(connections.dispose);
@@ -1376,7 +1346,6 @@ void main() {
       connections: connections,
       platform: TargetPlatform.android,
     );
-    final text = find.text(ShellCopy.appliesToNewQRExchanges);
     final phrase = tester.renderObject<RenderParagraph>(
       find.text('Show secret passphrase'),
     );
@@ -1390,23 +1359,6 @@ void main() {
         ),
       ),
       hasLength(1),
-    );
-    final paragraph = tester.renderObject<RenderParagraph>(text);
-    final offset = ShellCopy.appliesToNewQRExchanges.indexOf('exchanges');
-    expect(offset, greaterThanOrEqualTo(0));
-    expect(
-      paragraph.getBoxesForSelection(
-        TextSelection(baseOffset: offset, extentOffset: offset + 9),
-      ),
-      hasLength(1),
-    );
-    final control = find.descendant(
-      of: vaultControl(VaultSemanticIds.settingsQrAutoClose),
-      matching: find.byType(Switch),
-    );
-    expect(
-      tester.getTopLeft(control).dy,
-      greaterThanOrEqualTo(tester.getBottomLeft(text).dy),
     );
     expect(tester.takeException(), isNull);
   });
@@ -1790,7 +1742,7 @@ void main() {
                   : ['Security', 'Experimental']) {
             await _show(tester, title);
             await capture(title.toLowerCase());
-            if (state == 'unchecked') {
+            if (state == 'unchecked' && title == 'Experimental') {
               final card = _section(title);
               expect(
                 find.descendant(

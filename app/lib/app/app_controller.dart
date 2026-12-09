@@ -30,7 +30,6 @@ import '../core/native/native_support_diagnostic.dart';
 import '../features/settings/native/one_time_address_verification_client.dart';
 import '../core/native/privacy_event_client.dart';
 import '../core/native/word_display_contract.dart';
-import '../features/settings/native/qr_auto_close_client.dart';
 import '../features/settings/native/auto_lock_client.dart';
 import '../core/qr/qr_lifetime.dart';
 import '../features/recovery/native/phrase_view_client.dart';
@@ -50,7 +49,6 @@ import '../core/native/custody_fault.dart';
 import 'storage/vault_problem.dart';
 import 'navigation/app_state.dart';
 import '../core/native/private_operation.dart';
-import '../features/settings/state/qr_auto_close_controller.dart';
 import '../features/settings/state/auto_lock_controller.dart';
 import '../features/settings/state/one_time_address_verification_controller.dart';
 
@@ -386,7 +384,6 @@ class AppController extends ChangeNotifier {
     CredentialOperationRunner? credentialOperations,
     SecurityLogClient? securityLogService,
     SignerNetworkClient? networkService,
-    QrAutoCloseClient? qrAutoCloseService,
     AutoLockClient? autoLockService,
     OneTimeAddressVerificationClient? oneTimeAddressVerificationService,
     RecoveryClient? recoveryService,
@@ -413,9 +410,6 @@ class AppController extends ChangeNotifier {
            vaultService ??
            PlatformVaultClient(credentialOperations: credentialOperations),
        _network = networkService ?? PlatformSignerNetworkClient(),
-       qrAutoClose = QrAutoCloseController(
-         qrAutoCloseService ?? PlatformQrAutoCloseClient(),
-       ),
        autoLock = AutoLockController(
          autoLockService ?? PlatformAutoLockClient(),
        ),
@@ -493,8 +487,7 @@ class AppController extends ChangeNotifier {
     addListener(_recordHomeConnectionEvents);
     connections?.addListener(_connectionObservationChanged);
     signer.addListener(_forwardSignerChange);
-    qrAutoClose.addListener(_forwardQrPreferenceChange);
-    autoLock.addListener(_forwardQrPreferenceChange);
+    autoLock.addListener(_forwardAutoLockChange);
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
@@ -556,7 +549,6 @@ class AppController extends ChangeNotifier {
   }
 
   final VaultController signer;
-  final QrAutoCloseController qrAutoClose;
   final AutoLockController autoLock;
   final OneTimeAddressVerificationController oneTimeAddressVerification;
   late final AccountDisplayNameController accountNames;
@@ -1109,7 +1101,7 @@ class AppController extends ChangeNotifier {
     if (owner != null) _backgroundRetiredOwners.add(owner);
   }
 
-  void _forwardQrPreferenceChange() {
+  void _forwardAutoLockChange() {
     if (_disposed) return;
     _forwardAccountNameChange();
   }
@@ -1757,7 +1749,6 @@ class AppController extends ChangeNotifier {
       walletEntryBusy ||
       _capacityBusy ||
       networkBusy ||
-      qrAutoClose.changing ||
       autoLock.changing ||
       oneTimeAddressVerification.changing ||
       signer.busy ||
@@ -4024,7 +4015,6 @@ class AppController extends ChangeNotifier {
       _preparationSettingsVisit = null;
     }
     final cameraPermissionCover = _cameraPermissionOwnsPresentation;
-    qrAutoClose.onLifecycle(state);
     autoLock.onLifecycle(state);
     unified.onLifecycle(state, preservePermissionPrompt: cameraPermissionCover);
     requests.onLifecycle(
@@ -5230,20 +5220,6 @@ class AppController extends ChangeNotifier {
       recoveryMessage == AppMessage.remainingRequestsCancelled ||
       recoveryMessage == AppMessage.phraseScreenshotExposure;
 
-  Future<void> setQrAutoClose(bool value) async {
-    if (busy || section != AppSection.settings || stage != AppStage.shell) {
-      return;
-    }
-    final lease = _beginOperation(PrivateOperationKind.qrPreference);
-    if (lease == null) return;
-    try {
-      await qrAutoClose.set(value);
-    } finally {
-      _settleOperation(lease, PrivateCloseOutcome.released);
-      if (!_disposed) notifyListeners();
-    }
-  }
-
   Future<void> setAutoLock(AutoLockDelay value) async {
     if (!_active ||
         busy ||
@@ -5517,9 +5493,7 @@ class AppController extends ChangeNotifier {
     removeListener(_recordHomeConnectionEvents);
     connections?.removeListener(_connectionObservationChanged);
     signer.removeListener(_forwardSignerChange);
-    qrAutoClose.removeListener(_forwardQrPreferenceChange);
-    qrAutoClose.dispose();
-    autoLock.removeListener(_forwardQrPreferenceChange);
+    autoLock.removeListener(_forwardAutoLockChange);
     autoLock.dispose();
     oneTimeAddressVerification.removeListener(_forwardAccountNameChange);
     oneTimeAddressVerification.dispose();

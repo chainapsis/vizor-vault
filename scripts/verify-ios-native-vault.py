@@ -32,7 +32,6 @@ MINIMUM_SUITE_PASSES = {
     "PassphraseTests": 5,
     "PresentationPreferencesTests": 11,
     "PrivacyCoverAppearanceTests": 8,
-    "QrAutoClosePreferenceTransactionTests": 12,
     "QrCameraTeardownTests": 6,
     "QuizDisplayTests": 3,
     "RecoveryTests": 40,

@@ -165,11 +165,6 @@ class PhraseBeginResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
 
 
-class QrLifetimePolicyResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("lifetime_kind", ctypes.c_uint32),
-                ("revision", ctypes.c_uint64)]
-
-
 class ViewingInstallResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("install", Token)]
 
@@ -218,7 +213,8 @@ def main():
     assert public_symbols
     for symbol in sorted(public_symbols):
         assert hasattr(library, symbol), f"declared native ABI missing: {symbol}"
-    for retired in ('vault_custody_challenge', 'vault_custody_check_confirmation', 'vault_custody_confirm'):
+    for retired in ('vault_custody_challenge', 'vault_custody_check_confirmation', 'vault_custody_confirm',
+                    'vault_qr_lifetime_policy', 'vault_qr_lifetime_policy_set'):
         assert retired not in public_symbols and not hasattr(library, retired), retired
     library.vault_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_mobile_call.restype = Buffer
@@ -226,22 +222,6 @@ def main():
     library.vault_wallet_call.restype = FinishResult
     library.vault_mobile_free.argtypes = [Buffer]
     library.vault_mobile_free.restype = None
-    library.vault_qr_lifetime_policy.argtypes = []
-    library.vault_qr_lifetime_policy.restype = QrLifetimePolicyResult
-    library.vault_qr_lifetime_policy_set.argtypes = [ctypes.c_uint32]
-    library.vault_qr_lifetime_policy_set.restype = QrLifetimePolicyResult
-    assert ctypes.sizeof(QrLifetimePolicyResult) == 16
-    assert QrLifetimePolicyResult.revision.offset == 8
-    policy = library.vault_qr_lifetime_policy()
-    assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 1)
-    timed_policy = library.vault_qr_lifetime_policy_set(1)
-    assert (timed_policy.status, timed_policy.lifetime_kind, timed_policy.revision) == (0, 1, 2)
-    unchanged_policy = library.vault_qr_lifetime_policy_set(1)
-    assert unchanged_policy.revision == timed_policy.revision
-    invalid_policy = library.vault_qr_lifetime_policy_set(0)
-    assert (invalid_policy.status, invalid_policy.lifetime_kind, invalid_policy.revision) == (1, 0, 0)
-    policy = library.vault_qr_lifetime_policy_set(2)
-    assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 3)
     library.vault_native_cancel_handle.argtypes = [Token]
     library.vault_native_cancel_handle.restype = ctypes.c_uint32
     for name in ("vault_custody_dictionary",):

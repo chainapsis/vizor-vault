@@ -37,10 +37,7 @@ pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
-pub use qr_lifetime::{
-    VaultQrLifetimeLeaseResult, VaultQrLifetimePolicyResult, vault_qr_lifetime_policy,
-    vault_qr_lifetime_policy_set,
-};
+pub use qr_lifetime::VaultQrLifetimeLeaseResult;
 pub use round_abi::{
     VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
     VaultRoundHiddenAcknowledgeResult, VaultRoundHiddenResult, VaultRoundLeaseResult,
@@ -199,7 +196,7 @@ pub(crate) struct ProcessOwnerTestGuard {
 
 #[cfg(test)]
 fn reset_process_owner_for_test() {
-    qr_lifetime::reset_for_test();
+    qr_lifetime::finite_captures_for_test(false);
     one_time_policy::reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner

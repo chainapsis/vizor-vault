@@ -59,61 +59,32 @@ revocation cannot hide a successor.
 
 ## QR presentation lifetime
 
-**Close QR screens automatically** is native-authoritative, app-wide, OFF by
-default and independent of vault/network/hidden context. It survives ordinary
-wallet removal. OFF captures Untimed; ON captures the original monotonic 120s
-scan/address/account-reveal or signing-round deadline. Untimed has no countdown;
-timed review/response countdown appears only in the last minute.
+QR screens stay open until Done, Cancel, Back, Lock, background, replacement
+or process death retires their exact owner. Elapsed display time does not close
+an exchange. Review and QR display retain no seed or spending key.
 
-Changes affect new logical exchanges only. Retained responses and dependent
-continuations keep their captured policy/deadline. Redisplay, retries, privacy
-cover and frames cannot renew it or revive an expired owner. Done, Cancel, Back,
-background, replacement and process death retire the exact request/round through
-cleanup and hidden-frame barriers before another private operation. Home offers
-no completion notice or response redisplay. Untimed still owns the open flow.
-Intermediate-response redisplay after expiry remains deferred; do not add a
-separate display timer or revive authority when confirming abandonment.
+Retained responses, replay and dependent continuations preserve exact request,
+round and account bindings. Complete final-candidate classification selects the
+original replay or fresh replacement owner before ready/hidden publication.
+The temporary intake role never reaches review, response or protected action.
+No closed, expired or retired owner can be revived by redisplay, retry, privacy
+cover or frame activity. Cleanup and hidden-frame barriers settle before another
+private operation. Home offers no completion notice or response redisplay.
 
-For a retained final response, replay or distinct round-zero replacement may
-start only while the request screen owns the flow. Native captures both the
-original lifetime and fresh scan-admission lifetime. Temporary final-candidate
-intake uses their union: Untimed if either is Untimed, otherwise the later
-original deadline. Only native sets this role (`frame_state=4`, local
-`stagedFinalCandidate:true`). Complete classification selects the original
-replay lifetime or fresh replacement lifetime before ready/hidden publication;
-the union never reaches review, response or protected action. Local outcomes are
-1 ordinary/successor, 2 replay and 3 replaced. Expiry of one candidate cannot
-expire the other, rollback/replay cannot revive a predecessor, and an old
-Untimed response cannot extend a fresh Timed request. Nonfinal successor intake
-uses only its predecessor's lifetime.
+Local replies encode `lifetime:{kind:"untimed"}` with C/JNI tag 2 and zero
+remaining time. Reassemblers use monotonic elapsed time from one epoch and
+reject regression in untimed mode. Transaction expiry and all fragment,
+attempt, allocation and action caps remain independent.
 
-Local replies encode exactly `lifetime:{kind:"untimed"}` or
-`lifetime:{kind:"timed",remainingMs:<positive bounded integer>}`. C/JNI tags
-are 1 timed and 2 untimed; zero padding with tag 2 is not expiry. Reassemblers
-use actual monotonic elapsed time from one epoch and reject regression in both
-`new()` (Timed) and explicit `new_untimed()` modes. Transaction expiry and all
-fragment, attempt, allocation and action caps remain independent.
-
-Preference ON/OFF commits use exact native write/readback without authentication
-or custody read. Failure displays authoritative native state; retry reads it.
-The backup-excluded canonical ON record has verified absence = OFF. Invalid or
-unreadable storage means conservative ON plus presentation retry, not custody
-corruption. OFF commits at exact removal. Postcommit directory-sync failure is
-committed with uncertain durability, not unchanged; ON recovery after power loss
-is allowed. Do not add rollback or a journal; follow the
-[current-contract policy](SECURITY.md#current-contract).
-
-Protected read/authentication/signing actions keep a finite 120s cap, tightened
-by a timed parent. Setup, recovery/passphrase input and cleanup budgets follow
-the [security contract](SECURITY.md#optional-qr-auto-close-boundary). Review and
-QR display retain no seed or spending key.
+Protected read/authentication/signing actions keep a finite 120s cap. Setup,
+recovery/passphrase input and cleanup budgets follow the
+[security contract](SECURITY.md#qr-presentation-and-protected-actions).
 
 Request scanning, response QR and account QR keep the screen awake for their
 visible presentation ownership, independently of user input or elapsed idle
 time. Scan adoption transfers that grant only to a still-scanning request;
 rendered-hidden review handoff releases it. Dismissal, Lock and background
-release the exact presentation grants. This does not renew the captured QR
-auto-close lifetime or the protected approval-to-signing action deadline.
+release the exact presentation grants. This does not renew the protected approval-to-signing action deadline.
 
 ## Plain receive-address scan
 
@@ -150,7 +121,7 @@ caps, not measured device capacity; do not raise them from fixture success.
 | Ingest attempts, including duplicates | 2,048 | 512 |
 | Cumulative UR text | 2 MiB | 512 KiB |
 | Envelope / signer PCZT | 70 KiB / 64 KiB aggregate | 70 KiB / 64 KiB where applicable |
-| QR lifetime | Untimed; original 120s if auto-close ON | Untimed; original 120s if auto-close ON |
+| QR lifetime | Untimed | Untimed |
 
 Native scan results and one-member review are capped at 128 KiB; round review
 at 256 KiB. Reject oversized/non-ASCII input before Rust parsing and enforce

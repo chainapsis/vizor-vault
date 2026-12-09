@@ -98,42 +98,7 @@ internal object PresentationRequest {
 
 internal class VaultPresentationStorageException : Exception()
 
-internal enum class QrAutoClosePolicy { UNTIMED, TIMED }
-
-internal data class QrAutoClosePreferenceObservation(
-    val policy: QrAutoClosePolicy,
-    val retryRequired: Boolean,
-) {
-    val enabled: Boolean get() = policy == QrAutoClosePolicy.TIMED
-
-    companion object {
-        val OFF = QrAutoClosePreferenceObservation(QrAutoClosePolicy.UNTIMED, false)
-        val ON = QrAutoClosePreferenceObservation(QrAutoClosePolicy.TIMED, false)
-        val UNAVAILABLE = QrAutoClosePreferenceObservation(QrAutoClosePolicy.TIMED, true)
-    }
-}
-
-internal enum class QrAutoCloseCommitDurability { CONFIRMED, UNCERTAIN }
-
-internal sealed interface QrAutoClosePreferenceCommit {
-    val observation: QrAutoClosePreferenceObservation
-
-    data class Committed(
-        override val observation: QrAutoClosePreferenceObservation,
-        val durability: QrAutoCloseCommitDurability,
-    ) : QrAutoClosePreferenceCommit
-
-    data class Unchanged(
-        override val observation: QrAutoClosePreferenceObservation,
-    ) : QrAutoClosePreferenceCommit
-
-    data class Unresolved(
-        override val observation: QrAutoClosePreferenceObservation =
-            QrAutoClosePreferenceObservation.UNAVAILABLE,
-    ) : QrAutoClosePreferenceCommit
-}
-
-internal enum class QrAutoCloseStoreFaultPoint { BEFORE_UNLINK, AFTER_UNLINK, BEFORE_DIRECTORY_SYNC }
+internal enum class PresentationCommitDurability { CONFIRMED, UNCERTAIN }
 
 internal enum class OneTimeAddressVerificationStoreFaultPoint {
     BEFORE_PENDING_RENAME,
@@ -151,14 +116,12 @@ internal object VaultSetupMonth {
         value.matches(Regex("^[0-9]{4}-(0[1-9]|1[0-2])$")) && value.substring(0, 4).toInt() in 1..9999
 }
 
-/** App-wide QR and address-verification policies, independent of wallet metadata. */
+/** App-wide presentation and address-verification policies, independent of wallet metadata. */
 internal class AndroidVaultPresentationStore(
     private val directory: Path,
-    private val qrFault: (QrAutoCloseStoreFaultPoint) -> Unit = {},
     private val oneTimeAddressVerificationFault: (OneTimeAddressVerificationStoreFaultPoint) -> Unit = {},
     private val deleteIfExists: (Path) -> Boolean = Files::deleteIfExists,
-) : QrAutoClosePreferenceStore {
-    private val qrAutoClosePath = directory.resolve("qr-auto-close.v1")
+) {
     private val autoLockPath = directory.resolve("auto-lock.v1")
     private val oneTimeAddressVerificationPath = directory.resolve("one-time-address-verification")
     private val oneTimeAddressVerificationPendingPath =
@@ -244,7 +207,7 @@ internal class AndroidVaultPresentationStore(
     }
 
     @Synchronized
-    fun commitOneTimeAddressVerificationMutation(): QrAutoCloseCommitDurability {
+    fun commitOneTimeAddressVerificationMutation(): PresentationCommitDurability {
         if (!hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
         var unlinked = false
         return try {
@@ -262,9 +225,9 @@ internal class AndroidVaultPresentationStore(
                 OneTimeAddressVerificationStoreFaultPoint.BEFORE_COMMIT_DIRECTORY_SYNC,
             )
             syncDirectory()
-            QrAutoCloseCommitDurability.CONFIRMED
+            PresentationCommitDurability.CONFIRMED
         } catch (_: Exception) {
-            if (unlinked || pendingMarkerIsAbsent()) QrAutoCloseCommitDurability.UNCERTAIN
+            if (unlinked || pendingMarkerIsAbsent()) PresentationCommitDurability.UNCERTAIN
             else throw VaultPresentationStorageException()
         }
     }
@@ -344,108 +307,6 @@ internal class AndroidVaultPresentationStore(
         }
     }
 
-    @Synchronized
-    override fun readQrAutoClosePreference(): QrAutoClosePreferenceObservation = when (readQrAutoCloseRaw()) {
-        QrAutoCloseRaw.ABSENT -> QrAutoClosePreferenceObservation.OFF
-        QrAutoCloseRaw.CANONICAL_ON -> QrAutoClosePreferenceObservation.ON
-        QrAutoCloseRaw.UNAVAILABLE -> QrAutoClosePreferenceObservation.UNAVAILABLE
-    }
-
-    @Synchronized
-    override fun enableQrAutoClose(): QrAutoClosePreferenceCommit {
-        if (readQrAutoCloseRaw() == QrAutoCloseRaw.CANONICAL_ON) {
-            return QrAutoClosePreferenceCommit.Unchanged(QrAutoClosePreferenceObservation.ON)
-        }
-        return try {
-            writeAtomically(qrAutoClosePath, QR_AUTO_CLOSE_ON.copyOf())
-            QrAutoClosePreferenceCommit.Committed(
-                QrAutoClosePreferenceObservation.ON,
-                QrAutoCloseCommitDurability.CONFIRMED,
-            )
-        } catch (_: Exception) {
-            when (readQrAutoCloseRaw()) {
-                QrAutoCloseRaw.CANONICAL_ON -> QrAutoClosePreferenceCommit.Committed(
-                    QrAutoClosePreferenceObservation.ON,
-                    QrAutoCloseCommitDurability.UNCERTAIN,
-                )
-                QrAutoCloseRaw.ABSENT ->
-                    QrAutoClosePreferenceCommit.Unchanged(QrAutoClosePreferenceObservation.OFF)
-                QrAutoCloseRaw.UNAVAILABLE -> QrAutoClosePreferenceCommit.Unresolved()
-            }
-        }
-    }
-
-    @Synchronized
-    override fun disableQrAutoClose(): QrAutoClosePreferenceCommit {
-        when (readQrAutoCloseRaw()) {
-            QrAutoCloseRaw.ABSENT ->
-                return QrAutoClosePreferenceCommit.Unchanged(QrAutoClosePreferenceObservation.OFF)
-            QrAutoCloseRaw.UNAVAILABLE -> return QrAutoClosePreferenceCommit.Unresolved()
-            QrAutoCloseRaw.CANONICAL_ON -> Unit
-        }
-        return try {
-            validateDirectoryForQrPreference()
-            qrFault(QrAutoCloseStoreFaultPoint.BEFORE_UNLINK)
-            if (!deleteIfExists(qrAutoClosePath)) return resolveQrDisableFailure()
-            qrFault(QrAutoCloseStoreFaultPoint.AFTER_UNLINK)
-            qrFault(QrAutoCloseStoreFaultPoint.BEFORE_DIRECTORY_SYNC)
-            syncDirectory()
-            QrAutoClosePreferenceCommit.Committed(
-                QrAutoClosePreferenceObservation.OFF,
-                QrAutoCloseCommitDurability.CONFIRMED,
-            )
-        } catch (_: Exception) {
-            resolveQrDisableFailure()
-        }
-    }
-
-    private fun resolveQrDisableFailure(): QrAutoClosePreferenceCommit = when (readQrAutoCloseRaw()) {
-        QrAutoCloseRaw.ABSENT -> QrAutoClosePreferenceCommit.Committed(
-            QrAutoClosePreferenceObservation(QrAutoClosePolicy.UNTIMED, true),
-            QrAutoCloseCommitDurability.UNCERTAIN,
-        )
-        QrAutoCloseRaw.CANONICAL_ON ->
-            QrAutoClosePreferenceCommit.Unchanged(QrAutoClosePreferenceObservation.ON)
-        QrAutoCloseRaw.UNAVAILABLE -> QrAutoClosePreferenceCommit.Unresolved()
-    }
-
-    private fun validateDirectoryForQrPreference() {
-        val attributes = try {
-            Files.readAttributes(directory, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        }
-        if (!attributes.isDirectory || Files.isSymbolicLink(directory)) throw VaultPresentationStorageException()
-    }
-
-    private fun readQrAutoCloseRaw(): QrAutoCloseRaw {
-        val attributes = try {
-            Files.readAttributes(qrAutoClosePath, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        } catch (_: NoSuchFileException) {
-            return QrAutoCloseRaw.ABSENT
-        } catch (_: Exception) {
-            return QrAutoCloseRaw.UNAVAILABLE
-        }
-        if (!attributes.isRegularFile || attributes.size() != QR_AUTO_CLOSE_ON.size.toLong() ||
-            Files.isSymbolicLink(qrAutoClosePath)) return QrAutoCloseRaw.UNAVAILABLE
-        return try {
-            val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-            Files.newByteChannel(qrAutoClosePath, options).use { channel ->
-                val buffer = ByteBuffer.allocate(QR_AUTO_CLOSE_ON.size + 1)
-                while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
-                buffer.flip()
-                if (buffer.remaining() != QR_AUTO_CLOSE_ON.size) return QrAutoCloseRaw.UNAVAILABLE
-                val bytes = ByteArray(buffer.remaining()).also(buffer::get)
-                if (bytes.contentEquals(QR_AUTO_CLOSE_ON)) QrAutoCloseRaw.CANONICAL_ON
-                else QrAutoCloseRaw.UNAVAILABLE
-            }
-        } catch (_: NoSuchFileException) {
-            QrAutoCloseRaw.ABSENT
-        } catch (_: Exception) {
-            QrAutoCloseRaw.UNAVAILABLE
-        }
-    }
-
     private fun writeAtomically(
         path: Path,
         bytes: ByteArray,
@@ -485,10 +346,7 @@ internal class AndroidVaultPresentationStore(
         java.nio.channels.FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
     }
 
-    private enum class QrAutoCloseRaw { ABSENT, CANONICAL_ON, UNAVAILABLE }
-
     private companion object {
-        val QR_AUTO_CLOSE_ON = "VZQRAUTO1".toByteArray(StandardCharsets.US_ASCII)
         val ONE_TIME_ADDRESS_VERIFICATION_PENDING =
             "VZOTAVP1".toByteArray(StandardCharsets.US_ASCII)
     }

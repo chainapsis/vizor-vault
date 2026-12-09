@@ -302,16 +302,12 @@ open class MainActivity : FlutterActivity() {
             },
             rustAdmission,
             { isForeground && !custodyFault && !custodyBusy && nativeScope == null &&
-                !cameraAdmissions.hasOwner && sharedDisplayId == null &&
-                qrPreferenceRequestId == null },
+                !cameraAdmissions.hasOwner && sharedDisplayId == null },
             state = oneTimeVerificationProcessState,
             nativeSet = NativeBridge::oneTimeAddressVerificationPolicySet,
         )
     }
 
-    private var qrPreferenceEpoch = 1L
-    private var qrPreferenceRequestId: String? = null
-    private var qrPreferencePolicyReady = false
     private var screenOffReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -482,28 +478,7 @@ open class MainActivity : FlutterActivity() {
         recoveryOwner?.interrupt()
         wordDisplay?.interrupt()
         extraWordInput?.close()
-        if (qrPreferenceRequestId != null) {
-            qrPreferenceEpoch += 1
-            qrAutoClose.cancelAll()
-        }
-    }
-    private val qrAutoClose by lazy {
-        QrAutoClosePreferenceTransactionCoordinator(
-            store = presentationStore,
-            main = AndroidQrAutoCloseMainExecutor(),
-            isIntentCurrent = { intent ->
-                qrPreferenceRequestId == intent.id && qrPreferenceEpoch == intent.foregroundEpoch &&
-                    screenIsInteractive() && isForeground
-            },
-            publish = { publication ->
-                rustAdmission.transition {
-                    val bytes = NativeBridge.qrLifetimePolicySet(if (publication.enabled) 1 else 2)
-                    val packet = java.nio.ByteBuffer.wrap(bytes)
-                    qrPreferencePolicyReady = bytes.size == 16 && packet.int == 0 &&
-                        packet.int == if (publication.enabled) 1 else 2
-                }
-            },
-        )
+
     }
     private val idlePreferences = AndroidIdlePreferenceController(
         { window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
@@ -795,7 +770,6 @@ open class MainActivity : FlutterActivity() {
     private var accountChannel: MethodChannel? = null
     private val securityLogObserver by lazy { AndroidWalletSecurityLogObserver(this) }
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var accountExpiry: Runnable? = null
     private var addressPrivacyId: String? = null
     private var unifiedPrivacyId: String? = null
     private val custodyFault get() = currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
@@ -2050,7 +2024,6 @@ open class MainActivity : FlutterActivity() {
         return true
     }
 
-
     internal open fun handleFixtureChannelCall(
         call: MethodCall,
         result: MethodChannel.Result,
@@ -2129,7 +2102,6 @@ open class MainActivity : FlutterActivity() {
         homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger)
         keyboardFrame?.dispose()
         keyboardFrame = KeyboardFrame(this, flutterEngine.dartExecutor.binaryMessenger)
-        qrAutoClose.read()
         oneTimeVerification.bootstrap()
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
@@ -2186,16 +2158,6 @@ open class MainActivity : FlutterActivity() {
                     }
                     return@setMethodCallHandler
                 }
-                if (!qrPreferencePolicyReady && call.method in setOf(
-                        "startUnifiedScan", "startSigningScan", "startVaultAddressScan", "revealAccount", "revealReceiveAddress")) {
-                    result.error("qr_preference_unavailable", "Check the QR setting before trying again.", null)
-                    return@setMethodCallHandler
-                }
-                if (qrPreferenceRequestId != null && call.method !in setOf(
-                        "qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion")) {
-                    result.error("vault_busy", "Finish changing the QR setting first.", null)
-                    return@setMethodCallHandler
-                }
                 if (handleOneTimeVerificationCall(call, result)) return@setMethodCallHandler
                 if (!oneTimeVerification.bootstrap() &&
                     (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress"))) {
@@ -2204,7 +2166,6 @@ open class MainActivity : FlutterActivity() {
                 }
                 if (handleFixtureChannelCall(call, result)) return@setMethodCallHandler
                 if (handleWalletAvatar(call, result)) return@setMethodCallHandler
-                if (handleQrPreferenceCall(call, result)) return@setMethodCallHandler
                 if (call.method == "readVaultUnlockSettings") {
                     if (call.arguments != null || !isForeground || custodyUnavailable) {
                         result.error("vault_busy", "Unlock settings are unavailable now.", null)
@@ -2381,8 +2342,6 @@ open class MainActivity : FlutterActivity() {
                             accountObservation?.close()
                             qrPresentation.revoke(id)
                             accountDisplayId = null
-                            accountExpiry?.let(accountHandler::removeCallbacks)
-                            accountExpiry = null
                             appPrivacyCover.reconsiderSafety()
                             finishScope(ScopeKind.ACCOUNT, id, true) { result.success(mapOf("version" to 1, "status" to "closed")) }
                         } else if (accountRevealId != id) result.success(mapOf("version" to 1, "status" to "absent"))
@@ -2831,7 +2790,6 @@ open class MainActivity : FlutterActivity() {
                 beforePublish = {
                     accountRevealId = null
                     accountDisplayId = id
-                    if (lifetime is AndroidQrLifetime.Timed) expireAccountDisplay(id, lifetime.deadline)
                 },
                 channelFailure = {
                     scope.owner.block()
@@ -2854,18 +2812,6 @@ open class MainActivity : FlutterActivity() {
     private fun revokeScan(kind: String, id: String, userCancelled: Boolean) {
         coverReviewDisplay(userCancelled)
         accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to kind, "id" to id))
-    }
-
-    private fun expireAccountDisplay(id: String, deadline: Long) {
-        val expiry = Runnable {
-            if (accountDisplayId == id) {
-                qrPresentation.revoke(id)
-                coverAccountDisplay()
-                accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
-            }
-        }
-        accountExpiry = expiry
-        accountHandler.postDelayed(expiry, (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
     }
 
     override fun onStart() {
@@ -2966,8 +2912,6 @@ open class MainActivity : FlutterActivity() {
         cameraPermission.background()
         vaultInspectEpoch += 1
         frozenPreview.clearAll()
-        qrPreferenceEpoch += 1
-        qrAutoClose.cancelAll()
         walletFlow?.close()
         super.onUserLeaveHint()
     }
@@ -2991,14 +2935,10 @@ open class MainActivity : FlutterActivity() {
             unregisterReceiver(screenOffReceiver)
             screenOffReceiverRegistered = false
         }
-        qrPreferenceEpoch += 1
-        qrAutoClose.cancelAll()
         if (autoLockOwner?.detach(this) != false) lockWalletForLifecycle()
         autoLockOwner = null
         walletFlow?.close()
         qrPresentation.revokeAll()
-        accountExpiry?.let(accountHandler::removeCallbacks)
-        accountExpiry = null
         interruptSetupFlow()
         recoveryOwner?.interrupt()
         if (!isChangingConfigurations) pendingSetupInterruption = null
@@ -3017,11 +2957,6 @@ open class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun qrPreferenceResponse(value: QrAutoClosePolicyPublication): Map<String, Any> = mapOf(
-        "version" to 1, "enabled" to value.enabled, "revision" to value.revision,
-        "retryRequired" to value.retryRequired,
-    )
-
     private fun handleOneTimeVerificationCall(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (call.method !in setOf("oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet")) return false
         val fields = call.arguments as? Map<*, *>
@@ -3038,47 +2973,6 @@ open class MainActivity : FlutterActivity() {
             result.success(mapOf("version" to 1, "enabled" to enabled))
         } catch (failure: VaultFailure) {
             result.error(vaultChannelCode(failure.code), "Check the experimental setting before trying again.", null)
-        }
-        return true
-    }
-
-    private fun handleQrPreferenceCall(call: MethodCall, result: MethodChannel.Result): Boolean {
-        when (call.method) {
-            "qrAutoCloseRead" -> {
-                if (PresentationRequest.read(call.arguments)) result.success(qrPreferenceResponse(qrAutoClose.read()))
-                else result.error("invalid_argument", "Invalid QR setting read.", null)
-            }
-            "qrAutoCloseSet" -> {
-                val fields = call.arguments as? Map<*, *>
-                val id = fields?.get("id") as? String
-                val enabled = fields?.get("enabled") as? Boolean
-                val revision = fields?.get("expectedRevision").let { value ->
-                    when (value) { is Int -> value.toLong(); is Long -> value; else -> null }
-                }
-                if (fields?.keys != setOf("version", "id", "enabled", "expectedRevision") ||
-                    fields["version"] != 1 || id == null || !id.matches(Regex("^[0-9a-f]{64}$")) ||
-                    enabled == null || revision == null || revision < 0 || !isForeground ||
-                    (qrPreferenceRequestId != null && qrPreferenceRequestId != id) ||
-                    cameraAdmissions.hasOwner || nativeVault.isBusy || recoveryOwner != null ||
-                    wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountDisplayId != null ||
-                    sharedDisplayId != null) {
-                    result.error("qr_preference_unavailable", "The QR setting is unavailable now.", null)
-                } else {
-                    qrPreferenceRequestId = id
-                    qrAutoClose.set(id, enabled, revision, qrPreferenceEpoch) { outcome ->
-                        if (qrPreferenceRequestId == id) qrPreferenceRequestId = null
-                        result.success(qrPreferenceResponse(outcome.publication) + mapOf(
-                            "id" to id, "outcome" to outcome.outcome.name.lowercase(java.util.Locale.ROOT),
-                        ))
-                    }
-                }
-            }
-            "qrAutoCloseCancel" -> {
-                val id = VaultReviewScanRequest.parse(call.arguments)
-                if (id == null) result.error("invalid_argument", "Invalid QR setting cancellation.", null)
-                else result.success(mapOf("version" to 1, "status" to qrAutoClose.cancel(id).name.lowercase(java.util.Locale.ROOT)))
-            }
-            else -> return false
         }
         return true
     }

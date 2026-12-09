@@ -567,7 +567,6 @@ private final class FakeEffects: IOSQrPresentationEffects {
   func end(_ snapshot: Snapshot) { ends += 1 }
 }
 
-
 private final class OneTimeAddressVerificationTestStore: IOSOneTimeAddressVerificationPreferenceStoring {
   var enabled = false
   var readFails = false
@@ -865,7 +864,6 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
   }
 }
 
-
 extension PresentationPreferencesTests {
   func testQrOwnersStayAwakeWithoutAnActivityClockAndRestoreOnDismissal() {
     for owner in ["scan:request", "qr:response", "qr:account"] {
@@ -1014,7 +1012,7 @@ final class SecurityLogTests: XCTestCase {
     store.record(walletID: a, kind: .created, session: session, current: { true })
     let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
     let before = try Data(contentsOf: file)
-    for method in ["finishSharedSpend", "qrAutoCloseSet", "vaultPresentationWrite", "configureVaultBiometrics"] {
+    for method in ["finishSharedSpend", "vaultPresentationWrite", "configureVaultBiometrics"] {
       let result: [String: Any] = ["phase": "response", "status": "configured", "version": 2,
         "session": session, "outcome": "committed", "enabled": true, "retryRequired": false]
       let kind = IOSSecurityLogSource.event(method: method, arguments: ["enabled": true], response: result, eligibleAtStart: false)
@@ -1063,10 +1061,6 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertNil(event("configureVaultBiometrics", "cancelled"))
     XCTAssertEqual(event("launchVaultPasscodeChange", "changed"), .settings)
     XCTAssertNil(event("launchVaultPasscodeChange", "cancelled"))
-    for outcome in ["committed", "cancelled", "unresolved", "unchanged"] {
-      XCTAssertEqual(IOSSecurityLogSource.event(method: "qrAutoCloseSet", arguments: ["enabled": true], response:
-        ["outcome": outcome, "enabled": true, "retryRequired": false]), outcome == "committed" ? .settings : nil)
-    }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: false), .settings)
     XCTAssertNil(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: true))
   }

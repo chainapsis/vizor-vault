@@ -372,8 +372,8 @@ void main() {
       );
       expect(dispatch, greaterThanOrEqualTo(0));
       for (final gate in [
-        'if (!qrPreferencePolicyReady',
-        'if (qrPreferenceRequestId != null',
+        'if (handleOneTimeVerificationCall',
+        'if (!oneTimeVerification.bootstrap()',
       ]) {
         expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
       }

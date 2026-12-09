@@ -13,8 +13,6 @@ internal object NativeBridge {
     external fun urMessageType(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
-    external fun qrLifetimePolicy(): ByteArray
-    external fun qrLifetimePolicySet(kind: Int): ByteArray
     external fun oneTimeAddressVerificationPolicySet(enabled: Int): Int
     external fun networkState(): ByteArray
     external fun networkWalletRemoved(): Int

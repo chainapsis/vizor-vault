@@ -111,14 +111,6 @@ void main() {
               'supportedNetworkUpgrade': 'public upgrade',
             };
           }
-          if (call.method == 'qrAutoCloseRead') {
-            return {
-              'version': 1,
-              'enabled': false,
-              'revision': 1,
-              'retryRequired': false,
-            };
-          }
           throw MissingPluginException(call.method);
         });
         final names = EditorStore()

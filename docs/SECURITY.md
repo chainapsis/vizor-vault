@@ -93,7 +93,7 @@ and hidden passphrase contexts under their existing cleanup/drain rules; no
 protected action, input or approval resumes automatically. Grace delays only
 selection locking, never private-operation retirement. Explicit Lock, removal,
 selection replacement, capture-policy failure and storage faults still lock
-immediately. Keep protected-action deadlines and QR auto-close independent.
+immediately. Keep protected-action deadlines independent of QR presentation time.
 
 The native single writer commits every mutation through a temporary file,
 `fsync`, atomic replacement, directory `fsync` and exact readback before Rust
@@ -828,17 +828,16 @@ reassembly, decoding, parsing, action execution and rendering. Request IDs and
 checksums are transport bindings, not peer authentication. Vizor must verify
 the signed response against its original PCZT and all scoped key relations.
 
-### Optional QR auto-close boundary
+### QR presentation and protected actions
 
 Image ownership and capture/hidden acknowledgements follow the
 [native scan presentation handoff](QR_TRANSPORT.md#native-scan-presentation-handoff).
 
-QR auto-close is one native app-wide preference, OFF by default. A captured
-Untimed/Timed policy remains fixed across retained responses and dependent
-continuation; Settings affects only new exchanges. Changing either direction
-uses exact native commit/readback, requires no authentication and reads no
-custody material. Untimed review/display retains no seed or spending key.
-Protected reads, authentication and signing keep a 120-second action cap.
+QR presentation does not expire with elapsed time and has no auto-close
+preference. Explicit exit, background, replacement and privacy revocation still
+retire the exact owner through cleanup and hidden-frame acknowledgement.
+Untimed review/display retains no seed or spending key. Protected reads,
+authentication and signing keep a 120-second action cap.
 Recovery/passphrase input, authentication-retry-ready state and successful
 phrase display have no app timer, but their protected actions and cleanup
 budgets remain finite. Follow [QR presentation lifetime](QR_TRANSPORT.md#qr-presentation-lifetime).
