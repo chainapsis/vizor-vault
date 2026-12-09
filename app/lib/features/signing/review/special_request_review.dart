@@ -173,6 +173,8 @@ class SpecialRequestReview extends StatelessWidget {
       if (!compact) KindRow(shielding ? 'Shielding' : 'Migration'),
       DetailRow(
         label: 'Moves',
+        mergeSemantics: false,
+        spacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         valueContent: ReviewPoolFlow(
           reviews: round.members.map((member) => member.review.review).toList(),
@@ -208,7 +210,11 @@ class SpecialRequestReview extends StatelessWidget {
         ),
       ] else ...[
         DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
-        if (round.feeAboveStandard) const NetworkFeeWarning(),
+        if (round.feeAboveStandard)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: NetworkFeeWarning(),
+          ),
         DetailRow(label: 'Stays in', value: walletName),
       ],
       if (round.members.any((member) => member.review.review.expiryHeight == 0))

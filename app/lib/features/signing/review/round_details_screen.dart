@@ -3,20 +3,18 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/vault_sheet.dart';
-import '../../../core/design/widgets/task_components.dart'
-    show VaultInlineDetails;
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
 import 'review_route.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
 import 'owned_move_presentation.dart';
+import 'review_pool_flow.dart';
+import 'review_decision_facts.dart';
 
 /// Read-only groups over the same immutable round and bound detail callback.
 class RoundDetailsScreen extends StatelessWidget {
@@ -24,7 +22,6 @@ class RoundDetailsScreen extends StatelessWidget {
     super.key,
     required this.round,
     required this.walletName,
-    required this.technicalDetails,
     required this.onBack,
     this.fromBatchSummary = false,
     this.isPassphraseWallet = false,
@@ -32,7 +29,6 @@ class RoundDetailsScreen extends StatelessWidget {
 
   final NativeSigningRoundReview round;
   final String walletName;
-  final Widget technicalDetails;
   final VoidCallback onBack;
   final bool fromBatchSummary, isPassphraseWallet;
 
@@ -97,7 +93,6 @@ class RoundDetailsScreen extends StatelessWidget {
       content: [
         Section(
           children: [
-            if (owned) const KindRow(ScreenCopy.move),
             DetailRow(
               label: ScreenCopy.signingWith,
               valueContent: ReviewSigningAccountValue(
@@ -160,6 +155,16 @@ class RoundDetailsScreen extends StatelessWidget {
             ],
           ),
         ] else ...[
+          Section(
+            label: 'Pools',
+            children: [
+              Padding(
+                padding: EdgeInsets.all(16),
+                child: ReviewPoolFlow(reviews: spends.toList()),
+              ),
+            ],
+          ),
+          sectionGap,
           if (!owned && (privacy != null || publicSource || crossPool)) ...[
             Note(
               privacy ??
@@ -178,8 +183,19 @@ class RoundDetailsScreen extends StatelessWidget {
                     label: ScreenCopy.toRecipients,
                     value: formatZat(round.externalOutgoingZat),
                   ),
-                DetailRow(label: 'Total fees', value: formatZat(round.feeZat)),
-                if (round.feeAboveStandard) const NetworkFeeWarning(),
+                Column(
+                  children: [
+                    DetailRow(
+                      label: 'Total fees',
+                      value: formatZat(round.feeZat),
+                    ),
+                    if (round.feeAboveStandard)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 16),
+                        child: NetworkFeeWarning(),
+                      ),
+                  ],
+                ),
                 VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.reviewTotalDebit,
                   child: DetailRow(
@@ -191,31 +207,39 @@ class RoundDetailsScreen extends StatelessWidget {
               ],
             ),
           if (!owned && round.changeIndexUnusual)
-            const ChangeIndexUnusualWarning(),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: ChangeIndexUnusualWarning(),
+            ),
           if (!owned) sectionGap,
           for (final (index, member) in round.members.indexed) ...[
             Section(
               label: ScreenCopy.transactionOf(index + 1, round.members.length),
               footer: !owned || index == round.members.length - 1
-                  ? ScreenCopy.offlineChainLimit
+                  ? '${ScreenCopy.offlineChainLimit}${(owned ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? ' ${ScreenCopy.scheduleDetail}' : ''}'
                   : null,
               children: [
-                for (final output in destinations(member))
-                  DetailRow(
-                    label: output.role != SpendOutputRole.externalPayment
-                        ? ScreenCopy.verifiedThisAccount
-                        : output.pool == SpendPool.transparent
-                        ? ScreenCopy.transparentAddress
-                        : ScreenCopy.shieldedAddress,
-                    value: formatZat(output.amountZat),
-                    below: AddressBlock(output.address),
-                  ),
-                DetailRow(
-                  label: 'Tx fee',
-                  value: formatZat(member.review.review.feeZat),
+                ...reviewOutputRows(
+                  member.review.review,
+                  move: owned,
+                  isIntermediate: (output) =>
+                      round.isIntermediateOutput(member.globalOrdinal, output),
                 ),
-                if (member.review.review.feeAboveStandard)
-                  const NetworkFeeWarning(),
+                Column(
+                  children: [
+                    DetailRow(
+                      label: 'Tx fee',
+                      value: formatZat(member.review.review.feeZat),
+                    ),
+                    if (member.review.review.feeAboveStandard)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 16),
+                        child: NetworkFeeWarning(),
+                      ),
+                  ],
+                ),
+                ...reviewNonstandardInputRows(member.review.review),
+                ...reviewScheduleRows(member.review.review),
                 DetailRow(
                   label: ScreenCopy.expiryLabel(
                     member.review.review.expiryHeight,
@@ -226,41 +250,29 @@ class RoundDetailsScreen extends StatelessWidget {
                 ),
               ],
             ),
-            if (member.changeIndexUnusual) const ChangeIndexUnusualWarning(),
+            if (member.changeIndexUnusual)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: ChangeIndexUnusualWarning(),
+              ),
             sectionGap,
           ],
-          if (owned && round.intermediates.isNotEmpty) ...[
+          if (round.intermediates.isNotEmpty) ...[
             Section(
               label: 'Spent from an earlier transaction',
               children: [
-                for (final (index, link) in round.intermediates.indexed)
+                for (final link in round.intermediates)
                   DetailRow(
                     label:
-                        '${ScreenCopy.outputOrdinal(index + 1)} · ${switch (link.pool) {
-                          SpendPool.transparent => ScreenCopy.transparent,
-                          SpendPool.sapling => ScreenCopy.sapling,
-                          SpendPool.orchard => ScreenCopy.orchard,
-                          SpendPool.ironwood => ScreenCopy.ironwood,
-                        }}',
+                        '${ScreenCopy.fromTransaction(link.parentOrdinal + 1)} · ${reviewPoolName(link.pool)}',
                     value: formatZat(link.valueZat),
+                    below: Text(ScreenCopy.outputOrdinal(link.actionIndex + 1)),
                   ),
               ],
             ),
             sectionGap,
           ],
         ],
-        if (!owned) sectionGap,
-        VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewSupportDetails,
-          child: VaultDisclosureRow(
-            label: ScreenCopy.detailsForSupport,
-            children: [
-              VaultSheetScope(
-                child: VaultInlineDetails(child: technicalDetails),
-              ),
-            ],
-          ),
-        ),
       ],
       actions: [
         VaultButton.secondary(

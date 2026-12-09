@@ -268,6 +268,8 @@ class SigningIntentReview extends StatelessWidget {
               if (showMoves)
                 DetailRow(
                   label: 'Moves',
+                  mergeSemantics: false,
+                  spacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   valueContent: ReviewPoolFlow(reviews: spends.toList()),
                 ),
@@ -410,7 +412,11 @@ class SigningIntentReview extends StatelessWidget {
               if (round != null && round.roundCount > 1)
                 DetailRow(label: ScreenCopy.signingWith, value: selectedAlias),
               DetailRow(label: 'Tx fee', value: formatZat(fee!)),
-              if (feeAboveStandard) const NetworkFeeWarning(),
+              if (feeAboveStandard)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: NetworkFeeWarning(),
+                ),
               DetailRow(label: 'Change · yours', value: formatZat(change)),
               if (noExpiry)
                 const DetailRow(
@@ -523,7 +529,11 @@ class SigningIntentReview extends StatelessWidget {
                     : ScreenCopy.zcashMainnet,
               ),
               DetailRow(label: 'Tx fee', value: formatZat(fee!)),
-              if (feeAboveStandard) const NetworkFeeWarning(),
+              if (feeAboveStandard)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: NetworkFeeWarning(),
+                ),
               if (noExpiry)
                 const DetailRow(
                   label: ScreenCopy.expiry,

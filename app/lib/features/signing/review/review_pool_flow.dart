@@ -20,12 +20,34 @@ String reviewPoolName(SpendPool pool) => switch (pool) {
 
 /// The two sides use the same native per-member pool values on both pages.
 /// Repeated pools retain each member's value; this widget computes no totals.
-class ReviewPoolFlow extends StatelessWidget {
+class ReviewPoolFlow extends StatefulWidget {
   const ReviewPoolFlow({super.key, required this.reviews});
   final List<SpendReview> reviews;
 
   @override
+  State<ReviewPoolFlow> createState() => _ReviewPoolFlowState();
+}
+
+class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
+  ModalRoute<void>? _sheetRoute;
+  NavigatorState? _sheetNavigator;
+
+  @override
+  void dispose() {
+    final route = _sheetRoute;
+    final navigator = _sheetNavigator;
+    // Retiring the bound review must also retire this read-only child sheet.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route?.isActive == true && navigator?.mounted == true) {
+        navigator!.removeRoute(route!);
+      }
+    });
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final reviews = widget.reviews;
     final from = {
       for (final review in reviews)
         for (final pool in review.poolBalances)
@@ -36,34 +58,47 @@ class ReviewPoolFlow extends StatelessWidget {
         for (final pool in review.poolBalances)
           if (pool.outputZat > 0) pool.pool,
     };
-    void open() => showVaultDetailsSheet<void>(
-      context,
-      title: 'Pools',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final input in [true, false]) ...[
-            Section(
-              label: input ? 'From' : ScreenCopy.to,
+    void open() async {
+      if (_sheetRoute != null) return;
+      await showVaultSheet<void>(
+        context,
+        builder: (sheetContext, close) {
+          _sheetRoute = ModalRoute.of<void>(sheetContext);
+          _sheetNavigator = Navigator.of(sheetContext);
+          return VaultSheetContents(
+            title: 'Pools',
+            onClose: close,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (index, review) in reviews.indexed)
-                  for (final pool in review.poolBalances)
-                    if ((input ? pool.inputZat : pool.outputZat) > 0)
-                      DetailRow(
-                        label: reviews.length > 1
-                            ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · ${reviewPoolName(pool.pool)}'
-                            : reviewPoolName(pool.pool),
-                        value: formatZat(
-                          input ? pool.inputZat : pool.outputZat,
-                        ),
-                      ),
+                for (final input in [true, false]) ...[
+                  Section(
+                    label: input ? 'From' : ScreenCopy.to,
+                    children: [
+                      for (final (index, review) in reviews.indexed)
+                        for (final pool in review.poolBalances)
+                          if ((input ? pool.inputZat : pool.outputZat) > 0)
+                            DetailRow(
+                              label: reviews.length > 1
+                                  ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · ${reviewPoolName(pool.pool)}'
+                                  : reviewPoolName(pool.pool),
+                              value: formatZat(
+                                input ? pool.inputZat : pool.outputZat,
+                              ),
+                            ),
+                    ],
+                  ),
+                  if (input) sectionGap,
+                ],
               ],
             ),
-            if (input) sectionGap,
-          ],
-        ],
-      ),
-    );
+          );
+        },
+      );
+      _sheetRoute = null;
+      _sheetNavigator = null;
+    }
+
     Widget side(Set<SpendPool> pools, String direction) {
       final multiple = pools.length > 1;
       final transparent = pools.contains(SpendPool.transparent);
@@ -105,6 +140,8 @@ class ReviewPoolFlow extends StatelessWidget {
       return Semantics(
         label: '$direction pools, $label. Show pool amounts',
         button: true,
+        enabled: true,
+        onTap: open,
         excludeSemantics: true,
         child: VaultRowPress(
           onTap: open,
@@ -118,12 +155,17 @@ class ReviewPoolFlow extends StatelessWidget {
     }
 
     return Wrap(
-      spacing: 6,
+      spacing: 4,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         side(from, 'From'),
-        Icon(VaultIcons.arrowForward, size: 20, semanticLabel: ScreenCopy.to),
+        Icon(
+          key: const ValueKey('review-pool-direction'),
+          VaultIcons.arrowForward,
+          size: 20,
+          semanticLabel: ScreenCopy.to,
+        ),
         side(to, ScreenCopy.to),
       ],
     );
