@@ -66,10 +66,11 @@ Do not silently substitute a Dart preference, migrate development state, or
 persist an unlocked session/deadline. A change applies to the next background
 epoch; restart begins locked.
 
-One process-level native owner coalesces lifecycle callbacks and starts a
-sleep-inclusive monotonic deadline only on actual background, not transient
-inactivity during Control Center or a known OS prompt. A timer callback is not
-deadline authority: recheck expiry before foreground/protected admission.
+Native coalesces lifecycle callbacks and reports them with its sleep-inclusive
+monotonic clock to one process-level Rust owner, which starts the deadline only
+on actual background, not transient inactivity during Control Center or a known
+OS prompt. A timer callback is not deadline authority: recheck expiry before
+foreground/protected admission.
 Returning before expiry preserves only the already-open selected base-vault
 session, as confirmed by native readback. Flutter cannot infer that authority
 from its stored delay, an elapsed timer or public locked-storage inventory.
