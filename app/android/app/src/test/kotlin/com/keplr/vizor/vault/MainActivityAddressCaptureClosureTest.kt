@@ -56,7 +56,7 @@ class MainActivityAddressCaptureClosureTest {
                 { owner }, {})
             addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
                 { error("No new scan") }, { addressClassification() }, { false }, { registry.clearHandle(it)?.invoke() },
-                { 0 }, {}, { 2 })
+                { 0 }, {}, { 2 }, TestPrivateWork())
             val lease = AndroidQrLifetimeLease(ByteArray(32) { 0x34 }, AndroidQrLifetime.Untimed)
             try {
                 addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),

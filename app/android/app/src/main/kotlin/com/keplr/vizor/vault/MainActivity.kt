@@ -536,7 +536,7 @@ open class MainActivity : FlutterActivity() {
             coverReviewDisplay()
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "addressScan", "id" to id))
         },
-        NativeBridge::signerNetwork,
+        NativeBridge::signerNetwork, RustPrivateWork(RustPrivateWork.ADDRESS_SCAN),
     ) }
     private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
         SystemVaultScheduler(), nativeVault, { isForeground },

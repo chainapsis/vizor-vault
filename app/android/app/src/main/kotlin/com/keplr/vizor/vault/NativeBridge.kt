@@ -78,6 +78,11 @@ internal object NativeBridge {
     external fun classifyAddressCandidate(address: ByteArray): ByteArray
     external fun verifyVaultAddress(handle: ByteArray, address: ByteArray): ByteArray
     external fun cancelNativeHandle(handle: ByteArray): Int
+    // Process registry of private work and its sticky cleanup-fault latch.
+    external fun workBegin(kind: Int): Long
+    external fun workEnd(ticket: Long): Int
+    external fun workFault(kind: Int): Int
+    external fun workFaults(): Int
     external fun vaultValidate(authenticated: ByteArray): Int
     // 0 selected network, 1 invalid, 11 another network.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int

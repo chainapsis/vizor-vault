@@ -235,7 +235,7 @@ class MainActivityUnifiedClosureTest {
         val idleVault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
             f.scheduler, sessions, { error("No new owner") }, {})
         val idleAddress = AndroidVaultAddressScan(idleVault, f.scheduler, { false }, { false },
-            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, {}, { 2 })
+            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, {}, { 2 }, TestPrivateWork())
         for ((name, value) in listOf("nativeVault\$delegate" to idleVault, "addressScans\$delegate" to idleAddress)) {
             MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(f.activity, lazyOf(value))
         }

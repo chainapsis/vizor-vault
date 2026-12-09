@@ -626,6 +626,7 @@ class VaultCoordinatorTest {
         var addressBegins = 0
         var addressBeginOverride: ByteArray? = null
         val addressResults = mutableListOf<Result<Map<String, Any>>>()
+        val addressWork = TestPrivateWork()
         val addressScans = AndroidVaultAddressScan(coordinator, scheduler, { foreground }, { cameras.hasOwner }, {
             addressBegins++
             val token = ByteArray(32) { (64 + addressBegins).toByte() }
@@ -634,7 +635,7 @@ class VaultCoordinatorTest {
                 .putInt(AndroidQrLifetime.TIMED_TAG).putInt(120_000).array()
         }, native::classifyAddressCandidate,
             { cameras.beginScan(it, CameraPurpose.RECEIVE_ADDRESS) },
-            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { revocations++ }, { 2 })
+            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { revocations++ }, { 2 }, addressWork)
         val results = mutableListOf<Result<ByteArray?>>()
         val creationRetries = mutableListOf<Pair<VaultFailureCode, () -> Boolean>>()
         fun creationRetry(code: VaultFailureCode, retry: () -> Boolean) { creationRetries.add(code to retry) }
@@ -2129,8 +2130,26 @@ class VaultCoordinatorTest {
             f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain(); f.success()
             assertTrue(f.addressResults.single().isFailure)
             assertTrue(f.addressScans.hasCleanupFault)
+            assertTrue(f.addressWork.faulted)
             assertEquals(0, f.sessions.resets)
         }
+    }
+
+    @Test fun `address work stays registered until the hidden ACK and a reported fault outlives it`() {
+        val f = fixture(); f.existingVault()
+        var handle: String? = null; f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
+        assertNotNull(handle); assertEquals(1, f.addressWork.pending.size)
+        assertTrue(f.addressScans.cancel(addressId)); f.scheduler.drain(); f.success()
+        assertEquals(1, f.addressWork.pending.size)
+        var hidden: Result<Boolean>? = null; f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+        assertEquals(true, hidden!!.getOrThrow())
+        assertTrue(f.addressWork.pending.isEmpty()); assertFalse(f.addressWork.faulted)
+
+        f.addressWork.fault()
+        var refused: Result<String>? = null
+        f.addressScans.start(addressId) { refused = it.map { adoption -> adoption.handle } }
+        assertEquals(VaultFailureCode.STORAGE, (refused!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.addressWork.pending.isEmpty())
     }
 
     @Test fun `address result carries exact Sapling ownership without unsupported fallback`() {

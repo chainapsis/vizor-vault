@@ -670,6 +670,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       self.handleSigningRoundEvent(event)
     }
   )
+  private var addressWork: IOSPrivateWork = IOSRustPrivateWork(kind: VAULT_WORK_ADDRESS_SCAN)
   private lazy var addressScans = IOSVaultAddressScan(coordinator: vault,
     foreground: { [unowned self] in self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe },
     cameraOccupied: { [unowned self] in self.cameraAdmissions.hasOwner },
@@ -682,7 +683,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     revoke: { [unowned self] id in
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       self.channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "addressScan", "id": id])
-    })
+    }, work: addressWork)
   private let scanPreviewPresentation = IOSScanPreviewPresentation()
 
   private lazy var unifiedScans: IOSUnifiedScanCoordinator = IOSUnifiedScanCoordinator(
@@ -1105,7 +1106,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
        testGenericReset: (() -> Bool)? = nil,
        testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
-       testSigningRounds: IOSSigningRoundCoordinator? = nil,
+       testSigningRounds: IOSSigningRoundCoordinator? = nil, testAddressWork: IOSPrivateWork? = nil,
        testWalletDataContext: (id: String, context: IOSWalletContext)? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
@@ -1123,6 +1124,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testGenericReset = testGenericReset
     self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
     if let testSigningRounds { signingRounds = testSigningRounds }
+    if let testAddressWork { addressWork = testAddressWork }
     walletDataContext = testWalletDataContext
     installAutoLockProtection()
   }

@@ -865,6 +865,19 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   }
 }
 
+/// Per-test stand-in for the Rust registry, whose latch is process-sticky.
+final class IOSTestPrivateWork: IOSPrivateWork {
+  private var last: UInt64 = 0
+  private(set) var pending: Set<UInt64> = []
+  private(set) var faulted = false
+  func begin() -> UInt64? {
+    guard !faulted else { return nil }
+    last += 1; pending.insert(last); return last
+  }
+  func end(_ ticket: UInt64) { if pending.remove(ticket) == nil { faulted = true } }
+  func fault() { faulted = true }
+}
+
 final class VaultTests: XCTestCase {
   static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator, ownerID: String) -> NativeBridge {
     let admission = IOSRustAdmission()
@@ -1250,7 +1263,7 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
     var presentationSafe = true
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { presentationSafe }, testCameraAuthorized: { true })
+      testPresentationSafe: { presentationSafe }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -1297,7 +1310,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -2686,7 +2699,7 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -3494,11 +3507,13 @@ final class VaultTests: XCTestCase {
 
   private func addressOwner(_ coordinator: IOSVaultCoordinator, registry: IOSCameraAdmissionRegistry,
                             clock: VaultTestClock, foreground: @escaping () -> Bool = { true },
-                            begin: @escaping () -> VaultQrLifetimeLeaseResult = vault_address_scan_begin) -> IOSVaultAddressScan {
+                            begin: @escaping () -> VaultQrLifetimeLeaseResult = vault_address_scan_begin,
+                            work: IOSPrivateWork = IOSTestPrivateWork()) -> IOSVaultAddressScan {
     IOSVaultAddressScan(coordinator: coordinator, now: clock.now, foreground: foreground,
       cameraOccupied: { registry.hasOwner }, beginNative: begin,
       registerCamera: { registry.beginScan($0, purpose: .receiveAddress) },
-      clearCamera: { registry.clearHandle($0)?() }, cancelNative: vault_native_cancel_handle, revoke: { _ in })
+      clearCamera: { registry.clearHandle($0)?() }, cancelNative: vault_native_cancel_handle, revoke: { _ in },
+      work: work)
   }
 
   private func acceptAddress(_ owner: IOSVaultAddressScan, registry: IOSCameraAdmissionRegistry,
@@ -5209,15 +5224,17 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
-    let registry = IOSCameraAdmissionRegistry()
-    let current = addressOwner(coordinator, registry: registry, clock: clock)
+    let registry = IOSCameraAdmissionRegistry(), work = IOSTestPrivateWork()
+    let current = addressOwner(coordinator, registry: registry, clock: clock, work: work)
     _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
+    XCTAssertEqual(work.pending.count, 1)
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     let denied = expectation(description: "address process view unavailable")
     onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .native); denied.fulfill() } }
     wait(for: [denied], timeout: 8)
     XCTAssertTrue(keychain.readPolicies.isEmpty)
     acknowledgeAddress(current)
+    XCTAssertTrue(work.pending.isEmpty); XCTAssertFalse(work.faulted)
     XCTAssertEqual(sessions.resets, 0)
   }
 
@@ -5288,14 +5305,19 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
-    let registry = IOSCameraAdmissionRegistry()
-    let current = addressOwner(coordinator, registry: registry, clock: clock)
+    let registry = IOSCameraAdmissionRegistry(), work = IOSTestPrivateWork()
+    let current = addressOwner(coordinator, registry: registry, clock: clock, work: work)
     _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
     sessions.cancelStatus = 9
     let failed = expectation(description: "unknown address cleanup blocks publication")
     onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .storage); failed.fulfill() } }
     wait(for: [failed], timeout: 8); acknowledgeAddress(current, expected: .storage)
     XCTAssertTrue(current.hasCleanupFault); XCTAssertTrue(coordinator.hasCleanupFault)
+    XCTAssertTrue(work.faulted); XCTAssertTrue(work.pending.isEmpty)
+    // A new owner on the same registry stays refused after the hidden ACK.
+    let next = addressOwner(coordinator, registry: registry, clock: clock, work: work)
+    onMain { next.start(id: "next") { XCTAssertEqual($0.failure, .storage) } }
+    XCTAssertTrue(next.hasCleanupFault)
     XCTAssertEqual(sessions.resets, 0)
   }
 
@@ -5318,7 +5340,8 @@ final class VaultTests: XCTestCase {
   func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true },
+      testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -5407,7 +5430,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -5466,7 +5489,7 @@ final class VaultTests: XCTestCase {
       testKeychain: keys, testExpectations: SyntheticVaultExpectations(),
       admission: admission, storageGate: gate)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
