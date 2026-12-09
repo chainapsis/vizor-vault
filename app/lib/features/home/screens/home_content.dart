@@ -28,6 +28,7 @@ import '../motion/home_motion.dart';
 import '../motion/tilt_parallax.dart';
 import '../motion/unlock_motion.dart';
 import '../widgets/key_lane.dart';
+import '../widgets/home_column.dart';
 import '../widgets/key_disintegration.dart';
 import '../widgets/lock_framing.dart';
 import '../widgets/lock_slot_geometry.dart';
@@ -1219,23 +1220,6 @@ class _HomeContentState extends State<HomeContent>
     final t = context.type;
     final blocked = widget.warning != null && !widget.admittedWithRisk;
     final passphrase = widget.isHidden;
-    final ignoredStatusHeight =
-        widget.warning != null && widget.admittedWithRisk
-        ? 12 +
-              _NetworkStrip.heightFor(
-                context,
-                maxWidth:
-                    MediaQuery.sizeOf(context).width -
-                    MediaQuery.paddingOf(context).horizontal -
-                    48,
-              )
-        : 0.0;
-    // Keep the actionable content in view by giving the persistent status
-    // space from the decorative lock, rather than adding Home scroll.
-    final lockSlotHeight = (_lockSlotHeight - ignoredStatusHeight).clamp(
-      160.0,
-      _lockSlotHeight,
-    );
 
     Widget enter(int index, Widget child, {double leaveDy = 0}) => _LeaveWith(
       animation: _present,
@@ -1269,92 +1253,79 @@ class _HomeContentState extends State<HomeContent>
               key: widget.scrollStorageKey,
               controller: _homeScroll,
               physics: const ClampingScrollPhysics(),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: IntrinsicHeight(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 39, 24, 16),
-                    child: Column(
-                      children: [
-                        // Reserve the hidden-vault notice inside the header
-                        // gap. Closing it must not move the framed lock.
-                        NotificationListener<SizeChangedLayoutNotification>(
-                          onNotification: (_) {
-                            WidgetsBinding.instance.addPostFrameCallback(
-                              (_) => _measureSlot(),
-                            );
-                            return true;
-                          },
-                          child: SizeChangedLayoutNotifier(
-                            child: Column(
-                              children: [
-                                enter(
-                                  0,
-                                  _header(passphrase: passphrase),
-                                  leaveDy: -8,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        // The lock is drawn by the 3D scene behind, framed to
-                        // exactly this box: its height sets the lock's size
-                        // (and the key's, which shares the camera).
-                        KeyedSubtree(
-                          key: const ValueKey('home-lock-artwork'),
-                          child: SizedBox(
-                            key: _lockSlot,
-                            width: 186,
-                            height: lockSlotHeight,
-                            child: _loadError != null
-                                ? Center(
-                                    child: Text(
-                                      'The lock could not be drawn.',
-                                      textAlign: TextAlign.center,
-                                      style: t.footnote.copyWith(
-                                        color: c.inkSecondary,
-                                      ),
-                                    ),
-                                  )
-                                : _skeletonDue
-                                // In quickly, out quicker; gone before the
-                                // lock fades in.
-                                ? TweenAnimationBuilder<double>(
-                                    tween: Tween(
-                                      begin: 0,
-                                      end: _skeletonShown ? 1 : 0,
-                                    ),
-                                    duration: _skeletonShown
-                                        ? VaultMotion.base
-                                        : VaultMotion.quick,
-                                    curve: VaultMotion.easeOut,
-                                    builder: (context, shown, child) =>
-                                        Opacity(opacity: shown, child: child),
-                                    child: TickerMode(
-                                      enabled: _shown,
-                                      child: const LockSkeleton(),
-                                    ),
-                                  )
-                                : null,
-                          ),
-                        ),
-                        ...[
-                          const SizedBox(height: 36),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 39, 24, 16),
+                child: HomeColumn(
+                  viewportHeight: math.max(0, constraints.maxHeight - 55),
+                  header: NotificationListener<SizeChangedLayoutNotification>(
+                    onNotification: (_) {
+                      WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => _measureSlot(),
+                      );
+                      return true;
+                    },
+                    child: SizeChangedLayoutNotifier(
+                      child: Column(
+                        children: [
                           enter(
-                            1,
-                            VaultToastAnchor(
-                              edge: VaultToastEdge.dock,
-                              child: _scanOrOnline(blocked: blocked),
-                            ),
-                            leaveDy: 16,
+                            0,
+                            _header(passphrase: passphrase),
+                            leaveDy: -8,
                           ),
                         ],
-                        const Spacer(),
-                        const SizedBox(height: 24),
-                        enter(2, _tiles()),
-                      ],
+                      ),
                     ),
                   ),
+                  // The lock is drawn by the 3D scene behind, framed to
+                  // exactly this box: its height sets the lock's size
+                  // (and the key's, which shares the camera).
+                  lock: KeyedSubtree(
+                    key: const ValueKey('home-lock-artwork'),
+                    child: SizedBox(
+                      key: _lockSlot,
+                      width: 186,
+                      height: _lockSlotHeight,
+                      child: _loadError != null
+                          ? Center(
+                              child: Text(
+                                'The lock could not be drawn.',
+                                textAlign: TextAlign.center,
+                                style: t.footnote.copyWith(
+                                  color: c.inkSecondary,
+                                ),
+                              ),
+                            )
+                          : _skeletonDue
+                          // In quickly, out quicker; gone before the
+                          // lock fades in.
+                          ? TweenAnimationBuilder<double>(
+                              tween: Tween(
+                                begin: 0,
+                                end: _skeletonShown ? 1 : 0,
+                              ),
+                              duration: _skeletonShown
+                                  ? VaultMotion.base
+                                  : VaultMotion.quick,
+                              curve: VaultMotion.easeOut,
+                              builder: (context, shown, child) =>
+                                  Opacity(opacity: shown, child: child),
+                              child: TickerMode(
+                                enabled: _shown,
+                                child: const LockSkeleton(),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                  scan: enter(
+                    1,
+                    VaultToastAnchor(
+                      edge: VaultToastEdge.dock,
+                      child: _scanOrOnline(blocked: blocked),
+                    ),
+                    leaveDy: 16,
+                  ),
+                  shortcuts: enter(2, _tiles()),
                 ),
               ),
             ),
@@ -1767,17 +1738,6 @@ class _NetworkStrip extends StatelessWidget {
       if (!held) const TextSpan(text: ' · ${ScreenCopy.ignoredUntilYouLock}'),
     ],
   );
-
-  static double heightFor(BuildContext context, {required double maxWidth}) {
-    final painter = TextPainter(
-      text: _copy(context, held: false),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: math.max(1, maxWidth - 28 - 16));
-    final height = math.max(8.0, painter.height) + 12;
-    painter.dispose();
-    return height;
-  }
 
   @override
   Widget build(BuildContext context) {
