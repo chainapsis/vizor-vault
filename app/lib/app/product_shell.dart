@@ -184,6 +184,9 @@ class _ProductShellPage extends StatefulWidget {
 
 class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
+  // The public origin moves below phrase preparation without remounting it.
+  // This key is still disposed by the wallet-owned route boundary.
+  final _publicShellKey = GlobalKey();
   // Reparent only the public frame; display owners remain purpose scoped.
   final _setupWordSurfaceKey = GlobalKey();
   final _phraseWordSurfaceKey = GlobalKey();
@@ -790,7 +793,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     return Semantics(identifier: identifier, child: screen);
   }
 
-  Widget _mainShell() => VaultEntryTransition(
+  Widget _mainShell({bool phraseGround = false}) => VaultEntryTransition(
+    key: _publicShellKey,
     completionSerial: _entrySerial,
     child: MainShell(
       homeKey: _homeKey,
@@ -798,6 +802,12 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       connectionState: widget.connectionState,
       revealSettings: !_settingsHasEntered,
       onSettingsEntered: () => _settingsHasEntered = true,
+      onSettingsBack: phraseGround
+          ? () => unawaited(controller.closePhraseView())
+          : null,
+      settingsBackIdentifier: phraseGround
+          ? VaultSemanticIds.phraseClose
+          : VaultSemanticIds.actionBack,
       firstRun: _showHomeIntroduction,
       onDismissIntroduction: () {
         controller.acknowledgeHomeIntroduction();
@@ -824,13 +834,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Widget _phraseGround() {
     if (!controller.phraseFromStorage &&
         controller.section == AppSection.settings) {
-      return SettingsScreen(
-        controller: controller,
-        connectionState: widget.connectionState,
-        revealFirstEntry: false,
-        onBack: () => unawaited(controller.closePhraseView()),
-        backIdentifier: VaultSemanticIds.phraseClose,
-      );
+      return _mainShell(phraseGround: true);
     }
     // Keep the originating public pixels, with only the read's cancellation
     // action available until its first authorized word payload is adopted.
@@ -1222,12 +1226,16 @@ class MainShell extends StatelessWidget {
     this.homeKey,
     this.revealSettings = true,
     this.onSettingsEntered,
+    this.onSettingsBack,
+    this.settingsBackIdentifier = VaultSemanticIds.actionBack,
   });
   final Key? homeKey;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
   final bool revealSettings;
   final VoidCallback? onSettingsEntered;
+  final VoidCallback? onSettingsBack;
+  final String settingsBackIdentifier;
 
   final AppController controller;
   final ConnectionStateController? connectionState;
@@ -1254,6 +1262,8 @@ class MainShell extends StatelessWidget {
             connectionState: connectionState,
             revealFirstEntry: revealSettings,
             onFirstEntry: onSettingsEntered,
+            onBack: onSettingsBack,
+            backIdentifier: settingsBackIdentifier,
           ),
         ],
       ),

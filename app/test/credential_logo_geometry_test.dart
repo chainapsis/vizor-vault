@@ -207,7 +207,7 @@ void main() {
               expect(b['top'], closeTo(a['top'] as double, .01));
             }
 
-            continuous('before', 'after-action');
+            if (action != 'cancel') continuous('before', 'after-action');
             if (action == 'roundtrip') {
               continuous('before-reverse', 'after-reverse');
             }
@@ -216,6 +216,10 @@ void main() {
                 .where((s) => s['phase'] == 'closing')
                 .toList();
             for (final sample in closing) {
+              if (action == 'cancel') {
+                expect(sample['marks'], isEmpty);
+                continue;
+              }
               final mark = markOf(sample);
               final insetFraction = (sample['inset'] as double) / endpoint;
               final pageOffset = action == 'cancel'

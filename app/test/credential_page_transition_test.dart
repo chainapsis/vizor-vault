@@ -168,7 +168,7 @@ Future<void> _frames(
 }) async {
   final images = <ui.Image>[];
   final observations = <Map<String, Object>>[];
-  final initialShape = find.byType(CredentialMethodShape);
+  final initialShape = find.byKey(const ValueKey("credential-return-ground"));
   final startingAlpha = leaving && initialShape.evaluate().isNotEmpty
       ? _alpha(tester, initialShape)
       : 1.0;
@@ -180,19 +180,18 @@ Future<void> _frames(
       reason: 'The current destination must never fade, at $ms ms.',
     );
     final form = find.byType(CredentialRouteForm);
-    final shape = find.byType(CredentialMethodShape);
+    final shape = find.byKey(const ValueKey("credential-return-ground"));
     final curtain = leaving ? shape : form;
     final alpha = curtain.evaluate().isEmpty ? 0.0 : _alpha(tester, curtain);
     if (ms == 64) {
       expect(
         alpha,
-        leaving ? greaterThan(startingAlpha * .8) : lessThan(.2),
-        reason:
-            'The transition must remain visible after the first four frames.',
+        leaving ? lessThan(startingAlpha * .8) : greaterThan(.2),
+        reason: 'Content and ground must respond within the first four frames.',
       );
     }
     if (ms == 160) {
-      final progress = Curves.easeInOut.transform(160 / 280);
+      final progress = Curves.easeOut.transform(160 / (leaving ? 220 : 200));
       expect(
         alpha,
         closeTo(leaving ? startingAlpha * (1 - progress) : progress, .02),
@@ -200,6 +199,8 @@ Future<void> _frames(
     }
     if (leaving) {
       expect(form, findsNothing);
+      expect(find.byType(CredentialMethodShape), findsNothing);
+      expect(find.byType(VaultPinKeypad), findsNothing);
       expect(find.byType(VaultSecretTextField), findsNothing);
       expect(tester.testTextInput.hasAnyClients, isFalse);
       expect(
@@ -232,7 +233,9 @@ Future<void> _frames(
         final context = tester.element(find.byType(CredentialRoutePresenter));
         final canvas = Theme.of(context).scaffoldBackgroundColor;
         final ground = rig.destination.value.$2;
-        final expected = Color.lerp(ground, canvas, alpha)!.toARGB32();
+        final expected = leaving
+            ? Color.lerp(ground, canvas, alpha)!.toARGB32()
+            : canvas.toARGB32();
         final index = (400 * image.width + 8) * 4;
         final rgb = [
           data.getUint8(index),
@@ -310,9 +313,13 @@ Future<void> _frames(
 }
 
 void main() {
-  test('credential page entry and exit keep the 280ms motion contract', () {
-    expect(CredentialPageMotion.duration, const Duration(milliseconds: 280));
-    expect(CredentialPageMotion.curve, Curves.easeInOut);
+  test('credential motion matches native content entry and ground return', () {
+    expect(CredentialPageMotion.duration, const Duration(milliseconds: 200));
+    expect(
+      CredentialPageMotion.returnDuration,
+      const Duration(milliseconds: 220),
+    );
+    expect(CredentialPageMotion.curve, Curves.easeOut);
     expect(CredentialPageMotion.travel, 24);
   });
   setUpAll(() async {
@@ -441,7 +448,10 @@ void main() {
         await running;
         await _paint(tester);
         await tester.pump(const Duration(milliseconds: 32));
-        expect(find.byType(CredentialMethodShape), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey("credential-return-ground")),
+          findsOneWidget,
+        );
         switch (interruption) {
           case 'destination':
             rig.destination.value = ('Base Settings', _newColor);
@@ -459,9 +469,15 @@ void main() {
                 const FakeAccessibilityFeatures(disableAnimations: true);
         }
         await _paint(tester);
-        expect(find.byType(CredentialMethodShape), findsNothing);
+        expect(
+          find.byKey(const ValueKey("credential-return-ground")),
+          findsNothing,
+        );
         await tester.pump(const Duration(milliseconds: 224));
-        expect(find.byType(CredentialMethodShape), findsNothing);
+        expect(
+          find.byKey(const ValueKey("credential-return-ground")),
+          findsNothing,
+        );
         if (interruption == 'destination') {
           expect(find.text('Settings'), findsNothing);
           expect(_alpha(tester, find.text('Base Settings')), 1);
@@ -496,7 +512,10 @@ void main() {
       }
       await running;
       await _paint(tester);
-      expect(find.byType(CredentialMethodShape), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey("credential-return-ground")),
+        findsOneWidget,
+      );
       expect(_alpha(tester, find.byKey(const Key('destination'))), 1);
       await _frames(
         tester,
@@ -526,20 +545,20 @@ void main() {
     },
   );
   testWidgets(
-    'cancel during entry retires input and fades from the current opacity',
+    'cancel during entry retires input before the opaque ground return',
     (tester) async {
       final rig = _Rig();
       await rig.mount(tester);
       final running = rig.enter(CredentialFlow.phrase, CredentialMethod.pin);
       await _paint(tester);
       await tester.pump(const Duration(milliseconds: 16));
-      final entering = _alpha(tester, find.byType(CredentialRouteForm));
+      expect(_alpha(tester, find.byType(CredentialRouteForm)), lessThan(1));
       await rig.controller.perform(CredentialAction.cancel);
       await running;
       await _paint(tester);
       expect(
-        _alpha(tester, find.byType(CredentialMethodShape)),
-        closeTo(entering, .00001),
+        _alpha(tester, find.byKey(const ValueKey("credential-return-ground"))),
+        1,
       );
       await _frames(
         tester,
@@ -578,7 +597,10 @@ void main() {
       );
       await running;
       await _paint(tester);
-      expect(find.byType(CredentialMethodShape), findsNothing);
+      expect(
+        find.byKey(const ValueKey("credential-return-ground")),
+        findsNothing,
+      );
       final fade = find
           .descendant(
             of: find.byType(VaultBodyReveal).first,
@@ -601,7 +623,10 @@ void main() {
       await rig.controller.perform(CredentialAction.cancel);
       await running;
       await _paint(tester);
-      expect(find.byType(CredentialMethodShape), findsNothing);
+      expect(
+        find.byKey(const ValueKey("credential-return-ground")),
+        findsNothing,
+      );
       expect(_alpha(tester, find.byKey(const Key('destination'))), 1);
     },
   );

@@ -102,7 +102,7 @@ void main() {
               .widget<CredentialPagePose>(find.byType(CredentialPagePose).first)
               .opacity
               .value;
-          expect(enteringOpacity, inExclusiveRange(0.0, .2));
+          expect(enteringOpacity, inExclusiveRange(.2, 1.0));
           final dots = tester.getRect(find.byType(VaultPinDots));
           final keypad = tester.getRect(find.byType(VaultPinKeypad));
           expect(find.byType(CredentialRouteForm), findsNothing);

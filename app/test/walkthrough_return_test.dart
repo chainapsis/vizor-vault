@@ -110,6 +110,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final origin = tester.state(find.byType(SettingsScreen));
         Finder scrollable() => find
             .descendant(
               of: find.byType(SettingsScreen),
@@ -131,6 +132,7 @@ void main() {
         for (var frame = 0; frame < 20; frame++) {
           await tester.pump(Duration(milliseconds: frame == 0 ? 0 : 16));
           final profile = vaultControl(VaultSemanticIds.settingsName);
+          expect(tester.state(find.byType(SettingsScreen)), same(origin));
           expect(profile, findsOneWidget);
           for (final opacity in tester.widgetList<Opacity>(
             find.ancestor(of: profile, matching: find.byType(Opacity)),
@@ -152,6 +154,7 @@ void main() {
         expect(phrase.cancellations, [phrase.launches.single]);
         expect(app.stage, AppStage.shell);
         expect(app.section, AppSection.settings);
+        expect(tester.state(find.byType(SettingsScreen)), same(origin));
         final after = tester
             .state<ScrollableState>(scrollable())
             .position

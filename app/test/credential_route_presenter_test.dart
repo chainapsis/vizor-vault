@@ -241,9 +241,10 @@ void main() {
         );
         expect(exit.opacity.value, 1);
         expect(
-          find.byType(CredentialMethodShape),
+          find.byKey(const ValueKey('credential-return-ground')),
           reduced ? findsNothing : findsOneWidget,
         );
+        expect(find.byType(CredentialMethodShape), findsNothing);
         await tester.pumpAndSettle();
         expect(find.text('Underlying private route'), findsOneWidget);
       },
