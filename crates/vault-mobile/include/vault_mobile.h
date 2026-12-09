@@ -380,6 +380,27 @@ uint32_t vault_viewing_install_cancel(VaultNativeToken install);
 uint32_t vault_viewing_invalidate(void);
 uint32_t vault_viewing_status(void);
 
+/* Process Auto-lock presence and deadline. Native reports each OS event with
+ * its sleep-inclusive monotonic clock in milliseconds and enters its existing
+ * Lock path when lock is 1. device_safe is 1 unless the OS reports the device
+ * locked. delay_seconds is read only for background: 0, 30 or 60, any other
+ * value (such as UINT32_MAX) means unreadable and locks. timer_epoch is read
+ * only for a timer. Every non-Ok status reports lock, background and entered
+ * as 1. */
+enum { VAULT_AUTO_LOCK_ACTIVE = 1, VAULT_AUTO_LOCK_INACTIVE = 2,
+       VAULT_AUTO_LOCK_BACKGROUND = 3, VAULT_AUTO_LOCK_LOCK_NOW = 4,
+       VAULT_AUTO_LOCK_TIMER = 5, VAULT_AUTO_LOCK_ADMISSION = 6 };
+typedef struct VaultAutoLockResult {
+  uint32_t status;
+  uint32_t lock; /* 1: enter the existing Lock path now */
+  uint32_t background; /* 1: an actual-background epoch is current */
+  uint32_t entered; /* 1: this event began a new background epoch */
+  uint64_t timer_epoch; /* echo with VAULT_AUTO_LOCK_TIMER */
+  uint64_t timer_ms; /* 0: no timer; else one recheck after this many ms */
+} VaultAutoLockResult;
+VaultAutoLockResult vault_auto_lock_event(uint32_t event, uint64_t now_ms,
+    uint32_t device_safe, uint32_t delay_seconds, uint64_t timer_epoch);
+
 /* Native-only ephemeral BIP39 passphrase viewing context. The two UTF-8
  * entries are NFKD-normalized and compared inside Rust. Prepare consumes the
  * authenticated custody material before staging only viewing identity.

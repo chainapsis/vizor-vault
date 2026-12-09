@@ -8,10 +8,12 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
+mod auto_lock;
 mod installation;
 pub(super) mod network;
 mod passphrase_context;
 
+pub use auto_lock::{VaultAutoLockResult, vault_auto_lock_event};
 #[cfg(test)]
 use installation::stage_base_identity;
 pub use installation::{
@@ -171,6 +173,7 @@ pub(super) struct ViewingOwner {
     closing_hidden: Option<ClosingHiddenContext>,
     export_worker_claims: usize,
     pub(super) round: round_api::RoundRuntime,
+    auto_lock: auto_lock::AutoLock,
 }
 
 #[derive(Clone)]
