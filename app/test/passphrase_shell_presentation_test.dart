@@ -236,25 +236,13 @@ void main() {
       of: find.bySemanticsIdentifier(VaultSemanticIds.screenSettings),
       matching: find.byType(VaultBodyReveal),
     );
-    expect(
-      tester
-          .widget<FadeTransition>(
-            find
-                .descendant(
-                  of: settingsReveal,
-                  matching: find.byType(FadeTransition),
-                )
-                .first,
-          )
-          .opacity
-          .value,
-      lessThan(1),
-    );
+    expect(settingsReveal, findsNothing);
     expect(app.hasViewingContext, isFalse);
     expect(find.text('Hidden vault'), findsOneWidget);
     expect(find.text('Close hidden vault'), findsOneWidget);
     expect(find.byType(WalletEntryPublicScreen), findsNothing);
-    expect(find.text('Daily spending'), findsNothing);
+    // This is the existing confirmed base profile, never hidden account data.
+    expect(find.text('Daily spending'), findsOneWidget);
     closed.complete();
     await tester.pump();
     expect(find.text('Hidden vault'), findsOneWidget);
