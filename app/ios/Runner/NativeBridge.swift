@@ -347,6 +347,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self?.autoLock.admitsProtectedWork() == true
   })
   private var protectedDataObserver: NSObjectProtocol?
+  private var protectedDataAvailableObserver: NSObjectProtocol?
   private var wordCoverObserver: NSObjectProtocol?
   private var wordCoverReason: String?
   private var wordDisplayCleanupFault = false
@@ -855,7 +856,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if multiWalletBackgroundLockPending { return .lockUnconfirmed }
     if multiWalletCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
       passphraseAdmission.hasFault || vault.hasCleanupFault { return .unavailable }
-    if privacyWindow == nil || custodyUnavailable || credentialOperations.operationID != nil || walletPasscodeChange != nil || setupFlow?.isTerminal == false ||
+    if !protectedDataAvailable || privacyWindow == nil || custodyUnavailable || credentialOperations.operationID != nil || walletPasscodeChange != nil || setupFlow?.isTerminal == false ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable ||
       hasAccountReveal || signingRounds.hasOwner { return lastPrivacyState }
     switch readEntrySelectionFence() {
@@ -954,6 +955,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   deinit {
     if let protectedDataObserver { NotificationCenter.default.removeObserver(protectedDataObserver) }
+    if let protectedDataAvailableObserver { NotificationCenter.default.removeObserver(protectedDataAvailableObserver) }
     if let wordCoverObserver { NotificationCenter.default.removeObserver(wordCoverObserver) }
   }
 
@@ -972,6 +974,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       object: nil, queue: .main) { [weak self] _ in
         self?.installCredentialCover()
         self?.autoLock.lockImmediately()
+      }
+    protectedDataAvailableObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+      object: nil, queue: .main) { [weak self] _ in
+        self?.resumeCustodyIfReady()
       }
   }
 
@@ -1877,10 +1884,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               if skipPlate && self.lifecycleGate.foregroundActive && !self.privacyCover.requiresCover {
                 self.privacyCover.observeOperationSettlement()
               } else { self.privacyCover.require(republish: true) }
-              let resume = self.multiWalletForegroundResumePending &&
-                self.lifecycleGate.ticketIfActive() != nil
-              self.multiWalletForegroundResumePending = false
-              if resume { self.resumeCustodyAfterBackgroundLock() }
+              self.resumeCustodyIfReady()
               finish(["version": 1, "status": "locked"])
             }
           } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
@@ -1931,10 +1935,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             self.autoLock.didLock()
             self.multiWalletBackgroundLockFailed = false
             self.privacyCover.require(republish: true)
-            let resume = self.multiWalletForegroundResumePending &&
-              self.lifecycleGate.ticketIfActive() != nil
-            self.multiWalletForegroundResumePending = false
-            if resume { self.resumeCustodyAfterBackgroundLock() }
+            self.resumeCustodyIfReady()
             self.notifyPrivacyCoverMayBeRemovedIfSafe()
             #if DEBUG
             self.testMultiWalletBackgroundLockDidFinish?()
@@ -2831,11 +2832,20 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycleGate.didBecomeActive()
     credentialOperations.resume()
     recoveryPresenter?.resume()
-    guard !multiWalletBackgroundLockPending, !autoLock.requiresCover else {
-      multiWalletForegroundResumePending = true
-      startMultiWalletBackgroundLockAttemptIfIdle()
-      return
-    }
+    multiWalletForegroundResumePending = true
+    startMultiWalletBackgroundLockAttemptIfIdle()
+    resumeCustodyIfReady()
+  }
+
+  private func resumeCustodyIfReady() {
+    precondition(Thread.isMainThread)
+    // Foreground can precede protected-data readiness or the Rust Lock drain.
+    // Retain this foreground's wake-up until both are ready. Inactivity clears
+    // it, so a late OS notification cannot reopen a retired foreground.
+    guard multiWalletForegroundResumePending,
+          !multiWalletBackgroundLockPending, !autoLock.requiresCover,
+          lifecycleGate.ticketIfActive() != nil else { return }
+    multiWalletForegroundResumePending = false
     resumeCustodyAfterBackgroundLock()
   }
 

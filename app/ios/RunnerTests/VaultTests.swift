@@ -7146,6 +7146,66 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(store.observation().state, .locked)
   }
 
+  func testProtectedDataReadinessResumesOnlyTheCurrentForegroundAfterRealLock() throws {
+    for availableBeforeLock in [false, true] {
+      for leavesBeforeAvailability in [false, true] {
+        let (store, _, directory) = try actualMultiWalletStore()
+        defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+        let admission = IOSRustAdmission()
+        let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+          testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+          admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+        var available = true
+        onMain { bridge.testProtectedDataAvailable = { available } }
+        let peer = NativeBridgeTestMessenger()
+        let context = try privacyWindow(bridge, peer)
+        defer { onMain { context.close() } }
+        var resumed = 0
+        let observer = NotificationCenter.default.addObserver(forName: NativeBridge.custodyResumed,
+          object: nil, queue: .main) { _ in resumed += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let started = expectation(description: "real native Lock held")
+        let finished = expectation(description: "real native Lock drained")
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        onMain {
+          bridge.testMultiWalletBackgroundLock = {
+            started.fulfill()
+            guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
+            try store.lock()
+          }
+          bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+          available = false
+          bridge.willResignActive()
+          bridge.resetSensitiveState()
+          bridge.didBecomeActive()
+          XCTAssertEqual(resumed, 0)
+          if availableBeforeLock {
+            available = true
+            NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+            XCTAssertEqual(resumed, 0, "Readiness cannot bypass the actual Lock drain")
+          }
+          if leavesBeforeAvailability { bridge.willResignActive() }
+        }
+        wait(for: [started], timeout: 3)
+        release.signal()
+        wait(for: [finished], timeout: 8)
+        onMain {
+          XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+          XCTAssertEqual(resumed, availableBeforeLock && !leavesBeforeAvailability ? 1 : 0)
+          available = true
+          NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+          XCTAssertEqual(resumed, leavesBeforeAvailability ? 0 : 1)
+          if leavesBeforeAvailability { bridge.didBecomeActive() }
+          XCTAssertEqual(resumed, 1)
+          NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+          XCTAssertEqual(resumed, 1, "Duplicate readiness cannot resume or retry entry twice")
+        }
+        XCTAssertEqual(store.observation().state, .locked, "OS unlock never opens a wallet")
+      }
+    }
+  }
+
   func testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations() throws {
     for resumesWhilePending in [true, false] {
       let (store, _, directory) = try actualMultiWalletStore()
