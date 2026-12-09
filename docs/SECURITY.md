@@ -975,6 +975,14 @@ exact native token until all pending workers and claims drain; an expired open
 status alone is not cleanup proof. The same hidden identity spans authorized
 network switches.
 
+A full wallet Lock may absorb a hidden close. Rust retains one zeroizing
+acknowledgement bound to the exact retired hidden token and viewing generation.
+The close remains pending until that Lock's full drain succeeds; only that
+completed Lock can confirm a concurrent or later close. A successor generation,
+generic viewing invalidation or unknown token cannot use the acknowledgement.
+Unexpected close failures still fail closed. Native reads hidden selection from
+Rust rather than maintaining another selected-hidden identity.
+
 Wallet-data channel reads bind the displayed base/hidden kind to the native
 process-local viewing generation. Native checks that identity before admission
 and again before returning data, and retains it across an operation's follow-up
@@ -983,6 +991,12 @@ This observation is not an authorization token and is never persisted or added
 to QR wire data. A temporary Android pause retires pending work and private
 presentation while retaining the selected hidden identity until actual stop or
 Lock, matching the iOS inactive/background distinction.
+An identity refusal before scan admission does not create a session to cancel.
+A publication-time identity change is `vault_context_changed`, which is not
+proof that native never admitted work; retain exact cleanup in that case.
+Transport or malformed-start uncertainty still blocks admission. Flutter
+re-reads native context after a refused viewing read, and real storage failures
+retain their storage code even when context observation is unavailable.
 
 Recovery is paper backup only. Exclude seed QR, clipboard, share sheet, cloud
 backup, device transfer and automatic digital backup. Recover invalid or missing

@@ -331,6 +331,7 @@ pub(crate) fn cancel_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
 
 pub fn lock() -> VaultNativeStatus {
     // The ordinary invalidation also invalidates an in-flight switch ticket.
+    crate::wallet_api::invalidate_pending();
     let status = invalidate_viewing(None, true);
     crate::vault_api::reset_draft();
     status

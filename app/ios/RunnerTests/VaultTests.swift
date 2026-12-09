@@ -866,12 +866,13 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
 }
 
 final class VaultTests: XCTestCase {
-  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator, ownerID: String) -> NativeBridge {
+  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator, ownerID: String,
+                                   storageGate: IOSVaultStorageGate = IOSVaultStorageGate()) -> NativeBridge {
     let admission = IOSRustAdmission()
     let sessions = FaultVaultSessions()
     sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 9) }
     let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
     return NativeBridge(testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds,
       testWalletDataContext: (ownerID, IOSWalletContext(kind: .base, generation: 9)))
@@ -3845,6 +3846,30 @@ final class VaultTests: XCTestCase {
     } }
     wait(for: [closed], timeout: 8)
     onMain { XCTAssertFalse(coordinator.hasCleanupFault) }
+  }
+
+  func testUnconfirmedHiddenCloseFailuresStillLatchStorageFault() throws {
+    for status: UInt32 in [15, 8, 9] {
+      let sessions = FaultVaultSessions()
+      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
+      let opened = expectation(description: "hidden context before unconfirmed close")
+      beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+      submitPassphrase(coordinator, first: "public failure fixture", confirmation: "public failure fixture") { _ in }
+      wait(for: [opened], timeout: 8)
+      sessions.passphraseCloseCommitOverride = { _ in status }
+      let closed = expectation(description: "unconfirmed close fails closed")
+      onMain { coordinator.closePassphraseContext { result in
+        XCTAssertEqual(result.failure, .storage)
+        closed.fulfill()
+      } }
+      wait(for: [closed], timeout: 8)
+      onMain { XCTAssertTrue(coordinator.hasCleanupFault) }
+    }
   }
 
   func testPassphrasePendingStatusNeverPublishesBaseOrPassphrase() {

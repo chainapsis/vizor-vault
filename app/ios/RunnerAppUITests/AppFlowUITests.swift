@@ -5001,7 +5001,18 @@ final class AppFlowUITests: XCTestCase {
     restorePublicFixtureForPassphraseTest()
     waitForLockedHome()
     let baseName = selectedWalletName()
-    func openHidden() {
+    func unlockAfterBackground() {
+      let credential = element(identifier: "vault.screen.credential")
+      if !credential.waitForExistence(timeout: 3) {
+        let recheck = element(identifier: "vault.settings.recheck")
+        let lockFailure = element(identifier: "vault.screen.wallet_lock_failure")
+        print("VAULT_HIDDEN_CLOSE_RESUME credential=\(credential.exists) recheck=\(recheck.exists) lockFailure=\(lockFailure.exists) waiting=\(element(identifier: "vault.screen.wallet_entry_waiting").exists) home=\(element(identifier: "vault.screen.home").exists)")
+        XCTAssertFalse(lockFailure.exists, "Confirmed Lock must not latch a permanent cleanup fault")
+        if recheck.exists { tap(identifier: "vault.settings.recheck") }
+      }
+      unlockPublicFixtureWithPIN("123456")
+    }
+    func openHidden(returnHome: Bool = true) {
       openSettings()
       tap(identifier: "vault.passphrase.entry")
       wait("Open hidden vault")
@@ -5009,19 +5020,29 @@ final class AppFlowUITests: XCTestCase {
       tap(identifier: "vault.extraWord.submit")
       wait("Close hidden vault")
       wait(identifier: "vault.screen.settings")
+      guard returnHome else { return }
       tap(identifier: "vault.action.back")
-      waitForPassphraseHome(baseWalletName: baseName)
+      wait(identifier: "vault.screen.home")
+      XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, baseName)
+      XCTAssertTrue(element("Hidden vault").isHittable)
     }
-    openHidden()
-    openSettings()
+    openHidden(returnHome: false)
     tap(identifier: "vault.settings.lock_wallet")
     waitForStandalonePIN()
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
-    unlockPublicFixtureWithPIN("123456")
+    unlockAfterBackground()
     waitForLockedHome()
     XCTAssertFalse(element("Hidden vault").exists)
+    openHidden()
+    openSettings()
+    tap(identifier: "vault.settings.lock_wallet")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    unlockAfterBackground()
+    waitForLockedHome()
     openHidden()
     openSettings()
     tap(identifier: "vault.settings.auto_lock")
@@ -5031,9 +5052,26 @@ final class AppFlowUITests: XCTestCase {
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
-    unlockPublicFixtureWithPIN("123456")
+    unlockAfterBackground()
     waitForLockedHome()
     openHidden()
+    if ProcessInfo.processInfo.environment["VAULT_HIDDEN_CLOSE_SCREEN_OFF"] == "1" {
+      let resumed = DarwinSignal(test: self,
+        name: "com.keplr.vizor.vault.hidden-close-screen-off.resume", oneShot: true)
+      print("VAULT_HIDDEN_CLOSE_SCREEN_OFF_READY")
+      fflush(stdout)
+      XCTAssertTrue(app.wait(for: .runningBackground, timeout: 45) || app.state == .runningBackgroundSuspended)
+      print("VAULT_HIDDEN_CLOSE_SCREEN_OFF_BACKGROUND")
+      fflush(stdout)
+      wait(for: [resumed.expectation], timeout: 120)
+      XCUIDevice.shared.press(.home)
+      XCUIApplication(bundleIdentifier: "com.apple.springboard").swipeUp()
+      app.activate()
+      unlockAfterBackground()
+      waitForLockedHome()
+      XCTAssertFalse(element("Hidden vault").exists)
+      openHidden()
+    }
   }
 
   func testPassphraseWalletNativeFlowAccountViewingOnly() throws {
@@ -6451,7 +6489,8 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10),
       "Protected fixture input must use the actual system keyboard")
     func press(_ key: XCUIElement) {
-      XCTAssertTrue(key.waitForExistence(timeout: 10) && key.isEnabled && key.isHittable,
+      let ready = name.contains("testPassphraseWalletNativeFlowLockAndBackgroundWithoutCaptures") && key.exists
+      XCTAssertTrue((ready || key.waitForExistence(timeout: 10)) && key.isEnabled && key.isHittable,
         "The actual system keyboard key must be ready")
       key.tap()
     }

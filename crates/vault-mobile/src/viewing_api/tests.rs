@@ -535,6 +535,7 @@ fn wallet_lock_confirms_a_later_close_only_for_its_retired_hidden_generation() {
         );
         crate::install_viewing_for_test(&payload);
         open_hidden(&payload, b"public lock fixture", b"public lock fixture");
+        assert!(healthy_lock().unwrap().locked_hidden_close.is_none());
         assert_eq!(
             vault_passphrase_context_close_commit(closing.close),
             VaultNativeStatus::ViewingStale

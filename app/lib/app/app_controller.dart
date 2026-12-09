@@ -3193,7 +3193,9 @@ class AppController extends ChangeNotifier {
   Future<void> _refreshContextAfterRefusal() async {
     _walletIdentity = const WalletContextIdentity.unavailable();
     _walletContext = WalletContextKind.unavailable;
+    _clearHomePresentation();
     if (_disposed || !_active) return;
+    notifyListeners();
     await _refreshWalletContext();
     if (!_disposed) notifyListeners();
   }

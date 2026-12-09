@@ -22,6 +22,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             return Err(VaultNativeStatus::Pending);
         }
         let target_generation = owner.generation.wrapping_add(1);
+        owner.locked_hidden_close = None;
         owner.pending_hidden = Some(PendingHiddenContext {
             opened_at: Instant::now(),
             token: Zeroizing::new(token),
