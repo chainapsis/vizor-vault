@@ -1020,31 +1020,6 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertThrowsError(try IOSWalletAdditionMetadata(origin: 2, setupMonth: "2026-13"))
   }
 
-  func testSetupMetadataChannelV2HidesBaseFields() throws {
-    var bytes = Data(repeating: 0, count: 149)
-    bytes[132] = 2
-    bytes[133] = 1
-    bytes.replaceSubrange(134..<141, with: Data("2026-11".utf8))
-    bytes.replaceSubrange(141..<149, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
-    let presentation = try bytes.withUnsafeBytes {
-      try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
-    }
-
-    let visible = IOSSetupMetadataChannelValue.encode(
-      network: .mainnet, presentation: presentation)
-    XCTAssertEqual(Set(visible.keys), ["version", "network", "origin", "month", "session"])
-    XCTAssertEqual(visible["version"] as? Int, 2)
-    XCTAssertEqual(visible["origin"] as? String, "restored")
-    XCTAssertEqual(visible["month"] as? String, "2026-11")
-    XCTAssertEqual(visible["session"] as? String, "0102030405060708")
-
-    let hidden = IOSSetupMetadataChannelValue.encode(network: .mainnet, presentation: nil)
-    XCTAssertEqual(Set(hidden.keys), Set(visible.keys))
-    for key in ["origin", "month", "session"] {
-      XCTAssertTrue(hidden[key] is NSNull, "Hidden context exposed \(key)")
-    }
-  }
-
   func testNumberedNativePINNameUsesVault() {
     XCTAssertEqual(IOSNativeCopy.walletPINNumberedWalletName(1), "Vault 1")
     XCTAssertEqual(IOSNativeCopy.walletPINNumberedWalletName(5), "Vault 5")

@@ -337,34 +337,6 @@ class MultiWalletTest {
     }
 
     @Test
-    fun setupMetadataReadAdmitsOnlyStrictVersionTwoWithoutChangingOtherReads() {
-        assertTrue(WalletSetupMetadataChannel.acceptsRead(mapOf("version" to 2)))
-        for (arguments in listOf(mapOf("version" to 1), mapOf("version" to true),
-            mapOf("version" to 2.0), mapOf("version" to 2, "extra" to 1))) {
-            assertFalse(WalletSetupMetadataChannel.acceptsRead(arguments))
-        }
-        assertTrue(PresentationRequest.read(mapOf("version" to 1)))
-    }
-
-    @Test
-    fun setupMetadataCodecHidesBaseFacts() {
-        val keys = setOf("version", "network", "origin", "month", "session")
-        val metadata = WalletPresentation(null, 0, 2, "2026-11", byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
-        val codec = io.flutter.plugin.common.StandardMessageCodec.INSTANCE
-        val bytes = codec.encodeMessage(WalletSetupMetadataChannel.encode(metadata, 0))!!
-        bytes.flip()
-        val value = codec.decodeMessage(bytes) as Map<*, *>
-        assertEquals(keys, value.keys)
-        assertEquals(2, value["version"])
-        assertEquals("restored", value["origin"])
-        assertEquals("2026-11", value["month"])
-        assertEquals("0102030405060708", value["session"])
-        val hidden = WalletSetupMetadataChannel.encode(null, 0)
-        assertEquals(keys, hidden.keys)
-        for (key in keys - setOf("version", "network")) assertEquals(null, hidden[key])
-    }
-
-    @Test
     fun lifecycleLockAdmissionCoalescesAndAStaleDrainCannotReleaseNewWork() {
         val admission = WalletLockAdmission()
         val first = checkNotNull(admission.begin())

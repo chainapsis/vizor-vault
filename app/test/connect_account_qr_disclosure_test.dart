@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -123,11 +122,6 @@ void main() {
     final rig = RetirementRig();
     addTearDown(rig.dispose);
     await rig.app.refreshInventory();
-    rig.app.setupMetadata = const VaultSetupMetadata(
-      origin: VaultSetupOrigin.created,
-      month: '2026-11',
-    );
-    rig.app.setupMetadataKnown = true;
     rig.app.openAccountReveal();
     await tester.pumpWidget(
       MaterialApp(

@@ -6,7 +6,6 @@ import 'package:vizor_vault/features/connectivity/native/connection_state_client
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -87,15 +86,6 @@ void main() {
                 WalletSelectionController.latest ?? '0100000000000000';
             WalletSelectionController.observe(session);
             if (scene == 'qr-hidden') await rig.app.openPassphraseWallet();
-            rig.app.setupMetadata = VaultSetupMetadata(
-              origin: scene == 'qr-restored'
-                  ? VaultSetupOrigin.restored
-                  : VaultSetupOrigin.created,
-              month: '2026-12',
-              network: PresentationNetwork.mainnet,
-              session: session,
-            );
-            rig.app.setupMetadataKnown = true;
             rig.app.openAccountReveal();
             if (scene.startsWith('qr-')) {
               expect(kSignerNetwork, 'mainnet');
@@ -152,10 +142,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          expect(
-            find.byKey(const ValueKey('account-created')),
-            scene == 'qr-created' ? findsOneWidget : findsNothing,
-          );
+          expect(find.text('Created'), findsNothing);
           final actions = switch (scene) {
             'how' => [ScreenCopy.continueAction],
             _ => [ScreenCopy.done],

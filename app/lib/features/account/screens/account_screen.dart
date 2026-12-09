@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import '../native/account_client.dart';
 import '../../../core/native/presentation_preferences_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
-import '../../../core/wallet/setup_metadata_client.dart';
 
 import '../../../app/app_controller.dart';
 import 'connect_wallet_screen.dart';
@@ -95,14 +94,9 @@ class _AccountScreenState extends State<AccountScreen> {
     final walletName = hidden
         ? AppCopy.passphraseWallet
         : controller.homeWalletName;
-    final createdMonth = _createdMonth(
-      context,
-      controller.accountSetupMetadata,
-    );
     final timed = controller.hasTimedAccountDisplay;
     // The shortest viewport where these details leave the QR its full size.
-    final roomyHeight =
-        591 + (timed ? 40 : 0) + (createdMonth == null ? 0 : 41);
+    final roomyHeight = 591 + (timed ? 40 : 0);
     final qr = displayId == null
         ? null
         : QrPresentationSurface(
@@ -204,13 +198,6 @@ class _AccountScreenState extends State<AccountScreen> {
                                 ? context.colors.warnInk
                                 : null,
                           ),
-                          if (createdMonth != null)
-                            DetailRow(
-                              key: const ValueKey('account-created'),
-                              label: ScreenCopy.vaultCreated,
-                              value: createdMonth,
-                              verticalPadding: rowPadding,
-                            ),
                         ],
                       ),
                       SizedBox(height: roomy ? 12 : 6),
@@ -239,15 +226,6 @@ class _AccountScreenState extends State<AccountScreen> {
       ),
     );
   }
-}
-
-String? _createdMonth(BuildContext context, VaultSetupMetadata? metadata) {
-  final month = metadata?.month;
-  if (metadata?.origin != VaultSetupOrigin.created || month == null) {
-    return null;
-  }
-  return MaterialLocalizations.of(context)
-      .formatMonthYear(DateTime.parse('$month-01'));
 }
 
 /// Measures the real metadata/note first so density changes cannot move the

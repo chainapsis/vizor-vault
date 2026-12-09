@@ -1433,22 +1433,6 @@ final class VaultTests: XCTestCase {
     super.tearDown()
   }
 
-  func testSetupMetadataChannelAdmitsOnlyStrictVersionTwoBeforeSelectedRead() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations())
-    let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission())
-    let messenger = NativeBridgeTestMessenger()
-    onMain { messenger.configure(bridge, presenter: nil) }
-    let admitted = bridgeCall(messenger, "vaultSetupMetadataRead", ["version": 2])
-    XCTAssertEqual((admitted as? FlutterError)?.code, "vault_unavailable",
-      "A valid v2 request reaches the selected-context read; this fixture has no selected vault")
-    for invalid in [["version": 1], ["version": true], ["version": 2.0],
-                    ["version": 2, "extra": 1]] as [[String: Any]] {
-      XCTAssertEqual((bridgeCall(messenger, "vaultSetupMetadataRead", invalid) as? FlutterError)?.code,
-        "invalid_argument")
-    }
-  }
-
   func testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt() {
     let expected = SyntheticVaultExpectations(present: true), id = String(repeating: "a", count: 64)
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: expected)

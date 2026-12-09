@@ -52,7 +52,6 @@ abstract final class ScreenCopy {
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';
   static const walletLabel = 'Vault';
-  static const vaultCreated = 'Created';
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
   static const later = 'Later';

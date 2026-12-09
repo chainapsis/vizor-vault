@@ -2511,10 +2511,6 @@ open class MainActivity : FlutterActivity() {
                         if (!PresentationRequest.slotRead(call.arguments)) result.error("invalid_argument", "Invalid presentation read.", null)
                         else readPresentation(result)
                     }
-                    "vaultSetupMetadataRead" -> {
-                        if (!WalletSetupMetadataChannel.acceptsRead(call.arguments)) result.error("invalid_argument", "Invalid setup metadata read.", null)
-                        else readSetupMetadata(result)
-                    }
                     "vaultPresentationWrite" -> {
                         val request = PresentationRequest.slotWrite(call.arguments)
                         if (request == null) result.error("invalid_argument", "Invalid account name.", null)
@@ -3609,14 +3605,6 @@ open class MainActivity : FlutterActivity() {
         }catch(_:Exception){result.error("vault_storage","Profile image could not be accessed.",null)}
         return true
     }
-    private fun readSetupMetadata(result:MethodChannel.Result) {
-        if(!isForeground||custodyFault||custodyBusy){result.error("vault_inactive","Setup metadata is unavailable now.",null);return}
-        try {
-            val metadata=WalletPresentation.readForContext(nativeVault.passphraseContextKind())
-            result.success(WalletSetupMetadataChannel.encode(metadata, presentationNetwork()))
-        }catch(_:Exception){result.error("vault_storage","Setup metadata could not be read.",null)}
-    }
-
     internal fun reserveCamera(viewId: Int, handle: String): CameraAdmission? {
         if (!cameraAllowed(handle)) return null
         return cameraAdmissions.reserve(viewId, handle)
