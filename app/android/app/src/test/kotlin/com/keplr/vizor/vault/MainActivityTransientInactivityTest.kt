@@ -91,7 +91,9 @@ class MainActivityTransientInactivityTest {
         f.lifecycle("onResume")
         assertTrue(f.rounds.hasOwner)
         assertTrue("Keep-awake returns for the live scan", f.awake)
-        assertNotNull("Resume does not reset a retained signing scope", f.get("nativeScope"))
+        assertTrue("The retained round keeps custody busy, so resume skips the generic reset",
+            ReflectionHelpers.callInstanceMethod<Boolean>(f.activity, "getCustodyBusy"))
+        assertNotNull(f.get("nativeScope"))
         assertTrue(f.owner.isCurrent)
         assertFalse(f.rounds.scanFrame(alias, byteArrayOf(2)).getOrThrow().complete)
         assertEquals(0, f.native.cancellations); assertEquals(0, f.native.terminals)
@@ -116,6 +118,19 @@ class MainActivityTransientInactivityTest {
         f.lifecycle("onResume")
         assertTrue(f.rounds.hasOwner)
         assertTrue(f.rounds.redisplay(f.id).isSuccess)
+    }
+
+    @Test fun aFinalFrameDuringTransientInactivityStillStopsItsCameraButNotAfterScreenOff() {
+        val f = Fixture()
+        f.native.frameState = 3
+        val alias = f.scanning()
+        val admission = f.cameras.reserve(5, alias)!!
+        assertTrue(f.rounds.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        f.lifecycle("onPause")
+        assertTrue(f.rounds.hasOwner)
+        assertTrue(f.activity.acceptSharedSpendPreflight(admission))
+        f.power.setIsInteractive(false)
+        assertFalse(f.activity.acceptSharedSpendPreflight(admission))
     }
 
     @Test fun pauseThenStopRetiresTheRetainedRound() {

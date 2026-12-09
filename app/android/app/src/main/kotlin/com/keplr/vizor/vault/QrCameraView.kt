@@ -407,7 +407,9 @@ internal class QrCameraView(
                 localHandle,
                 fragment,
             ) ?: return
-            val response = activity.dispatchCameraFrame(localAdmission, command) ?: return
+            // An unadmitted frame (for example during transient inactivity) is
+            // not a decoded duplicate; let the same fragment retry after resume.
+            val response = activity.dispatchCameraFrame(localAdmission, command) ?: run { lastFragment = null; return }
             releaseAfterAnalyze = false
             handleNativeResponse(response)
         } catch (_: Throwable) {
