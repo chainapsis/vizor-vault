@@ -136,8 +136,7 @@ class SigningRoundReviewBody extends StatelessWidget {
             key: const ValueKey('review-action-amount'),
           ),
         _sheetAmount(ScreenCopy.networkFee, review.feeZat),
-        if (review.feeAboveStandard)
-          const ReviewWarningInset(child: NetworkFeeWarning()),
+        if (review.feeAboveStandard) const NetworkFeeWarning(),
         _sheetAmount(
           ScreenCopy.intentTotal,
           review.totalLeavingZat,

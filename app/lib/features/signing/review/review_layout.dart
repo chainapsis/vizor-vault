@@ -1,11 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
-import '../../../core/design/widgets/review_parts.dart' show DetailsLink;
-import '../../../core/design/widgets/scroll_affordance.dart';
 
 /// Keeps the one-time caveat next to its kind title, wrapping at large text.
 Widget reviewTitleWithExperimental(
@@ -80,38 +75,8 @@ Widget reviewTitleWithExperimental(
   );
 }
 
-/// Connects kind-specific review regions to the screen's existing scroll owner.
-/// The screen retains the header, approval binding and action dock.
-class SigningReviewViewport extends InheritedWidget {
-  const SigningReviewViewport({
-    super.key,
-    required this.controller,
-    required this.padding,
-    this.oneTimeInTitle = false,
-    this.prelude,
-    required super.child,
-  });
-
-  final ScrollController controller;
-  final EdgeInsets padding;
-  final bool oneTimeInTitle;
-
-  /// Existing request/round progress and presentation-budget notices.
-  final Widget? prelude;
-
-  static SigningReviewViewport? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<SigningReviewViewport>();
-
-  @override
-  bool updateShouldNotify(SigningReviewViewport oldWidget) =>
-      controller != oldWidget.controller ||
-      padding != oldWidget.padding ||
-      oneTimeInTitle != oldWidget.oneTimeInTitle ||
-      prelude != oldWidget.prelude;
-}
-
-/// The shared review regions. Only immutable presentation facts belong here.
-class SigningReviewLayout extends StatefulWidget {
+/// The shared review regions. The caller owns scrolling and presentation.
+class SigningReviewLayout extends StatelessWidget {
   const SigningReviewLayout({
     super.key,
     this.value,
@@ -128,137 +93,19 @@ class SigningReviewLayout extends StatefulWidget {
   final Widget? details;
 
   @override
-  State<SigningReviewLayout> createState() => _SigningReviewLayoutState();
-}
-
-class _SigningReviewLayoutState extends State<SigningReviewLayout> {
-  final _pinnedValue = LayerLink();
-
-  @override
-  Widget build(BuildContext context) {
-    final value = widget.value;
-    final tags = widget.tags;
-    final warnings = widget.warnings;
-    final keyRows = widget.keyRows;
-    final details = widget.details;
-    final viewport = SigningReviewViewport.maybeOf(context);
-    final padding = viewport?.padding ?? EdgeInsets.zero;
-    Widget inset(Widget child) => Padding(
-      padding: EdgeInsets.only(left: padding.left, right: padding.right),
-      child: child,
-    );
-
-    return LayoutBuilder(
-      builder: (context, bounds) {
-        final bounded = bounds.hasBoundedHeight;
-        // Keep the value visible on ordinary phones. At large text or short
-        // heights, let it scroll so decision facts retain a usable viewport.
-        final pinValue =
-            viewport != null &&
-            bounded &&
-            bounds.maxHeight >= 500 &&
-            MediaQuery.textScalerOf(context).scale(16) <= 22;
-        return ScrollAffordance(
-          controller: viewport?.controller,
-          expand: bounded,
-          fadeEnabled: bounded,
-          topFadeHeight: 0,
-          topFadeBelow: pinValue ? _pinnedValue : null,
-          builder: (scroll) => !pinValue
-              ? SingleChildScrollView(
-                  key: viewport == null
-                      ? null
-                      : const ValueKey('shared-request-scroll'),
-                  controller: scroll,
-                  primary: false,
-                  padding: padding,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      ?viewport?.prelude,
-                      ?value,
-                      ...tags,
-                      ...warnings,
-                      ...keyRows,
-                      ?details,
-                    ],
-                  ),
-                )
-              : CustomScrollView(
-                  key: const ValueKey('shared-request-scroll'),
-                  controller: scroll,
-                  primary: false,
-                  shrinkWrap: !bounded,
-                  slivers: [
-                    SliverToBoxAdapter(child: SizedBox(height: padding.top)),
-                    if (viewport.prelude case final prelude?)
-                      SliverToBoxAdapter(child: inset(prelude)),
-                    if (value case final value?)
-                      PinnedHeaderSliver(
-                        child: CompositedTransformTarget(
-                          key: const ValueKey('review-pinned-value'),
-                          link: _pinnedValue,
-                          child: ColoredBox(
-                            color: Theme.of(context).scaffoldBackgroundColor,
-                            child: inset(value),
-                          ),
-                        ),
-                      ),
-                    SliverToBoxAdapter(
-                      child: inset(
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            ...tags,
-                            ...warnings,
-                            ...keyRows,
-                            ?details,
-                          ],
-                        ),
-                      ),
-                    ),
-                    SliverToBoxAdapter(child: SizedBox(height: padding.bottom)),
-                  ],
-                ),
-        );
-      },
-    );
-  }
-}
-
-/// One 24-point gap and one quiet entry for all review kinds.
-class ReviewDetailsEntry extends StatelessWidget {
-  const ReviewDetailsEntry({
-    super.key,
-    required this.onPressed,
-    this.label = ScreenCopy.transactionDetails,
-    this.identifier = VaultSemanticIds.reviewTransactionDetails,
-  });
-
-  final VoidCallback onPressed;
-  final String label;
-  final String identifier;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 24),
-    child: DetailsLink(
-      label: label,
-      identifier: identifier,
-      onPressed: onPressed,
-    ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [?value, ...tags, ...warnings, ...keyRows, ?details],
   );
 }
 
-/// Aligns fee/change explanations with the content inset of their fact rows.
-class ReviewWarningInset extends StatelessWidget {
-  const ReviewWarningInset({super.key, required this.child});
+/// One 24-point gap around the kind's existing Details entry.
+class ReviewDetailsEntry extends StatelessWidget {
+  const ReviewDetailsEntry({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
-    child: child,
-  );
+  Widget build(BuildContext context) =>
+      Padding(padding: const EdgeInsets.only(top: 24), child: child);
 }

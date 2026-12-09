@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/scroll_affordance.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/review_layout.dart';
 
@@ -32,32 +33,38 @@ void main() {
                 theme: buildAppTheme(brightness),
                 home: Scaffold(
                   appBar: AppBar(title: const Text('Review payment')),
-                  body: SigningReviewViewport(
+                  body: ScrollAffordance(
                     controller: scroll,
-                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
-                    child: SigningReviewLayout(
-                      value: const SizedBox(
-                        key: ValueKey('review-value'),
-                        height: 160,
-                        child: Center(child: Text('1.25 ZEC')),
-                      ),
-                      keyRows: [
-                        for (var i = 0; i < 15; i++)
+                    builder: (scroll) => SingleChildScrollView(
+                      controller: scroll,
+                      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+                      child: SigningReviewLayout(
+                        value: const SizedBox(
+                          key: ValueKey('review-value'),
+                          height: 160,
+                          child: Center(child: Text('1.25 ZEC')),
+                        ),
+                        keyRows: [
+                          for (var i = 0; i < 15; i++)
+                            SizedBox(
+                              height: 64,
+                              child: Text('Public fact ${i + 1}'),
+                            ),
                           SizedBox(
-                            height: 64,
-                            child: Text('Public fact ${i + 1}'),
+                            key: const ValueKey('last-fact'),
+                            height: 56,
+                            child: TextButton(
+                              onPressed: () => factsPressed++,
+                              child: const Text('Inspect recipient'),
+                            ),
                           ),
-                        SizedBox(
-                          key: const ValueKey('last-fact'),
-                          height: 56,
-                          child: TextButton(
-                            onPressed: () => factsPressed++,
-                            child: const Text('Inspect recipient'),
+                        ],
+                        details: ReviewDetailsEntry(
+                          child: DetailsLink(
+                            label: "Transaction details",
+                            onPressed: () => detailsPressed++,
                           ),
                         ),
-                      ],
-                      details: ReviewDetailsEntry(
-                        onPressed: () => detailsPressed++,
                       ),
                     ),
                   ),
@@ -68,77 +75,21 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
-            final pinned = scale == 1 && height == 844;
             final topFade = find.byKey(const ValueKey('scroll-top-fade'));
             final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
-            final bottomGradient =
-                (tester.widget<DecoratedBox>(bottomFade).decoration
-                            as BoxDecoration)
-                        .gradient!
-                    as LinearGradient;
-            final fadeHeight = tester.getSize(bottomFade).height;
-            if (pinned) {
-              expect(topFade, findsNothing);
-              for (final sample in [(8.0, .15625), (16.0, .5), (32.0, 1.0)]) {
-                scroll.jumpTo(sample.$1);
-                await tester.pumpAndSettle();
-                final gradient =
-                    (tester.widget<DecoratedBox>(topFade).decoration
-                                as BoxDecoration)
-                            .gradient!
-                        as LinearGradient;
-                expect(gradient.colors.first.a, closeTo(sample.$2, .001));
-                expect(gradient.colors.last.a, 0);
-                expect(tester.getSize(topFade).height, fadeHeight);
-              }
-              scroll.jumpTo(0);
-              await tester.pumpAndSettle();
-              expect(topFade, findsNothing);
-            }
+            expect(tester.getSize(bottomFade).height, 32);
             final value = find.byKey(const ValueKey('review-value'));
             final initialTop = tester.getTopLeft(value).dy;
             await tester.ensureVisible(find.text('Inspect recipient'));
             await tester.pumpAndSettle();
             await tester.tap(find.text('Inspect recipient'));
             expect(factsPressed, 1);
-            if (pinned) {
-              expect(
-                tester.getTopLeft(value).dy,
-                lessThanOrEqualTo(initialTop),
-              );
-              expect(tester.getTopLeft(value).dy, greaterThanOrEqualTo(0));
-              expect(find.byType(PinnedHeaderSliver), findsOneWidget);
-              expect(tester.getSize(topFade).height, fadeHeight);
-              expect(
-                tester.getTopLeft(topFade).dy,
-                closeTo(tester.getBottomLeft(value).dy, .01),
-              );
-              final topGradient =
-                  (tester.widget<DecoratedBox>(topFade).decoration
-                              as BoxDecoration)
-                          .gradient!
-                      as LinearGradient;
-              expect(topGradient.stops, bottomGradient.stops);
-              expect(
-                topGradient.colors,
-                orderedEquals(bottomGradient.colors.reversed),
-              );
-              expect(
-                tester
-                    .element(topFade)
-                    .findAncestorWidgetOfExactType<IgnorePointer>()!
-                    .ignoring,
-                isTrue,
-              );
-            } else {
-              expect(find.byType(PinnedHeaderSliver), findsNothing);
-              expect(value.hitTestable(), findsNothing);
-              expect(tester.getSize(topFade).height, 0);
-              expect(
-                find.byKey(const ValueKey('review-pinned-value')),
-                findsNothing,
-              );
-            }
+            expect(tester.getTopLeft(value).dy, lessThan(initialTop));
+            expect(find.byType(PinnedHeaderSliver), findsNothing);
+            expect(value.hitTestable(), findsNothing);
+            expect(tester.getSize(topFade).height, 24);
+            expect(find.byType(CompositedTransformTarget), findsNothing);
+            expect(find.byType(CompositedTransformFollower), findsNothing);
             final entry = find.byType(DetailsLink);
             await tester.ensureVisible(entry);
             await tester.pumpAndSettle();
@@ -154,7 +105,6 @@ void main() {
             expect(scroll.positions, hasLength(1));
             scroll.jumpTo(0);
             await tester.pumpAndSettle();
-            if (pinned) expect(topFade, findsNothing);
             expect(tester.takeException(), isNull);
             await tester.pumpWidget(const SizedBox.shrink());
             // The layout borrows, and never disposes, the screen's scroll owner.

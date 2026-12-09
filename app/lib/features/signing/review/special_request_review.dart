@@ -147,9 +147,11 @@ class SpecialRequestReview extends StatelessWidget {
           ),
         ],
         details: ReviewDetailsEntry(
-          label: ScreenCopy.delegationDetails,
-          identifier: VaultSemanticIds.reviewDelegationDetails,
-          onPressed: openDetails,
+          child: DetailsLink(
+            label: ScreenCopy.delegationDetails,
+            identifier: VaultSemanticIds.reviewDelegationDetails,
+            onPressed: openDetails,
+          ),
         ),
       );
     }
@@ -202,13 +204,19 @@ class SpecialRequestReview extends StatelessWidget {
           children: [
             DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
             if (round.feeAboveStandard)
-              const ReviewWarningInset(child: NetworkFeeWarning()),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: NetworkFeeWarning(),
+              ),
           ],
         ),
       ] else ...[
         DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
         if (round.feeAboveStandard)
-          const ReviewWarningInset(child: NetworkFeeWarning()),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: NetworkFeeWarning(),
+          ),
         DetailRow(label: 'Stays in', value: walletName),
       ],
       if (round.members.any((member) => member.review.review.expiryHeight == 0))
@@ -261,11 +269,18 @@ class SpecialRequestReview extends StatelessWidget {
         Section(children: facts),
         if (round.changeIndexUnusual)
           const Padding(
-            padding: EdgeInsets.only(top: 12),
-            child: ReviewWarningInset(child: ChangeIndexUnusualWarning()),
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: ChangeIndexUnusualWarning(),
           ),
       ],
-      details: ReviewDetailsEntry(onPressed: openDetails),
+      details: ReviewDetailsEntry(
+        child: DetailsLink(
+          label: ScreenCopy.transactionDetails,
+          identifier: VaultSemanticIds.reviewTransactionDetails,
+          subtitle: ScreenCopy.transactionDetailsContents,
+          onPressed: openDetails,
+        ),
+      ),
     );
   }
 }

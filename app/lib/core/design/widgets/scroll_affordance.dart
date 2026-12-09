@@ -22,7 +22,6 @@ class ScrollAffordance extends StatefulWidget {
     this.topFadeHeight = 24,
     this.bottomFadeHeight = 32,
     this.fadeColor,
-    this.topFadeBelow,
   });
 
   final ScrollController? controller;
@@ -32,7 +31,6 @@ class ScrollAffordance extends StatefulWidget {
   final double topFadeHeight;
   final double bottomFadeHeight;
   final Color? fadeColor;
-  final LayerLink? topFadeBelow;
 
   @override
   State<ScrollAffordance> createState() => _ScrollAffordanceState();
@@ -48,7 +46,6 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
   bool _canScroll = false;
   double _topFadeStrength = 0;
   bool _showBottomFade = false;
-  bool _showAnchoredTopFade = false;
   bool _updateQueued = false;
 
   ScrollController get _controller => widget.controller ?? _ownedController;
@@ -86,39 +83,29 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _updateQueued = false;
       if (!mounted) return;
-      final position = _controller.positions.length == 1
-          ? _controller.position
-          : null;
       final canScroll =
           widget.fadeEnabled &&
-          position != null &&
-          position.maxScrollExtent >= _topFadeRampExtent;
-      final showBottomFade =
-          canScroll && position.extentAfter > 2 && !_obscuresFocus();
-      final showAnchoredTopFade =
-          widget.fadeEnabled &&
-          widget.topFadeBelow != null &&
-          position != null &&
-          position.maxScrollExtent > position.minScrollExtent &&
-          position.extentBefore > 0;
-      final rampExtent = widget.topFadeBelow == null
-          ? _topFadeRampExtent
-          : widget.bottomFadeHeight;
-      final topFadeStrength =
-          position != null &&
-              rampExtent > 0 &&
-              (widget.topFadeBelow == null ? canScroll : showAnchoredTopFade)
-          ? _smoothstep((position.extentBefore / rampExtent).clamp(0.0, 1.0))
+          _controller.positions.length == 1 &&
+          _controller.position.maxScrollExtent >= _topFadeRampExtent;
+      final topFadeStrength = canScroll
+          ? _smoothstep(
+              (_controller.position.extentBefore / _topFadeRampExtent).clamp(
+                0.0,
+                1.0,
+              ),
+            )
           : 0.0;
+      final showBottomFade =
+          canScroll &&
+          _controller.position.extentAfter > 2 &&
+          !_obscuresFocus();
       if (canScroll != _canScroll ||
           (topFadeStrength - _topFadeStrength).abs() > 0.001 ||
-          showBottomFade != _showBottomFade ||
-          showAnchoredTopFade != _showAnchoredTopFade) {
+          showBottomFade != _showBottomFade) {
         setState(() {
           _canScroll = canScroll;
           _topFadeStrength = topFadeStrength;
           _showBottomFade = showBottomFade;
-          _showAnchoredTopFade = showAnchoredTopFade;
         });
       }
     });
@@ -187,7 +174,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
           fit: widget.expand ? StackFit.expand : StackFit.loose,
           children: [
             widget.builder(_controller),
-            if (widget.topFadeBelow == null && widget.fadeEnabled && _canScroll)
+            if (widget.fadeEnabled && _canScroll)
               Positioned(
                 top: 0,
                 left: 0,
@@ -200,29 +187,6 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
                       context,
                       towardBottom: false,
                       strength: _topFadeStrength,
-                    ),
-                  ),
-                ),
-              ),
-            if (widget.topFadeBelow != null && _showAnchoredTopFade)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: widget.bottomFadeHeight,
-                child: CompositedTransformFollower(
-                  link: widget.topFadeBelow!,
-                  showWhenUnlinked: false,
-                  targetAnchor: Alignment.bottomLeft,
-                  followerAnchor: Alignment.topLeft,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      key: const ValueKey('scroll-top-fade'),
-                      decoration: _fadeDecoration(
-                        context,
-                        towardBottom: false,
-                        strength: _topFadeStrength,
-                      ),
                     ),
                   ),
                 ),

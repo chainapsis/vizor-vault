@@ -4,7 +4,6 @@ import 'support/credential_terminal_fixture.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
-import 'package:vizor_vault/features/signing/review/review_layout.dart';
 
 import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
@@ -1699,7 +1698,7 @@ void main() {
           );
           expect(
             find.text(ScreenCopy.transactionDetailsContents),
-            findsNothing,
+            findsOneWidget,
           );
         }
         if (board != 'R2') expect(find.text(heading), findsOneWidget);
@@ -2224,7 +2223,7 @@ void main() {
             );
             expect(
               find.text(ScreenCopy.transactionDetailsContents),
-              findsNothing,
+              findsOneWidget,
             );
             await captureDesignSurface(
               tester,
@@ -2698,29 +2697,14 @@ void main() {
     double inset = 24,
   }) {
     final finder = find.byKey(const ValueKey('shared-request-scroll'));
-    final reviewViewport = find.byType(SigningReviewViewport);
-    if (reviewViewport.evaluate().isEmpty) {
-      final scroll = tester.widget<SingleChildScrollView>(finder);
-      final padding = scroll.padding! as EdgeInsets;
-      expect(padding, EdgeInsets.fromLTRB(inset, top, inset, bottom));
-      final content = scroll.child! as Container;
-      expect(
-        content.constraints!.minHeight,
-        closeTo(tester.getSize(finder).height - top - bottom, .01),
-      );
-      return;
-    }
-    final viewportScope = tester.widget<SigningReviewViewport>(reviewViewport);
-    final padding = viewportScope.padding;
-    expect(padding.left, inset);
-    expect(padding.right, inset);
-    expect(padding.top, top);
-    expect(padding.bottom, bottom);
-    final headerBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
-    final content = find
-        .descendant(of: finder, matching: find.byType(Column))
-        .first;
-    expect(tester.getTopLeft(content).dy - headerBottom, closeTo(top, .01));
+    final scroll = tester.widget<SingleChildScrollView>(finder);
+    final padding = scroll.padding! as EdgeInsets;
+    expect(padding, EdgeInsets.fromLTRB(inset, top, inset, bottom));
+    final content = scroll.child! as Container;
+    expect(
+      content.constraints!.minHeight,
+      closeTo(tester.getSize(finder).height - top - bottom, .01),
+    );
   }
 
   for (final viewport in remainingScreenViewports) {

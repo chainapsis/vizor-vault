@@ -358,16 +358,12 @@ radius and a 3-point stroke.
   Transaction details is a clear, centered text-and-chevron target of at least
   44 points. SigningReviewLayout shares the value, tags, warnings, key rows
   and Details regions across payment, collection, special and embedded round
-  reviews. ReviewDetailsEntry supplies one 24-point gap after the last fact or
-  warning. Keep the value pinned on ordinary phone layouts; short viewports
-  and large text let it scroll so decision facts remain reachable. The screen
-  shows a top fade directly below the pinned value only after scrolling. Match
-  the bottom fade's surface color, 32-point height and smoothstep curve; keep
-  the resting frame and layouts with a flowing value unchanged. Ramp the top
-  fade's opacity from zero to full with the same smoothstep over the first
-  32 points of scrolling. The screen retains the header, request progress,
-  immutable approval binding and fixed
-  approval dock. Memo disclosures
+  reviews. ReviewDetailsEntry supplies one 24-point gap after the kind's last
+  fact or warning container and retains its existing Details control. The screen
+  retains the base full-body scrolling model: the value scrolls with the facts,
+  while the header and approval dock remain fixed. Keep
+  the existing content padding, bottom fade, request progress and immutable
+  approval binding. Memo disclosures
   inherit the same 16-point card inset as their short rows, in both states. The shared
   `SlideToApprove` control is a deliberate action and has an accessible
   alternative. Its normal track and metal knob are 64 points high, edge
@@ -399,7 +395,7 @@ radius and a 3-point stroke.
   the shared 24-point gap before Details. Moves labels and tags
   share a vertically centered line until their scaled content cannot fit.
   Separate connection and pool warnings by the normal section gap. Fee and
-  unusual-change warnings align to the rows' 16-point content inset and have
+  unusual-change warnings retain their existing row insets and have
   space above and below.
   Review Moves and Details Pools share native per-member input/output values.
   One pool retains its name without a tap. Several pools on one side use one

@@ -15,7 +15,15 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart'
-    show ChipTone, DetailRow, KindChip, KindRow, PayeeCard, Section, sectionGap;
+    show
+        ChipTone,
+        DetailRow,
+        DetailsLink,
+        KindChip,
+        KindRow,
+        PayeeCard,
+        Section,
+        sectionGap;
 import '../../../core/design/widgets/vault_components.dart';
 import 'review_route.dart';
 import 'review_layout.dart';
@@ -52,6 +60,7 @@ class SigningIntentReview extends StatelessWidget {
     this.onOpenDetails,
     this.walletName,
     this.connectionWarning,
+    this.oneTimeInTitle = false,
   });
   final int amountZat;
   final String action;
@@ -62,6 +71,7 @@ class SigningIntentReview extends StatelessWidget {
   final SpendReview? review;
   final Widget detailsContent;
   final bool detailsIncludeAccount;
+  final bool oneTimeInTitle;
   final bool isPassphraseWallet;
   final ValueChanged<Widget>? onOpenDetails;
 
@@ -295,7 +305,10 @@ class SigningIntentReview extends StatelessWidget {
                 children: [
                   DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                   if (feeAboveStandard)
-                    const ReviewWarningInset(child: NetworkFeeWarning()),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: NetworkFeeWarning(),
+                    ),
                 ],
               ),
               if (noExpiry)
@@ -315,12 +328,16 @@ class SigningIntentReview extends StatelessWidget {
           ),
           if (changeIndexUnusual)
             const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: ReviewWarningInset(child: ChangeIndexUnusualWarning()),
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: ChangeIndexUnusualWarning(),
             ),
         ],
         details: ReviewDetailsEntry(
-          onPressed: () => onOpenDetails!(detailsContent),
+          child: DetailsLink(
+            label: ScreenCopy.transactionDetails,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: () => onOpenDetails!(detailsContent),
+          ),
         ),
       );
     }
@@ -388,9 +405,7 @@ class SigningIntentReview extends StatelessWidget {
           sectionGap,
           Section(
             children: [
-              if (hasOneTimeInput &&
-                  !(SigningReviewViewport.maybeOf(context)?.oneTimeInTitle ??
-                      false))
+              if (hasOneTimeInput && !oneTimeInTitle)
                 const KindRow(
                   ScreenCopy.oneTimeAddress,
                   caveat: 'Experimental',
@@ -404,7 +419,10 @@ class SigningIntentReview extends StatelessWidget {
                 DetailRow(label: ScreenCopy.signingWith, value: selectedAlias),
               DetailRow(label: 'Tx fee', value: formatZat(fee!)),
               if (feeAboveStandard)
-                const ReviewWarningInset(child: NetworkFeeWarning()),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: NetworkFeeWarning(),
+                ),
               DetailRow(label: 'Change · yours', value: formatZat(change)),
               if (noExpiry)
                 const DetailRow(
@@ -423,12 +441,16 @@ class SigningIntentReview extends StatelessWidget {
           ),
           if (changeIndexUnusual)
             const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: ReviewWarningInset(child: ChangeIndexUnusualWarning()),
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: ChangeIndexUnusualWarning(),
             ),
         ],
         details: ReviewDetailsEntry(
-          onPressed: () => onOpenDetails!(detailsContent),
+          child: DetailsLink(
+            label: ScreenCopy.transactionDetails,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: () => onOpenDetails!(detailsContent),
+          ),
         ),
       );
     }
@@ -516,7 +538,10 @@ class SigningIntentReview extends StatelessWidget {
               ),
               DetailRow(label: 'Tx fee', value: formatZat(fee!)),
               if (feeAboveStandard)
-                const ReviewWarningInset(child: NetworkFeeWarning()),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: NetworkFeeWarning(),
+                ),
               if (noExpiry)
                 const DetailRow(
                   label: ScreenCopy.expiry,
@@ -534,12 +559,16 @@ class SigningIntentReview extends StatelessWidget {
           ),
           if (changeIndexUnusual)
             const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: ReviewWarningInset(child: ChangeIndexUnusualWarning()),
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: ChangeIndexUnusualWarning(),
             ),
         ],
         details: ReviewDetailsEntry(
-          onPressed: () => onOpenDetails!(detailsContent),
+          child: DetailsLink(
+            label: ScreenCopy.transactionDetails,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: () => onOpenDetails!(detailsContent),
+          ),
         ),
       );
     }
@@ -1050,8 +1079,7 @@ class SigningIntentReview extends StatelessWidget {
                   amountZat: fee,
                   dense: singlePayment,
                 ),
-                if (feeAboveStandard)
-                  const ReviewWarningInset(child: NetworkFeeWarning()),
+                if (feeAboveStandard) const NetworkFeeWarning(),
                 if (singlePayment && change > 0) ...[
                   const Divider(),
                   IntentSummaryRow(
@@ -1084,8 +1112,8 @@ class SigningIntentReview extends StatelessWidget {
         ),
         if (changeIndexUnusual)
           const Padding(
-            padding: EdgeInsets.only(top: 12),
-            child: ReviewWarningInset(child: ChangeIndexUnusualWarning()),
+            padding: EdgeInsets.only(top: 12, left: 16, right: 16),
+            child: ChangeIndexUnusualWarning(),
           ),
         if (voting != null) ...[
           const SizedBox(height: 12),

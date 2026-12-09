@@ -184,8 +184,7 @@ class PaymentCollectionReview extends StatelessWidget {
               label: batch ? 'Total fees' : 'Tx fee',
               value: formatZat(round.feeZat),
             ),
-            if (round.feeAboveStandard)
-              const ReviewWarningInset(child: NetworkFeeWarning()),
+            if (round.feeAboveStandard) const NetworkFeeWarning(),
             if (!batch)
               DetailRow(label: 'Change · yours', value: formatZat(change)),
             if (members.any((member) => member.expiryHeight == 0))
@@ -203,17 +202,25 @@ class PaymentCollectionReview extends StatelessWidget {
             ),
           ],
         ),
-        if (round.changeIndexUnusual)
-          const Padding(
-            padding: EdgeInsets.only(top: 12),
-            child: ReviewWarningInset(child: ChangeIndexUnusualWarning()),
-          ),
+        if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
         if (batch) ...[
           sectionGap,
           const Note('Sent separately. One can succeed while the other fails.'),
         ],
       ],
-      details: ReviewDetailsEntry(onPressed: openDetails),
+      details: ReviewDetailsEntry(
+        child: batch
+            ? CurrentDetailsLink(
+                label: ScreenCopy.transactionDetails,
+                identifier: VaultSemanticIds.reviewTransactionDetails,
+                onPressed: openDetails,
+              )
+            : DetailsLink(
+                label: ScreenCopy.transactionDetails,
+                identifier: VaultSemanticIds.reviewTransactionDetails,
+                onPressed: openDetails,
+              ),
+      ),
     );
   }
 }
