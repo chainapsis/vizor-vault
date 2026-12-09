@@ -611,6 +611,17 @@ internal class E2EPublicBackupQuiz {
 }
 
 class E2EMainActivity : MainActivity() {
+    private val privacyTransitions = mutableListOf<org.json.JSONObject>()
+    internal fun privacyRuntimeDiagnostic(): org.json.JSONObject {
+        val session = sessionSelection.driver.call(SessionCommand.STATE,
+            android.os.SystemClock.elapsedRealtime(), 0)
+        return org.json.JSONObject().put("syntheticOnly", true)
+            .put("sessionStatus", session.status).put("sessionFlags", session.flags)
+            .put("storageFault", AndroidVaultStorageGate.process.hasCleanupFault)
+            .put("nativeCoordinatorFault", nativeVault.hasCleanupFault)
+            .put("workFaults", NativeBridge.workFaults())
+            .put("transitions", org.json.JSONArray(privacyTransitions))
+    }
     internal val publicRecoveryFixtureMode by lazy {
         intent.getBooleanExtra("vaultPublicRecoveryFixture", false)
     }
@@ -709,6 +720,20 @@ class E2EMainActivity : MainActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        privacyTransitionDriver = PrivacyTransitionDriver { event, owner, facts, tuple ->
+            val result = RustPrivacyTransitionDriver.call(event, owner, facts, tuple)
+            if (event != PrivacyCommand.SNAPSHOT) {
+                if (privacyTransitions.size == 32) privacyTransitions.removeAt(0)
+                privacyTransitions += org.json.JSONObject().put("event", event)
+                    .put("owner", owner).put("facts", facts)
+                    .put("reply", result?.reply ?: org.json.JSONObject.NULL)
+                    .put("resultOwner", result?.owner ?: org.json.JSONObject.NULL)
+                    .put("flags", result?.flags ?: org.json.JSONObject.NULL)
+                    .put("tuple", result?.tuple?.fields()?.let { org.json.JSONObject(it) }
+                        ?: org.json.JSONObject.NULL)
+            }
+            result
+        }
         appFaultScenario
         sourcePartBoundaryScenario
         intakeBudgetInput

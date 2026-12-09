@@ -693,6 +693,10 @@ class RecoveryInstrumentation : Instrumentation() {
             if (sharedSpendPath || signingRoundPath || signingRoundLifetimePath || signingFaultsPath) {
                 runCatching {
                     currentActivity?.let { activity ->
+                        mainNow {
+                            report.putString("privacyFailureDiagnostic",
+                                activity.privacyRuntimeDiagnostic().toString())
+                        }
                         report.putString(
                             "sharedSpendFailureDiagnostic",
                             sendSharedSpendFailureDiagnostic(activity, stage, error).toString(),
