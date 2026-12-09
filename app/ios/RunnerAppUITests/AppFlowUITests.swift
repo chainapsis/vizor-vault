@@ -1160,7 +1160,13 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [completed.expectation], timeout: 10)
   }
 
+  private var hiddenCloseCaptureDisabled: Bool {
+    // Lifecycle evidence uses public role facts, including around empty editors.
+    name.contains("testPassphraseWalletNativeFlowLockAndBackgroundWithoutCaptures")
+  }
+
   private func recordDesignScreen(_ name: String, fullDisplay: Bool = false) {
+    guard !hiddenCloseCaptureDisabled else { return }
     let screenshot = XCTAttachment(screenshot: fullDisplay
       ? XCUIScreen.main.screenshot() : app.screenshot())
     screenshot.name = name
@@ -6738,6 +6744,7 @@ final class AppFlowUITests: XCTestCase {
   }
   private func wait(_ label: String) {
     guard element(label).waitForExistence(timeout: 15) else {
+      guard !hiddenCloseCaptureDisabled else { XCTFail("Missing public UI label: \(label)"); return }
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = "missing-public-ui-label.png"
       screenshot.lifetime = .keepAlways
@@ -7175,6 +7182,7 @@ final class AppFlowUITests: XCTestCase {
       if isVisible() { return }
       app.swipeDown(velocity: .slow)
     }
+    guard !hiddenCloseCaptureDisabled else { XCTFail("Public UI field is not visible: \(label)"); return }
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.lifetime = .keepAlways
     add(screenshot)
@@ -7213,9 +7221,11 @@ final class AppFlowUITests: XCTestCase {
       if intro.exists && intro.isHittable {
         XCTAssertEqual(intro.label, "Close")
         XCTAssertNil(resolvedAction(identifier: "vault.action.scan_request", requireButton: true))
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "post-setup-introduction-with-status.png"
-        shot.lifetime = .keepAlways; add(shot)
+        if !hiddenCloseCaptureDisabled {
+          let shot = XCTAttachment(screenshot: app.screenshot())
+          shot.name = "post-setup-introduction-with-status.png"
+          shot.lifetime = .keepAlways; add(shot)
+        }
         intro.tap()
         XCTAssertTrue(intro.waitForNonExistence(timeout: 5))
         return
