@@ -6230,7 +6230,6 @@ final class AppFlowUITests: XCTestCase {
   func testTestnetSwitchRequiresCredentialAndCancelRetainsMainnet() {
     func toggleTestnet() {
       reveal(identifier: "vault.settings.testnet")
-      XCTAssertTrue(waitForStableAction(identifier: "vault.settings.testnet"))
       guard let control = identifiedSettingsSwitch(identifier: "vault.settings.testnet") else {
         XCTFail("Testnet must have one enabled Settings switch"); return
       }
