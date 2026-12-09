@@ -73,15 +73,20 @@ void main() {
                   rig.app.onLifecycle(state);
                 }
               };
+              final boundary = GlobalKey();
               await tester.pumpWidget(
-                MaterialApp(
-                  theme: buildAppTheme(
-                    Brightness.light,
-                    platform: TargetPlatform.android,
-                  ),
-                  home: ProductShell(
-                    controller: rig.app,
-                    connectionState: connections,
+                RepaintBoundary(
+                  key: boundary,
+                  child: MaterialApp(
+                    debugShowCheckedModeBanner: false,
+                    theme: buildAppTheme(
+                      Brightness.light,
+                      platform: TargetPlatform.android,
+                    ),
+                    home: ProductShell(
+                      controller: rig.app,
+                      connectionState: connections,
+                    ),
                   ),
                 ),
               );
@@ -103,6 +108,34 @@ void main() {
               final setting = vaultControl(
                 'vault.connection.setting.${target.name}',
               );
+              if (target == ConnectionSettingsTarget.wifi &&
+                  !restore &&
+                  !beforeResume) {
+                await tester.pumpAndSettle();
+                await captureDesignSurface(
+                  tester,
+                  boundaryKey: boundary,
+                  scenario: result
+                      ? 'android-prepare-result-settings'
+                      : 'android-prepare-settings',
+                  viewport: (
+                    name: '393x852',
+                    size: const Size(393, 852),
+                    textScale: 1,
+                    brightness: Brightness.light,
+                  ),
+                  primaryControls: [
+                    'Turn on Airplane Mode',
+                    'Turn off Wi-Fi',
+                    'Turn off Bluetooth',
+                    'Turn off Location Services',
+                  ],
+                  evidence: {
+                    'stage': rig.app.stage.name,
+                    'emptyPublicSetup': true,
+                  },
+                );
+              }
               await tester.ensureVisible(setting);
               await tester.tap(setting);
               await tester.pumpAndSettle();
