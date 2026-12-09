@@ -74,7 +74,9 @@ Returning before expiry preserves only the already-open selected base-vault
 session, as confirmed by native readback. Flutter cannot infer that authority
 from its stored delay, an elapsed timer or public locked-storage inventory.
 Stale callbacks cannot affect a successor. Deny admission before entering the
-existing idempotent lock/drain path at expiry.
+existing idempotent lock/drain path at expiry. On iOS, actual background holds
+one OS background task until retirement cleanup and any immediate Lock drain
+settle or the OS expires it; it does not hold the process for a grace period.
 
 Observed phone/device lock overrides grace immediately. Android observes the
 dynamically registered `ACTION_SCREEN_OFF` non-interactive signal and rechecks
@@ -420,6 +422,10 @@ five minutes, the eighth fifteen minutes and every later failure one hour. One
 historical failure decays per elapsed hour. The native clock includes sleep and
 records boot identity. Reboot or same-boot clock regression restarts the
 remaining wait and, if a prior reset exists, restarts its one-hour cooldown.
+iOS has no public per-boot identifier, so its boot identity is the kernel boot
+time, which can move when the wall clock is set; such a change counts as a
+reboot. It never shortens a wait: the remaining wait restarts from the last
+checkpoint and failure decay restarts.
 Persist the advanced checkpoint before showing its countdown. Encrypt the
 128-byte checkpoint under the root key. Its authenticated reserved tail stores
 a reset-present marker and monotonic reset time; an all-zero tail means no prior
@@ -620,7 +626,9 @@ new vault. A holder of one credential can fill available slots and infer prior
 occupancy from successful additions; this is an accepted limitation.
 
 Credential changes verify the current credential and any biometric, then probe
-the replacement against every other slot under the shared budget. Adding a
+the replacement against every other slot under the shared budget. The verified
+current credential opens one 120-second change window; when it ends, native
+closes the change as expired whatever phase is shown. Adding a
 vault likewise refuses a credential that opens another slot.
 
 Removal requires a distinct native final intent, the exact selected vault's
@@ -695,7 +703,9 @@ read secrets, initialize/delete keys, repair storage, reset sessions or launch
 authentication. `locked` means admissible occupied storage, not an authenticated
 document or session. Only definite not-found establishes absence. Provider,
 authentication, decode and unknown-format errors preserve data and fail closed;
-they are never empty storage or a credential mismatch.
+they are never empty storage or a credential mismatch. Inventory does not read
+the attempt checkpoint, so an unusable one never makes storage `corrupt`; it
+follows the attempt-budget rule after authentication.
 
 `vaultInspect` accepts only `{version: 2}` and returns exactly `opened` after
 confirming the selected slot key and live viewing identity, `observed` for a
