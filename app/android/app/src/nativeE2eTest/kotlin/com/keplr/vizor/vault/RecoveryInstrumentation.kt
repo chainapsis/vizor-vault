@@ -5992,7 +5992,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         check(started) { "Actual manual Prepare checks did not enable Check this phone within the action budget" }
-        awaitFlutter("You confirm")
+        awaitFlutter("You confirmed")
         awaitFlutterActions(resultAction)
     }
 
