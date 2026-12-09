@@ -335,12 +335,18 @@ radius and a 3-point stroke.
   instead use a top X, primary action and plain Back to home. Unreadable QR
   retains the ordinary result layout. System Back keeps the same exit owner.
   Elsewhere, show Back only for a real previous step. Quiet result actions use
-  16/22 semibold text and at least 44-point targets, growing when words wrap. Optional sanitized support
-  uses the existing floating sheet and its unchanged header, with Close at the
-  end of the body. ResultSupportContents supplies the shared diagnostic body
-  and final Close for result and Home-attention support routes; its caller
-  retains sheet dismissal and retirement. Keep typed causes, retry admission
+  16/22 semibold text and at least 44-point targets, growing when words wrap.
+  VaultSupportDetails supplies the one support entry: a centered text link with
+  the Details for support label and chevron, without a surface.
+  VaultSupportActions keeps this link VaultSpacing.md (16 points) above the
+  first action, with VaultSpacing.sm between actions. Keep support and actions
+  in this same group rather than separating them across the scroll body and dock. It opens the existing floating sheet,
+  whose fixed header X is the only Close. Use ScreenCopy.detailsForSupport for
+  both labels. A caller may observe its exact sheet route to retain dismissal
+  and retirement ownership. Keep typed causes, retry admission
   and exit/cleanup guards.
+  Viewing stopped keeps available support details and a single Close action;
+  a new recovery-word view starts from Settings.
   Review leads with the amount, its unit on a separate line and 44 points of
   vertical room. Use a separate recipient card, then a 20-point gap before
   message, fee and total facts. Put caveated types among those facts; ordinary
@@ -1198,9 +1204,8 @@ design and keep their recovery presentation.
   and **Check the account in your wallet app.** It offers only normal dismissal
   and never suggests another vault or credential. A wrong network offers Scan
   again, a disabled one-time setting offers Settings, an update requirement offers the offline
-  guide, and unreadable QR input offers **Scan again**. Keep **Details for
-  support** when available,
-  **Back to Home**, and **Nothing was signed.** for unsigned refusals.
+  guide, and unreadable QR input offers **Scan again**. Keep **Back to Home**
+  and **Nothing was signed.** for unsigned refusals; omit **Details for support**.
   Name a service-specific payment only when Vault can verify its purpose.
 - Deliberate approval leads to fresh native authorization and then **Show to
   Vizor Wallet**. Put a green check with **Signed** or **Signed n of N** above

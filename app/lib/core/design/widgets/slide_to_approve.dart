@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'action_dock.dart';
+import 'task_components.dart' show VaultSupportActions;
 import '../theme/app_theme.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
@@ -944,6 +945,7 @@ class ReviewApprovalDock extends StatelessWidget {
     this.enabled = true,
     this.showCancel = true,
     this.summary,
+    this.supportDetails,
     this.progressLabel,
     this.progressDescription,
     this.onProgressChanged,
@@ -964,6 +966,7 @@ class ReviewApprovalDock extends StatelessWidget {
   final bool enabled;
   final bool showCancel;
   final Widget? summary;
+  final Widget? supportDetails;
   final String? progressLabel, progressDescription;
   final String label;
   final String? compactLabel;
@@ -1071,9 +1074,12 @@ class ReviewApprovalDock extends StatelessWidget {
         ],
       ],
     );
+    final actions = supportDetails == null
+        ? content
+        : VaultSupportActions(details: supportDetails, actions: [content]);
     return foundationAppearance && !currentReviewAppearance
-        ? Dock(children: [content])
-        : VaultActionDock(child: content);
+        ? Dock(children: [actions])
+        : VaultActionDock(child: actions);
   }
 }
 

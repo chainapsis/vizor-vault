@@ -10,9 +10,9 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
-    show VaultStatusPanel;
+    show VaultStatusPanel, VaultSupportDetails;
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultStatusBlock, VaultSurface;
+    show VaultStatusBlock;
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
@@ -74,7 +74,7 @@ void main() {
     );
 
     testWidgets(
-      'status panel keeps measured secondary body and support surface $brightness',
+      'status panel keeps measured body and support link gap $brightness',
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
@@ -106,13 +106,17 @@ void main() {
         );
         expect(bounds.constraints.maxWidth, 310);
         expect(tester.getSize(status).width, lessThanOrEqualTo(310));
-        expect(
-          find.ancestor(
-            of: find.text(ScreenCopy.detailsForSupport),
-            matching: find.byType(VaultSurface),
-          ),
-          findsOneWidget,
+        final support = find.byType(VaultSupportDetails);
+        final link = find.descendant(
+          of: support,
+          matching: find.byType(TextButton),
         );
+        expect(
+          tester.getTopLeft(find.text('Public action')).dy -
+              tester.getBottomLeft(link).dy,
+          16,
+        );
+        expect(tester.getCenter(link).dx, tester.getCenter(status).dx);
       },
     );
 

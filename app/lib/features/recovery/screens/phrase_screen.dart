@@ -17,7 +17,8 @@ import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/slide_to_approve.dart';
+import '../../../core/design/widgets/task_components.dart'
+    show VaultSupportActions;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
@@ -44,7 +45,6 @@ class PhraseScreen extends StatefulWidget {
 }
 
 class _PhraseScreenState extends State<PhraseScreen> {
-  int _attempt = 0;
   WordDisplayController? _words;
   VoidCallback? _unregisterWords;
   AppController get controller => widget.controller;
@@ -65,7 +65,6 @@ class _PhraseScreenState extends State<PhraseScreen> {
     if (controller.busy || !controller.canViewRecoveryWords) return;
     controller.acknowledgePhrase(true);
     await controller.launchPhraseView(viewAuthorized: _viewAuthorized);
-    if (mounted) setState(() => _attempt++);
   }
 
   Future<PhraseOutcome> _viewAuthorized(
@@ -137,7 +136,6 @@ class _PhraseScreenState extends State<PhraseScreen> {
       final support = unclear
           ? VaultProblemDetails.content(controller.storageProblem)
           : null;
-      final canApprove = !controller.busy && controller.canViewRecoveryWords;
       return Semantics(
         identifier: VaultSemanticIds.screenPhrase,
         container: true,
@@ -149,37 +147,16 @@ class _PhraseScreenState extends State<PhraseScreen> {
               : AppCopy.message(message),
           handlesSystemBack: false,
           actions: [
-            if (support != null) ResultSupportAction(support: support),
-            if (message == AppMessage.phraseScreenshotExposure)
-              ResultAction(
-                label: ScreenCopy.recoveryWordsMayBeExposed,
-                onPressed: controller.busy
-                    ? null
-                    : controller.reviewRecoveryWordExposure,
-              ),
-            if (canApprove)
-              SlideToApprove(
-                binding: 'phrase-retry-$_attempt',
-                label: ScreenCopy.slideToViewWords,
-                compactLabel: ScreenCopy.viewWords,
-                presentationLabel: ScreenCopy.slideToView,
-                tone: ApprovalTone.neutral,
-                foundationAppearance: true,
-                semanticsIdentifier: VaultSemanticIds.phraseApprove,
-                onCompleted: () => unawaited(_approve()),
-              ),
-            if (canApprove)
-              ResultAction(
-                label: ScreenCopy.close,
-                identifier: VaultSemanticIds.phraseClose,
-                onPressed: controller.closePhraseView,
-              )
-            else
-              foundation.VaultButton(
-                label: ScreenCopy.close,
-                identifier: VaultSemanticIds.phraseClose,
-                onPressed: controller.closePhraseView,
-              ),
+            VaultSupportActions(
+              details: support,
+              actions: [
+                foundation.VaultButton.secondary(
+                  label: ScreenCopy.close,
+                  identifier: VaultSemanticIds.phraseClose,
+                  onPressed: controller.closePhraseView,
+                ),
+              ],
+            ),
           ],
         ),
       );

@@ -11,10 +11,7 @@ import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'step_scaffold.dart';
-import '../../copy/screen_copy.dart';
 import '../accessibility/vault_semantic_ids.dart';
-import 'vault_button.dart';
-import 'task_components.dart' show showVaultDetailsSheet;
 
 /// A screen that reports an outcome that stops the person (a request
 /// refused, an address that is not theirs, a check failed) and offers what
@@ -345,56 +342,5 @@ class ResultAction extends StatelessWidget {
         ],
       ),
     ),
-  );
-}
-
-/// Retains caller-owned support routes or shows the existing floating sheet.
-class ResultSupportAction extends StatelessWidget {
-  const ResultSupportAction({super.key, this.support, this.onOpen})
-    : assert(support != null || onOpen != null);
-
-  final Widget? support;
-  final VoidCallback? onOpen;
-
-  @override
-  Widget build(BuildContext context) => ResultAction(
-    label: ScreenCopy.detailsForSupport,
-    identifier: VaultSemanticIds.reviewSupportDetails,
-    chevron: true,
-    onPressed:
-        onOpen ??
-        () => showVaultDetailsSheet<void>(
-          context,
-          title: ScreenCopy.detailsForSupport,
-          child: Builder(
-            builder: (sheetContext) => ResultSupportContents(
-              support: support!,
-              onClose: () => Navigator.of(sheetContext).pop(),
-            ),
-          ),
-        ),
-  );
-}
-
-/// The shared diagnostic body and final exit inside a support sheet.
-class ResultSupportContents extends StatelessWidget {
-  const ResultSupportContents({
-    super.key,
-    required this.support,
-    required this.onClose,
-  });
-
-  final Widget support;
-  final VoidCallback? onClose;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      support,
-      const SizedBox(height: 24),
-      VaultButton.secondary(label: ScreenCopy.close, onPressed: onClose),
-    ],
   );
 }

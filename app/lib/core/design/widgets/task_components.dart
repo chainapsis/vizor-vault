@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/theme.dart';
+import '../theme/vault_icons.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import '../motion/vault_motion.dart';
@@ -290,20 +292,22 @@ class VaultStatusPanel extends StatelessWidget {
         supplement!,
         const SizedBox(height: VaultSpacing.lg),
       ],
-      primary,
-      if (secondary case final secondary?) ...[
-        const SizedBox(height: VaultSpacing.xs),
-        secondary,
-      ],
-      if (supportDetails case final details?)
-        VaultSurface(
-          padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
-          child: VaultDetailsRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            child: details,
+      VaultSupportActions(
+        details: supportDetails,
+        actions: [
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              primary,
+              if (secondary case final secondary?) ...[
+                const SizedBox(height: VaultSpacing.xs),
+                secondary,
+              ],
+            ],
           ),
-        ),
+        ],
+      ),
     ];
     if (centerContent) {
       return VaultShortStatusLayout(
@@ -387,6 +391,88 @@ Future<T?> showVaultDetailsSheet<T>(
     child: child,
   ),
 );
+
+/// One support entry and floating sheet; the header owns its only Close.
+class VaultSupportDetails extends StatelessWidget {
+  const VaultSupportDetails({
+    super.key,
+    required this.details,
+    this.onRouteChanged,
+  });
+
+  final Widget details;
+
+  /// The observer used by the screen owner to retire this exact sheet route.
+  final ValueChanged<ModalRoute<void>?>? onRouteChanged;
+
+  Future<void> _open(BuildContext context) async {
+    try {
+      await showVaultDetailsSheet<void>(
+        context,
+        title: ScreenCopy.detailsForSupport,
+        child: Builder(
+          builder: (sheetContext) {
+            onRouteChanged?.call(ModalRoute.of<void>(sheetContext));
+            return details;
+          },
+        ),
+      );
+    } finally {
+      onRouteChanged?.call(null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => VaultIdentifiedSemantics(
+    identifier: VaultSemanticIds.reviewSupportDetails,
+    child: TextButton(
+      onPressed: () => _open(context),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 44),
+        foregroundColor: context.colors.ink,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Text(
+              ScreenCopy.detailsForSupport,
+              textAlign: TextAlign.center,
+              style: context.type.callout.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 4),
+          const Icon(VaultIcons.chevronRight, size: 18),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Keeps the support link 16 points above the task's action stack.
+class VaultSupportActions extends StatelessWidget {
+  const VaultSupportActions({super.key, this.details, required this.actions});
+
+  final Widget? details;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (details case final details?) ...[
+        VaultSupportDetails(details: details),
+        if (actions.isNotEmpty) const SizedBox(height: VaultSpacing.md),
+      ],
+      for (var i = 0; i < actions.length; i++) ...[
+        if (i > 0) const SizedBox(height: VaultSpacing.sm),
+        actions[i],
+      ],
+    ],
+  );
+}
 
 /// Shares the same route and dismissal fence with multi-step sheet contents.
 Future<T?> showVaultSheet<T>(
