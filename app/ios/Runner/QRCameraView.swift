@@ -718,9 +718,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
         guard let self else { completion(response); return }
         if IOSQrCameraResponse.isUnifiedPaused(response) {
           completion(response)
-        } else if admission.purpose == .unified,
-                  IOSQrCameraResponse.isError(response, code: "camera_inactive"),
-                  self.bridge.shouldRetainPausedUnifiedCamera(admission),
+        } else if IOSQrCameraResponse.isError(response, code: "camera_inactive"),
+                  self.bridge.shouldRetainPausedCamera(admission),
                   !self.captureLifecycle.isClosed() {
           completion(IOSQrCameraResponse.unifiedPaused(handle: admission.handle))
         } else {
@@ -1345,13 +1344,13 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       object: nil, queue: .main
     ) { [weak self] _ in
       guard let self else { return }
-      if self.cameraAdmission?.purpose == .unified { self.pauseUnifiedCapture() }
+      if self.cameraAdmission?.purpose.pausesOnTransientInactivity == true { self.pauseRetainedCapture() }
       else { self.invalidateAndStop() }
     })
     observers.append(NotificationCenter.default.addObserver(
       forName: NativeBridge.custodyResumed,
       object: nil, queue: .main
-    ) { [weak self] _ in self?.resumeUnifiedCapture() })
+    ) { [weak self] _ in self?.resumeRetainedCapture() })
     for name in [UIApplication.didEnterBackgroundNotification, NativeBridge.custodyAdmission] {
       observers.append(NotificationCenter.default.addObserver(
         forName: name,
@@ -1363,9 +1362,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     }
   }
 
-  private func pauseUnifiedCapture() {
+  private func pauseRetainedCapture() {
     dispatchPrecondition(condition: .onQueue(.main))
-    guard cameraAdmission?.purpose == .unified, captureLifecycle.pause() else { return }
+    guard cameraAdmission?.purpose.pausesOnTransientInactivity == true,
+          captureLifecycle.pause() else { return }
     lastTorchState = nil
     metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
     let session = captureSession
@@ -1375,9 +1375,9 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     }
   }
 
-  private func resumeUnifiedCapture() {
+  private func resumeRetainedCapture() {
     dispatchPrecondition(condition: .onQueue(.main))
-    guard let admission = cameraAdmission, admission.purpose == .unified,
+    guard let admission = cameraAdmission, admission.purpose.pausesOnTransientInactivity,
           !unifiedCaptureOrigin || captureRecord != nil,
           bridge.canStartCamera(admission), captureLifecycle.resume() else { return }
     publishFirstVideoFrameIfCurrent()
