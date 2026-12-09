@@ -111,6 +111,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   double _passwordLogo = 0, _passwordEndpointLogo = 0;
   double _pinGaps = 0, _pinLogo = 0, _pinOverlap = 0;
   double _passwordPublicHeadingHeight = 0;
+  double _passwordPublicFieldHeight = 76;
   bool _passwordCanPinHeading = false;
   double _passwordOverlap = 0, _passwordEndpointOverlap = 0;
   final _pairedScrollMotion = _InsetLayoutValue<double>(
@@ -915,7 +916,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       text('Password', context.type.footnote, width - 72),
       frame.combinedPassword
           ? text('Enter it again', context.type.footnote, width - 72)
-          : 0,
+          : 0.0,
     );
     final field = math.max(
       76.0,
@@ -925,6 +926,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
             label + 8 + text(' ', context.type.body, double.infinity),
           ),
     );
+    _passwordPublicFieldHeight = field.toDouble();
     final signing = frame.signing;
     var heading = text(_prompt, context.type.title);
     if (signing != null) {
@@ -1499,6 +1501,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               // Scroll the complete group only after its empty tail, spacing
               // and available top-bar space have been exhausted.
               _setupHeadingPinned = _passwordCanPinHeading;
+              if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                  KeyboardInsetScope.targetInsetOf(context) == 0) {
+                // Hardware/floating keyboards use the current resting dock and
+                // uncompressed heading, rather than the docked-IME fit budget.
+                _setupHeadingPinned =
+                    frame.isSetup &&
+                    bounds.maxHeight -
+                            spacing.headingInset -
+                            _passwordPublicHeadingHeight -
+                            spacing.headingGap >=
+                        _passwordPublicFieldHeight + 12;
+              }
               final scroll = CustomScrollView(
                 key: _passwordViewport,
                 controller: _passwordScroll,

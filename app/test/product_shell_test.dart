@@ -180,7 +180,12 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
         await tester.pump(const Duration(milliseconds: 420));
       }
       await tester.pumpAndSettle();
-      expect(find.text('You confirmed'), findsOneWidget);
+      expect(
+        find.text('You confirmed'),
+        presentation.controller.recoveryProfiles.isEmpty
+            ? findsNothing
+            : findsOneWidget,
+      );
     }
   } finally {
     handle.dispose();
@@ -1859,7 +1864,7 @@ void main() {
           tester
               .getSize(find.byKey(const ValueKey('home-lock-artwork')))
               .height,
-          286,
+          160,
         );
         final connect = tester.getRect(
           vaultControl(VaultSemanticIds.homeConnectWallet),

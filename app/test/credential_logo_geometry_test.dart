@@ -218,6 +218,7 @@ void main() {
             for (final sample in closing) {
               if (action == 'cancel') {
                 expect(sample['marks'], isEmpty);
+                expect(sample['pageOffset'], isNull);
                 continue;
               }
               final mark = markOf(sample);
@@ -243,6 +244,9 @@ void main() {
                   .01,
                 ),
               );
+            }
+            if (action == 'cancel') {
+              expect(closing.last['marks'], isEmpty);
             }
             const path = String.fromEnvironment('LOGO_PROBE_DIRECTORY');
             if (path.isNotEmpty) {
