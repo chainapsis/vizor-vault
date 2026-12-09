@@ -623,8 +623,6 @@ final class IOSWalletPasscodeChangeFlow {
     cancelExpiry = nil
     guard !closed, terminal != nil, authorizationDeadline == deadline else { return }
     guard monotonicNow() >= deadline else { armExpiry(deadline); return }
-    // Without a prompt, Dart's set-advance resume reports the expiry itself.
-    guard !awaitsSetAdvance, controller != nil else { return }
     if let deadlineReached { deadlineReached() } else { expireAtDeadline() }
   }
 
@@ -633,12 +631,19 @@ final class IOSWalletPasscodeChangeFlow {
     return authorizationDeadline.map { monotonicNow() >= $0 } == true
   }
 
-  /// Closes the presented phase as expired. The owner routes the deadline
+  /// Closes the change as expired in any phase. The owner routes the deadline
   /// through its credential revocation so Flutter learns of it without input.
   func expireAtDeadline() {
     precondition(Thread.isMainThread)
-    guard !closed, terminal != nil, !awaitsSetAdvance, grantExpired,
-          let controller else { return }
+    guard !closed, terminal != nil, grantExpired else { return }
+    // After Confirm Back no prompt exists; release the retained grant now,
+    // like Android's parent expiry without an overlay.
+    if awaitsSetAdvance, controller == nil, !running {
+      awaitsSetAdvance = false
+      cleanupAndFinish(.failure(.expired))
+      return
+    }
+    guard let controller else { return }
     controller.interrupt(.expired)
     if !closed { cancelFromPresentedPIN(.expired) }
   }

@@ -425,8 +425,8 @@ SETUP_FLOW_TESTS = [
 ]
 
 RECOVERY_TESTS = [
-    "RecoveryTests/testAcceptedNativeCreateCompletionRetainsExactDraftUntilTerminalClose()",
-    "RecoveryTests/testAcceptedNativeRestoreCompletionTransfersDraftAndRetainsWordsUntilTerminalClose()",
+    "RecoveryTests/testAcceptedNativeCreateCompletionErasesWordsOnAcceptance()",
+    "RecoveryTests/testAcceptedNativeRestoreCompletionTransfersDraftAndErasesWordsOnAcceptance()",
     "RecoveryTests/testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup()",
     "RecoveryTests/testBackupMismatchRetainsDraftAndOnlyAllNativeChoicesEnableOneSave()",
     "RecoveryTests/testCreateInputHasNoElapsedTimeExpiry()",
