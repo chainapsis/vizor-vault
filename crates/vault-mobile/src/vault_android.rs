@@ -98,6 +98,44 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_oneTimeAddressVer
     }
 }
 
+/// Returns the nonzero registry ticket, or 0 when refused.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workBegin(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    kind: jint,
+) -> jlong {
+    // The registry keeps tickets below 2^63.
+    u32::try_from(kind).map_or(0, |kind| vault_work_begin(kind) as jlong)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workEnd(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    ticket: jlong,
+) -> jint {
+    vault_work_end(u64::try_from(ticket).unwrap_or(0)) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workFault(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    kind: jint,
+) -> jint {
+    vault_work_fault(u32::try_from(kind).unwrap_or(0)) as jint
+}
+
+/// Latched fault bits; Kotlin treats any nonzero value as faulted.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workFaults(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+) -> jint {
+    vault_work_faults() as jint
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_qrLifetimePolicy<'local>(
     env: JNIEnv<'local>,
