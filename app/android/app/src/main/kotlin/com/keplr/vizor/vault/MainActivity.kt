@@ -3602,10 +3602,7 @@ open class MainActivity : FlutterActivity() {
         if(!isForeground||custodyFault||custodyBusy){result.error("vault_inactive","Setup metadata is unavailable now.",null);return}
         try {
             val metadata=WalletPresentation.readForContext(nativeVault.passphraseContextKind())
-            val session = metadata?.copySessionBytes()
-            val effectiveHeight = try { session?.let(WalletPresentation::previewEffectiveHeight) }
-            finally { session?.fill(0) }
-            result.success(WalletSetupMetadataChannel.encode(metadata, presentationNetwork(), effectiveHeight))
+            result.success(WalletSetupMetadataChannel.encode(metadata, presentationNetwork()))
         }catch(_:Exception){result.error("vault_storage","Setup metadata could not be read.",null)}
     }
 

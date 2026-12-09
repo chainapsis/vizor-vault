@@ -1491,7 +1491,7 @@ final class AppFlowUITests: XCTestCase {
     add(image)
 
     // Complete the journey that the invalid empty map had blocked, through
-    // ordinary Welcome restore, public words, wallet-start and native PIN UI.
+    // ordinary Welcome restore, public words and native PIN UI.
     restoreFixture()
     waitForLockedHome()
     openSettings()

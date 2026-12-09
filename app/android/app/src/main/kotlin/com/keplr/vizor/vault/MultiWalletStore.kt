@@ -562,10 +562,7 @@ internal class AndroidMultiWalletStore(
                         draftToken,
                         ByteArray(0),
                         checked,
-                        WalletStartChoice.None.setupCommand(
-                            if (restored) 2 else 1,
-                            VaultSetupMonth.local(),
-                        ),
+                        VaultSetupMonth.setupCommand(if (restored) 2 else 1, VaultSetupMonth.local()),
                     ).use { prepared ->
                         if (prepared.outcome != 7) {
                             throw walletRefusal(prepared)

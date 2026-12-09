@@ -1549,12 +1549,10 @@ final class IOSVaultAnswers {
   var additionMetadata: Data {
     lock.lock()
     defer { lock.unlock() }
-    // Only creation has an effective start, derived from its setup month.
     let origin: UInt8 = restored ? 2 : 1
     return (try? IOSWalletAdditionMetadata(
       origin: origin,
-      setupMonth: IOSVaultSetupMonth.local(),
-      walletStart: .none).bytes) ?? Data()
+      setupMonth: IOSVaultSetupMonth.local()).bytes) ?? Data()
   }
 
   init?(_ source: UnsafeRawBufferPointer) {

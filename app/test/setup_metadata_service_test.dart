@@ -26,9 +26,6 @@ void main() {
         'network': 1,
         'origin': 'created',
         'month': '2026-10',
-        'startKind': 0,
-        'startValue': null,
-        'effectiveHeight': null,
         'session': '0100000000000000',
       };
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -65,9 +62,6 @@ void main() {
         'network': 1,
         'origin': null,
         'month': null,
-        'startKind': null,
-        'startValue': null,
-        'effectiveHeight': null,
         'session': null,
       },
     );
@@ -81,19 +75,22 @@ void main() {
       'network': 1,
       'origin': 'created',
       'month': '2026-10',
-      'startKind': 0,
-      'startValue': null,
-      'effectiveHeight': null,
       'session': '0100000000000000',
     };
     for (final reply in <Object?>[
       null,
       Map.of(valid)..remove('month'),
+      {...valid, 'version': 1},
       {...valid, 'version': 2.0},
       {...valid, 'origin': 'imported'},
       {...valid, 'month': '2026-1'},
       {...valid, 'month': '2026-13'},
+      {...valid, 'session': null},
+      {...valid, 'session': '0000000000000000'},
+      {...valid, 'session': '010000000000000g'},
       {...valid, 'generation': 'private'},
+      for (final key in ['startKind', 'startValue', 'effectiveHeight'])
+        for (final value in [null, 1643200]) {...valid, key: value},
     ]) {
       messenger.setMockMethodCallHandler(channel, (_) async => reply);
       await expectLater(
@@ -108,9 +105,6 @@ void main() {
         'network': 0,
         'origin': 'created',
         'month': '2026-10',
-        'startKind': 0,
-        'startValue': null,
-        'effectiveHeight': null,
         'session': '0100000000000000',
       },
     );
@@ -120,24 +114,25 @@ void main() {
   test(
     'nullable origin and month do not make a valid v2 response partial',
     () async {
-      for (final origin in ['created', null]) {
+      for (final (origin, month) in [
+        ('created', null),
+        (null, '2026-10'),
+        (null, null),
+      ]) {
         messenger.setMockMethodCallHandler(
           channel,
           (_) async => {
             'version': 2,
             'network': 1,
             'origin': origin,
-            'month': origin == null ? '2026-10' : null,
-            'startKind': 0,
-            'startValue': null,
-            'effectiveHeight': null,
+            'month': month,
             'session': '0100000000000000',
           },
         );
         final value = await service.load();
         expect(value, isNotNull);
         expect(value!.origin, origin == null ? null : VaultSetupOrigin.created);
-        expect(value.month, origin == null ? '2026-10' : null);
+        expect(value.month, month);
       }
     },
   );

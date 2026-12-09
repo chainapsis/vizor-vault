@@ -13,6 +13,7 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
@@ -40,6 +41,27 @@ import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
+
+const _created = VaultSetupMetadata(
+  origin: VaultSetupOrigin.created,
+  month: '2026-10',
+  session: '0100000000000000',
+  network: PresentationNetwork.testnet,
+);
+
+void _expectCreated(String? month) {
+  final row = find.byKey(const ValueKey('account-created'));
+  expect(row, month == null ? findsNothing : findsOneWidget);
+  for (final text in ['Created', ?month]) {
+    expect(find.text(text), month == null ? findsNothing : findsOneWidget);
+  }
+  expect(
+    find.textContaining(
+      RegExp('wallet start|start date|first created', caseSensitive: false),
+    ),
+    findsNothing,
+  );
+}
 
 const _connectWarning =
     "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.";
@@ -73,7 +95,7 @@ class _Rig {
         AccountDisplay.fromNative(fixture(), lifetime: lifetime);
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: passphrase,
       vaultService: vault,
       accountService: account,
       accountNow: () => now,
@@ -87,6 +109,7 @@ class _Rig {
     profile: RecoveryProfile.androidStrongBox.wireId,
   );
   final account = RecordingAccountService();
+  final passphrase = PassphraseFake();
   final presentation = _Presentation();
   final walletSelections = RecordingWalletSelectionEvents();
   Duration now = Duration.zero;
@@ -397,7 +420,7 @@ void main() {
       (size: const Size(320, 740), scale: 2.0),
     ]) {
       testWidgets(
-        'account date guidance and fixed help slot imported=$imported $viewport',
+        'account details and fixed help slot imported=$imported $viewport',
         (tester) async {
           final previousNetwork = signerNetworkState.network;
           await _observeNetwork(1);
@@ -424,14 +447,7 @@ void main() {
           await tester.pumpWidget(_host(rig));
           await _pump(tester);
           expect(find.text(ScreenCopy.networkLabel), findsNothing);
-          expect(
-            find.byKey(const ValueKey('account-birthdate')),
-            imported ? findsNothing : findsOneWidget,
-          );
-          expect(
-            find.text('Pick when you first created this vault.'),
-            imported ? findsOneWidget : findsNothing,
-          );
+          _expectCreated(imported ? null : 'May 2026');
           final plate = find.byKey(const ValueKey('qr-plate-square'));
           final slot = find.byKey(const ValueKey('account-qr-controls-slot'));
           final help = find.text(ScreenCopy.scanNotWorking);
@@ -633,7 +649,7 @@ void main() {
       for (final label in [
         'Go to Import account › Connect Vizor Vault.',
         'Tap Show account QR below.',
-        'Scan the QR, then pick when the wallet started.',
+        'Scan the QR.',
       ]) {
         final step = find.text(label);
         await tester.ensureVisible(step);
@@ -656,10 +672,7 @@ void main() {
       find.text('Go to Import account › Connect Vizor Vault.'),
       findsOneWidget,
     );
-    expect(
-      find.text('Scan the QR, then pick when the wallet started.'),
-      findsOneWidget,
-    );
+    expect(find.text('Scan the QR.'), findsOneWidget);
     for (final number in [1, 2, 3]) {
       expect(
         find.byWidgetPredicate(
@@ -688,35 +701,42 @@ void main() {
       brightness: Brightness.light,
     ),
   ]) {
-    for (final entry in [
+    for (final (name, metadata, created) in [
+      ('created on this phone', _created, 'October 2026'),
       (
+        'created in an unknown month',
         const VaultSetupMetadata(
           origin: VaultSetupOrigin.created,
-          month: '2026-10',
+          month: null,
           session: '0100000000000000',
           network: PresentationNetwork.testnet,
         ),
-        'Set the wallet start to October 2026 or earlier.',
-        'Wallet start: October 2026 or earlier',
+        null,
       ),
       (
+        'restored',
         const VaultSetupMetadata(
           origin: VaultSetupOrigin.restored,
           month: '2024-01',
           session: '0100000000000000',
           network: PresentationNetwork.testnet,
         ),
-        'Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not January 2024.',
-        'Pick when you first created this vault.',
+        null,
       ),
       (
+        'of unknown origin',
+        const VaultSetupMetadata(
+          origin: null,
+          month: '2026-10',
+          session: '0100000000000000',
+          network: PresentationNetwork.testnet,
+        ),
         null,
-        ScreenCopy.unknownWalletStart,
-        ScreenCopy.unknownWalletStartSummary,
       ),
+      ('without metadata', null, null),
     ]) {
       testWidgets(
-        'Connect preserves viewing details and QR wallet-start guidance for ${entry.$1?.origin?.name ?? "unknown"} metadata at ${viewport.name}',
+        'Connect preserves viewing details and QR metadata for a vault $name at ${viewport.name}',
         (tester) async {
           configureCaptureViewport(tester, viewport, safeArea: true);
           if (viewport.size.width == 375) {
@@ -726,7 +746,7 @@ void main() {
               bottom: 34,
             );
           }
-          rig.app.setupMetadata = entry.$1;
+          rig.app.setupMetadata = metadata;
           rig.app.setupMetadataKnown = true;
           await tester.pumpWidget(_host(rig));
           await tester.pumpAndSettle();
@@ -739,22 +759,14 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('Tap Show account QR below.'), findsOneWidget);
-          expect(
-            find.text('Scan the QR, then pick when the wallet started.'),
-            findsOneWidget,
-          );
-          expect(find.text(entry.$2), findsNothing);
+          expect(find.text('Scan the QR.'), findsOneWidget);
+          final authenticatedReads = rig.vault.authenticatedInspections;
           expect(rig.account.reveals, isEmpty);
           expect(rig.presentation.begins, isEmpty);
           await tester.tap(show);
           await _pump(tester);
-          expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
-          expect(rig.app.accountDisplay!.walletStartHeight, isNull);
-          expect(
-            find.byKey(const ValueKey('account-wallet-start')),
-            findsOneWidget,
-          );
-          expect(find.text(entry.$3), findsOneWidget);
+          expect(rig.vault.authenticatedInspections, authenticatedReads);
+          _expectCreated(created);
           expect(
             find.text(
               'In your wallet app, choose to connect Vizor Vault, then scan this code.',
@@ -767,12 +779,10 @@ void main() {
           );
           expect(player.maxSide, 327);
           if (kSignerNetwork == 'testnet') {
-            final metadata = find.byKey(
-              const ValueKey('account-share-metadata'),
-            );
+            final card = find.byKey(const ValueKey('account-share-metadata'));
             final network = tester.widget<DetailRow>(
               find.descendant(
-                of: metadata,
+                of: card,
                 matching: find.byWidgetPredicate(
                   (widget) =>
                       widget is DetailRow &&
@@ -780,7 +790,7 @@ void main() {
                 ),
               ),
             );
-            expect(network.valueColor, tester.element(metadata).colors.warnInk);
+            expect(network.valueColor, tester.element(card).colors.warnInk);
           }
           expect(player.platePadding, 16);
           expect(player.quietZoneInPlate, isTrue);
@@ -812,6 +822,45 @@ void main() {
         },
       );
     }
+  }
+
+  for (final (name, session, network, hidden) in [
+    (
+      'the selected vault',
+      _created.session,
+      PresentationNetwork.testnet,
+      false,
+    ),
+    ('another vault', '0200000000000000', PresentationNetwork.testnet, false),
+    ('another network', _created.session, PresentationNetwork.mainnet, false),
+    ('a hidden vault', _created.session, PresentationNetwork.testnet, true),
+  ]) {
+    testWidgets('account QR dates only the selected vault: $name', (
+      tester,
+    ) async {
+      if (hidden) {
+        await rig.dispose();
+        rig = _Rig()..passphrase.selected = WalletContextKind.passphrase;
+        await rig.open();
+      }
+      expect(rig.app.hasPassphraseWallet, hidden);
+      rig.app.setupMetadata = VaultSetupMetadata(
+        origin: _created.origin,
+        month: _created.month,
+        session: session,
+        network: network,
+      );
+      await tester.pumpWidget(_host(rig));
+      await rig.reveal();
+      await _pump(tester);
+      expect(
+        find.byKey(const ValueKey('account-share-metadata')),
+        findsOneWidget,
+      );
+      _expectCreated(name == 'the selected vault' ? 'October 2026' : null);
+      await tester.runAsync(rig.app.closeAccountReveal);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   }
 
   testWidgets(
@@ -1131,6 +1180,7 @@ void main() {
           brightness: Brightness.light,
         ), safeArea: true);
         if (!timed) rig.lifetime = const UntimedQrLifetime();
+        rig.app.setupMetadata = _created;
         try {
           await rig.reveal();
           await tester.pumpWidget(_host(rig));
@@ -1164,6 +1214,7 @@ void main() {
             matching: find.byType(DetailRow),
           );
           expect(rows, findsWidgets);
+          _expectCreated('October 2026');
           for (final row in rows.evaluate()) {
             for (final text in tester.widgetList<Text>(
               find.descendant(
@@ -1226,14 +1277,6 @@ void main() {
             ),
             findsOneWidget,
           );
-          final startLine = find.byKey(const ValueKey('account-wallet-start'));
-          expect(startLine, findsOneWidget);
-          for (final text in tester.widgetList<Text>(
-            find.descendant(of: startLine, matching: find.byType(Text)),
-          )) {
-            expect(text.style!.fontSize, 16);
-            expect(text.style!.height, 22 / 16);
-          }
           expect(
             tester.getRect(metadata).top - tester.getRect(controls).bottom,
             greaterThanOrEqualTo(8),

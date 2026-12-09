@@ -535,7 +535,7 @@ class AndroidMultiWalletStoreTest {
         assertEquals(1, fixture.wallet.additionBeginCalls)
         assertEquals(1, fixture.wallet.additionClaimCalls)
         assertArrayEquals(
-            WalletStartChoice.None.setupCommand(2, VaultSetupMonth.local()),
+            byteArrayOf(2) + VaultSetupMonth.local().toByteArray(),
             fixture.wallet.lastSetupMetadata,
         )
         fixture.close()

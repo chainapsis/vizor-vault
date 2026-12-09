@@ -57,10 +57,10 @@ void main() {
       );
       for (final scene in [
         'how',
-        'connect-month',
-        'connect-unknown',
-        'qr-month',
-        'qr-height',
+        'connect',
+        'qr-created',
+        'qr-restored',
+        'qr-hidden',
       ]) {
         testWidgets('slice2 $scene ${viewport.name}', (tester) async {
           binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -73,8 +73,7 @@ void main() {
           if (scene.endsWith('-unavailable')) native.status = 'unsupported';
           final rig = RetirementRig(native: native);
           addTearDown(rig.dispose);
-          final setup =
-              !scene.startsWith('connect-') && !scene.startsWith('qr-');
+          final setup = scene != 'connect' && !scene.startsWith('qr-');
           if (setup) rig.empty();
           await rig.app.refreshInventory();
           if (setup) {
@@ -87,26 +86,21 @@ void main() {
             final session =
                 WalletSelectionController.latest ?? '0100000000000000';
             WalletSelectionController.observe(session);
-            rig.app.setupMetadata = scene == 'connect-unknown'
-                ? null
-                : VaultSetupMetadata(
-                    origin: VaultSetupOrigin.restored,
-                    month: '2026-11',
-                    startKind: scene == 'qr-height'
-                        ? VaultWalletStartKind.height
-                        : VaultWalletStartKind.month,
-                    startValue: scene == 'qr-height' ? 419200 : 202205,
-                    effectiveHeight: scene == 'qr-height' ? 419200 : 1643200,
-                    network: PresentationNetwork.mainnet,
-                    session: session,
-                  );
+            if (scene == 'qr-hidden') await rig.app.openPassphraseWallet();
+            rig.app.setupMetadata = VaultSetupMetadata(
+              origin: scene == 'qr-restored'
+                  ? VaultSetupOrigin.restored
+                  : VaultSetupOrigin.created,
+              month: '2026-12',
+              network: PresentationNetwork.mainnet,
+              session: session,
+            );
             rig.app.setupMetadataKnown = true;
             rig.app.openAccountReveal();
             if (scene.startsWith('qr-')) {
-              final height = rig.app.setupMetadata!.effectiveHeight!;
               expect(kSignerNetwork, 'mainnet');
               final display = AccountDisplay.fromNative(
-                currentAccountDisplayFixture(walletStartHeight: height),
+                currentAccountDisplayFixture(),
                 lifetime: const UntimedQrLifetime(),
               );
               rig.account.onReveal = () async => display;
@@ -118,7 +112,6 @@ void main() {
                 reason:
                     'stage=${rig.app.stage}, locked=${rig.app.hasLockedVault}, context=${rig.app.hasViewingContext}, message=${rig.app.accountMessage}, calls=${rig.account.reveals.length}',
               );
-              expect(rig.app.accountDisplay!.walletStartHeight, height);
             }
           }
           final service = ConnectionFake();
@@ -159,22 +152,10 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          if (scene == 'qr-month') {
-            expect(
-              find.byKey(const ValueKey('account-birthdate')),
-              findsNothing,
-            );
-            expect(
-              find.text('Pick when you first created this vault.'),
-              findsOneWidget,
-            );
-          }
-          if (scene == 'qr-height') {
-            expect(
-              find.byKey(const ValueKey('account-birthdate')),
-              findsNothing,
-            );
-          }
+          expect(
+            find.byKey(const ValueKey('account-created')),
+            scene == 'qr-created' ? findsOneWidget : findsNothing,
+          );
           final actions = switch (scene) {
             'how' => [ScreenCopy.continueAction],
             _ => [ScreenCopy.done],

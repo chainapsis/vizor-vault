@@ -4,11 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
+import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 
+import 'support/current_account_display_fixture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
@@ -26,10 +30,7 @@ class _Metadata implements SetupMetadataClient {
 const _base = VaultSetupMetadata(
   origin: VaultSetupOrigin.restored,
   month: '2026-11',
-  startKind: VaultWalletStartKind.height,
-  startValue: 419200,
-  effectiveHeight: 419200,
-  network: PresentationNetwork.mainnet,
+  network: PresentationNetwork.testnet,
   session: '0100000000000000',
 );
 
@@ -39,7 +40,9 @@ void main() {
   late VaultController signer;
   late AppController app;
   late _Metadata metadata;
+  late RecordingAccountService account;
   setUp(() {
+    account = RecordingAccountService();
     context = PassphraseFake();
     signer = VaultController(CustodyObservationNative());
   });
@@ -51,7 +54,7 @@ void main() {
         state: VaultState.locked,
         profile: 'android-strongbox',
       ),
-      accountService: RecordingAccountService(),
+      accountService: account,
       passphraseService: context,
       setupMetadataService: metadata,
     );
@@ -62,7 +65,7 @@ void main() {
     signer.dispose();
   });
 
-  test('closing a hidden wallet rereads the base wallet start', () async {
+  test('closing a hidden wallet rereads the base setup metadata', () async {
     create(
       () async => context.selected == WalletContextKind.base ? _base : null,
     );
@@ -119,6 +122,39 @@ void main() {
       expect(app.setupMetadata, isNull);
       await app.closePassphraseWallet();
       expect(app.setupMetadata, same(_base));
+    },
+  );
+
+  // Last: the newer selection stays the latest for the rest of the process.
+  test(
+    'a vault selected during the reveal drops the old setup metadata',
+    () async {
+      AccountDisplay display() => AccountDisplay.fromNative(
+        currentAccountDisplayFixture(),
+        lifetime: const UntimedQrLifetime(),
+      );
+      Future<void> reveal() async {
+        app.openAccountReveal();
+        app.acknowledgeAccount(true);
+        await app.revealAccount();
+        expect(app.accountDisplay, isNotNull);
+      }
+
+      WalletSelectionController.observe(_base.session);
+      create(() async => _base);
+      await app.refreshInventory();
+      account.onReveal = () async => display();
+      await reveal();
+      expect(app.accountSetupMetadata, same(_base));
+      await app.closeAccountReveal();
+      expect(app.accountSetupMetadata, isNull);
+
+      account.onReveal = () async {
+        WalletSelectionController.observe('0200000000000000');
+        return display();
+      };
+      await reveal();
+      expect(app.accountSetupMetadata, isNull);
     },
   );
 }

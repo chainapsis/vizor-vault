@@ -170,14 +170,12 @@ enum IOSAccountNameChannelValue {
 enum IOSSetupMetadataChannelValue {
   static func encode(
     network: IOSVaultNetwork,
-    presentation: IOSWalletPresentation?,
-    effectiveHeight: UInt32?
+    presentation: IOSWalletPresentation?
   ) -> [String: Any] {
     guard let presentation else {
       return [
         "version": 2, "network": network == .mainnet ? 0 : 1,
-        "origin": NSNull(), "month": NSNull(), "startKind": NSNull(),
-        "startValue": NSNull(), "effectiveHeight": NSNull(), "session": NSNull(),
+        "origin": NSNull(), "month": NSNull(), "session": NSNull(),
       ]
     }
     let origin: Any
@@ -186,16 +184,9 @@ enum IOSSetupMetadataChannelValue {
     case 2: origin = "restored"
     default: origin = NSNull()
     }
-    let startValue: Any
-    switch presentation.walletStart {
-    case .none: startValue = NSNull()
-    case .month(let value), .height(let value): startValue = Int64(value)
-    }
     return [
       "version": 2, "network": network == .mainnet ? 0 : 1,
       "origin": origin, "month": presentation.month.map { $0 as Any } ?? NSNull(),
-      "startKind": Int(presentation.walletStart.wire.kind), "startValue": startValue,
-      "effectiveHeight": effectiveHeight.map { Int64($0) as Any } ?? NSNull(),
       "session": presentation.session.wire,
     ]
   }
@@ -4230,13 +4221,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       do {
         let (context, metadata) = try selectedWalletPresentationForRead()
-        let effectiveHeight = try metadata.map {
-          try multiWallet.selectedEffectiveHeight(session: $0.session)
-        } ?? nil
         result(IOSSetupMetadataChannelValue.encode(
-          network: context.network,
-          presentation: metadata,
-          effectiveHeight: effectiveHeight))
+          network: context.network, presentation: metadata))
       } catch IOSVaultFailure.unavailable {
         result(Self.flutterError(code: "vault_unavailable", message: "Setup metadata is unavailable now."))
       } catch { result(Self.flutterError(code: "vault_storage", message: "Setup metadata could not be read.")) }

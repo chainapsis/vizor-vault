@@ -1376,9 +1376,9 @@ class AppController extends ChangeNotifier {
   bool accountAcknowledged = false;
   AccountDisplay? accountDisplay;
   AccountDisplay? _pendingAccountDisplay;
-  VaultSetupMetadata? _accountStartMetadata;
-  VaultSetupMetadata? get accountStartMetadata =>
-      hasPassphraseWallet ? null : _accountStartMetadata;
+  VaultSetupMetadata? _accountSetupMetadata;
+  VaultSetupMetadata? get accountSetupMetadata =>
+      hasPassphraseWallet ? null : _accountSetupMetadata;
   AppMessage? accountMessage;
   bool get accountBiometricPolicyChanged =>
       isBiometricPolicyChangeAppMessage(accountMessage);
@@ -3043,7 +3043,7 @@ class AppController extends ChangeNotifier {
       known = true;
     } catch (_) {
       // A failed read remains distinct from a successfully read unknown value.
-      // Connect retries it next time; neither state invents a QR height.
+      // Connect retries it next time; neither state invents a creation month.
     }
     if (readEpoch != _setupMetadataReadEpoch) return;
     _setupMetadataLoading = false;
@@ -4435,8 +4435,7 @@ class AppController extends ChangeNotifier {
         throw const NativeFailure('account_unavailable');
       }, operation: NativeOperation.account);
       final display = result.valueOrThrow;
-      if (_showReceiveAddress != (display.receiveAddress != null) ||
-          (hasPassphraseWallet && display.walletStartHeight != null)) {
+      if (_showReceiveAddress != (display.receiveAddress != null)) {
         display.close();
         throw const NativeFailure('invalid_account_display');
       }
@@ -4490,20 +4489,18 @@ class AppController extends ChangeNotifier {
         );
         return;
       }
-      // Reuse a month label only for the same selected native receipt. A failed
-      // preview never claims that its value was actually shared in the QR.
-      final actualHeight = display.walletStartHeight;
+      // Show setup metadata beside the QR only when it was read for the same
+      // selected vault and network.
       final expectedNetwork = kSignerNetwork == 'mainnet'
           ? PresentationNetwork.mainnet
           : PresentationNetwork.testnet;
-      final matchingPreview =
+      final sameVault =
           metadata != null &&
           metadata.session != null &&
           metadata.session == metadataSession &&
           metadataSession == WalletSelectionController.latest &&
-          metadata.network == expectedNetwork &&
-          metadata.effectiveHeight == actualHeight;
-      _accountStartMetadata = matchingPreview ? metadata : null;
+          metadata.network == expectedNetwork;
+      _accountSetupMetadata = sameVault ? metadata : null;
       accountDisplay = display;
       if (_showReceiveAddress) _receiveAddressOpening = false;
       _accountDisplayDeadline = deadline;
@@ -4590,7 +4587,7 @@ class AppController extends ChangeNotifier {
     _accountDisplayDeadline = null;
     accountDisplay?.close();
     accountDisplay = null;
-    _accountStartMetadata = null;
+    _accountSetupMetadata = null;
     _pendingAccountDisplay?.close();
     _pendingAccountDisplay = null;
     _resume?.complete();
@@ -5472,7 +5469,7 @@ class AppController extends ChangeNotifier {
     _accountDisplayDeadline = null;
     accountDisplay?.close();
     accountDisplay = null;
-    _accountStartMetadata = null;
+    _accountSetupMetadata = null;
     _pendingAccountDisplay?.close();
     _pendingAccountDisplay = null;
     final id = _accountId;

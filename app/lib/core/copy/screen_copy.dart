@@ -52,8 +52,7 @@ abstract final class ScreenCopy {
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';
   static const walletLabel = 'Vault';
-  static const walletStarted = 'Started';
-  static const pickWalletStartOnVizor = 'Pick the start date in Vizor Wallet.';
+  static const vaultCreated = 'Created';
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
   static const later = 'Later';
@@ -193,19 +192,6 @@ abstract final class ScreenCopy {
 
   // Account connection.
   static const accountQr = 'Account QR';
-  static const connectCheckWalletStart =
-      'Check the wallet start it shows, then continue.';
-  static String sharedWalletStartHeight(int height) =>
-      'Shared as block $height';
-  static String walletStartHeightSummary(int height) =>
-      'Wallet start: block $height or earlier';
-  static const unknownWalletStart =
-      'This phone doesn’t know when this vault was created. Pick the earliest date you might have used this secret passphrase.';
-  static String createdWalletStartSummary(String month) =>
-      'Wallet start: $month or earlier';
-  static String restoredWalletStartSummary(String month) =>
-      'Wallet start: its original date, not $month';
-  static const unknownWalletStartSummary = 'Wallet start: pick an early date';
 
   // Receive-address verification.
   static const addressHidden = 'Address hidden';

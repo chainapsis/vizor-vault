@@ -321,10 +321,7 @@ class CreationModeInstrumentation : Instrumentation() {
         check(owned.selectedPayloadReads.get() == selectedReadsBefore)
         stage = "$phase account QR presentation"
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
-        if (phase == "restore") {
-            check(WalletPresentation.read().walletStart == WalletStartChoice.None)
-            captureSetupSurface(owned, "restored-account")
-        }
+        if (phase == "restore") captureSetupSurface(owned, "restored-account")
         accountQrFrameCount = awaitAccountQrFrameCount()
         val account = checkNotNull(owned.pairingContextExport).copyOf()
         try {

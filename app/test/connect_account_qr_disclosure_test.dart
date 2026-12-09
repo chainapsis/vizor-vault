@@ -114,66 +114,53 @@ void main() {
       }
     }
   }
-  for (final kind in VaultWalletStartKind.values) {
-    testWidgets(
-      'Connect leaves wallet-start values to the validated QR: $kind',
-      (tester) async {
-        tester.view.physicalSize = const Size(393, 852);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final rig = RetirementRig();
-        addTearDown(rig.dispose);
-        await rig.app.refreshInventory();
-        rig.app.setupMetadata = VaultSetupMetadata(
-          origin: VaultSetupOrigin.restored,
-          month: '2026-11',
-          startKind: kind,
-          startValue: kind == VaultWalletStartKind.month
-              ? 202205
-              : kind == VaultWalletStartKind.height
-              ? 419200
-              : null,
-        );
-        rig.app.setupMetadataKnown = true;
-        rig.app.openAccountReveal();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: AccountScreen(controller: rig.app),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Connect Vizor Wallet'), findsOneWidget);
-        expect(
-          find.text('Go to Import account › Connect Vizor Vault.'),
-          findsOneWidget,
-        );
-        final show = find.text('Tap Show account QR below.');
-        final start = find.text(
-          'Scan the QR, then pick when the wallet started.',
-        );
-        expect(
-          tester.getTopLeft(show).dy,
-          lessThan(tester.getTopLeft(start).dy),
-        );
-        expect(find.textContaining('May 2022'), findsNothing);
-        expect(find.textContaining('419200'), findsNothing);
-        expect(
-          vaultControl(VaultSemanticIds.accountExportApprove).hitTestable(),
-          findsOneWidget,
-        );
-        expect(find.byType(SlideToApprove), findsNothing);
-        expect(
-          find.text(
-            "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
-          ),
-          findsOneWidget,
-        );
-        expect(rig.account.reveals, isEmpty);
-        expect(tester.takeException(), isNull);
-      },
+  testWidgets('Connect ends with the scan and shows no vault date', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    rig.app.setupMetadata = const VaultSetupMetadata(
+      origin: VaultSetupOrigin.created,
+      month: '2026-11',
     );
-  }
+    rig.app.setupMetadataKnown = true;
+    rig.app.openAccountReveal();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: AccountScreen(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Connect Vizor Wallet'), findsOneWidget);
+    expect(
+      find.text('Go to Import account › Connect Vizor Vault.'),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(find.text('Tap Show account QR below.')).dy,
+      lessThan(tester.getTopLeft(find.text('Scan the QR.')).dy),
+    );
+    expect(find.textContaining('November 2026'), findsNothing);
+    expect(find.textContaining('wallet started'), findsNothing);
+    expect(
+      vaultControl(VaultSemanticIds.accountExportApprove).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.byType(SlideToApprove), findsNothing);
+    expect(
+      find.text(
+        "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
+      ),
+      findsOneWidget,
+    );
+    expect(rig.account.reveals, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'the button preserves admission and prevents duplicate native disclosure',
     (tester) async {
