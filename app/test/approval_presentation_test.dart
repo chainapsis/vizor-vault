@@ -384,7 +384,10 @@ void main() {
               : find.byWidgetPredicate(
                   (widget) =>
                       widget is DetailRow &&
-                      widget.label == ScreenCopy.signingWith,
+                      widget.label ==
+                          (scenario == 'shielding'
+                              ? 'Stays in'
+                              : ScreenCopy.signingWith),
                 );
           final roundFinder = find.text(
             scenario == 'voting'
