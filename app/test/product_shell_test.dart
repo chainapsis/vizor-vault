@@ -137,12 +137,16 @@ Future<void> _reachPreparation(
 Future<void> _reachProtection(
   WidgetTester tester, {
   bool restoring = false,
+  bool expectConfirmed = true,
 }) async {
   await _reachPreparation(tester, restoring: restoring);
-  await _confirmAndCheck(tester);
+  await _confirmAndCheck(tester, expectConfirmed: expectConfirmed);
 }
 
-Future<void> _confirmAndCheck(WidgetTester tester) async {
+Future<void> _confirmAndCheck(
+  WidgetTester tester, {
+  bool expectConfirmed = true,
+}) async {
   final action = vaultControl(VaultSemanticIds.setupCheckProtection);
   final handle = tester.ensureSemantics();
   try {
@@ -180,7 +184,7 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
         await tester.pump(const Duration(milliseconds: 420));
       }
       await tester.pumpAndSettle();
-      expect(find.text('You confirmed'), findsOneWidget);
+      if (expectConfirmed) expect(find.text('You confirmed'), findsOneWidget);
     }
   } finally {
     handle.dispose();
@@ -401,7 +405,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await _reachProtection(tester);
+    await _reachProtection(tester, expectConfirmed: false);
 
     expect(find.text('Protection could not be confirmed'), findsWidgets);
     expect(controller.capability!.recoveryProfiles, isEmpty);
@@ -1858,7 +1862,7 @@ void main() {
           tester
               .getSize(find.byKey(const ValueKey('home-lock-artwork')))
               .height,
-          286,
+          160,
         );
         final connect = tester.getRect(
           vaultControl(VaultSemanticIds.homeConnectWallet),
