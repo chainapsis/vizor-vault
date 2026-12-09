@@ -769,13 +769,10 @@ Widget reviewMemoDisclosure({
     if (text == ScreenCopy.intentNone || text == ScreenCopy.memoDataDetails) {
       return shortContent;
     }
-    final contentWidth =
-        bounds.maxWidth -
-        disclosurePadding.resolve(Directionality.of(context)).horizontal;
-    final stacked = summaryRow && VaultFactRow.stacks(context, contentWidth);
+    final stacked = summaryRow && VaultFactRow.stacks(context, bounds.maxWidth);
     final valueWidth = summaryRow && !stacked
-        ? (contentWidth - 12) * 2 / 3
-        : contentWidth;
+        ? (bounds.maxWidth - 12) * 2 / 3
+        : bounds.maxWidth;
     final visibleText = memoDirectionalText(text);
     final painter = TextPainter(
       text: TextSpan(text: visibleText, style: style),

@@ -31,6 +31,44 @@ Widget host(Widget child, {double scale = 1}) => MaterialApp(
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets('two-line card memo keeps its existing disclosure boundary', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const memo = 'Public memo: please confirm this transfer reference 01.';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: const Scaffold(
+          body: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24),
+            child: Section(children: [ReviewMessageRow(value: memo)]),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(VaultDisclosureRow), findsNothing);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.text(memoDirectionalText(memo)),
+        matching: find.byType(RichText),
+      ),
+    );
+    final lines = paragraph
+        .getBoxesForSelection(
+          TextSelection(
+            baseOffset: 0,
+            extentOffset: paragraph.text.toPlainText().length,
+          ),
+        )
+        .map((box) => box.top)
+        .toSet();
+    expect(lines, hasLength(2));
+  });
   for (final width in [320.0, 390.0]) {
     for (final scale in [1.0, 2.0]) {
       for (final brightness in Brightness.values) {
