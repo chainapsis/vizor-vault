@@ -34,11 +34,9 @@
 		7DB10A370000000100000001 /* BiometricSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB10A370000000200000001 /* BiometricSettingsTests.swift */; };
 		7DB10A370000000100000002 /* CredentialBiometricLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB10A370000000200000002 /* CredentialBiometricLifecycleTests.swift */; };
 		7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000003 /* MultiWalletTests.swift */; };
-		7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */; };
 		D2C0A1100000000100000001 /* NativeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000001 /* NativeCopy.swift */; };
 		D2C0A1100000000100000002 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000002 /* Localizable.xcstrings */; };
 		7D5345414C00000100000091 /* QrLifetime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000091 /* QrLifetime.swift */; };
-		7D5345414C00000100000090 /* QrAutoClosePreferenceTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */; };
 		7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000041 /* PresentationPreferences.swift */; };
 		7D5345414C0000010000002A /* VaultRetirement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002A /* VaultRetirement.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
@@ -164,11 +162,9 @@
 		7DB10A370000000200000001 /* BiometricSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricSettingsTests.swift; sourceTree = "<group>"; };
 		7DB10A370000000200000002 /* CredentialBiometricLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialBiometricLifecycleTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000003 /* MultiWalletTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletTests.swift; sourceTree = "<group>"; };
-		7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrAutoClosePreferenceTransactionTests.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000001 /* NativeCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCopy.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000002 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		7D5345414C00000200000091 /* QrLifetime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrLifetime.swift; sourceTree = "<group>"; };
-		7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrAutoClosePreferenceTransaction.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000041 /* PresentationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferences.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000002A /* VaultRetirement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultRetirement.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
@@ -274,7 +270,6 @@
 				7D5041535300000200000062 /* PassphraseTests.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
 				F20261201000000200000002 /* HomePresentationEffectsTests.swift */,
-				7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */,
 				7D5345414C00000200000044 /* SharedSpendTests.swift */,
 				F10000000000000200000001 /* UnifiedScanTests.swift */,
 				F25000000000000200000002 /* SelectedScanStateTests.swift */,
@@ -406,7 +401,6 @@
 				7D5345414C00000200000041 /* PresentationPreferences.swift */,
 				F20261201000000200000001 /* HomePresentationEffects.swift */,
 				7D5345414C00000200000091 /* QrLifetime.swift */,
-				7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */,
 				7D5345414C0000020000002A /* VaultRetirement.swift */,
 				7D5345414C00000200000024 /* WordDisplay.swift */,
 				7D5041535300000200000060 /* VaultPassphrase.swift */,
@@ -679,7 +673,6 @@
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */,
 				F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */,
-				7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */,
 				7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */,
 				F10000000000000100000001 /* UnifiedScanTests.swift in Sources */,
 				F25000000000000100000002 /* SelectedScanStateTests.swift in Sources */,
@@ -738,7 +731,6 @@
 				7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */,
 				F20261201000000100000001 /* HomePresentationEffects.swift in Sources */,
 				7D5345414C00000100000091 /* QrLifetime.swift in Sources */,
-				7D5345414C00000100000090 /* QrAutoClosePreferenceTransaction.swift in Sources */,
 				7D5345414C0000010000002A /* VaultRetirement.swift in Sources */,
 				7D5345414C00000100000024 /* WordDisplay.swift in Sources */,
 				7D5041535300000100000060 /* VaultPassphrase.swift in Sources */,

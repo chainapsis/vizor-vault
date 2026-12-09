@@ -219,7 +219,6 @@ final class IOSVaultAddressScan {
     var hex: String?
     var candidate: IOSAddressBytes?
     var result: IOSAddressVerificationResult?
-    var timer: DispatchWorkItem?
     var completion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
@@ -277,7 +276,6 @@ final class IOSVaultAddressScan {
     }
     let current = Operation(id: id, lifetime: qrLifetime, storageOwner: root, network: .selected)
     operation = current
-    scheduleExpiry(current)
     current.handle = begin.lease
     current.hex = withUnsafeBytes(of: begin.lease) { $0.map { String(format: "%02x", $0) }.joined() }
     if let failure = activeFailure(current) { retire(current, reason: failure); completion(.failure(failure)); return }
@@ -337,7 +335,6 @@ final class IOSVaultAddressScan {
     current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
     current.phase = .candidate
     operation = current
-    scheduleExpiry(current)
     return .success([
       "version": 1, "id": id, "handle": alias, "lifetime": channelLifetime,
     ])
@@ -448,20 +445,11 @@ final class IOSVaultAddressScan {
     if let failure = current.lifetime.failure(now: now()) { return failure }
     return foreground() ? nil : .cancelled
   }
-  private func scheduleExpiry(_ current: Operation) {
-    guard case .timed(let deadline) = current.lifetime else { return }
-    let timer = DispatchWorkItem { [weak self, weak current] in
-      guard let self, let current, self.operation === current else { return }
-      self.retire(current, reason: .expired)
-    }
-    current.timer = timer
-    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now()), execute: timer)
-  }
+
   private func retire(_ current: Operation, reason: IOSVaultFailure) {
     guard operation === current, current.phase != .retiring else { return }
     current.phase = .retiring
     if reason == .storage { cleanupFault = true; current.storageOwner.block() }
-    current.timer?.cancel()
     current.result?.close(); current.result = nil
     revoke(current.id)
     if let hex = current.hex { clearCamera(hex) }

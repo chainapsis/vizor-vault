@@ -93,7 +93,7 @@ and hidden passphrase contexts under their existing cleanup/drain rules; no
 protected action, input or approval resumes automatically. Grace delays only
 selection locking, never private-operation retirement. Explicit Lock, removal,
 selection replacement, capture-policy failure and storage faults still lock
-immediately. Keep protected-action deadlines and QR auto-close independent.
+immediately. Keep protected-action deadlines independent of QR presentation time.
 
 The native single writer commits every mutation through a temporary file,
 `fsync`, atomic replacement, directory `fsync` and exact readback before Rust
@@ -530,9 +530,11 @@ intent-bound one-use signing read grant remain mandatory.
 
 Biometrics are optional and OFF by default. Outside their Settings toggle they verify a separate per-vault
 challenge after the vault credential succeeds whenever that operation requires
-the second factor, on the same native operation and deadline. Cancellation,
-temporary lockout or provider error ends the operation without removing
-enrollment. Confirmed invalidation retires the second factor,
+the second factor, on the same native operation and deadline. During unlock,
+cancellation, temporary lockout and unavailable hardware return explicit retry
+guidance without automatic resubmission or retiring enrollment. Other protected
+actions end without removing enrollment or renewing their deadline. Confirmed
+invalidation retires the second factor and successful unlock reports that fact,
 allowing the already verified first factor to continue. Re-enrollment requires
 a successful OS prompt after the required vault credential in setup. Settings
 enrollment while that exact vault is open follows the exception below.
@@ -875,17 +877,16 @@ reassembly, decoding, parsing, action execution and rendering. Request IDs and
 checksums are transport bindings, not peer authentication. Vizor must verify
 the signed response against its original PCZT and all scoped key relations.
 
-### Optional QR auto-close boundary
+### QR presentation and protected actions
 
 Image ownership and capture/hidden acknowledgements follow the
 [native scan presentation handoff](QR_TRANSPORT.md#native-scan-presentation-handoff).
 
-QR auto-close is one native app-wide preference, OFF by default. A captured
-Untimed/Timed policy remains fixed across retained responses and dependent
-continuation; Settings affects only new exchanges. Changing either direction
-uses exact native commit/readback, requires no authentication and reads no
-custody material. Untimed review/display retains no seed or spending key.
-Protected reads, authentication and signing keep a 120-second action cap.
+QR presentation does not expire with elapsed time and has no auto-close
+preference. Explicit exit, background, replacement and privacy revocation still
+retire the exact owner through cleanup and hidden-frame acknowledgement.
+Untimed review/display retains no seed or spending key. Protected reads,
+authentication and signing keep a 120-second action cap.
 Recovery/passphrase input, authentication-retry-ready state and successful
 phrase display have no app timer, but their protected actions and cleanup
 budgets remain finite. Follow [QR presentation lifetime](QR_TRANSPORT.md#qr-presentation-lifetime).
@@ -1115,9 +1116,10 @@ allowed. No forensic-erasure claim follows deletion.
 
 Observed offline risks block new Scan, Connect/account QR, My address,
 address-verification and recovery-phrase entry until the person explicitly chooses **Ignore until
-Vizor Vault locks**. Blocking causes are enabled Wi-Fi, Bluetooth or Location
-Services on Android, and a detected network path or enabled Location Services
-on iOS. Airplane Mode and USB-debugging advice are not Home blocking causes.
+Vizor Vault locks**. Blocking causes are Airplane Mode off and enabled Wi-Fi,
+Bluetooth or Location Services on Android, and a detected network path or
+enabled Location Services on iOS. iOS cannot read Airplane Mode; its detected
+path covers cellular. USB-debugging advice is not a Home blocking cause.
 The ignore choice is memory-only and bound to the opened
 wallet presentation epoch; an offline observation, Lock or wallet retirement
 invalidates it. Keep connection status visible on Home and scans after that choice;

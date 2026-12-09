@@ -78,7 +78,9 @@ void main() {
           ),
           accountService: RecordingAccountService(),
         );
-        addTearDown(() {
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(milliseconds: 1500));
           app.dispose();
           signer.dispose();
         });
@@ -116,10 +118,18 @@ void main() {
             );
             await tester.pumpAndSettle();
             expect(find.text('Prepare this phone'), findsOneWidget);
+            // Optional lock advice must finish before confirming its fallback.
+            await tester.pump(const Duration(milliseconds: 1500));
+            await tester.pumpAndSettle();
             await confirmPreparationChecks(tester);
             final check = vaultControl(VaultSemanticIds.setupCheckProtection);
             await tester.ensureVisible(check);
             await tester.tap(check);
+            await tester.pump();
+            for (var category = 0; category < 3; category++) {
+              await tester.pump(const Duration(milliseconds: 420));
+            }
+            await tester.pump(const Duration(milliseconds: 1500));
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
             await continueSetupLockThroughUi(tester);

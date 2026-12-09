@@ -2113,12 +2113,6 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           return switch (call.method) {
             'oneTimeAddressVerificationRead' => read.future,
-            'qrAutoCloseRead' => {
-              'version': 1,
-              'enabled': true,
-              'revision': 1,
-              'retryRequired': false,
-            },
             'appVersion' => {
               'version': 1,
               'name': 'host test',
@@ -2170,13 +2164,6 @@ void main() {
             case 'oneTimeAddressVerificationSet':
               writes++;
               return {'version': 1, 'enabled': true};
-            case 'qrAutoCloseRead':
-              return {
-                'version': 1,
-                'enabled': true,
-                'revision': 1,
-                'retryRequired': false,
-              };
             case 'appVersion':
               return {
                 'version': 1,

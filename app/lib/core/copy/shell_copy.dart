@@ -69,7 +69,6 @@ abstract final class ShellCopy {
   static const turnOffBluetoothBeforeSigning =
       'Turn off Bluetooth before signing.';
 
-  static const appliesToNewQRExchanges = 'Applies to new QR exchanges.';
   static const account = 'Account';
   static const name = 'Name';
   static const loading = 'Loading…';

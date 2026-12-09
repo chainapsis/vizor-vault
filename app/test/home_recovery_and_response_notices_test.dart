@@ -8,7 +8,6 @@ import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
@@ -107,30 +106,11 @@ const _scenarios = <_Scenario>[
     caption: 'signed-response expiry and its available action.',
     controls: ['Close request'],
   ),
-  (
-    id: 'qr-auto-close-unknown',
-    caption: 'unknown QR auto-close state with a disabled toggle.',
-    controls: ['Check again'],
-  ),
 ];
 
 final class _DeniedCamera implements CameraPermissionClient {
   @override
   Future<bool> requestPermission() async => false;
-}
-
-final class _UnavailableQrAutoClose implements QrAutoCloseClient {
-  @override
-  Future<QrAutoClosePreference> read() async =>
-      throw const NativeFailure('qr_preference_unavailable');
-  @override
-  Future<QrAutoCloseResult> set(
-    String id, {
-    required bool enabled,
-    required int expectedRevision,
-  }) async => throw const NativeFailure('qr_preference_unavailable');
-  @override
-  Future<void> cancel(String id) async {}
 }
 
 final class _Presentation implements QrPresentationClient {
@@ -254,7 +234,6 @@ Future<AppController> _lockedApp(
   RecordingSharedSpendService? requests,
   RecordingUnifiedScanService? unified,
   CameraPermissionClient? unifiedCamera,
-  QrAutoCloseClient? qr,
 }) async {
   final app = AppController(
     signer,
@@ -269,7 +248,6 @@ Future<AppController> _lockedApp(
     requestCameraService: RequestCamera(),
     unifiedScanService: unified,
     unifiedCameraService: unifiedCamera,
-    qrAutoCloseService: qr,
     waitForHiddenFrame: Future<void>.value,
   );
   await app.refreshInventory();
@@ -713,41 +691,6 @@ Future<void> _prepare(
         findsNothing,
       );
       expect(find.text(_exposureAction), findsNothing);
-    case 'qr-auto-close-unknown':
-      final signer = VaultController(CustodyObservationNative());
-      final app = await _lockedApp(signer, qr: _UnavailableQrAutoClose());
-      addTearDown(() {
-        app.dispose();
-        signer.dispose();
-      });
-      await app.qrAutoClose.load();
-      app.selectSection(AppSection.settings);
-      await tester.pumpWidget(
-        _frame(viewport, boundary, ProductShell(controller: app)),
-      );
-      await _pump(tester);
-      final control = vaultControl(VaultSemanticIds.settingsQrAutoClose);
-      await tester.ensureVisible(control);
-      await tester.pump();
-      expect(app.qrAutoClose.available, isFalse);
-      expect(app.qrAutoClose.enabled, isFalse);
-      final semantics = tester.widget<Semantics>(control);
-      expect(semantics.properties.toggled, isFalse);
-      expect(semantics.properties.enabled, isFalse);
-      expect(semantics.properties.onTap, isNull);
-      expect(
-        find.text(
-          controllerMessageText(
-            const ControllerMessage(ControllerMessageCode.qrSettingUnchecked),
-          ),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.bySemanticsIdentifier(VaultSemanticIds.settingsRecheck),
-        findsOneWidget,
-      );
-      expect(find.text(_exposureAction), findsNothing);
     default:
       throw StateError('Unknown supplement scene ${scene.id}');
   }
@@ -775,8 +718,6 @@ String _renderPath(String id) => switch (id) {
     'AddressScreen from public scan and verification events',
   'signed-response-expired-actions' =>
     'SharedRequestScreen timed response expiry',
-  'qr-auto-close-unknown' =>
-    'ProductShell > SettingsScreen with unavailable preference fixture',
   _ => throw StateError('Unknown supplement scene $id'),
 };
 

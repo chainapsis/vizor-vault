@@ -99,7 +99,6 @@ internal class AndroidSigningRoundAdapter(
         var prior = false
         var phase = Phase.IDLE
         var terminating = false
-        var timer: AutoCloseable? = null
         var frameRunning = false
         val frameDrain = mutableListOf<() -> Unit>()
         var lease: ByteArray? = null
@@ -163,7 +162,7 @@ internal class AndroidSigningRoundAdapter(
             fail(VaultFailureCode.BUSY)
         }
         current.phase = Phase.SCANNING
-        arm(current)
+
         SharedSpendAdoption(alias, lifetime, stagedFinalCandidate)
     }
 
@@ -216,7 +215,7 @@ internal class AndroidSigningRoundAdapter(
             }
             // Partial stays on the same paused physical capture; no new reservation or view.
             if (!first.ready && !beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
-            arm(current)
+
             SharedSpendAdoption(alias, stage.lifetime, false)
         } catch (failure: Exception) {
             if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE) fault = true
@@ -405,7 +404,7 @@ internal class AndroidSigningRoundAdapter(
                     }
                     if (result.isSuccess) {
                         val queued = stage.terminalWaiters.toList()
-                        stage.erase(); current.stage = null; arm(current); completion(result)
+                        stage.erase(); current.stage = null; completion(result)
                         queued.forEach { waiter ->
                             if (current.id != id) waiter(Result.success(false)) else terminate(id, waiter)
                         }
@@ -474,7 +473,7 @@ internal class AndroidSigningRoundAdapter(
                         current.lease?.fill(0)
                         current.lease = null
                         current.phase = Phase.REVIEW
-                        arm(current)
+
                         completion(Result.failure(checkNotNull(result.exceptionOrNull())))
                     } else {
                         terminate(id) { completion(Result.failure(rolledBack.exceptionOrNull()!!)) }
@@ -499,7 +498,7 @@ internal class AndroidSigningRoundAdapter(
                 } else {
                     protected.cancel { cleanup ->
                         if (cleanup.isFailure) { fault = true; terminate(id) { completion(failure(VaultFailureCode.STORAGE)) } }
-                        else { arm(current); completion(replied) }
+                        else { completion(replied) }
                     }
                 }
             }
@@ -563,7 +562,7 @@ internal class AndroidSigningRoundAdapter(
                                 !originalCurrent() || !live(current, response.lifetime)) fail(VaultFailureCode.CANCELLED)
                             produced = parseRoundResponseFrame(packet, index, metadata, response.lifetime, scheduler.now())
                             response.lifetime = checkNotNull(produced).lifetime
-                            arm(current)
+
                             checkNotNull(produced)
                         } finally { packet.fill(0) }
                     }
@@ -656,7 +655,6 @@ internal class AndroidSigningRoundAdapter(
     private fun terminateCurrent(current: Operation) {
         current.phase = Phase.CLOSING
         current.terminating = true
-        current.timer?.close()
         scheduler.main { synchronized(this) {
             if (operation !== current) return@synchronized
             endKeepAwake(current.id)
@@ -755,7 +753,6 @@ internal class AndroidSigningRoundAdapter(
         if (current.response == null && !current.prior) {
             erase(current); operation = null
         }
-        else arm(current)
         stage.cancelWaiters.toList().forEach { it() }
         stage.cancelWaiters.clear()
     }
@@ -779,7 +776,7 @@ internal class AndroidSigningRoundAdapter(
                 response.metadata?.let { it != metadata } == true) fail(VaultFailureCode.NATIVE)
             response.metadata = metadata
             response.displayId = randomId()
-            arm(current)
+
             return mapOf("version" to 1, "id" to current.id, "phase" to "response", "displayId" to response.displayId,
                 "frameCount" to metadata.frameCount, "coarserFrameCounts" to metadata.coarserFrameCounts,
                 "lifetime" to channel(response.lifetime))
@@ -840,31 +837,6 @@ internal class AndroidSigningRoundAdapter(
         return index
     }
 
-    private fun arm(current: Operation) {
-        current.timer?.close()
-        current.timer = null
-        val stage = current.stage
-        val deadline = if (stage?.stagedFinalCandidate == true) {
-            stage.lifetime.deadlineOrNull()
-        } else {
-            listOfNotNull(
-                stage?.lifetime?.deadlineOrNull(),
-                current.review?.lifetime?.deadlineOrNull(),
-                current.response?.lifetime?.deadlineOrNull(),
-            ).minOrNull()
-        } ?: return
-        current.timer = scheduler.timeout(maxOf(0, deadline - scheduler.now())) {
-            synchronized(this) {
-                if (operation !== current) return@synchronized
-                val stage = current.stage
-                if (stage != null && stage.lifetime.failure(scheduler.now()) != null &&
-                    current.response?.lifetime?.failure(scheduler.now()) == null) {
-                    cancelStage(current, stage) { event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id,
-                        "phase" to "error", "result" to mapOf("code" to "expired"))) }
-                } else terminate(current.id)
-            }
-        }
-    }
     private fun drain(action: () -> Int, done: (Boolean) -> Unit) {
         val status = runCatching(action).getOrElse { done(false); return }
         if (status == 4) scheduler.timeout(20) { drain(action, done) }
@@ -881,9 +853,8 @@ internal class AndroidSigningRoundAdapter(
     }
     private fun channel(lifetime: AndroidQrLifetime): Map<String, Any> =
         lifetime.channelValue(scheduler.now()) ?: fail(VaultFailureCode.EXPIRED)
-    private fun AndroidQrLifetime.deadlineOrNull(): Long? = (this as? AndroidQrLifetime.Timed)?.deadline
     private fun erase(current: Operation) {
-        current.timer?.close(); current.stage?.erase(); current.review?.erase(); current.response?.erase()
+        current.stage?.erase(); current.review?.erase(); current.response?.erase()
         current.terminal?.fill(0); current.lease?.fill(0)
     }
     private fun requirePacket(packet: ByteArray, size: Int) { if (packet.size != size) fail(VaultFailureCode.NATIVE); requireStatus(packet) }

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -28,6 +30,15 @@ void main() {
   testWidgets(
     'concealed first Home waits before offering the network warning',
     (tester) async {
+      // Exercise the late-load path without depending on host GPU/file I/O.
+      PadlockPreload.debugReset();
+      final previousLoader = PadlockPreload.debugLoad;
+      final loading = Completer<LoadedPadlock>();
+      PadlockPreload.debugLoad = () => loading.future;
+      addTearDown(() {
+        PadlockPreload.debugLoad = previousLoader;
+        PadlockPreload.debugReset();
+      });
       tester.view.physicalSize = const Size(393, 852);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -82,14 +93,17 @@ void main() {
       );
       expect(completed, 0);
       expect(offers, 0);
+      await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
       expect(completed, 1);
-      expect(offers, 1);
+      expect(offers, 0);
       expect(
         vaultControl(VaultSemanticIds.homeConnectionWarning).hitTestable(),
         findsOneWidget,
       );
+      await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
+      expect(offers, 1);
       expect(tester.getSize(find.byKey(const ValueKey('online'))), slot.size);
       warning.value = false;
       await tester.pump();

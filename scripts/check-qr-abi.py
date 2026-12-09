@@ -14,15 +14,6 @@ mobile_abi = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mobile_abi)
 
 
-def check_lifetime(value, *, timed):
-    if timed:
-        assert set(value) == {"kind", "remainingMs"}, value
-        assert value["kind"] == "timed"
-        assert type(value["remainingMs"]) is int and 0 < value["remainingMs"] <= 120000
-    else:
-        assert value == {"kind": "untimed"}, value
-
-
 def select_public_testnet_fixture(library):
     """Use the native platform sequence with only the fixed public BIP39 fixture."""
     pointer = ctypes.POINTER(ctypes.c_uint8)
@@ -84,11 +75,8 @@ def select_public_testnet_fixture(library):
             ctypes.memset(payload, 0, len(payload))
 
 
-def native_lifetime(value, *, timed):
-    if timed:
-        assert value.lifetime_kind == 1 and 0 < value.remaining_ms <= 120000
-    else:
-        assert value.lifetime_kind == 2 and value.remaining_ms == 0
+def native_lifetime(value):
+    assert value.lifetime_kind == 2 and value.remaining_ms == 0
 
 
 def check_round_frame(value):
@@ -109,8 +97,6 @@ def main():
     pointer = ctypes.POINTER(ctypes.c_uint8)
     library.vault_mobile_free.argtypes = [mobile_abi.Buffer]
     library.vault_mobile_free.restype = None
-    library.vault_qr_lifetime_policy_set.argtypes = [ctypes.c_uint32]
-    library.vault_qr_lifetime_policy_set.restype = mobile_abi.QrLifetimePolicyResult
     functions = {
         "vault_custody_round_scan_begin": ([], mobile_abi.RoundScanResult),
         "vault_round_scan_frame": ([mobile_abi.Token, pointer, ctypes.c_size_t], mobile_abi.RoundScanResult),
@@ -131,33 +117,30 @@ def main():
     cases, baseline = [], None
     active_scan = terminal = None
     try:
-        for order, timed in (("normal", False), ("reversed", False), ("duplicates", False), ("captured-timed", True)):
-            assert library.vault_qr_lifetime_policy_set(1 if timed else 2).status == 0
+        for order in ("normal", "reversed", "duplicates"):
             begun = library.vault_custody_round_scan_begin()
             assert begun.status == 0
             active_scan = begun.scan
-            native_lifetime(begun, timed=timed)
+            native_lifetime(begun)
             assert library.vault_custody_round_scan_begin().status == 4
-            if timed:
-                assert library.vault_qr_lifetime_policy_set(2).status == 0
             sequence = list(reversed(frames)) if order == "reversed" else list(frames)
             if order == "duplicates": sequence.insert(1, sequence[0])
             for fragment in sequence:
                 result = feed(begun.scan, fragment)
                 check_round_frame(result)
-                native_lifetime(result, timed=timed)
+                native_lifetime(result)
                 assert 0 < result.unique_fragments <= result.expected_fragments <= 180
             assert result.status == 0 and result.frame_state == 3
             stopped = library.vault_round_camera_stopped(begun.scan)
             assert stopped.status == 0
-            native_lifetime(stopped, timed=timed)
+            native_lifetime(stopped)
             admitted = library.vault_round_acknowledge_hidden(stopped.hidden)
             assert admitted.status == 0 and admitted.outcome == 1
             terminal = admitted.terminal_cancel
-            native_lifetime(admitted, timed=timed)
+            native_lifetime(admitted)
             reviewed = library.vault_custody_round_review(admitted.review)
             assert reviewed.status == 0
-            native_lifetime(reviewed, timed=timed)
+            native_lifetime(reviewed)
             try:
                 value = json.loads(ctypes.string_at(reviewed.review_json.data, reviewed.review_json.len))
             finally:
@@ -190,12 +173,11 @@ def main():
             assert library.vault_round_terminal_cancel(terminal) in (0, 2)
         elif active_scan is not None:
             assert library.vault_round_cancel_intake(active_scan) in (0, 2)
-        assert library.vault_qr_lifetime_policy_set(2).status == 0
     record = {"result": "passed", "frame_count": len(frames), "cases": cases,
               "librarySha256": hashlib.sha256(library_path.read_bytes()).hexdigest(),
               "scope": "public host raster frames -> actual round C ABI -> frozen binding/member hashes and fee facts; no physical camera or signing"}
     (ROOT / "artifacts/qr-abi.json").write_text(json.dumps(record, indent=2) + "\n")
-    print("QR round ABI: frozen facts/bindings, order, duplicates, captured lifetime and exact retirement passed.")
+    print("QR round ABI: frozen facts/bindings, order, duplicates, untimed display and exact retirement passed.")
 
 
 if __name__ == "__main__":

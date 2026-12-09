@@ -329,7 +329,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _loadPreferences() {
     if (!mounted) return;
-    unawaited(controller.qrAutoClose.load());
     unawaited(controller.autoLock.load());
     unawaited(controller.oneTimeAddressVerification.load());
     _loadUnlockSettingsWhenAvailable();
@@ -874,33 +873,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             _push(_AutoLockSettings(controller: controller)),
                           ),
                   ),
-                  _BoolRow(
-                    icon: VaultIcons.timer,
-                    title: 'Auto-close QR screens',
-                    detail: ShellCopy.appliesToNewQRExchanges,
-                    changing: controller.qrAutoClose.changing,
-                    temporarilyBusy: controller.qrAutoClose.busy,
-                    identifier: VaultSemanticIds.settingsQrAutoClose,
-                    value: controller.qrAutoClose.enabled,
-                    available: controller.qrAutoClose.available,
-                    onChanged:
-                        !controller.busy &&
-                            !controller.qrAutoClose.busy &&
-                            controller.qrAutoClose.available
-                        ? (on) => unawaited(controller.setQrAutoClose(on))
-                        : null,
-                  ),
-                  if (controller.qrAutoClose.message case final message?)
-                    _PreferenceNotice(text: controllerMessageText(message)),
-                  if (controller.qrAutoClose.retryRequired)
-                    _Row(
-                      icon: VaultIcons.rotate,
-                      title: ShellCopy.checkSettingAgain,
-                      identifier: VaultSemanticIds.settingsRecheck,
-                      onPressed: controller.busy
-                          ? null
-                          : () => unawaited(controller.qrAutoClose.load()),
-                    ),
                 ],
               ),
               gap,

@@ -39,8 +39,8 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   late final _transition =
       AnimationController(vsync: this, duration: CredentialPageMotion.duration)
         ..addStatusListener((status) {
-          if (status == AnimationStatus.completed && _outgoing != null) {
-            setState(() => _outgoing = null);
+          if (status == AnimationStatus.completed && _returning) {
+            setState(() => _returning = false);
           }
         });
   Animation<double> _opacity = const AlwaysStoppedAnimation(1);
@@ -48,7 +48,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   Object? _consumedLockEntry;
   CredentialFormState? _previous;
   bool _previousCovered = false;
-  CredentialMethodShape? _outgoing;
+  bool _returning = false;
   Object? _destination;
   int? _concealment;
   PrivacyCoverController? _privacy;
@@ -94,7 +94,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     _transition.stop();
     _opacity = const AlwaysStoppedAnimation(1);
     _offset = const AlwaysStoppedAnimation(0);
-    _outgoing = null;
+    _returning = false;
   }
 
   void _fade(
@@ -102,8 +102,10 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     double to, {
     required double fromOffset,
     required double toOffset,
+    Duration duration = CredentialPageMotion.duration,
   }) {
     _transition.stop();
+    _transition.duration = duration;
     _transition.value = 0;
     _opacity = Tween(
       begin: from,
@@ -135,12 +137,18 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
       final ordinaryReturn = retired && !_previousCovered;
       final destination = widget.destinationIdentity ?? widget.child.key;
       final destinationChanged = _destination != destination;
+      // Native cancellation may publish its destination after return begins.
+      // Public ground carries no preceding page, so that publication must not
+      // cut the fade short. Active entry still settles on destination changes.
       final interruptedDestination =
-          _transition.isAnimating && destinationChanged;
+          _transition.isAnimating &&
+          destinationChanged &&
+          !ordinaryReturn &&
+          !_returning;
       if (!_allowed || covered || concealed || interruptedDestination) {
         _finish();
       } else if (frame != null && _previous == null) {
-        _outgoing = null;
+        _returning = false;
         if (frame.flow == CredentialFlow.unlock && freshLockEntry) {
           _consumedLockEntry = lockEntry.identity;
           _opacity = lockEntry.progress!;
@@ -152,19 +160,17 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           _fade(0, 1, fromOffset: CredentialPageMotion.travel, toOffset: 0);
         }
       } else if (ordinaryReturn) {
-        // The controller has already retired and cleared all live input. Only
-        // geometry and static copy can outlive this frame; never retain a form.
-        final shape = _presentation.currentState?._shape?.call();
-        _outgoing = shape?.hasContent == true ? shape : null;
-        if (_outgoing != null) {
-          _fade(
-            _opacity.value,
-            0,
-            fromOffset: _offset.value,
-            toOffset: CredentialPageMotion.travel,
-          );
-        }
-      } else if (frame != null && _outgoing != null) {
+        // Native retirement has already cleared input. Match the native return:
+        // reveal the destination through public ground, never a rebuilt form.
+        _returning = true;
+        _fade(
+          1,
+          0,
+          fromOffset: 0,
+          toOffset: 0,
+          duration: CredentialPageMotion.returnDuration,
+        );
+      } else if (frame != null && _returning) {
         _finish();
       }
       _previous = frame;
@@ -184,7 +190,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                   enabled:
                       !((frame != null && !covered) ||
                           ordinaryReturn ||
-                          _outgoing != null ||
+                          _returning ||
                           interruptedDestination),
                   child: VaultBodyReveal(
                     // Preserve the established unlock-to-Home reveal. The
@@ -221,14 +227,16 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                 ),
               ),
             ),
-          if (_outgoing case final shape?)
+          if (_returning)
             ExcludeSemantics(
               child: ExcludeFocus(
                 child: IgnorePointer(
-                  child: CredentialPagePose(
+                  child: FadeTransition(
                     opacity: _opacity,
-                    offset: _offset,
-                    child: shape.page(context),
+                    child: ColoredBox(
+                      key: const ValueKey('credential-return-ground'),
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                    ),
                   ),
                 ),
               ),
@@ -239,7 +247,14 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   );
 
   Widget _entry({required Widget child}) {
-    return CredentialPagePose(opacity: _opacity, offset: _offset, child: child);
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: CredentialPagePose(
+        opacity: _opacity,
+        offset: _offset,
+        child: child,
+      ),
+    );
   }
 
   @override

@@ -24,27 +24,18 @@ class QrLifetimeContractTests(unittest.TestCase):
                 QR.check_round_frame(SimpleNamespace(status=status, frame_state=state))
 
     def test_explicit_untimed_value_has_no_countdown(self):
-        QR.check_lifetime({"kind": "untimed"}, timed=False)
-        for value in ({}, {"kind": "untimed", "remainingMs": 0}, {"kind": "timed"}):
-            with self.subTest(value=value), self.assertRaises(AssertionError):
-                QR.check_lifetime(value, timed=False)
+        QR.native_lifetime(SimpleNamespace(lifetime_kind=2, remaining_ms=0))
 
-    def test_timed_countdown_uses_the_platform_camel_case_contract(self):
+    def test_timed_or_unknown_tags_cannot_enter_the_qr_presentation_contract(self):
+        for kind in (0, 1, 3):
+            for remaining in (0, 1, 120000):
+                with self.subTest(kind=kind, remaining=remaining), self.assertRaises(AssertionError):
+                    QR.native_lifetime(SimpleNamespace(lifetime_kind=kind, remaining_ms=remaining))
+
+    def test_untimed_tag_cannot_carry_a_countdown(self):
         for remaining in (1, 119999, 120000):
-            QR.check_lifetime({"kind": "timed", "remainingMs": remaining}, timed=True)
-        for value in (
-            {"kind": "timed", "remaining_ms": 120000},
-            {"kind": "timed", "remainingMs": 1, "remaining_ms": 1},
-            {"kind": "untimed", "remainingMs": 1},
-            {"kind": "timed"},
-        ):
-            with self.subTest(value=value), self.assertRaises(AssertionError):
-                QR.check_lifetime(value, timed=True)
-
-    def test_invalid_countdown_cannot_be_relabelled_as_a_valid_budget(self):
-        for remaining in (0, -1, 120001, True, False, 1.0, "1", None):
             with self.subTest(remaining=remaining), self.assertRaises(AssertionError):
-                QR.check_lifetime({"kind": "timed", "remainingMs": remaining}, timed=True)
+                QR.native_lifetime(SimpleNamespace(lifetime_kind=2, remaining_ms=remaining))
 
 
 class NetworkLayoutTests(unittest.TestCase):

@@ -116,34 +116,6 @@ final class IOSAutoLockController {
   }
 }
 
-enum IOSQrAutoClosePolicy: Equatable { case untimed, timed }
-
-struct IOSQrAutoClosePreferenceObservation: Equatable {
-  let policy: IOSQrAutoClosePolicy
-  let retryRequired: Bool
-  var enabled: Bool { policy == .timed }
-
-  static let off = IOSQrAutoClosePreferenceObservation(policy: .untimed, retryRequired: false)
-  static let on = IOSQrAutoClosePreferenceObservation(policy: .timed, retryRequired: false)
-  static let unavailable = IOSQrAutoClosePreferenceObservation(policy: .timed, retryRequired: true)
-}
-
-enum IOSQrAutoCloseCommitDurability: Equatable { case confirmed, uncertain }
-
-enum IOSQrAutoClosePreferenceCommit: Equatable {
-  case committed(IOSQrAutoClosePreferenceObservation, IOSQrAutoCloseCommitDurability)
-  case unchanged(IOSQrAutoClosePreferenceObservation)
-  case unresolved(IOSQrAutoClosePreferenceObservation)
-
-  var observation: IOSQrAutoClosePreferenceObservation {
-    switch self {
-    case let .committed(value, _), let .unchanged(value), let .unresolved(value): value
-    }
-  }
-}
-
-enum IOSQrAutoCloseStoreFaultPoint: Equatable { case beforeUnlink, afterUnlink, beforeDirectorySync }
-
 enum IOSOneTimeAddressVerificationCommitDurability: Equatable { case confirmed, uncertain }
 enum IOSOneTimeAddressVerificationStoreFaultPoint: Equatable {
   case beforePendingWrite, afterPendingRename, afterValueRename
@@ -195,12 +167,9 @@ enum IOSVaultAvatar: String, CaseIterable {
 }
 
 /// App-wide presentation preferences that contain no wallet identity or name.
-final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTimeAddressVerificationPreferenceStoring {
+final class IOSVaultPresentationStore: IOSOneTimeAddressVerificationPreferenceStoring {
   private let directory: URL
-  private let removeItem: (URL) throws -> Void
-  private let qrFault: (IOSQrAutoCloseStoreFaultPoint) throws -> Void
   private let oneTimeFault: (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void
-  private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
   private var autoLockURL: URL { directory.appendingPathComponent("auto-lock.v1") }
   private var oneTimeAddressVerificationURL: URL {
     directory.appendingPathComponent("one-time-address-verification.v1")
@@ -210,10 +179,8 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
   private static let oneTimePending = Data("VZOTPND1".utf8)
 
   init(directory: URL,
-       removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
-       qrFault: @escaping (IOSQrAutoCloseStoreFaultPoint) throws -> Void = { _ in },
        oneTimeFault: @escaping (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void = { _ in }) {
-    self.directory = directory; self.removeItem = removeItem; self.qrFault = qrFault
+    self.directory = directory
     self.oneTimeFault = oneTimeFault
   }
 
@@ -223,7 +190,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
       if errno == ENOENT { return 30 }
       throw IOSPresentationFailure.storage
     }
-    try validateDirectoryForQrPreference()
+    try validateDirectory()
     guard let bytes = try read(autoLockURL, maximum: 2) else { return 30 }
     guard bytes.count == 2, bytes[0] == 1, [0, 30, 60].contains(bytes[1]) else {
       throw IOSPresentationFailure.storage
@@ -243,7 +210,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
       if errno == ENOENT { return false }
       throw IOSPresentationFailure.storage
     }
-    try validateDirectoryForQrPreference()
+    try validateDirectory()
     if try read(oneTimePendingURL, maximum: Self.oneTimePending.count) != nil {
       throw IOSPresentationFailure.unavailable
     }
@@ -294,77 +261,13 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
       support, name: "vault-presentation-v1"))
   }
 
-  func readQrAutoClosePreference() -> IOSQrAutoClosePreferenceObservation {
-    switch readQrAutoCloseRaw() {
-    case .absent: return .off
-    case .canonicalOn: return .on
-    case .unavailable: return .unavailable
-    }
-  }
-
-  func enableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
-    if readQrAutoCloseRaw() == .canonicalOn { return .unchanged(.on) }
-    do {
-      try write(qrAutoCloseURL, bytes: Self.qrAutoCloseOn)
-      return .committed(.on, .confirmed)
-    } catch {
-      switch readQrAutoCloseRaw() {
-      case .canonicalOn: return .committed(.on, .uncertain)
-      case .absent: return .unchanged(.off)
-      case .unavailable: return .unresolved(.unavailable)
-      }
-    }
-  }
-
-  func disableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
-    switch readQrAutoCloseRaw() {
-    case .absent: return .unchanged(.off)
-    case .unavailable: return .unresolved(.unavailable)
-    case .canonicalOn: break
-    }
-    do {
-      try validateDirectoryForQrPreference()
-      try qrFault(.beforeUnlink)
-      try removeItem(qrAutoCloseURL)
-      try qrFault(.afterUnlink)
-      try qrFault(.beforeDirectorySync)
-      try syncDirectory()
-      return .committed(.off, .confirmed)
-    } catch {
-      return resolveQrDisableFailure()
-    }
-  }
-
-  private func resolveQrDisableFailure() -> IOSQrAutoClosePreferenceCommit {
-    switch readQrAutoCloseRaw() {
-    case .absent:
-      return .committed(
-        IOSQrAutoClosePreferenceObservation(policy: .untimed, retryRequired: true),
-        .uncertain
-      )
-    case .canonicalOn: return .unchanged(.on)
-    case .unavailable: return .unresolved(.unavailable)
-    }
-  }
-
-  private func validateDirectoryForQrPreference() throws {
+  private func validateDirectory() throws {
     let descriptor = open(directory.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard descriptor >= 0 else { throw IOSPresentationFailure.storage }
     defer { close(descriptor) }
     var info = stat()
     guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
       throw IOSPresentationFailure.storage
-    }
-  }
-
-  private func readQrAutoCloseRaw() -> QrAutoCloseRaw {
-    do {
-      guard let bytes = try read(qrAutoCloseURL, maximum: Self.qrAutoCloseOn.count) else {
-        return .absent
-      }
-      return bytes == Self.qrAutoCloseOn ? .canonicalOn : .unavailable
-    } catch {
-      return .unavailable
     }
   }
 
@@ -441,9 +344,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
       throw IOSPresentationFailure.storage
     }
   }
-
-  private enum QrAutoCloseRaw { case absent, canonicalOn, unavailable }
-  private static let qrAutoCloseOn = Data("VZQRAUTO1".utf8)
 
 }
 
@@ -768,7 +668,6 @@ enum IOSPresentationRequest {
     id.count == 64 && id.unicodeScalars.allSatisfy { (48...57).contains($0.value) || (97...102).contains($0.value) }
   }
 }
-
 
 struct IOSAvatarContext: Equatable {
   enum Kind: Equatable { case base, hidden }
