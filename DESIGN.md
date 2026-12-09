@@ -341,7 +341,9 @@ radius and a 3-point stroke.
   Variants never create admission, retries, exits or recovery authority.
   Preserve success badges, no-action locked/removal results, rich address
   verdicts, setup step returns and inline/camera surfaces. Notice sheets retain
-  their existing facts and corrective actions; if full-scaled actions consume
+  their existing facts and corrective actions. Use the short Notice header;
+  place a longer factual heading in the scroll body below its caution mark.
+  If full-scaled actions consume
   the available height, scroll the body and actions together below the header.
   Elsewhere, show Back only for a real previous step. Quiet result actions use
   16/22 semibold text and at least 44-point targets, growing when words wrap.

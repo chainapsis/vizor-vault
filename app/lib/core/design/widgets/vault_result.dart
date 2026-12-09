@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../copy/screen_copy.dart';
+import '../../copy/shell_copy.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
@@ -133,6 +134,39 @@ class VaultResult extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Center(child: _badge(size: 40)),
+        if (title != ShellCopy.notice) ...[
+          const SizedBox(height: VaultSpace.md),
+          LayoutBuilder(
+            builder: (context, room) {
+              final style = context.type.title2.copyWith(
+                color: context.colors.ink,
+              );
+              final painter = TextPainter(
+                text: TextSpan(
+                  text: noticeTitleReservation ?? title,
+                  style: style,
+                ),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+              )..layout(maxWidth: room.maxWidth);
+              final height = painter.height;
+              painter.dispose();
+              return ConstrainedBox(
+                constraints: BoxConstraints(minHeight: height),
+                child: Center(
+                  child: Semantics(
+                    header: true,
+                    child: BalancedText(
+                      title,
+                      textAlign: TextAlign.center,
+                      style: style,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
         if (detail.isNotEmpty) ...[
           const SizedBox(height: VaultSpace.md),
           Semantics(
@@ -155,8 +189,7 @@ class VaultResult extends StatelessWidget {
       ],
     );
     return VaultSheetContents(
-      title: title,
-      titleReservation: noticeTitleReservation,
+      title: ShellCopy.notice,
       onClose: onClose,
       constrainBody: actions.isNotEmpty,
       child: actions.isEmpty
