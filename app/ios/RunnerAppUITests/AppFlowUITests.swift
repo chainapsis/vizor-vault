@@ -91,6 +91,7 @@ final class AppFlowUITests: XCTestCase {
   private var welcomeFlow: Bool {
     ["testWelcomeEntryCopy", "testSuccessfulCreationModeRestartAndRestore",
      "testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures",
+     "testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures",
      "testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning",
      "testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval",
      "testUnifiedScanAddressOwnershipAndUnknownCancellation",
@@ -810,7 +811,8 @@ final class AppFlowUITests: XCTestCase {
         "Requires the explicitly selected public flow-review recording harness")
     }
     if (name.contains("testPassphraseWalletNativeFlowAccessibilityBaseline") ||
-        name.contains("testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures")),
+        name.contains("testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures") ||
+        name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures")),
        ProcessInfo.processInfo.environment["VAULT_SENSITIVE_AX_AUDIT"] != "1" {
       throw NSError(domain: "SensitiveAccessibilityAudit", code: 1, userInfo: [
         NSLocalizedDescriptionKey: "Prepare the capture-disabled audit xctestrun before launching this test",
@@ -864,7 +866,8 @@ final class AppFlowUITests: XCTestCase {
         name.contains("testPublicPasswordRestoreAndReauthorization") ||
         name.contains("testPublicPasswordSigningPolicyAfterFaceID") ||
         name.contains("testPublicPasswordFeedbackWithKeyboard") ||
-        name.contains("testPublicStandaloneUnlockMethodSwitch") {
+        name.contains("testPublicStandaloneUnlockMethodSwitch") ||
+        name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures") {
       app.launchArguments += ["--vault-flow-motion-capture-e2e"]
     }
     if name.contains("testPublicBiometricOptInSetup") || name.contains("testPublicUnlockSetupLandscape") {
@@ -1161,6 +1164,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func recordDesignScreen(_ name: String, fullDisplay: Bool = false) {
+    if self.name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures") { return }
     let screenshot = XCTAttachment(screenshot: fullDisplay
       ? XCUIScreen.main.screenshot() : app.screenshot())
     screenshot.name = name
@@ -1169,6 +1173,10 @@ final class AppFlowUITests: XCTestCase {
   }
 
   override func record(_ issue: XCTIssue) {
+    if name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures") {
+      super.record(issue)
+      return
+    }
     if (isNativeProducerTest && nativeProducerLaunchAuthorized || isCurrentSharedPairingTest
         || isCanonicalPairedTest
         || name.contains("testSharedTransparentRouteFlow")),
@@ -4291,6 +4299,34 @@ final class AppFlowUITests: XCTestCase {
     assertStandalonePasswordKeyboardEditing()
     enterVaultPassword("Password1!")
     waitForLockedHome(selectFixtureNetwork: false)
+  }
+
+  func testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures() {
+    // Public fixture only; no captures or AX dumps during recovery/PIN input.
+    restoreFlowMotionWallet(pin: "123456", selectTestnet: false)
+    lockFlowMotionWallet()
+    XCUIDevice.shared.press(.home)
+    let background = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.app.state == .runningBackground || self.app.state == .runningBackgroundSuspended
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [background], timeout: 10), .completed)
+    app.activate()
+    waitForStandalonePIN()
+    XCTAssertFalse(element(identifier: "vault.settings.recheck").exists,
+      "Interrupted entry must retire before a fresh foreground entry")
+    enterFlowMotionPIN("123456")
+    waitForFlowMotionHome()
+
+    // A deliberate foreground Cancel still requires the public retry action.
+    lockFlowMotionWallet()
+    exitCredential()
+    wait(identifier: "vault.settings.recheck")
+    XCTAssertFalse(element(identifier: "vault.phrase.entry").exists)
+    XCTAssertFalse(element("View secret passphrase").exists)
+    tap(identifier: "vault.settings.recheck")
+    waitForStandalonePIN()
+    enterFlowMotionPIN("123456")
+    waitForFlowMotionHome()
   }
 
   private func assertStandalonePasswordKeyboardEditing() {
