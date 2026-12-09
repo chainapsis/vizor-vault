@@ -77,7 +77,24 @@ void main() {
                         .gradient!
                     as LinearGradient;
             final fadeHeight = tester.getSize(bottomFade).height;
-            if (pinned) expect(topFade, findsNothing);
+            if (pinned) {
+              expect(topFade, findsNothing);
+              for (final sample in [(8.0, .15625), (16.0, .5), (32.0, 1.0)]) {
+                scroll.jumpTo(sample.$1);
+                await tester.pumpAndSettle();
+                final gradient =
+                    (tester.widget<DecoratedBox>(topFade).decoration
+                                as BoxDecoration)
+                            .gradient!
+                        as LinearGradient;
+                expect(gradient.colors.first.a, closeTo(sample.$2, .001));
+                expect(gradient.colors.last.a, 0);
+                expect(tester.getSize(topFade).height, fadeHeight);
+              }
+              scroll.jumpTo(0);
+              await tester.pumpAndSettle();
+              expect(topFade, findsNothing);
+            }
             final value = find.byKey(const ValueKey('review-value'));
             final initialTop = tester.getTopLeft(value).dy;
             await tester.ensureVisible(find.text('Inspect recipient'));

@@ -93,11 +93,6 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
           widget.fadeEnabled &&
           position != null &&
           position.maxScrollExtent >= _topFadeRampExtent;
-      final topFadeStrength = canScroll && widget.topFadeBelow == null
-          ? _smoothstep(
-              (position.extentBefore / _topFadeRampExtent).clamp(0.0, 1.0),
-            )
-          : 0.0;
       final showBottomFade =
           canScroll && position.extentAfter > 2 && !_obscuresFocus();
       final showAnchoredTopFade =
@@ -106,6 +101,15 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
           position != null &&
           position.maxScrollExtent > position.minScrollExtent &&
           position.extentBefore > 0;
+      final rampExtent = widget.topFadeBelow == null
+          ? _topFadeRampExtent
+          : widget.bottomFadeHeight;
+      final topFadeStrength =
+          position != null &&
+              rampExtent > 0 &&
+              (widget.topFadeBelow == null ? canScroll : showAnchoredTopFade)
+          ? _smoothstep((position.extentBefore / rampExtent).clamp(0.0, 1.0))
+          : 0.0;
       if (canScroll != _canScroll ||
           (topFadeStrength - _topFadeStrength).abs() > 0.001 ||
           showBottomFade != _showBottomFade ||
@@ -217,7 +221,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
                       decoration: _fadeDecoration(
                         context,
                         towardBottom: false,
-                        strength: 1,
+                        strength: _topFadeStrength,
                       ),
                     ),
                   ),
