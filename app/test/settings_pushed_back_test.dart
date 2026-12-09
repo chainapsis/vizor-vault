@@ -152,7 +152,6 @@ void main() {
             tone: ResultTone.warn,
             detail: 'Update before trying again.',
             action: RefusalAction.update,
-            showSupport: false,
             homeActions: true,
           ),
           detail: 'Update before trying again.',

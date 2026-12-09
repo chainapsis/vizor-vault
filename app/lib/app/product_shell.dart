@@ -1491,14 +1491,6 @@ class _HomeScreenState extends State<HomeScreen> {
             close: close,
             closeIdentifier: VaultSemanticIds.actionClose,
             homeIdentifier: VaultSemanticIds.actionCloseRequest,
-            onOpenSupport: switch (attention.supportCode) {
-              final code? => () {
-                if (route.isCurrent) {
-                  unawaited(_showAttentionSupport(pageContext, code, routes));
-                }
-              },
-              null => null,
-            },
             onPrimary: switch (refusal.action) {
               RefusalAction.update || null => null,
               _ => act,

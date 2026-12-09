@@ -1194,9 +1194,8 @@ design and keep their recovery presentation.
   and **Check the account in your wallet app.** It offers only normal dismissal
   and never suggests another vault or credential. A wrong network offers Scan
   again, a disabled one-time setting offers Settings, an update requirement offers the offline
-  guide, and unreadable QR input offers **Scan again**. Keep **Details for
-  support** when available,
-  **Back to Home**, and **Nothing was signed.** for unsigned refusals.
+  guide, and unreadable QR input offers **Scan again**. Keep **Back to Home**
+  and **Nothing was signed.** for unsigned refusals; omit **Details for support**.
   Name a service-specific payment only when Vault can verify its purpose.
 - Deliberate approval leads to fresh native authorization and then **Show to
   Vizor Wallet**. Put a green check with **Signed** or **Signed n of N** above

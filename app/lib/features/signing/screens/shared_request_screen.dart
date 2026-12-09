@@ -487,7 +487,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           closeIdentifier: VaultSemanticIds.requestCancel,
           homeIdentifier: VaultSemanticIds.actionCloseRequest,
           shellHandlesBack: true,
-          support: _supportDetails(controller),
           onPrimary: action,
         ),
       );

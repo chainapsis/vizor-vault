@@ -12,7 +12,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../settings/screens/offline_update_screen.dart';
 import '../../../core/design/widgets/task_components.dart'
-    show VaultDetailsRow, VaultListRow, VaultInlineDetails;
+    show VaultInlineDetails;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 enum RefusalAction { settings, update, scanAgain }
@@ -22,7 +22,6 @@ typedef RequestRefusalPresentation = ({
   ResultTone tone,
   String? detail,
   RefusalAction? action,
-  bool showSupport,
   bool homeActions,
 });
 
@@ -31,14 +30,12 @@ RequestRefusalPresentation _refusal(
   ResultTone tone, {
   String? detail,
   RefusalAction? action,
-  bool showSupport = false,
   bool homeActions = false,
 }) => (
   title: title,
   tone: tone,
   detail: detail,
   action: action,
-  showSupport: showSupport,
   homeActions: homeActions,
 );
 
@@ -53,13 +50,11 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.danger,
     detail: ScreenCopy.otherWalletRefusalDetail,
     homeActions: true,
-    showSupport: false,
   ),
   ControllerMessageCode.signingNetworkUnverified => _refusal(
     ScreenCopy.requestVerificationFailed,
     ResultTone.danger,
     detail: controllerMessageText(message!),
-    showSupport: true,
   ),
   ControllerMessageCode.unifiedScanNetworkMismatch => _refusal(
     ScreenCopy.wrongNetwork,
@@ -73,7 +68,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
         : null,
     action: RefusalAction.scanAgain,
     homeActions: true,
-    showSupport: false,
   ),
   ControllerMessageCode.unsupportedRequestVersion => _refusal(
     ScreenCopy.updateRequestRefusal,
@@ -83,7 +77,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
         : ScreenCopy.androidUpdateRequestRefusalDetail,
     action: RefusalAction.update,
     homeActions: true,
-    showSupport: false,
   ),
   ControllerMessageCode.oneTimeAddressVerificationDisabled => _refusal(
     ScreenCopy.oneTimeOffRefusal,
@@ -91,7 +84,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     detail: ScreenCopy.oneTimeOffRefusalDetail,
     action: RefusalAction.settings,
     homeActions: true,
-    showSupport: false,
   ),
   ControllerMessageCode.requestMalformed => _refusal(
     ScreenCopy.unreadableQrRefusal,
@@ -108,7 +100,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ScreenCopy.externalSaplingRecipientRefusal,
     ResultTone.warn,
     detail: ScreenCopy.externalSaplingRecipientRefusalDetail,
-    showSupport: false,
   ),
   ControllerMessageCode.orchardInflow => _refusal(
     ScreenCopy.orchardInflowRefusal,
@@ -143,8 +134,6 @@ class RequestRefusalPage extends StatelessWidget {
     required this.homeIdentifier,
     this.onPrimary,
     this.onUpdate,
-    this.onOpenSupport,
-    this.support,
     this.shellHandlesBack = false,
   });
 
@@ -155,8 +144,6 @@ class RequestRefusalPage extends StatelessWidget {
   final String homeIdentifier;
   final VoidCallback? onPrimary;
   final VoidCallback? onUpdate;
-  final VoidCallback? onOpenSupport;
-  final Widget? support;
   final bool shellHandlesBack;
 
   @override
@@ -181,10 +168,6 @@ class RequestRefusalPage extends StatelessWidget {
       RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
       null => null,
     };
-    final supportRow =
-        !presentation.showSupport || (onOpenSupport == null && support == null)
-        ? null
-        : ResultSupportAction(support: support, onOpen: onOpenSupport);
     return ResultScaffold(
       close: presentation.homeActions,
       closeIdentifier: closeIdentifier,
@@ -197,7 +180,6 @@ class RequestRefusalPage extends StatelessWidget {
       detail: detail ?? '',
       assurance: ScreenCopy.nothingWasSigned,
       actions: [
-        ?supportRow,
         if (action != null && primary != null)
           if (presentation.homeActions)
             VaultButton(
@@ -246,21 +228,7 @@ class RequestRefusalPage extends StatelessWidget {
       ),
       title: presentation.title,
       subtitle: detail,
-      content: [
-        const UnsignedRequestNote(),
-        if (presentation.showSupport && onOpenSupport != null)
-          VaultListRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            onTap: onOpenSupport,
-          )
-        else if (presentation.showSupport && support != null)
-          VaultDetailsRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            child: support!,
-          ),
-      ],
+      content: const [UnsignedRequestNote()],
       actions: [
         if (action != null && primary != null)
           VaultButton(
