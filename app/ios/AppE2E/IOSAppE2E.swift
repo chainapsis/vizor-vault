@@ -1219,7 +1219,8 @@ private enum IOSSigningRoundE2E {
     Thread.isMainThread && scans == 2 && (profile == .twoRound || profile == .hiddenContext)
   }
   // Setup reads Root64 once for the PIN check and once for slot staging.
-  // The Settings switch then derives Testnet with one more protected read.
+  // Enabling Testnet reads once for selected-wallet credential verification
+  // and once more to derive the target network.
   // The System Keychain route snapshots its actual count at the first scan.
   // Signing still proves the exact +2 Root64 read, +1 selected PIN and
   // +1 native-finish deltas. Opening a hidden wallet adds one read in the
@@ -1232,7 +1233,7 @@ private enum IOSSigningRoundE2E {
       }
       return systemSetupProtectedReads
     }
-    return usesHiddenContext ? 4 : 3
+    return usesHiddenContext ? 5 : 4
   }
   private static var usesSingleReview: Bool {
     profile == .ordinary || profile == .votingSingle || profile == .votingMulti
