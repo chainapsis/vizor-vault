@@ -18,6 +18,31 @@ import org.robolectric.annotation.LooperMode
 @Config(sdk = [35])
 @LooperMode(LooperMode.Mode.PAUSED)
 class AppPrivacyCoverTest {
+    @Test fun userScanCancelOmitsOnlyAnUncoveredInteractiveForegroundPlate() {
+        Fixture().use { f ->
+            val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+            fun field(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name)
+                .apply { isAccessible = true }.set(activity, value)
+            field("appPrivacyCover\$delegate", lazyOf(f.owner)); field("isForeground", true)
+            val power = shadowOf(activity.getSystemService(android.os.PowerManager::class.java))
+            power.setIsInteractive(true)
+            shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+            val cancel = MainActivity::class.java.getDeclaredMethod("coverReviewDisplay", Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+            fun release() { assertEquals("released", f.owner.ready(f.engine, f.events.last()).fields()["status"]) }
+            release(); cancel.invoke(activity, true)
+            assertFalse(f.owner.held)
+            cancel.invoke(activity, false); assertTrue(f.owner.held)
+            val held = f.events.last(); cancel.invoke(activity, true)
+            assertTrue(f.owner.held)
+            assertEquals("stale", f.owner.ready(f.engine, held).fields()["status"])
+            release(); field("isForeground", false); cancel.invoke(activity, true)
+            assertTrue(f.owner.held)
+            release(); field("isForeground", true); power.setIsInteractive(false); cancel.invoke(activity, true)
+            assertTrue(f.owner.held)
+        }
+    }
+
     private class Fixture(onGuidance: () -> Unit = {}) : AutoCloseable {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()

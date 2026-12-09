@@ -27,6 +27,56 @@ private class UnifiedScheduler : VaultScheduler {
 }
 
 class UnifiedScanCoordinatorTest {
+    @Test fun selectedAddressCancellationKeepsTheExplicitUserOriginThroughDrain() {
+        for (user in listOf(true, false)) {
+            val f = Fixture(); f.validAddress = true; f.start(); f.frame("u".repeat(100))
+            f.stopped(); f.adoptNow()
+            if (user) f.cancel {} else f.coordinator.interrupt()
+            f.scheduler.drain()
+            assertEquals(listOf(user), f.targetCancelOrigins)
+            assertEquals(listOf(user), f.revocations)
+        }
+    }
+
+    @Test fun cancellationAfterExpiryDoesNotQualifyForTheForegroundExemption() {
+        val f = Fixture(timed = true); f.start()
+        f.scheduler.clock += 100_000
+        f.cancel {}; f.scheduler.drain()
+        assertEquals(listOf(false), f.revocations)
+    }
+
+    @Test fun userCancellationIsDistinctFromInterruptAndUnpublishedRetirement() {
+        for (kind in listOf("cancel", "interrupt", "unpublished", "failure")) {
+            val f = Fixture(); f.start()
+            when (kind) {
+                "cancel" -> f.cancel {}
+                "interrupt" -> f.coordinator.interrupt()
+                "unpublished" -> f.coordinator.unpublished(f.id)
+                else -> f.coordinator.presentationFailure(f.id)
+            }
+            f.scheduler.drain()
+            assertEquals(listOf(kind == "cancel"), f.revocations)
+            assertFalse(f.coordinator.allowsCamera(f.alias))
+            f.stopped(); f.hidden { it.getOrThrow() }
+            assertFalse(f.coordinator.hasOwner)
+        }
+    }
+    @Test fun interruptedUserCancellationProtectsWithoutDuplicatingRevocation() {
+        val f = Fixture(); f.start(); f.cancel {}; f.scheduler.drain()
+        f.foreground = false; f.coordinator.interrupt(); f.scheduler.drain()
+        assertEquals(listOf(true), f.revocations)
+        assertTrue(f.protections > 0)
+        f.stopped(); f.hidden { it.getOrThrow() }
+        assertFalse(f.coordinator.hasOwner)
+    }
+    @Test fun userCancellationCleanupFailureRestoresProtection() {
+        val f = Fixture(); f.start(); f.nativeCancelStatus = 99
+        f.cancel {}; f.scheduler.drain(); f.stopped()
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertEquals(listOf(true), f.revocations)
+        assertTrue(f.protections > 0)
+    }
+
     @Test fun workerCameraFailureReleasesWakeBeforeDrainWithoutLatchingStorageFault() {
         val f = Fixture(); f.start()
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
@@ -73,6 +123,9 @@ class UnifiedScanCoordinatorTest {
 
     private class Fixture(val timed: Boolean = false, var ready: Boolean = false, val withCapture: Boolean = true,
         val registrationElapsed: Long = 0) {
+        val revocations = mutableListOf<Boolean>()
+        val targetCancelOrigins = mutableListOf<Boolean>()
+        var protections = 0
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
         val scheduler = UnifiedScheduler()
         var awake = false
@@ -150,7 +203,8 @@ class UnifiedScanCoordinatorTest {
                 return record.selectedMailbox!!.ready(record.selectedBinding!!, initialUnique, initialExpected, selectedLifetime)
             }
             override fun current(id: String, selection: String, handle: String) = targetOwned && handle == selectedAlias
-            override fun cancel(id: String, selection: String, handle: String?, completion: (Result<Unit>) -> Unit) {
+            override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit) {
+                targetCancelOrigins.add(userCancelled)
                 if (handle == null) { completion(Result.success(Unit)); return }
                 targetCancelled++; targetOwned = false
                 if (deferTargetCancel) pendingTargetCancel = completion else completion(Result.success(Unit))
@@ -183,7 +237,7 @@ class UnifiedScanCoordinatorTest {
             }
             begun
         }, { handle, reply -> cameras.stopUnified(handle, reply) }, cameras::retireUnifiedStop,
-            { _, _ -> }, events::add, {}, { _, verified -> rootReleases++; if (verified) root.close() else root.abandon() },
+            { _, _ -> }, events::add, { _, userCancelled -> revocations.add(userCancelled) }, { protections++ }, { _, verified -> rootReleases++; if (verified) root.close() else root.abandon() },
             { id, handle, generation -> capture?.takeIf { it.source.id == id && it.source.handle == handle && it.source.generation == generation } },
             { record, binding -> cameras.transferConsumer(record.source.admission, binding.handle) != null && record.rebindSelectedConsumer(binding) },
             { record -> if (cameras.recordFor(record.source.admission) === record) cameras.complete(record.source.admission) else !cameras.hasOwner },
