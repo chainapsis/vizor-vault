@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/native/credential_operation_contract.dart';
+import '../../../app/app_privacy_host.dart';
+import '../../../app/privacy_cover_controller.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/motion/vault_motion.dart';
+import '../../../core/design/theme/design_tokens.dart';
 
 import '../state/credential_route_controller.dart';
 import '../state/credential_form_state.dart';
@@ -10,21 +13,133 @@ import 'credential_route_form.dart';
 import '../screens/wallet_entry_public_screen.dart';
 
 /// Local credential form above the Navigator, retained cleared until adoption.
-class CredentialRoutePresenter extends StatelessWidget {
+class CredentialRoutePresenter extends StatefulWidget {
   const CredentialRoutePresenter({
     super.key,
     required this.credentials,
     required this.child,
+    this.destinationIdentity,
   });
   final CredentialRouteController credentials;
   final Widget child;
+
+  /// Identity of the currently mounted destination, never its preceding paint.
+  final Object? destinationIdentity;
+
+  @override
+  State<CredentialRoutePresenter> createState() =>
+      _CredentialRoutePresenterState();
+}
+
+class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final _presentation = GlobalKey<_CredentialPresentationState>();
+  late final _transition =
+      AnimationController(vsync: this, duration: VaultMotion.disclosure)
+        ..addStatusListener((status) {
+          if (status == AnimationStatus.completed && _outgoing != null) {
+            setState(() => _outgoing = null);
+          }
+        });
+  Animation<double> _opacity = const AlwaysStoppedAnimation(1);
+  CredentialFormState? _previous;
+  bool _previousCovered = false;
+  CredentialMethodShape? _outgoing;
+  Object? _destination;
+  int? _concealment;
+  PrivacyCoverController? _privacy;
+  bool get _active =>
+      WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  bool get _allowed =>
+      _active && !(_privacy?.covered ?? false) && !VaultMotion.reduced(context);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final privacy = AppPrivacyScope.maybeOf(context);
+    if (!identical(privacy, _privacy)) {
+      _privacy?.removeListener(_privacyChanged);
+      _privacy = privacy;
+      _privacy?.addListener(_privacyChanged);
+    }
+    if (!_allowed) _finish();
+  }
+
+  void _privacyChanged() {
+    if (_privacy?.covered ?? false) setState(_finish);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) setState(_finish);
+  }
+
+  @override
+  void didChangeAccessibilityFeatures() {
+    if (mounted && VaultMotion.reduced(context)) setState(_finish);
+  }
+
+  void _finish() {
+    _transition.stop();
+    _opacity = const AlwaysStoppedAnimation(1);
+    _outgoing = null;
+  }
+
+  void _fade(double from, double to) {
+    _transition.stop();
+    _transition.value = 0;
+    _opacity = Tween(
+      begin: from,
+      end: to,
+    ).chain(CurveTween(curve: VaultMotion.easeOut)).animate(_transition);
+    _transition.forward();
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: credentials,
+    listenable: widget.credentials,
     builder: (context, _) {
+      final credentials = widget.credentials;
       final frame = credentials.frame;
       final checking = credentials.phase == CredentialRoutePhase.checking;
       final covered = credentials.showsCheckingCover;
+      final concealed =
+          _concealment != null &&
+          _concealment != credentials.concealmentGeneration;
+      final retired = _previous != null && frame == null;
+      final ordinaryReturn =
+          retired &&
+          _previous!.flow != CredentialFlow.unlock &&
+          !_previousCovered;
+      final destination = widget.destinationIdentity ?? widget.child.key;
+      final destinationChanged = _destination != destination;
+      final interruptedDestination =
+          _transition.isAnimating && destinationChanged;
+      if (!_allowed || covered || concealed || interruptedDestination) {
+        _finish();
+      } else if (frame != null && _previous == null) {
+        _outgoing = null;
+        _fade(0, 1);
+      } else if (ordinaryReturn) {
+        // The controller has already retired and cleared all live input. Only
+        // geometry and static copy can outlive this frame; never retain a form.
+        final shape = _presentation.currentState?._shape?.call();
+        _outgoing = shape?.hasContent == true ? shape : null;
+        if (_outgoing != null) _fade(_opacity.value, 0);
+      } else if (frame != null && _outgoing != null) {
+        _finish();
+      }
+      _previous = frame;
+      _previousCovered = covered;
+      _destination = destination;
+      _concealment = credentials.concealmentGeneration;
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -34,9 +149,18 @@ class CredentialRoutePresenter extends StatelessWidget {
               ignoring: frame != null || covered,
               child: ExcludeFocus(
                 excluding: frame != null || covered,
-                child: VaultBodyReveal(
-                  identity: frame != null || covered,
-                  child: child,
+                child: VaultRevealScope(
+                  enabled:
+                      !((frame != null && !covered) ||
+                          ordinaryReturn ||
+                          _outgoing != null ||
+                          interruptedDestination),
+                  child: VaultBodyReveal(
+                    // Preserve the established unlock-to-Home reveal. The
+                    // covering credential page suppresses entrance below it.
+                    identity: frame?.flow == CredentialFlow.unlock || covered,
+                    child: widget.child,
+                  ),
                 ),
               ),
             ),
@@ -44,25 +168,31 @@ class CredentialRoutePresenter extends StatelessWidget {
           if (covered)
             const WalletEntryPublicScreen(state: WalletEntryPublicState.waiting)
           else if (frame != null)
-            ColoredBox(
-              color: Theme.of(context).scaffoldBackgroundColor,
-              child: Reveal(
-                key: ValueKey((frame.context, frame.purpose)),
-                offset: 0,
-                child: BlockSemantics(
-                  child: ExcludeSemantics(
-                    excluding: checking,
-                    child: IgnorePointer(
-                      ignoring: checking,
-                      child: ExcludeFocus(
-                        excluding: checking,
-                        child: _CredentialPresentation(
-                          key: ValueKey((frame.context, frame.purpose)),
-                          controller: credentials,
-                          frame: frame,
-                        ),
+            _entry(
+              child: BlockSemantics(
+                child: ExcludeSemantics(
+                  excluding: checking,
+                  child: IgnorePointer(
+                    ignoring: checking,
+                    child: ExcludeFocus(
+                      excluding: checking,
+                      child: _CredentialPresentation(
+                        key: _presentation,
+                        controller: credentials,
+                        frame: frame,
                       ),
                     ),
+                  ),
+                ),
+              ),
+            ),
+          if (_outgoing case final shape?)
+            ExcludeSemantics(
+              child: ExcludeFocus(
+                child: IgnorePointer(
+                  child: FadeTransition(
+                    opacity: _opacity,
+                    child: shape.page(context),
                   ),
                 ),
               ),
@@ -71,6 +201,22 @@ class CredentialRoutePresenter extends StatelessWidget {
       );
     },
   );
+
+  Widget _entry({required Widget child}) {
+    return FadeTransition(
+      opacity: _opacity,
+      alwaysIncludeSemantics: true,
+      child: child,
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _privacy?.removeListener(_privacyChanged);
+    _transition.dispose();
+    super.dispose();
+  }
 }
 
 /// Retains public heading paint only. Every input still has its own identity,

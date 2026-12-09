@@ -485,9 +485,18 @@ disabled until the base context and presentation have been checked. Bound
 post-close adoption to 15 seconds and reject late results after expiry.
 Reveal the current Settings paint with `VaultBodyReveal` as closing begins and
 when the base presentation is adopted. Replace outgoing content immediately;
-never crossfade retained hidden data. Credential entry uses the normal incoming
-page fade above an opaque canvas, and return fades the still-mounted destination.
-Dispose live inputs at their existing retirement boundary before any exit paint.
+never crossfade retained hidden data. Credential page entry fades
+the complete opaque canvas and header over the still-painted current page in
+200 ms with the shared ease-out. Do not fade the destination underneath on entry
+or return. After input retirement, fade an empty public CredentialMethodShape
+page out over the fully painted destination: no live form, input, count, focus,
+semantics or pointer action survives. Dispose live inputs at their existing
+retirement boundary before any exit paint. Suppress destination entrance reveals
+during this transition without replaying them when it ends. A changed mounted
+destination, privacy cover or inactive lifecycle ends the cosmetic fade
+immediately; never retain a replaced destination, including hidden contexts and
+Lock. Reduce Motion settles immediately. Unlock-to-Home, unlock method switching
+and the checking-cover presentation retain their existing motion.
 
 Account QR and My address release cleared authorization only when their checked
 display is adopted, or their existing close/failure completes. Recovery-word
