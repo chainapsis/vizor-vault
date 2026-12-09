@@ -420,6 +420,10 @@ five minutes, the eighth fifteen minutes and every later failure one hour. One
 historical failure decays per elapsed hour. The native clock includes sleep and
 records boot identity. Reboot or same-boot clock regression restarts the
 remaining wait and, if a prior reset exists, restarts its one-hour cooldown.
+iOS has no public per-boot identifier, so its boot identity is the kernel boot
+time, which moves when the wall clock is set; that change counts as a reboot.
+It never shortens a wait: the remaining wait restarts from the last checkpoint
+and failure decay restarts.
 Persist the advanced checkpoint before showing its countdown. Encrypt the
 128-byte checkpoint under the root key. Its authenticated reserved tail stores
 a reset-present marker and monotonic reset time; an all-zero tail means no prior
