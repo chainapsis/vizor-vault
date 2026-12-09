@@ -361,6 +361,9 @@ radius and a 3-point stroke.
   reviews. ReviewDetailsEntry supplies one 24-point gap after the last fact or
   warning. Keep the value pinned on ordinary phone layouts; short viewports
   and large text let it scroll so decision facts remain reachable. The screen
+  shows a top fade directly below the pinned value only after scrolling. Match
+  the bottom fade's surface color, 32-point height and smoothstep curve; keep
+  the resting frame and layouts with a flowing value unchanged. The screen
   retains the header, request progress, immutable approval binding and fixed
   approval dock. Memo disclosures
   inherit the same 16-point card inset as their short rows, in both states. The shared

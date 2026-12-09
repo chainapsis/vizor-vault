@@ -111,7 +111,7 @@ class SigningReviewViewport extends InheritedWidget {
 }
 
 /// The shared review regions. Only immutable presentation facts belong here.
-class SigningReviewLayout extends StatelessWidget {
+class SigningReviewLayout extends StatefulWidget {
   const SigningReviewLayout({
     super.key,
     this.value,
@@ -128,7 +128,19 @@ class SigningReviewLayout extends StatelessWidget {
   final Widget? details;
 
   @override
+  State<SigningReviewLayout> createState() => _SigningReviewLayoutState();
+}
+
+class _SigningReviewLayoutState extends State<SigningReviewLayout> {
+  final _pinnedValue = LayerLink();
+
+  @override
   Widget build(BuildContext context) {
+    final value = widget.value;
+    final tags = widget.tags;
+    final warnings = widget.warnings;
+    final keyRows = widget.keyRows;
+    final details = widget.details;
     final viewport = SigningReviewViewport.maybeOf(context);
     final padding = viewport?.padding ?? EdgeInsets.zero;
     Widget inset(Widget child) => Padding(
@@ -151,6 +163,7 @@ class SigningReviewLayout extends StatelessWidget {
           expand: bounded,
           fadeEnabled: bounded,
           topFadeHeight: 0,
+          topFadeBelow: pinValue ? _pinnedValue : null,
           builder: (scroll) => !pinValue
               ? SingleChildScrollView(
                   key: viewport == null
@@ -182,9 +195,13 @@ class SigningReviewLayout extends StatelessWidget {
                       SliverToBoxAdapter(child: inset(prelude)),
                     if (value case final value?)
                       PinnedHeaderSliver(
-                        child: ColoredBox(
-                          color: Theme.of(context).scaffoldBackgroundColor,
-                          child: inset(value),
+                        child: CompositedTransformTarget(
+                          key: const ValueKey('review-pinned-value'),
+                          link: _pinnedValue,
+                          child: ColoredBox(
+                            color: Theme.of(context).scaffoldBackgroundColor,
+                            child: inset(value),
+                          ),
                         ),
                       ),
                     SliverToBoxAdapter(

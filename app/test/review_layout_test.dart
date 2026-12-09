@@ -11,89 +11,141 @@ import 'support/design_capture.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
-  for (final scale in [1.0, 2.0]) {
-    testWidgets(
-      'review facts and Details stay reachable at text scale $scale',
-      (tester) async {
-        final scroll = ScrollController();
-        addTearDown(scroll.dispose);
-        var factsPressed = 0;
-        var detailsPressed = 0;
-        configureCaptureViewport(tester, (
-          name: 'review-layout',
-          size: const Size(390, 844),
-          textScale: scale,
-          brightness: Brightness.light,
-        ), safeArea: true);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: Scaffold(
-              appBar: AppBar(title: const Text('Review payment')),
-              body: SigningReviewViewport(
-                controller: scroll,
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
-                child: SigningReviewLayout(
-                  value: const SizedBox(
-                    key: ValueKey('review-value'),
-                    height: 160,
-                    child: Center(child: Text('1.25 ZEC')),
-                  ),
-                  keyRows: [
-                    for (var i = 0; i < 15; i++)
-                      SizedBox(height: 64, child: Text('Public fact ${i + 1}')),
-                    SizedBox(
-                      key: const ValueKey('last-fact'),
-                      height: 56,
-                      child: TextButton(
-                        onPressed: () => factsPressed++,
-                        child: const Text('Inspect recipient'),
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    for (final height in [844.0, 600.0]) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets(
+          'review facts and Details stay reachable at $brightness/$height/$scale',
+          (tester) async {
+            final scroll = ScrollController();
+            addTearDown(scroll.dispose);
+            var factsPressed = 0;
+            var detailsPressed = 0;
+            configureCaptureViewport(tester, (
+              name: 'review-layout',
+              size: Size(390, height),
+              textScale: scale,
+              brightness: brightness,
+            ), safeArea: true);
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(brightness),
+                home: Scaffold(
+                  appBar: AppBar(title: const Text('Review payment')),
+                  body: SigningReviewViewport(
+                    controller: scroll,
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+                    child: SigningReviewLayout(
+                      value: const SizedBox(
+                        key: ValueKey('review-value'),
+                        height: 160,
+                        child: Center(child: Text('1.25 ZEC')),
+                      ),
+                      keyRows: [
+                        for (var i = 0; i < 15; i++)
+                          SizedBox(
+                            height: 64,
+                            child: Text('Public fact ${i + 1}'),
+                          ),
+                        SizedBox(
+                          key: const ValueKey('last-fact'),
+                          height: 56,
+                          child: TextButton(
+                            onPressed: () => factsPressed++,
+                            child: const Text('Inspect recipient'),
+                          ),
+                        ),
+                      ],
+                      details: ReviewDetailsEntry(
+                        onPressed: () => detailsPressed++,
                       ),
                     ),
-                  ],
-                  details: ReviewDetailsEntry(
-                    onPressed: () => detailsPressed++,
+                  ),
+                  bottomNavigationBar: const SafeArea(
+                    child: SizedBox(height: 64, child: Text('Approval dock')),
                   ),
                 ),
               ),
-              bottomNavigationBar: const SafeArea(
-                child: SizedBox(height: 64, child: Text('Approval dock')),
-              ),
-            ),
-          ),
+            );
+            await tester.pumpAndSettle();
+            final pinned = scale == 1 && height == 844;
+            final topFade = find.byKey(const ValueKey('scroll-top-fade'));
+            final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
+            final bottomGradient =
+                (tester.widget<DecoratedBox>(bottomFade).decoration
+                            as BoxDecoration)
+                        .gradient!
+                    as LinearGradient;
+            final fadeHeight = tester.getSize(bottomFade).height;
+            if (pinned) expect(topFade, findsNothing);
+            final value = find.byKey(const ValueKey('review-value'));
+            final initialTop = tester.getTopLeft(value).dy;
+            await tester.ensureVisible(find.text('Inspect recipient'));
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Inspect recipient'));
+            expect(factsPressed, 1);
+            if (pinned) {
+              expect(
+                tester.getTopLeft(value).dy,
+                lessThanOrEqualTo(initialTop),
+              );
+              expect(tester.getTopLeft(value).dy, greaterThanOrEqualTo(0));
+              expect(find.byType(PinnedHeaderSliver), findsOneWidget);
+              expect(tester.getSize(topFade).height, fadeHeight);
+              expect(
+                tester.getTopLeft(topFade).dy,
+                closeTo(tester.getBottomLeft(value).dy, .01),
+              );
+              final topGradient =
+                  (tester.widget<DecoratedBox>(topFade).decoration
+                              as BoxDecoration)
+                          .gradient!
+                      as LinearGradient;
+              expect(topGradient.stops, bottomGradient.stops);
+              expect(
+                topGradient.colors,
+                orderedEquals(bottomGradient.colors.reversed),
+              );
+              expect(
+                tester
+                    .element(topFade)
+                    .findAncestorWidgetOfExactType<IgnorePointer>()!
+                    .ignoring,
+                isTrue,
+              );
+            } else {
+              expect(find.byType(PinnedHeaderSliver), findsNothing);
+              expect(value.hitTestable(), findsNothing);
+              expect(tester.getSize(topFade).height, 0);
+              expect(
+                find.byKey(const ValueKey('review-pinned-value')),
+                findsNothing,
+              );
+            }
+            final entry = find.byType(DetailsLink);
+            await tester.ensureVisible(entry);
+            await tester.pumpAndSettle();
+            expect(
+              tester.getTopLeft(entry).dy -
+                  tester
+                      .getBottomLeft(find.byKey(const ValueKey('last-fact')))
+                      .dy,
+              24,
+            );
+            await tester.tap(find.text('Transaction details'));
+            expect(detailsPressed, 1);
+            expect(scroll.positions, hasLength(1));
+            scroll.jumpTo(0);
+            await tester.pumpAndSettle();
+            if (pinned) expect(topFade, findsNothing);
+            expect(tester.takeException(), isNull);
+            await tester.pumpWidget(const SizedBox.shrink());
+            // The layout borrows, and never disposes, the screen's scroll owner.
+            scroll.addListener(() {});
+          },
         );
-        await tester.pumpAndSettle();
-        final value = find.byKey(const ValueKey('review-value'));
-        final initialTop = tester.getTopLeft(value).dy;
-        await tester.ensureVisible(find.text('Inspect recipient'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Inspect recipient'));
-        expect(factsPressed, 1);
-        if (scale == 1) {
-          expect(tester.getTopLeft(value).dy, lessThanOrEqualTo(initialTop));
-          expect(tester.getTopLeft(value).dy, greaterThanOrEqualTo(0));
-          expect(find.byType(PinnedHeaderSliver), findsOneWidget);
-        } else {
-          expect(find.byType(PinnedHeaderSliver), findsNothing);
-          expect(value.hitTestable(), findsNothing);
-        }
-        final entry = find.byType(DetailsLink);
-        await tester.ensureVisible(entry);
-        await tester.pumpAndSettle();
-        expect(
-          tester.getTopLeft(entry).dy -
-              tester.getBottomLeft(find.byKey(const ValueKey('last-fact'))).dy,
-          24,
-        );
-        await tester.tap(find.text('Transaction details'));
-        expect(detailsPressed, 1);
-        expect(scroll.positions, hasLength(1));
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-        // The layout borrows, and never disposes, the screen's scroll owner.
-        scroll.addListener(() {});
-      },
-    );
+      }
+    }
   }
 
   testWidgets('review regions embed in a read-only parent without overflow', (
