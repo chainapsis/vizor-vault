@@ -6242,9 +6242,10 @@ final class AppFlowUITests: XCTestCase {
         recordDesignScreen("testnet-switch-unavailable.png")
         XCTFail("Testnet must have one enabled Settings switch"); return
       }
-      // Its merged accessibility role spans the row; the visual track is at
-      // the trailing edge and is the actual touch target.
-      control.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+      // The merged switch spans the row. Use its row tap, which reaches the
+      // same callback without entering the track's directional drag recognizer.
+      print("Testnet value before row tap: \(control.value as? String ?? "unknown")")
+      control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
     // The excluded capture adapter supplies the fixed public restored seed and
     // quiz. Network authorization itself uses the production credential owner.
