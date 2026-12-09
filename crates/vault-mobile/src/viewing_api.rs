@@ -761,10 +761,18 @@ fn invalidate_viewing(switch_epoch: Option<u64>, wallet_lock: bool) -> VaultNati
         }
         if let Some(active) = owner.active_hidden.take() {
             owner.closing_hidden = Some(ClosingHiddenContext {
-                token: Zeroizing::new([0; HANDLE_BYTES]),
+                token: if wallet_lock {
+                    active.token
+                } else {
+                    Zeroizing::new([0; HANDLE_BYTES])
+                },
                 authorization: Some(active.authorization),
                 identity: Some(active.identity),
-                kind: ClosingKind::FullInvalidation,
+                kind: if wallet_lock {
+                    ClosingKind::WalletLockClose
+                } else {
+                    ClosingKind::FullInvalidation
+                },
                 round_closing: None,
             });
         }

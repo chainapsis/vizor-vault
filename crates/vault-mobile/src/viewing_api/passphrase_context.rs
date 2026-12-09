@@ -384,6 +384,11 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
         if owner.closing_hidden.is_some() {
             let closing = owner.closing_hidden.as_mut().expect("checked above");
+            if closing.kind == ClosingKind::WalletLockClose {
+                return Ok(VaultNativeToken {
+                    bytes: *closing.token,
+                });
+            }
             if closing.kind != ClosingKind::ContextCancel {
                 return Err(VaultNativeStatus::Pending);
             }
@@ -415,6 +420,11 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
             } else if let Some(pending) = owner.pending_hidden.take() {
                 (pending.token, pending.authorization, pending.staged, false)
             } else {
+                if let Some((generation, token)) = owner.locked_hidden_close.as_ref()
+                    && *generation == owner.generation
+                {
+                    return Ok(VaultNativeToken { bytes: **token });
+                }
                 return Err(VaultNativeStatus::ViewingStale);
             };
         if selected_changed {

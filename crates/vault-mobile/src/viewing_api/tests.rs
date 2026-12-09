@@ -504,6 +504,47 @@ fn accepted_hidden_close_joins_only_its_completed_wallet_lock() {
 }
 
 #[test]
+fn wallet_lock_confirms_a_later_close_only_for_its_retired_hidden_generation() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    for hold_claim in [false, true] {
+        crate::install_viewing_for_test(&payload);
+        open_hidden(&payload, b"public lock fixture", b"public lock fixture");
+        let held = hold_claim.then(|| snapshot().unwrap());
+        assert_eq!(
+            wallet_selection::lock(),
+            if hold_claim {
+                VaultNativeStatus::Pending
+            } else {
+                VaultNativeStatus::Ok
+            }
+        );
+        let closing = vault_passphrase_context_close_begin();
+        assert_eq!(closing.status, VaultNativeStatus::Ok);
+        if hold_claim {
+            assert_eq!(
+                vault_passphrase_context_close_commit(closing.close),
+                VaultNativeStatus::Pending
+            );
+            drop(held);
+            assert_eq!(wallet_selection::lock(), VaultNativeStatus::Ok);
+        }
+        assert_eq!(
+            vault_passphrase_context_close_commit(closing.close),
+            VaultNativeStatus::Ok
+        );
+        crate::install_viewing_for_test(&payload);
+        open_hidden(&payload, b"public lock fixture", b"public lock fixture");
+        assert_eq!(
+            vault_passphrase_context_close_commit(closing.close),
+            VaultNativeStatus::ViewingStale
+        );
+        assert_eq!(vault_passphrase_context_status().kind, 2);
+        assert_eq!(wallet_selection::lock(), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
 fn generic_invalidation_does_not_confirm_an_accepted_hidden_close() {
     let _guard = crate::global_c_abi_test_guard();
     let payload = payload();

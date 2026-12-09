@@ -4997,6 +4997,45 @@ final class AppFlowUITests: XCTestCase {
     add(attachment)
   }
 
+  func testPassphraseWalletNativeFlowLockAndBackgroundWithoutCaptures() throws {
+    restorePublicFixtureForPassphraseTest()
+    waitForLockedHome()
+    let baseName = selectedWalletName()
+    func openHidden() {
+      openSettings()
+      tap(identifier: "vault.passphrase.entry")
+      wait("Open hidden vault")
+      fillFlutterExtraWordFixture()
+      tap(identifier: "vault.extraWord.submit")
+      wait("Close hidden vault")
+      wait(identifier: "vault.screen.settings")
+      tap(identifier: "vault.action.back")
+      waitForPassphraseHome(baseWalletName: baseName)
+    }
+    openHidden()
+    openSettings()
+    tap(identifier: "vault.settings.lock_wallet")
+    waitForStandalonePIN()
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    unlockPublicFixtureWithPIN("123456")
+    waitForLockedHome()
+    XCTAssertFalse(element("Hidden vault").exists)
+    openHidden()
+    openSettings()
+    tap(identifier: "vault.settings.auto_lock")
+    tap(identifier: "vault.settings.auto_lock.immediately")
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.action.back")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    unlockPublicFixtureWithPIN("123456")
+    waitForLockedHome()
+    openHidden()
+  }
+
   func testPassphraseWalletNativeFlowAccountViewingOnly() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)

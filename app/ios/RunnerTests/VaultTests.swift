@@ -3824,6 +3824,29 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.passphraseCloseCommits, 1)
   }
 
+  func testConfirmedWalletLockBeforeHiddenCloseDoesNotLatchAStorageFault() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let opened = expectation(description: "hidden context opens")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "public lock fixture", confirmation: "public lock fixture") { _ in }
+    wait(for: [opened], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    let closed = expectation(description: "confirmed Lock releases hidden metadata")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertNil(result.failure)
+      closed.fulfill()
+    } }
+    wait(for: [closed], timeout: 8)
+    onMain { XCTAssertFalse(coordinator.hasCleanupFault) }
+  }
+
   func testPassphrasePendingStatusNeverPublishesBaseOrPassphrase() {
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
