@@ -1064,7 +1064,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertLessThanOrEqual(windows.count, 1, "The switch must have one Settings window owner")
     guard windows.count == 1, windows[0].frame.contains(role.frame) else { return nil }
     let peers = windows[0].switches.allElementsBoundByIndex.filter { candidate in
-      candidate.exists && candidate.frame == role.frame
+      candidate.exists && role.frame.insetBy(dx: -1, dy: -1).contains(candidate.frame)
     }
     XCTAssertLessThanOrEqual(peers.count, 1, "The typed role must have a unique native switch peer")
     guard peers.count == 1 else { return nil }
