@@ -466,10 +466,22 @@ pub extern "C" fn vault_passphrase_context_close_commit(
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
         let Some(closing) = owner.closing_hidden.as_ref() else {
+            if owner
+                .locked_hidden_close
+                .as_ref()
+                .is_some_and(|(generation, token)| {
+                    *generation == owner.generation && **token == close.bytes
+                })
+            {
+                return Ok(VaultNativeStatus::Ok);
+            }
             return Err(VaultNativeStatus::ViewingStale);
         };
         if *closing.token != close.bytes {
             return Err(VaultNativeStatus::InvalidHandle);
+        }
+        if closing.kind == ClosingKind::WalletLockClose {
+            return Err(VaultNativeStatus::Pending);
         }
         if closing.kind != ClosingKind::ContextClose {
             return Err(VaultNativeStatus::ViewingStale);
