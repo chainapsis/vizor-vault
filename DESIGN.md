@@ -350,11 +350,19 @@ radius and a 3-point stroke.
   a new recovery-word view starts from Settings.
   Review leads with the amount, its unit on a separate line and 44 points of
   vertical room. Use a separate recipient card, then a 20-point gap before
-  memo, fee and total facts. Put caveated types among those facts; ordinary
-  shielded payments need no type chip. Pool signs use the approved shield-Z
+  memo, fee and total facts. When the title names a one-time payment, put its
+  Experimental caveat beside the title and omit the duplicate body Type row.
+  Voting also omits its duplicate body Type row; ordinary shielded payments
+  need no type chip. Pool signs use the approved shield-Z
   and dashed-circle-Z geometry. Collection rows place the pool below the amount.
   Transaction details is a clear, centered text-and-chevron target of at least
-  44 points. Keep disclosure rows and a fixed approval area. Memo disclosures
+  44 points. SigningReviewLayout shares the value, tags, warnings, key rows
+  and Details regions across payment, collection, special and embedded round
+  reviews. ReviewDetailsEntry supplies one 24-point gap after the last fact or
+  warning. Keep the value pinned on ordinary phone layouts; short viewports
+  and large text let it scroll so decision facts remain reachable. The screen
+  retains the header, request progress, immutable approval binding and fixed
+  approval dock. Memo disclosures
   inherit the same 16-point card inset as their short rows, in both states. The shared
   `SlideToApprove` control is a deliberate action and has an accessible
   alternative. Its normal track and metal knob are 64 points high, edge
@@ -370,7 +378,7 @@ radius and a 3-point stroke.
   outputs, internal and pool moves instead use one card below the figure:
   Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
   show any owned transparent destination. Type, mainnet Network, full addresses
-  and per-transaction amounts move into the one-tap Transaction details page;
+  and per-transaction amounts move into the one-tap Transaction details sheet;
   testnet Network remains on the review. Omit empty Memo rows. Preserve
   non-empty memos, linked-request context, connection
   status, public/cross-pool warnings, high-fee, no-expiry and unusual-change
@@ -383,7 +391,7 @@ radius and a 3-point stroke.
   weight, with ordinary ink and no check icon. Omit the linked-sequence sentence;
   leave voting labels unchanged. Internal-move figures use 24-point vertical
   padding, keep Total leaving above the normal phone's approval dock, and use
-  one 24-point gap between their card and Details link. Moves labels and tags
+  the shared 24-point gap before Details. Moves labels and tags
   share a vertically centered line until their scaled content cannot fit.
   Separate connection and pool warnings by the normal section gap. Fee and
   unusual-change warnings align to the rows' 16-point content inset and have
@@ -402,11 +410,15 @@ radius and a 3-point stroke.
   and caption. Mark them **Signed**, or **Signed n of N** for continuing
   requests; voting keeps its native round label. Retain their native timer,
   continuation action, help/playback row and applicable viewing-data warnings.
-- **Round details.** The shared read-only page groups native aggregate/member
+- **Round details.** The shared read-only content groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
   provenance. Its caller owns the immutable review, child lifetime and Back;
-  return wording names the actual review or batch-summary parent. This page
+  return wording names the actual review or batch-summary parent. Review
+  Details opens as a full-height safe-area sheet with the shared 32-point top
+  radius. Back returns to the same frozen review; the exact child route and
+  its facts retire when that review loses ownership. Recipient and member
+  drill-downs retain their own page navigation. This content
   grants no approval and owns no native request or transaction policy.
   For the compact all-owned move presentation, keep aggregate totals on the
   review, not repeated above the member facts in Details. Show signing

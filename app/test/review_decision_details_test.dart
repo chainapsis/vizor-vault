@@ -78,10 +78,17 @@ void main() {
     await tester.ensureVisible(
       vaultControl(VaultSemanticIds.reviewTransactionDetails),
     );
+    await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.byType(PaymentDetailsScreen), findsOneWidget);
-    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(PaymentDetailsScreen),
+        matching: find.byType(ChangeIndexUnusualWarning),
+      ),
+      findsOneWidget,
+    );
     expect(controller.review, same(frozen));
     expect(service.approvals, isEmpty);
     await tester.tap(find.text('Back to review'));

@@ -14,6 +14,7 @@ import '../../../core/design/widgets/vault_button.dart';
 import 'review_presentation.dart';
 import 'current_review_parts.dart';
 import 'review_route.dart';
+import 'review_layout.dart';
 import 'sapling_payment_chip.dart';
 import 'signing_intent_review.dart' show IntentSummaryRow, ReviewMessageRow;
 import '../../../core/design/widgets/vault_components.dart'
@@ -132,31 +133,35 @@ class PaymentCollectionReview extends StatelessWidget {
           ),
         ),
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if ((publicCount == 0 || publicCount == outputs.length) &&
-            saplingPaymentChip(members) != null) ...[
-          Align(child: saplingPaymentChip(members)!),
-          const SizedBox(height: 8),
+    return SigningReviewLayout(
+      value: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if ((publicCount == 0 || publicCount == outputs.length) &&
+              saplingPaymentChip(members) != null) ...[
+            Align(child: saplingPaymentChip(members)!),
+            const SizedBox(height: 8),
+          ],
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewSource,
+            child: ReviewActionAmount(
+              action: ScreenCopy.youSend,
+              amountZat: round.paymentOutputZat,
+              centered: true,
+              caption: batch
+                  ? 'in ${members.length} separate transactions'
+                  : 'to ${outputs.length} recipients',
+            ),
+          ),
+          if (round.network == SpendNetwork.testnet)
+            Text(
+              ScreenCopy.zcashTestnet,
+              textAlign: TextAlign.center,
+              style: context.type.footnote,
+            ),
         ],
-        VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewSource,
-          child: ReviewActionAmount(
-            action: ScreenCopy.youSend,
-            amountZat: round.paymentOutputZat,
-            centered: true,
-            caption: batch
-                ? 'in ${members.length} separate transactions'
-                : 'to ${outputs.length} recipients',
-          ),
-        ),
-        if (round.network == SpendNetwork.testnet)
-          Text(
-            ScreenCopy.zcashTestnet,
-            textAlign: TextAlign.center,
-            style: context.type.footnote,
-          ),
+      ),
+      warnings: [
         ?connectionWarning,
         if (connectionWarning == null) const SizedBox(height: 24),
         if (recipientPrivacyCaution != null || publicInputs || crossPool) ...[
@@ -169,6 +174,8 @@ class PaymentCollectionReview extends StatelessWidget {
           ),
           sectionGap,
         ],
+      ],
+      keyRows: [
         Section(children: links),
         sectionGap,
         Section(
@@ -177,7 +184,8 @@ class PaymentCollectionReview extends StatelessWidget {
               label: batch ? 'Total fees' : 'Tx fee',
               value: formatZat(round.feeZat),
             ),
-            if (round.feeAboveStandard) const NetworkFeeWarning(),
+            if (round.feeAboveStandard)
+              const ReviewWarningInset(child: NetworkFeeWarning()),
             if (!batch)
               DetailRow(label: 'Change · yours', value: formatZat(change)),
             if (members.any((member) => member.expiryHeight == 0))
@@ -195,25 +203,17 @@ class PaymentCollectionReview extends StatelessWidget {
             ),
           ],
         ),
-        if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
+        if (round.changeIndexUnusual)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: ReviewWarningInset(child: ChangeIndexUnusualWarning()),
+          ),
         if (batch) ...[
           sectionGap,
           const Note('Sent separately. One can succeed while the other fails.'),
         ],
-        sectionGap,
-        if (batch)
-          CurrentDetailsLink(
-            label: ScreenCopy.transactionDetails,
-            identifier: VaultSemanticIds.reviewTransactionDetails,
-            onPressed: openDetails,
-          )
-        else
-          DetailsLink(
-            label: ScreenCopy.transactionDetails,
-            identifier: VaultSemanticIds.reviewTransactionDetails,
-            onPressed: openDetails,
-          ),
       ],
+      details: ReviewDetailsEntry(onPressed: openDetails),
     );
   }
 }
