@@ -707,28 +707,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               ),
             ],
           ),
-        if (android) ...[
-          if (!active.contains(ConnectionWarningCause.wifiOn) &&
-              !active.contains(ConnectionWarningCause.bluetoothOn) &&
-              [
-                observation.airplaneMode,
-                observation.wifi,
-                observation.bluetooth,
-              ].contains(ConnectionSetting.unknown))
-            Text(
-              ScreenCopy.homeConnectionSettingsAdvice,
-              style: context.type.footnote.copyWith(
-                color: context.colors.inkSecondary,
-              ),
-            ),
-          if (observation.locationServices == ConnectionSetting.unknown)
-            Text(
-              ScreenCopy.homeLocationSettingsAdvice,
-              style: context.type.footnote.copyWith(
-                color: context.colors.inkSecondary,
-              ),
-            ),
-        ] else ...[
+        if (!android) ...[
           const Text(ScreenCopy.openControlCenterAdvice),
           if (active.contains(ConnectionWarningCause.locationServicesOn) ||
               observation.locationServices == ConnectionSetting.unknown)

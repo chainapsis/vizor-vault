@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
@@ -127,6 +128,14 @@ void main() {
           expect(heights.first, lessThanOrEqualTo(body.viewportDimension));
           expect(find.text('Open connection settings'), findsNothing);
           expect(find.text('Open location settings'), findsNothing);
+          expect(
+            find.text(ScreenCopy.homeConnectionSettingsAdvice),
+            findsNothing,
+          );
+          expect(
+            find.text(ScreenCopy.homeLocationSettingsAdvice),
+            findsNothing,
+          );
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,

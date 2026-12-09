@@ -456,7 +456,7 @@ void main() {
       (CredentialFlow.signing, CredentialPurpose.authorize),
     ]) {
       testWidgets(
-        '${platform.name} $flow password mark compacts continuously without clipping at 375x812',
+        '${platform.name} $flow password mark uses bounded fit compression without clipping at 375x812',
         (tester) async {
           await mount(
             tester,
@@ -468,9 +468,12 @@ void main() {
           await announceKeyboardFrame(tester, startInset: 0, endInset: 344);
           Rect? previous;
           for (final t in [0.0, .25, .5, .75, 1.0, .75, .5, .25, 0.0]) {
+            if (t == .75 && tester.view.viewInsets.bottom == 344) {
+              await announceKeyboardFrame(tester, startInset: 344, endInset: 0);
+            }
             await inset(tester, 344 * t);
             final mark = tester.getRect(find.byType(VaultLogoMetal));
-            expect(mark.width, closeTo(56 - 20 * t, .01));
+            expect(mark.width, inInclusiveRange(36.0, 56.0));
             expect(mark.top, greaterThanOrEqualTo(50));
             expect(
               mark.bottom,

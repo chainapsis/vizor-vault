@@ -612,29 +612,23 @@ on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
 body scrolling, spacing and vertical dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
-Keep the password card at its 76-point ordinary minimum. On single-field forms,
-with that same keyboard progress, retain the 56-point unlock mark and 28-point
-gaps when the full form and reserved feedback fit the final keyboard viewport.
-Spend only missing height on the existing compression range: mark down to 36
-points and gaps down to 12 points. Derive that amount from the endpoint body
-constraints, including the action dock, rather than a phone-size threshold.
-Keep the mark, title, description, full card, feedback and
-actions visible on an ordinary 375×812 unlock screen including the Passwords row.
-Scroll only the remaining overflow on smaller windows or enlarged text; fade
-the mark before it reaches the viewport clip. Reserve full feedback space in
-both normal and failed single-field states. Paired password-setting forms omit
-empty feedback; a failure retains the full guidance and scrolls as needed.
-Paired forms retain their resting layout and their existing compact keyboard
-layout, including the heading position, card spacing and rule spacing. Calculate
-those two budgets for the window and text scale, using the OS-announced inset;
-interpolate between them from the engine's current inset. Reanchor a changed
+Keep the password card at its 76-point ordinary minimum. Budget every password
+form (unlock, current, new and confirmation, setup and signing) against the final
+OS-announced keyboard inset with the actual dock and text scale. If the complete
+resting group fits, its mark, heading, cards, reserved feedback and rules stay at
+identical positions throughout keyboard travel; only the dock follows the IME.
+Spend empty space above the dock first, then only the missing height on existing
+mark and spacing compression. Reuse at most 52 points of empty top-bar space after
+compression; setup progress keeps its occupied bar. Scroll only the remaining
+overflow to keep the focused full card and action visible on constrained windows
+or enlarged text. Fade the mark before it reaches the viewport clip.
+Reserve feedback space in both single and paired forms so an error appearing or
+clearing cannot move their cards or rules. Derive both endpoint layouts before
+motion, and interpolate from the engine's current inset. Reanchor a changed
 endpoint or reversal from the layout already painted, without a second clock,
-overshoot or a late correction. Choose the heading's pinned policy from both
-endpoint budgets, rather than changing it at an intermediate fit threshold.
-The title, cards and rules shrink together in one direction and expand together
-on closing. Keep the whole title, both cards and all rules visible on an ordinary
-375×812 screen with its Passwords row. Reveal focused input on constrained
-layouts; switching between two fully visible fields does not move the form.
+overshoot or a late correction. Keep a setup heading pinned only when both
+endpoints leave room for a complete card. Switching between two fully visible
+fields does not move the form.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
