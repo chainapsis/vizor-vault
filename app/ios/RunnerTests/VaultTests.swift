@@ -2267,6 +2267,57 @@ final class VaultTests: XCTestCase {
   func testQuizTransientInactiveCoverCancelsOpenReadWithFlutterStalled() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "inactiveRead")
   }
+  func testScreenshotKeepsPublicSetupWithConfirmedShieldAndOtherwiseNamesScreenshot() throws {
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      window = UIWindow(windowScene: scene); presenter = UIViewController()
+      window.rootViewController = presenter; window.makeKeyAndVisible()
+      messenger.configure(bridge, presenter: presenter); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
+    let id = String(repeating: "e", count: 64)
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", ["version": 1, "id": id,
+      "mode": "create", "profile": "ios-keychain-device-passcode"]) as? [String: Any])
+    let owner: [String: Any] = ["version": 1, "id": id, "generation": try XCTUnwrap(begun["generation"])]
+    let sceneDelegate = onMainValue { SceneDelegate() }
+    var confirmed = true
+    var blocked = 0
+    var receipt: [String: Any]?
+    let terminated = expectation(description: "Unconfirmed shield retires public setup")
+    onMain {
+      sceneDelegate.testNativeBridge = bridge
+      sceneDelegate.testScreenshotShieldConfirmed = { confirmed }
+      bridge.testScreenshotBlocked = { blocked += 1 }
+      messenger.call("awaitSetupTermination", arguments: owner) {
+        receipt = $0 as? [String: Any]; terminated.fulfill()
+      }
+      XCTAssertTrue(bridge.hasPrivatePresentation)
+      XCTAssertFalse(bridge.hasScreenshotTerminatingSurface)
+      sceneDelegate.testScreenshotTaken()
+      XCTAssertEqual(blocked, 1)
+    }
+    onMain { XCTAssertNil(receipt, "A confirmed shield keeps the public setup step") }
+    onMain {
+      confirmed = false
+      sceneDelegate.testScreenshotTaken()
+    }
+    wait(for: [terminated], timeout: 8)
+    XCTAssertEqual(blocked, 1)
+    XCTAssertEqual(receipt?["phase"] as? String, "failed")
+    XCTAssertEqual(receipt?["code"] as? String, "vault_screenshot_taken")
+  }
+
   func testQuizScreenshotExposureDuringFeedbackPreservesCauseThroughNativeDrain() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "exposureFeedback")
   }

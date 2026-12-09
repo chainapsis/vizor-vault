@@ -2870,7 +2870,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// Screenshot termination names its own cause so Flutter never describes a
   /// screenshot as recording or mirroring.
   func revokePrivatePresentation(cause: PrivacyRevocationCause = .capture) {
-    wordCoverReason = "capture"
+    // Delivered words take the scene's exposure path first; an undelivered
+    // word owner retired here was not recorded or mirrored.
+    wordCoverReason = cause == .screenshot ? "interrupted" : "capture"
     defer { wordCoverReason = nil }
     privacyCover.require()
     extraWordInput?.close()
