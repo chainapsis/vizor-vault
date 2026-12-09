@@ -2050,12 +2050,15 @@ dependencies = [
 name = "vault-pq"
 version = "0.1.0"
 dependencies = [
+ "secp256k1",
  "secrecy",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "vault-protocol",
  "vault-test-host",
  "zakura-address 7.0.0-alpha.5",
+ "zakura-note-encryption 7.0.0-alpha.5",
+ "zakura-orchard 7.0.0-alpha.5",
  "zakura-pczt 0.2.0-alpha.1",
  "zakura-pq-keys",
  "zakura-primitives 7.0.0-alpha.5",

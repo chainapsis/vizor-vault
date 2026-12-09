@@ -11,10 +11,14 @@ license.workspace = true
 # type below may appear in another crate's public interface. The zakura-core/common
 # revision is the one wallet-libraries pins; a different one would not unify.
 [dependencies]
+# The account's Orchard viewing key, which opens Ironwood notes. zakura-core/common; MIT OR Apache-2.0.
+orchard = { package = "zakura-orchard", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "704335f4778d4054889c8dba18e9c24c8d1078fa", default-features = false, features = ["backend-halo2", "wallet"] }
 # PCZT version 4 parsing and PQ signature digests. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
 pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "a49699c91f099f2b8640a5ae56e294ecae96ecaf", default-features = false, features = ["v3"] }
 # Provisional Bonsai key derivation and signing. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
 zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "a49699c91f099f2b8640a5ae56e294ecae96ecaf", default-features = false }
+# ECDSA signing of ordinary inputs, with the key types that upstream derives. rust-bitcoin; CC0-1.0.
+secp256k1 = "=0.33.1"
 # Seed owner required by the signer's interface; clears on drop. Apache-2.0 OR MIT.
 secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
 # SHA-256 review digests. RustCrypto; MIT OR Apache-2.0.
@@ -27,6 +31,8 @@ transparent = { package = "zakura-transparent", version = "=7.0.0-alpha.5", git 
 vault-protocol = { path = "../vault-protocol" }
 # PQ receiver and transparent address encoding. zakura-core/common; MIT OR Apache-2.0.
 zcash_address = { package = "zakura-address", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "704335f4778d4054889c8dba18e9c24c8d1078fa", default-features = false, features = ["std"] }
+# Trial decryption of Ironwood outputs. zakura-core/common; MIT OR Apache-2.0.
+zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "704335f4778d4054889c8dba18e9c24c8d1078fa", default-features = false }
 # Funding transaction parsing and PQ coin types. zakura-core/common; MIT OR Apache-2.0.
 zcash_primitives = { package = "zakura-primitives", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "704335f4778d4054889c8dba18e9c24c8d1078fa", default-features = false, features = ["transparent-inputs", "backend-halo2"] }
 # Network parameters and consensus branches. zakura-core/common; MIT OR Apache-2.0.

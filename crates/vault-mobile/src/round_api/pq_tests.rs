@@ -1,4 +1,5 @@
-//! A post-quantum payment through the entry points that native code calls.
+//! A post-quantum payment, or a move of the account's own coins to or from a
+//! post-quantum key, through the entry points that native code calls.
 
 use super::fixture_tests::{InstalledSelection, public_bip39_vault};
 use super::tests::install_one_time_testnet_selection as install_testnet;
@@ -20,7 +21,9 @@ use vault_store::native_vault::{
     VaultMaterial,
     pq_transparent::{PqError, VaultPqError},
 };
-use vault_test_host::pq_wallet::{PqWallet, Receiver, SEND_VALUE, Unsigned};
+use vault_test_host::pq_wallet::{
+    COIN_VALUE, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
+};
 
 pub(super) type Refusal = VaultNativeStatus;
 
@@ -44,6 +47,38 @@ pub(super) fn wallet() -> PqWallet {
 
 pub(super) fn unsigned() -> Unsigned {
     wallet().build(&wallet().payment().unwrap()).unwrap()
+}
+
+/// Two ordinary coins to the wallet's own post-quantum key, with change to the first.
+fn move_in(wallet: &PqWallet) -> Unsigned {
+    let mut payment = wallet.move_in(2).unwrap();
+    payment.outputs.push(Output {
+        to: wallet.own_address(0, 0).unwrap(),
+        value: Some(SEND_VALUE),
+        origin: None,
+    });
+    wallet.build(&payment).unwrap()
+}
+
+/// A coin to the wallet's own transparent address.
+fn move_out(wallet: &PqWallet) -> Unsigned {
+    wallet.build(&wallet.move_out(0, 0).unwrap()).unwrap()
+}
+
+/// A coin to the wallet's own shielded address.
+fn shielding(wallet: &PqWallet) -> Unsigned {
+    wallet.build(&wallet.shield().unwrap()).unwrap()
+}
+
+/// A good request of each kind.
+fn each_kind() -> [Unsigned; 4] {
+    let wallet = wallet();
+    [
+        unsigned(),
+        move_in(&wallet),
+        move_out(&wallet),
+        shielding(&wallet),
+    ]
 }
 
 pub(super) fn testnet_account(passphrase: Option<&str>) -> AccountCommitment {
@@ -99,12 +134,13 @@ fn request_for(
     account: AccountCommitment,
     unsigned: &Unsigned,
 ) -> PqTransparentRequest {
+    let funding: Vec<&[u8]> = unsigned.funding.iter().map(Vec::as_slice).collect();
     PqTransparentRequest::new(
         RequestId::new([id; 32]),
         network,
         account,
         &unsigned.pczt,
-        &[&unsigned.funding[0]],
+        &funding,
     )
     .unwrap()
 }
@@ -286,10 +322,18 @@ pub(super) fn assert_frame_shows(
 /// Reads every displayed frame. The modules must be those of the response's own
 /// fragments, and the fragments must reassemble into a response.
 pub(super) fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
+    displayed_in(handle, [(400, 20), (200, 40), (100, 79)])
+}
+
+/// The same, in cycles of this fragment size and count.
+fn displayed_in(
+    handle: VaultRoundResponseHandle,
+    cycles: [(usize, usize); 3],
+) -> (Value, PqTransparentResponse) {
     let (metadata, canonical) = responded(handle);
     let response = PqTransparentResponse::decode(&canonical).unwrap();
     let mut slot = 0;
-    for (size, count) in [(400, 20), (200, 40), (100, 79)] {
+    for (size, count) in cycles {
         let mut encoder = UrFragmentEncoder::for_pq_transparent_response(&response, size).unwrap();
         assert_eq!(encoder.fragment_count(), count);
         let mut reassembler = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
@@ -324,6 +368,40 @@ pub(super) fn completes(unsigned: &Unsigned, response: &PqTransparentResponse, w
             .unwrap(),
         wallet.sign_itself(unsigned).unwrap()
     );
+}
+
+/// Upstream accepts the response to [`shielding`], and a scan finds the one note.
+fn completes_shielding(unsigned: &Unsigned, response: &PqTransparentResponse, wallet: &PqWallet) {
+    let [signature] = response.signatures() else {
+        panic!("one signature")
+    };
+    let transaction = unsigned
+        .complete(&[(signature.input_index(), signature.signature())])
+        .unwrap();
+    let values: Vec<u64> = wallet
+        .received(&transaction)
+        .unwrap()
+        .iter()
+        .map(|(_, value, _)| *value)
+        .collect();
+    assert_eq!(values, [COIN_VALUE - unsigned.fee]);
+}
+
+/// The response to [`move_in`].
+fn displayed_move_in(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
+    displayed_in(handle, [(400, 1), (200, 2), (100, 3)])
+}
+
+/// The seed's own transparent keys, through upstream, make the same signatures.
+fn completes_move_in(unsigned: &Unsigned, response: &PqTransparentResponse, wallet: &PqWallet) {
+    let (signatures, transaction) = wallet.sign_coins_itself(unsigned).unwrap();
+    let returned: Vec<[u8; 64]> = response
+        .transparent_signatures()
+        .iter()
+        .map(|value| value.signature)
+        .collect();
+    assert_eq!(returned, signatures);
+    assert_eq!(unsigned.complete_coins(&returned).unwrap(), transaction);
 }
 
 /// No request, response or pending work remains, and the next scan is admitted.
@@ -412,6 +490,154 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
 }
 
 #[test]
+fn a_scanned_move_in_is_reviewed_signed_and_shown() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let unsigned = move_in(&wallet());
+    let request = request(0x51, &unsigned);
+    let reviewed = review(&request).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+
+    // The envelope is an ordinary payment round, so native code accepts it.
+    assert_eq!(shown["purpose"], "payment");
+    let geometry = &shown["projected_response_geometry"];
+    assert_eq!(geometry["canonical_bytes"], 211);
+    assert_eq!(geometry["fragment_count"], 1);
+    let content = &shown["content"];
+    assert_eq!(content["fee_zat"], unsigned.fee);
+    // Only the fee leaves.
+    assert_eq!(content["total_leaving_zat"], unsigned.fee);
+    let pool = &content["pools"][0];
+    let kept = 2 * COIN_VALUE - unsigned.fee;
+    assert_eq!(pool["pool"], "transparent");
+    assert_eq!(pool["input_zat"], 2 * COIN_VALUE);
+    assert_eq!(pool["owned_output_zat"], kept);
+    assert_eq!(pool["external_output_zat"], 0);
+    let member = &content["members"][0]["review"];
+    assert_eq!(member["kind"], "pq_move_in");
+    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 2);
+    assert_eq!(outputs[0]["kind"], "transparent_change");
+    assert_eq!(outputs[0]["amount_zat"], SEND_VALUE);
+    assert_eq!(outputs[0]["claimed_change"], false);
+    assert_eq!(outputs[1]["kind"], "pq_transparent");
+    assert_eq!(outputs[1]["amount_zat"], kept - SEND_VALUE);
+    assert_eq!(outputs[1]["claimed_change"], true);
+
+    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+    let (metadata, response) = displayed_move_in(handle);
+    assert_eq!(metadata["itemCount"], 1);
+    assert_eq!(metadata["canonicalBytes"], 211);
+    assert_eq!(metadata["frameCount"], 1);
+    response.verify_binding(&request).unwrap();
+    completes_move_in(&unsigned, &response, &wallet());
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+}
+
+#[test]
+fn a_scanned_move_out_is_reviewed_signed_and_shown() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let wallet = wallet();
+    let unsigned = move_out(&wallet);
+    let good = request(0x51, &unsigned);
+    let reviewed = review(&good).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+
+    // The envelope is an ordinary payment round, so native code accepts it.
+    assert_eq!(shown["purpose"], "payment");
+    let content = &shown["content"];
+    // Only the fee leaves.
+    let kept = COIN_VALUE - unsigned.fee;
+    assert_eq!(content["total_leaving_zat"], unsigned.fee);
+    assert_eq!(content["change_index_unusual"], false);
+    assert_eq!(content["pools"][0]["owned_output_zat"], kept);
+    assert_eq!(content["pools"][0]["external_output_zat"], 0);
+    let member = &content["members"][0]["review"];
+    assert_eq!(member["kind"], "pq_transparent");
+    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0]["kind"], "transparent_change");
+    assert_eq!(outputs[0]["amount_zat"], kept);
+    assert_eq!(outputs[0]["claimed_change"], false);
+
+    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+    let (_, response) = displayed(handle);
+    response.verify_binding(&good).unwrap();
+    completes(&unsigned, &response, &wallet);
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+
+    // An address of ours that a restored wallet may not look for.
+    let distant = wallet.move_out(0, 1_001).unwrap();
+    let distant = review(&request(0x52, &wallet.build(&distant).unwrap())).unwrap();
+    let (shown, _) = distant.shown().unwrap();
+    let envelope = &shown["content"]["members"][0];
+    for facts in [&shown["content"], envelope, &envelope["review"]] {
+        assert_eq!(facts["change_index_unusual"], true);
+    }
+    assert_eq!(
+        crate::vault_round_terminal_cancel(distant.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn a_scanned_shielding_is_reviewed_signed_and_shown() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let wallet = wallet();
+    let unsigned = shielding(&wallet);
+    let request = request(0x51, &unsigned);
+    let reviewed = review(&request).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+
+    // The envelope is an ordinary payment round, so native code accepts it.
+    assert_eq!(shown["purpose"], "payment");
+    let content = &shown["content"];
+    // Only the fee leaves.
+    let kept = COIN_VALUE - unsigned.fee;
+    assert_eq!(content["total_leaving_zat"], unsigned.fee);
+    assert_eq!(content["fee_above_standard"], false);
+    assert_eq!(content["pools"][0]["owned_output_zat"], kept);
+    assert_eq!(content["pools"][0]["external_output_zat"], 0);
+    let member = &content["members"][0]["review"];
+    assert_eq!(member["kind"], "pq_transparent");
+    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0]["kind"], "shielded");
+    assert_eq!(outputs[0]["amount_zat"], kept);
+    assert_eq!(outputs[0]["claimed_change"], false);
+    assert!(
+        outputs[0]["address"]
+            .as_str()
+            .unwrap()
+            .starts_with("utest1")
+    );
+
+    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+    // One post-quantum signature, as for any payment.
+    let (_, response) = displayed(handle);
+    response.verify_binding(&request).unwrap();
+    completes_shielding(&unsigned, &response, &wallet);
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+}
+
+#[test]
 fn a_shown_response_is_replayed_and_then_replaced_like_a_round() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
@@ -450,30 +676,31 @@ fn a_shown_response_is_replayed_and_then_replaced_like_a_round() {
 fn the_setting_off_refuses_the_first_frame() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    let request = request(0x51, &unsigned());
     let disabled = VaultNativeStatus::PqTransparentSigningDisabled;
-    assert_eq!(review(&request).err(), Some(disabled));
-    assert_retired();
-    // A direct request scan refuses the same way.
-    let begun = crate::vault_custody_round_scan_begin();
-    assert_eq!(frame(begun.scan, &fragments(&request)[0]), Err(disabled));
-    assert_retired();
-    // The request itself was good.
-    enable(true);
-    let reviewed = review(&request).unwrap();
-    assert_eq!(
-        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
-        VaultNativeStatus::Ok
-    );
-    enable(false);
-    assert_eq!(review(&request).err(), Some(disabled));
+    for unsigned in each_kind() {
+        let request = request(0x51, &unsigned);
+        assert_eq!(review(&request).err(), Some(disabled));
+        assert_retired();
+        // A direct request scan refuses the same way.
+        let begun = crate::vault_custody_round_scan_begin();
+        assert_eq!(frame(begun.scan, &fragments(&request)[0]), Err(disabled));
+        assert_retired();
+        // The request itself was good.
+        enable(true);
+        let reviewed = review(&request).unwrap();
+        assert_eq!(
+            crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+            VaultNativeStatus::Ok
+        );
+        enable(false);
+        assert_eq!(review(&request).err(), Some(disabled));
+    }
 }
 
 #[test]
 fn turning_the_setting_off_refuses_every_later_step() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    let request = request(0x51, &unsigned());
     let disabled = VaultNativeStatus::PqTransparentSigningDisabled;
     let retire = |reviewed: &Reviewed| {
         assert_eq!(
@@ -482,51 +709,55 @@ fn turning_the_setting_off_refuses_every_later_step() {
         );
         assert_retired();
     };
-    // The whole body was scanned before the setting changed.
-    enable(true);
-    let scanned = scan(&request).unwrap();
-    POLICY.reset_for_test();
-    assert_eq!(acknowledge(scanned).err(), Some(disabled));
-    assert_retired();
-    // Reviewed. Native code cannot change the setting under a live request.
-    enable(true);
-    let reviewed = review(&request).unwrap();
-    let (_, binding) = reviewed.shown().unwrap();
-    assert_eq!(set_policy(0), VaultNativeStatus::Pending);
-    POLICY.reset_for_test();
-    assert_eq!(reviewed.approve_observed(&binding).err(), Some(disabled));
-    retire(&reviewed);
-    // Approved.
-    enable(true);
-    let reviewed = review(&request).unwrap();
-    let lease = reviewed.approve().unwrap();
-    POLICY.reset_for_test();
-    assert!(matches!(finish_with(lease, &selection), Err(status) if status == disabled));
-    retire(&reviewed);
+    for unsigned in each_kind() {
+        let request = request(0x51, &unsigned);
+        // The whole body was scanned before the setting changed.
+        enable(true);
+        let scanned = scan(&request).unwrap();
+        POLICY.reset_for_test();
+        assert_eq!(acknowledge(scanned).err(), Some(disabled));
+        assert_retired();
+        // Reviewed. Native code cannot change the setting under a live request.
+        enable(true);
+        let reviewed = review(&request).unwrap();
+        let (_, binding) = reviewed.shown().unwrap();
+        assert_eq!(set_policy(0), VaultNativeStatus::Pending);
+        POLICY.reset_for_test();
+        assert_eq!(reviewed.approve_observed(&binding).err(), Some(disabled));
+        retire(&reviewed);
+        // Approved.
+        enable(true);
+        let reviewed = review(&request).unwrap();
+        let lease = reviewed.approve().unwrap();
+        POLICY.reset_for_test();
+        assert!(matches!(finish_with(lease, &selection), Err(status) if status == disabled));
+        retire(&reviewed);
+    }
 }
 
 #[test]
 fn mainnet_is_refused_at_every_step() {
     let _guard = crate::lock_process_owner_for_test();
-    let unsigned = unsigned();
-    let testnet = request(0x51, &unsigned);
-    let mainnet = request_for(0x51, NetworkId::Mainnet, testnet_account(None), &unsigned);
+    let testnet = each_kind().map(|unsigned| request(0x51, &unsigned));
+    let mainnet = each_kind()
+        .map(|unsigned| request_for(0x51, NetworkId::Mainnet, testnet_account(None), &unsigned));
     // Mainnet selected, where every process starts.
     let selection = super::fixture_tests::install_base_selection();
     enable(true);
-    for request in [&testnet, &mainnet] {
+    // The review refuses a Mainnet identity, and the seed owner Mainnet material.
+    let identity = selection.material.process_viewing_identity().unwrap();
+    for request in testnet.iter().chain(&mainnet) {
         assert_eq!(
             review(request).err(),
             Some(VaultNativeStatus::NetworkMismatch)
         );
         assert_retired();
+        assert_eq!(
+            identity.review_pq_transparent(request).unwrap_err(),
+            PqError::WrongNetwork
+        );
     }
-    // The review refuses a Mainnet identity, and the seed owner Mainnet material.
-    let identity = selection.material.process_viewing_identity().unwrap();
-    assert_eq!(
-        identity.review_pq_transparent(&testnet).unwrap_err(),
-        PqError::WrongNetwork
-    );
+    let [testnet, ..] = testnet;
     let material: VaultMaterial = selection.material;
     assert_eq!(
         material
@@ -541,13 +772,66 @@ fn testnet_refuses_a_mainnet_request() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
     enable(true);
-    let unsigned = unsigned();
-    let mainnet = request_for(0x51, NetworkId::Mainnet, testnet_account(None), &unsigned);
-    assert_eq!(
-        review(&mainnet).err(),
-        Some(VaultNativeStatus::NetworkMismatch)
+    for unsigned in each_kind() {
+        let mainnet = request_for(0x51, NetworkId::Mainnet, testnet_account(None), &unsigned);
+        assert_eq!(
+            review(&mainnet).err(),
+            Some(VaultNativeStatus::NetworkMismatch)
+        );
+        assert_retired();
+    }
+}
+
+#[test]
+fn a_move_in_that_is_not_all_ours_is_refused_before_review() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_testnet();
+    enable(true);
+    let wallet = wallet();
+    let good = move_in(&wallet);
+    let of = |change: fn(&mut Payment)| {
+        let mut payment = wallet.move_in(2).unwrap();
+        change(&mut payment);
+        request(0x51, &wallet.build(&payment).unwrap())
+    };
+    let hidden = testnet_account(Some(HIDDEN));
+    let funded = PqTransparentRequest::new(
+        RequestId::new([0x51; 32]),
+        NetworkId::Testnet,
+        testnet_account(None),
+        &good.pczt,
+        &[&unsigned().funding[0]],
     );
-    assert_retired();
+    let mismatch = VaultNativeStatus::BindingMismatch;
+    for (request, expected) in [
+        (
+            request_for(0x51, NetworkId::Testnet, hidden, &good),
+            mismatch,
+        ),
+        (funded.unwrap(), mismatch),
+        // An input of another seed, and one at another of our keys.
+        (
+            of(|p| p.coins[1].derivations[0].seed_fingerprint = [0; 32]),
+            mismatch,
+        ),
+        (of(|p| p.coins[1].key = (0, 7)), mismatch),
+        // A post-quantum output that nobody claims.
+        (of(|p| p.outputs[0].origin = None), mismatch),
+        // A stranger's address.
+        (
+            of(|p| {
+                p.outputs.push(Output {
+                    to: Receiver::P2pkh,
+                    value: Some(SEND_VALUE),
+                    origin: None,
+                });
+            }),
+            VaultNativeStatus::UnsupportedRequest,
+        ),
+    ] {
+        assert_eq!(review(&request).err(), Some(expected));
+        assert_retired();
+    }
 }
 
 #[test]
@@ -563,6 +847,9 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
     foreign_origin.inputs[0].origin = Some(PqWallet::public("other").unwrap().origin(0).unwrap());
     let mut unfunded = wallet.payment().unwrap();
     unfunded.inputs[0].claimed_value = Some(2_000_000);
+    // A stranger's address under a path of ours.
+    let mut false_path = wallet.move_out(0, 0).unwrap();
+    false_path.outputs[0].to = Receiver::P2pkh;
     for (request, expected) in [
         (
             request_for(
@@ -583,6 +870,10 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
         ),
         (
             request(0x51, &wallet.build(&unfunded).unwrap()),
+            VaultNativeStatus::BindingMismatch,
+        ),
+        (
+            request(0x51, &wallet.build(&false_path).unwrap()),
             VaultNativeStatus::BindingMismatch,
         ),
     ] {
@@ -635,6 +926,21 @@ fn a_false_change_claim_is_shown_in_full_and_never_signed() {
         crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
         VaultNativeStatus::Ok
     );
+}
+
+#[test]
+fn a_move_in_to_a_key_falsely_called_ours_is_never_signed() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let wallet = wallet();
+    let mut forged = wallet.move_in(2).unwrap();
+    let stranger = PqWallet::public("other").unwrap().commitment(0).unwrap();
+    forged.outputs[0].to = Receiver::PqTransparent(stranger);
+    let shown = refused_at_signing(&selection, &wallet.build(&forged).unwrap());
+    let member = &shown["content"]["members"][0]["review"];
+    assert_eq!(member["kind"], "pq_move_in");
+    assert_eq!(member["outputs"][0]["claimed_change"], true);
 }
 
 #[test]
@@ -763,6 +1069,59 @@ fn a_hidden_vault_signs_only_its_own_requests() {
     let (_, response) = displayed(response);
     response.verify_binding(&hidden).unwrap();
     completes(&hidden_unsigned, &response, &hidden_wallet);
+}
+
+#[test]
+fn a_hidden_vault_moves_in_only_its_own_coins() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let hidden_wallet = PqWallet::public(HIDDEN).unwrap();
+    let hidden_unsigned = move_in(&hidden_wallet);
+    let of_hidden = |id, unsigned: &Unsigned| {
+        let account = testnet_account(Some(HIDDEN));
+        request_for(id, NetworkId::Testnet, account, unsigned)
+    };
+    let hidden = of_hidden(0x52, &hidden_unsigned);
+    let base = request(0x51, &move_in(&wallet()));
+    let mismatch = Some(VaultNativeStatus::BindingMismatch);
+    assert_eq!(review(&hidden).err(), mismatch);
+    open_hidden_vault(&selection);
+    assert_eq!(review(&base).err(), mismatch);
+    // The base vault's coins in a request that names the hidden account.
+    let disguised = of_hidden(0x51, &move_in(&wallet()));
+    assert_eq!(review(&disguised).err(), mismatch);
+    let (_, response) = sign(&hidden, &selection).unwrap();
+    let (_, response) = displayed_move_in(response);
+    response.verify_binding(&hidden).unwrap();
+    completes_move_in(&hidden_unsigned, &response, &hidden_wallet);
+}
+
+#[test]
+fn a_hidden_vault_shields_only_to_itself() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let hidden_wallet = PqWallet::public(HIDDEN).unwrap();
+    let of_hidden = |id, unsigned: &Unsigned| {
+        let account = testnet_account(Some(HIDDEN));
+        request_for(id, NetworkId::Testnet, account, unsigned)
+    };
+    // The hidden vault's coin, to the base vault's shielded address.
+    let mut leaking = hidden_wallet.shield().unwrap();
+    leaking.outputs = wallet().shield().unwrap().outputs;
+    let leaking = of_hidden(0x51, &hidden_wallet.build(&leaking).unwrap());
+    let unsigned = shielding(&hidden_wallet);
+    let request = of_hidden(0x52, &unsigned);
+    open_hidden_vault(&selection);
+    assert_eq!(
+        review(&leaking).err(),
+        Some(VaultNativeStatus::UnsupportedRequest)
+    );
+    let (_, response) = sign(&request, &selection).unwrap();
+    let (_, response) = displayed(response);
+    response.verify_binding(&request).unwrap();
+    completes_shielding(&unsigned, &response, &hidden_wallet);
 }
 
 #[test]

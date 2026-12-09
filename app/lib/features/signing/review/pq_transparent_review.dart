@@ -32,7 +32,7 @@ class _ExperimentalChip extends StatelessWidget {
 /// An experimental post-quantum payment, from immutable native facts.
 ///
 /// Every output has its own address here, unlike an ordinary payment's change:
-/// this review cannot prove which outputs are ours, so it hides none of them.
+/// this review cannot prove which post-quantum outputs are ours, so it hides none.
 class PqTransparentReview extends StatelessWidget {
   const PqTransparentReview({
     super.key,
@@ -47,6 +47,24 @@ class PqTransparentReview extends StatelessWidget {
   final bool isPassphraseWallet;
   final Widget? connectionWarning;
 
+  /// Only a move between balances has kinds of address of ours to tell apart.
+  String _kind(NativePqTransparentOutput output) => !output.isOurs
+      ? ScreenCopy.transparentAddress
+      : output.isShielded
+      ? ScreenCopy.thisAccountShielded
+      : !output.isQuantumSafe
+      ? ScreenCopy.thisAccountTransparent
+      : review.isMoveIn || review.isMoveOut
+      ? ScreenCopy.thisAccountQuantumSafe
+      : ScreenCopy.thisAccount;
+
+  /// Says that an output is verified as ours only where that tells it from a claim.
+  String _amountLabel(NativePqTransparentOutput output) => !output.isOurs
+      ? ScreenCopy.toRecipient
+      : review.isMoveOut && !output.isQuantumSafe
+      ? ScreenCopy.verifiedThisAccount
+      : ScreenCopy.backToYou;
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -55,7 +73,11 @@ class PqTransparentReview extends StatelessWidget {
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewSource,
         child: ReviewActionAmount(
-          action: review.isMove ? ScreenCopy.youMove : ScreenCopy.youSend,
+          action: review.isShielding
+              ? ScreenCopy.youShield
+              : review.isMove
+              ? ScreenCopy.youMove
+              : ScreenCopy.youSend,
           amountZat: review.amountZat,
           centered: true,
         ),
@@ -76,16 +98,12 @@ class PqTransparentReview extends StatelessWidget {
         VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewOutputSummary(index),
           child: PayeeCard(
-            kind: output.claimedChange
-                ? ScreenCopy.thisAccount
-                : ScreenCopy.transparentAddress,
+            kind: _kind(output),
             address: output.address,
-            transparent: true,
+            transparent: !output.isShielded,
             addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
             amount: DetailRow(
-              label: output.claimedChange
-                  ? ScreenCopy.backToYou
-                  : ScreenCopy.toRecipient,
+              label: _amountLabel(output),
               value: formatZat(output.amountZat),
             ),
           ),
@@ -98,6 +116,11 @@ class PqTransparentReview extends StatelessWidget {
             ScreenCopy.pqTransparentSigningSetting,
             caveat: 'Experimental',
           ),
+          if (review.isMoveIn)
+            const DetailRow(
+              label: ScreenCopy.from,
+              value: ScreenCopy.transparent,
+            ),
           DetailRow(label: ScreenCopy.signingWith, value: walletName),
           const DetailRow(
             label: ScreenCopy.networkLabel,
@@ -119,6 +142,7 @@ class PqTransparentReview extends StatelessWidget {
           ),
         ],
       ),
+      if (review.changeIndexUnusual) const ChangeIndexUnusualWarning(),
     ],
   );
 }

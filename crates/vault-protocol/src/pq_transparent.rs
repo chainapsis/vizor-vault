@@ -10,18 +10,23 @@ use minicbor::{Decoder, Encoder, encode::Write};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    AccountCommitment, BoundedReceiveStatus, BoundedUrReassembler, Error, MAX_ENVELOPE_BYTES,
-    NetworkId, ReassemblyLifetime, RequestDigest, RequestId, STANDARD_UR_ADMISSION,
-    UrFragmentEncoder, UrMessageType, domain_hash,
+    AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
+    MAX_ENVELOPE_BYTES, NetworkId, PoolId, ReassemblyLifetime, RequestDigest, RequestId,
+    STANDARD_UR_ADMISSION, UrFragmentEncoder, UrMessageType, domain_hash,
     map_cbor::{Schema, fields},
-    map_codec::{array_values, bytes, digest, fixed, key, small, start, uint},
+    map_codec::{
+        array_values, bytes, digest, fixed, key, read_signatures, signatures as write_signatures,
+        small, start, uint,
+    },
     sensitive::{CountingWriter, SensitiveWriter},
 };
 
 /// Post-quantum inputs in one request, and so signatures in one response. One
 /// signature is about 7.8 KB; two exceed the response display limit.
 pub const MAX_PQ_INPUTS: usize = 1;
-/// Each input is funded by one transaction.
+/// Ordinary transparent inputs in one request, and so signatures in one response.
+pub const MAX_PQ_TRANSPARENT_INPUTS: usize = 20;
+/// Each post-quantum input is funded by one transaction.
 pub const MAX_PQ_FUNDING_TRANSACTIONS: usize = MAX_PQ_INPUTS;
 pub const MAX_PQ_PCZT_BYTES: usize = 8 * 1024;
 pub const MAX_PQ_FUNDING_BYTES: usize = 56 * 1024;
@@ -46,8 +51,9 @@ pub(crate) fn encode_exact(
     output.finish().map_err(|_| Error::CborEncode)
 }
 
-/// One request: an unsigned version 4 PCZT and the transaction that created the coin
-/// it spends. The bytes are immutable for the lifetime of the value.
+/// One request: an unsigned version 4 PCZT and the transaction that created the
+/// post-quantum coin it spends, if it spends one. The bytes are immutable for the
+/// lifetime of the value.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PqTransparentRequest {
     request_id: RequestId,
@@ -88,7 +94,7 @@ impl PqTransparentRequest {
         if pczt.len() > MAX_PQ_PCZT_BYTES {
             return Err(Error::PcztTooLarge(pczt.len()));
         }
-        if funding.is_empty() || funding.iter().any(|tx| tx.is_empty()) {
+        if funding.iter().any(|tx| tx.is_empty()) {
             return Err(Error::CborShape);
         }
         if funding.len() > MAX_PQ_FUNDING_TRANSACTIONS
@@ -234,12 +240,52 @@ impl Drop for PqInputSignature {
     }
 }
 
+/// A request spends one kind of coin, so its response signs one kind of input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Signatures {
+    Pq(Vec<PqInputSignature>),
+    Transparent(Vec<ActionSignature>),
+}
+
+impl Signatures {
+    fn validate(&self) -> Result<(), Error> {
+        match self {
+            Self::Pq(values) => {
+                if values.is_empty() || values.len() > MAX_PQ_INPUTS {
+                    return Err(Error::ActionSignatureCount(values.len()));
+                }
+                if values
+                    .windows(2)
+                    .any(|pair| pair[0].input_index >= pair[1].input_index)
+                {
+                    return Err(Error::NonCanonicalActionOrder);
+                }
+            }
+            Self::Transparent(values) => {
+                if values.is_empty() || values.len() > MAX_PQ_TRANSPARENT_INPUTS {
+                    return Err(Error::ActionSignatureCount(values.len()));
+                }
+                for (index, value) in values.iter().enumerate() {
+                    if value.pool != PoolId::Transparent {
+                        return Err(Error::UnsupportedPool(value.pool as u8));
+                    }
+                    // Every input is signed, so each entry is for the input at its place.
+                    if value.action_index as usize != index {
+                        return Err(Error::NonCanonicalActionOrder);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Signatures only. The receiver verifies them against its own retained request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PqTransparentResponse {
     request_id: RequestId,
     request_digest: RequestDigest,
-    signatures: Vec<PqInputSignature>,
+    signatures: Signatures,
 }
 
 impl PqTransparentResponse {
@@ -247,23 +293,31 @@ impl PqTransparentResponse {
         request: &PqTransparentRequest,
         signatures: Vec<PqInputSignature>,
     ) -> Result<Self, Error> {
-        Self::from_parts(request.request_id, request.request_digest, signatures)
+        Self::from_parts(
+            request.request_id,
+            request.request_digest,
+            Signatures::Pq(signatures),
+        )
+    }
+
+    /// Answers a request that spends ordinary coins. Entry `n` is for input `n`.
+    pub fn for_transparent_inputs(
+        request: &PqTransparentRequest,
+        signatures: Vec<ActionSignature>,
+    ) -> Result<Self, Error> {
+        Self::from_parts(
+            request.request_id,
+            request.request_digest,
+            Signatures::Transparent(signatures),
+        )
     }
 
     fn from_parts(
         request_id: RequestId,
         request_digest: RequestDigest,
-        signatures: Vec<PqInputSignature>,
+        signatures: Signatures,
     ) -> Result<Self, Error> {
-        if signatures.is_empty() || signatures.len() > MAX_PQ_INPUTS {
-            return Err(Error::ActionSignatureCount(signatures.len()));
-        }
-        if signatures
-            .windows(2)
-            .any(|pair| pair[0].input_index >= pair[1].input_index)
-        {
-            return Err(Error::NonCanonicalActionOrder);
-        }
+        signatures.validate()?;
         Ok(Self {
             request_id,
             request_digest,
@@ -279,8 +333,20 @@ impl PqTransparentResponse {
         self.request_digest
     }
 
+    /// The signatures of post-quantum inputs; none if the request spends ordinary coins.
     pub fn signatures(&self) -> &[PqInputSignature] {
-        &self.signatures
+        match &self.signatures {
+            Signatures::Pq(values) => values,
+            Signatures::Transparent(_) => &[],
+        }
+    }
+
+    /// The signatures of ordinary inputs; none if the request spends a post-quantum coin.
+    pub fn transparent_signatures(&self) -> &[ActionSignature] {
+        match &self.signatures {
+            Signatures::Pq(_) => &[],
+            Signatures::Transparent(values) => values,
+        }
     }
 
     pub fn verify_binding(&self, request: &PqTransparentRequest) -> Result<(), Error> {
@@ -295,10 +361,17 @@ impl PqTransparentResponse {
             start(e, 3)?;
             digest(e, 2, self.request_id.as_bytes())?;
             digest(e, 3, self.request_digest.as_bytes())?;
+            let values = match &self.signatures {
+                Signatures::Pq(values) => values,
+                Signatures::Transparent(values) => {
+                    key(e, 5)?;
+                    return write_signatures(e, values);
+                }
+            };
             key(e, 4)?;
             (|| {
-                e.array(self.signatures.len() as u64)?;
-                for value in &self.signatures {
+                e.array(values.len() as u64)?;
+                for value in values {
                     e.array(2)?
                         .u32(value.input_index)?
                         .bytes(&value.signature)?;
@@ -312,22 +385,31 @@ impl PqTransparentResponse {
     pub fn decode(body: &[u8]) -> Result<Self, Error> {
         check_envelope(body)?;
         let f = fields(body, Schema::PqResponse)?;
-        let mut signatures = Vec::new();
-        for raw in array_values(f.require(4)?, MAX_PQ_INPUTS)? {
-            let mut d = Decoder::new(raw);
-            if d.array().map_err(|_| Error::CborDecode)? != Some(2) {
-                return Err(Error::CborShape);
-            }
-            let index = d.u32().map_err(|_| Error::CborDecode)?;
-            let signature = d.bytes().map_err(|_| Error::CborDecode)?;
-            signatures.push(PqInputSignature::new(index, signature)?);
-        }
+        let signatures = match (f.get(4), f.get(5)) {
+            (Some(raw), None) => Signatures::Pq(read_pq_signatures(raw)?),
+            (None, Some(raw)) => Signatures::Transparent(read_signatures(raw)?),
+            _ => return Err(Error::CborShape),
+        };
         Self::from_parts(
             RequestId::new(fixed(&f, 2)?),
             RequestDigest::new(fixed(&f, 3)?),
             signatures,
         )
     }
+}
+
+fn read_pq_signatures(bytes: &[u8]) -> Result<Vec<PqInputSignature>, Error> {
+    let mut signatures = Vec::new();
+    for raw in array_values(bytes, MAX_PQ_INPUTS)? {
+        let mut d = Decoder::new(raw);
+        if d.array().map_err(|_| Error::CborDecode)? != Some(2) {
+            return Err(Error::CborShape);
+        }
+        let index = d.u32().map_err(|_| Error::CborDecode)?;
+        let signature = d.bytes().map_err(|_| Error::CborDecode)?;
+        signatures.push(PqInputSignature::new(index, signature)?);
+    }
+    Ok(signatures)
 }
 
 pub(crate) fn check_envelope(body: &[u8]) -> Result<(), Error> {

@@ -32,7 +32,7 @@ impl Schema {
             Self::RoundResponse => 11,
             Self::RoundChild => 4,
             Self::PqRequest => 6,
-            Self::PqResponse => 4,
+            Self::PqResponse => 5,
             Self::PqKeysRequest => 6,
             Self::PqKeysResponse => 10,
         }

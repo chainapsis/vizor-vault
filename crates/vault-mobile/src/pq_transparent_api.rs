@@ -1,4 +1,4 @@
-//! One experimental post-quantum transparent payment, or one request for public
+//! One experimental post-quantum transparent request, or one request for public
 //! keys, inside the round owner.
 //!
 //! [`crate::round_api`] owns the scan, session, lease, lifetime and cleanup of
@@ -9,7 +9,7 @@ use crate::{
     VaultNativeStatus, experimental_policy::Claim, pq_transparent_policy::POLICY, selected_network,
 };
 use vault_protocol::{
-    NetworkId, ReviewHash, SeedFingerprint,
+    ActionSignature, NetworkId, PoolId, ReviewHash, SeedFingerprint,
     pq_keys::{PQ_PUBLIC_KEY_BYTES, PqKeysRequest, PqKeysResponse},
     pq_transparent::{
         PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest, PqTransparentResponse,
@@ -18,7 +18,7 @@ use vault_protocol::{
 use vault_store::{
     native_vault::{
         VaultMaterial, VaultProcessViewingIdentity,
-        pq_transparent::{PqError, PqReview, VaultPqError},
+        pq_transparent::{PqError, PqReview, PqSpend, VaultPqError},
     },
     passphrase::NativePassphrase,
 };
@@ -66,13 +66,26 @@ impl PqPrepared {
         &self.review
     }
 
-    /// Every response to a request has one size, known before review.
+    /// Every response to a request has one size, known from what it spends.
     pub(crate) fn projected_response_bytes(&self) -> Result<usize, VaultNativeStatus> {
-        PqInputSignature::new(0, &[0; PQ_SIGNATURE_BYTES])
-            .and_then(|signature| PqTransparentResponse::new(&self.request, vec![signature]))
-            .and_then(|response| response.encode())
-            .map(|canonical| canonical.len())
-            .map_err(|_| VaultNativeStatus::ResponseLimit)
+        match self.review.spend() {
+            PqSpend::PqCoin => PqInputSignature::new(0, &[0; PQ_SIGNATURE_BYTES])
+                .and_then(|signature| PqTransparentResponse::new(&self.request, vec![signature])),
+            PqSpend::MoveIn { inputs } => PqTransparentResponse::for_transparent_inputs(
+                &self.request,
+                (0..)
+                    .take(inputs)
+                    .map(|action_index| ActionSignature {
+                        pool: PoolId::Transparent,
+                        action_index,
+                        signature: [0; 64],
+                    })
+                    .collect(),
+            ),
+        }
+        .and_then(|response| response.encode())
+        .map(|canonical| canonical.len())
+        .map_err(|_| VaultNativeStatus::ResponseLimit)
     }
 
     /// Signs the approved review after proving every ownership claim in it.

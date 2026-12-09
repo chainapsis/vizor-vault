@@ -581,6 +581,9 @@ abstract final class ScreenCopy {
   static String delegateAmountVerb(String amount) =>
       'delegate ${amountWithUnit(amount)}';
   static const thisAccount = 'This account';
+  static const thisAccountQuantumSafe = 'This account · Quantum-Safe';
+  static const thisAccountTransparent = 'This account · Transparent';
+  static const thisAccountShielded = 'This account · Shielded';
   static const stepTwoOfTwo = 'Step 2 of 2';
   static const continueVotingDelegation = 'Continue voting delegation';
   static const delegateVotingPower = 'Delegate voting power';
@@ -598,6 +601,7 @@ abstract final class ScreenCopy {
   static const signingRequest = 'Signing request';
   static const votingPower = 'Voting power';
   static const to = 'To';
+  static const from = 'From';
   static const reviewClosesIn = 'Review closes in';
   static const reviewOneMinuteAnnouncement =
       'One minute left to review this request.';
