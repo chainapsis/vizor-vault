@@ -314,7 +314,9 @@ class _HomeContentState extends State<HomeContent>
         (LockFraming.lockTop - LockFraming.lockBottom);
     final bottom =
         _viewport.height -
-        math.max(12, MediaQuery.paddingOf(context).bottom - 8);
+        (Theme.of(context).platform == TargetPlatform.android
+            ? Dock.restingBottomFor(context)
+            : math.max(12, MediaQuery.paddingOf(context).bottom - 8));
     var top = slot.top;
     var height = (bottom - top - _hintGap - hint.height) / keySpan;
     if (height < 160) {
