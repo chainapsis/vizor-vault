@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -24,11 +25,13 @@ void main() {
   late PassphraseFake passphrase;
   late MemoryVaultService vault;
   late EditorStore names;
+  late RecordingAccountService accounts;
   var disposed = false;
   setUp(() {
     disposed = false;
     passphrase = PassphraseFake();
     names = EditorStore();
+    accounts = RecordingAccountService();
     signer = VaultController(CustodyObservationNative());
     vault = MemoryVaultService(
       state: VaultState.locked,
@@ -38,7 +41,7 @@ void main() {
       signer,
       vaultService: vault,
       passphraseService: passphrase,
-      accountService: RecordingAccountService(),
+      accountService: accounts,
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
       accountDisplayNameStore: names,
@@ -213,6 +216,65 @@ void main() {
     await opening;
     expect(passphrase.cancellations, passphrase.launches);
   });
+
+  test(
+    'background during account credential retires the hidden label',
+    () async {
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      final pending = Completer<AccountDisplay>();
+      accounts.onReveal = () => pending.future;
+      app.openAccountReveal();
+      app.acknowledgeAccount(true);
+      final reveal = app.revealAccount();
+      await Future<void>.delayed(Duration.zero);
+      passphrase.generation++;
+      passphrase.selected = WalletContextKind.base;
+      app.onLifecycle(AppLifecycleState.paused);
+      final retainedHiddenLabel = app.hasPassphraseWallet;
+      pending.completeError(const NativeFailure('vault_cancelled'));
+      await reveal;
+      expect(retainedHiddenLabel, isFalse);
+    },
+  );
+
+  test('refused account read refreshes its native wallet context', () async {
+    await app.refreshInventory();
+    await app.openPassphraseWallet();
+    accounts.onReveal = () async {
+      passphrase.generation++;
+      passphrase.selected = WalletContextKind.base;
+      throw const NativeFailure('vault_cancelled');
+    };
+    app.openAccountReveal();
+    app.acknowledgeAccount(true);
+    await app.revealAccount();
+    expect(app.hasPassphraseWallet, isFalse);
+    expect(app.hasViewingContext, isTrue);
+    expect(app.stage, isNot(AppStage.storageBlocked));
+  });
+
+  test(
+    'refused My address read refreshes context before another Home action',
+    () async {
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      accounts.onReceiveAddressReveal = () async {
+        passphrase.generation++;
+        passphrase.selected = WalletContextKind.base;
+        throw const NativeFailure('vault_cancelled');
+      };
+      app.openReceiveAddress();
+      for (var n = 0; n < 4; n++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.hasViewingContext, isTrue);
+      expect(app.stage, isNot(AppStage.storageBlocked));
+      await app.closeAccountReveal();
+      expect(app.stage, AppStage.shell);
+    },
+  );
 
   test('empty or unavailable storage never offers passphrase entry', () async {
     vault.state = VaultState.empty;

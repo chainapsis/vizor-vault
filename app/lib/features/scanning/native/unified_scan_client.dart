@@ -12,6 +12,7 @@ import '../../signing/native/signing_round_client.dart';
 enum UnifiedScanPurpose { any, address }
 
 const _stableUnifiedFailureCodes = {
+  'context_changed',
   'inactive',
   'busy',
   'cancelled',

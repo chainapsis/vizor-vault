@@ -29,7 +29,7 @@ def select_public_testnet_fixture(library):
     functions = {
         "vault_network_state": ([], mobile_abi.NetworkStateResult),
         "vault_network_bind_current": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
-        "vault_network_switch_begin": ([ctypes.c_uint32, pointer, ctypes.c_size_t], mobile_abi.NetworkSwitchResult),
+        "vault_network_switch_begin": ([ctypes.c_uint32, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], mobile_abi.NetworkSwitchResult),
         "vault_network_switch_prepare": ([mobile_abi.Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_network_switch_commit": ([mobile_abi.Token], ctypes.c_uint32),
         "vault_viewing_install_begin": ([], mobile_abi.ViewingInstallResult),
@@ -61,8 +61,10 @@ def select_public_testnet_fixture(library):
         assert install.status == 0
         assert library.vault_custody_viewing_install_prepare(install.install, payload, len(payload)) == 0
         assert library.vault_viewing_install_commit(install.install) == 0
-        assert library.vault_network_bind_current(generation, len(generation)) == 0
-        switch = library.vault_network_switch_begin(2, generation, len(generation))
+        ctypes.memset(generation, 0, len(generation))
+        generation, authorization = mobile_abi.authorize_public_testnet_fixture(library)
+        switch = library.vault_network_switch_begin(2, generation, len(generation), authorization.bytes, 32)
+        ctypes.memset(authorization.bytes, 0, 32)
         assert switch.status == 0 and switch.requires_read == 1
         assert library.vault_network_switch_commit(switch.token) == 4
         assert library.vault_network_state().network == 1

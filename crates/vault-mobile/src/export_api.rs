@@ -477,6 +477,79 @@ mod tests {
     }
 
     #[test]
+    fn account_exports_omit_start_height_on_testnet_and_hidden_vaults() {
+        use crate::viewing_api::wallet_selection as selection;
+        use vault_store::multi_wallet::SetupOrigin::*;
+        let _guard = crate::global_c_abi_test_guard();
+        for (origin, month) in [
+            (Created, Some("2026-11")),
+            (Restored, Some("2026-11")),
+            (Unknown, None),
+        ] {
+            select_vault(material(102), origin, month);
+            let payload = material(102).protected_payload().unwrap();
+            if selected_network() != NetworkId::Testnet {
+                let generation = [1u8; 32];
+                // SAFETY: All fixture buffers remain live for each bounded call.
+                assert_eq!(
+                    unsafe { crate::vault_network_bind_current(generation.as_ptr(), 32) },
+                    VaultNativeStatus::Ok
+                );
+                let switch = crate::network_api::begin_with_verified_fixture(2, &generation);
+                assert_eq!(switch.status, VaultNativeStatus::Ok);
+                assert_eq!(
+                    unsafe {
+                        crate::vault_network_switch_prepare(
+                            switch.token,
+                            payload.as_ptr(),
+                            payload.len(),
+                        )
+                    },
+                    VaultNativeStatus::Ok
+                );
+                assert_eq!(
+                    crate::vault_network_switch_commit(switch.token),
+                    VaultNativeStatus::Ok
+                );
+            }
+            assert_eq!(selected_network(), NetworkId::Testnet);
+            let Message::AccountExport(account) = decode(1) else {
+                panic!("account")
+            };
+            let display = crate::display::account_display(&hex::encode(
+                Message::AccountExport(account).encode().unwrap(),
+            ))
+            .unwrap();
+            let receipt: serde_json::Value = serde_json::from_slice(&display).unwrap();
+            assert!(receipt.get("walletStartHeight").is_none());
+            // Product custody remains a Mainnet record after selecting Testnet.
+            let mut words = [0u16; vault_store::native_vault::WORD_COUNT];
+            words[23] = 102;
+            let payload = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
+                .unwrap()
+                .complete_restore()
+                .unwrap()
+                .protected_payload()
+                .unwrap();
+            open_hidden(
+                payload.as_slice(),
+                b"public hidden fixture",
+                b"public hidden fixture",
+            );
+            let Message::AccountExport(account) = decode(1) else {
+                panic!("hidden")
+            };
+            let display = crate::display::account_display(&hex::encode(
+                Message::AccountExport(account).encode().unwrap(),
+            ))
+            .unwrap();
+            let receipt: serde_json::Value = serde_json::from_slice(&display).unwrap();
+            assert!(receipt.get("walletStartHeight").is_none());
+            assert_eq!(selection::lock(), VaultNativeStatus::Ok);
+        }
+    }
+
+    #[test]
     fn an_export_lease_does_not_survive_lock() {
         let _guard = crate::global_c_abi_test_guard();
         select_restored(material(102));
@@ -947,7 +1020,13 @@ mod tests {
         let before = crate::network_api::vault_network_state();
         let target = if before.network == 1 { 2 } else { 1 };
         let rejected = unsafe {
-            crate::network_api::vault_network_switch_begin(target, [1u8; 32].as_ptr(), 32)
+            crate::network_api::vault_network_switch_begin(
+                target,
+                [1u8; 32].as_ptr(),
+                32,
+                std::ptr::null(),
+                0,
+            )
         };
         assert_eq!(rejected.status, VaultNativeStatus::Pending);
         assert_eq!(

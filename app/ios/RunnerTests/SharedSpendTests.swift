@@ -1632,6 +1632,36 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testStorageFailureRetainsItsCodeWhenItInvalidatesTheWalletContext() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let gate = IOSVaultStorageGate()
+      let rounds = IOSSigningRoundCoordinator(
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, done in done(self.roundHiddenFailure(9)) },
+        review: { _, _, _, _ in XCTFail("Storage failure cannot produce a review") },
+        finish: { _, _, _, _, _, _, _ in XCTFail("Storage failure cannot sign") },
+        redisplay: { _, _, _, _, _ in XCTFail("No response exists") },
+        frame: { _, _, _, _, _, _, _, _ in XCTFail("No response frame exists") },
+        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        clearCamera: { _ in }, makeAlias: { String(repeating: "b", count: 64) }, event: { _ in })
+      let bridge = VaultTests.signingBridgeFixture(rounds, ownerID: id, storageGate: gate)
+      let owner = try! gate.reserveOwner()
+      let scan = try! rounds.adopt(id: id, begin: roundScan(30), storageOwner: owner).get()
+      _ = rounds.acceptFrame(roundScan(30, state: 3, unique: 1, expected: 1), handle: scan.handle)
+      XCTAssertTrue(rounds.cameraStopped(handle: scan.handle, result: roundHidden(31), completeCamera: { true }))
+      let peer = NativeBridgeTestMessenger()
+      peer.configure(bridge, presenter: nil); bridge.didBecomeActive()
+      var reply: Any?
+      peer.call("acknowledgeSigningScanHidden", arguments: ["version": 1, "id": id, "handle": scan.handle]) { reply = $0 }
+      XCTAssertTrue(gate.hasCleanupFault)
+      if let error = reply as? FlutterError { XCTAssertEqual(error.code, "vault_storage") }
+      else { XCTAssertEqual((reply as? [String: Any])?["code"] as? String, "storage") }
+      peer.call("startSigningScan", arguments: ["version": 1, "id": id]) { reply = $0 }
+      XCTAssertEqual((reply as? FlutterError)?.code, "vault_storage")
+    }
+  }
+
   func testExplicitSigningCredentialRevokeWaitsForDrainAndRetriesTheSameReview() {
     checkSigningCredentialRevoke("explicit")
   }

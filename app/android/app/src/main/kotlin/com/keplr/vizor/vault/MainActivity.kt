@@ -819,22 +819,29 @@ open class MainActivity : FlutterActivity() {
     }
 
     internal fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) {
+        val credentialAdmission = result as? CredentialOperationAdmission
+        if (credentialAdmission == null) {
+            expectedSession.fill(0)
+            result.error("vault_unavailable", "Network authorization is unavailable.", null)
+            return
+        }
         if (!isForeground || custodyBusy || nativeScope != null || cameraAdmissions.hasOwner) {
             expectedSession.fill(0)
             result.error(if (isForeground) "vault_busy" else "vault_inactive", "Finish the current step before switching networks.", null)
             return
         }
-        val scope = try { reserveScope(ScopeKind.NETWORK, randomPrivateId()) }
+        val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation) }
             catch (_: Exception) { expectedSession.fill(0); result.error("vault_busy", "Finish the current step before switching networks.", null); return }
         val epoch = runtimeNetworkState()["epoch"] as Long
         val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
         var token: ByteArray? = null
         var generation: ByteArray? = null
+        var cancelled = false
         fun sessionCurrent(): Boolean = runCatching {
             val current = WalletPresentation.selectionSessionBytes()
             try { current.contentEquals(expectedSession) } finally { current.fill(0) }
         }.getOrDefault(false)
-        fun current() = nativeScope === scope && scope.owner.isCurrent && isForeground &&
+        fun current() = !cancelled && nativeScope === scope && scope.owner.isCurrent && isForeground &&
             android.os.SystemClock.elapsedRealtime() < deadline && runtimeNetworkState()["epoch"] == epoch
         fun finish(failure: Throwable?) {
             var terminal = failure
@@ -879,6 +886,16 @@ open class MainActivity : FlutterActivity() {
                     "The network could not be changed.", null)
             }
         }
+        scope.credential = try { credentialAdmission.admit(::current, {
+            cancelled = true
+            // The coordinator reports completion only after its exact credential
+            // worker and pending ACK drain. Pre-admission work observes current().
+            nativeVault.cancel { cleanup ->
+                if (cleanup.isFailure) finish(VaultFailure(VaultFailureCode.STORAGE))
+            }
+        }) } catch (failure: Exception) {
+            finish(failure); return
+        }
         probeExecutor.execute {
             val staged = runCatching {
                 if (!scope.owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -900,22 +917,42 @@ open class MainActivity : FlutterActivity() {
                 if (staged.isFailure) { finish(staged.exceptionOrNull()); return@runOnUiThread }
                 generation = staged.getOrNull()
                 if (!current()) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return@runOnUiThread }
-                val packet = NativeBridge.networkSwitchBegin(target.wire.toInt(), checkNotNull(generation))
-                val needsRead = try {
-                    val status = if (packet.size >= 4) java.nio.ByteBuffer.wrap(packet).int else -1
-                    if (packet.size != 40 || status != 0) {
-                        finish(VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
-                        return@runOnUiThread
+                fun beginSwitch() {
+                    if (!current()) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return }
+                    val packet = NativeBridge.networkSwitchBegin(target.wire.toInt(), checkNotNull(generation),
+                        if (target == VaultNetwork.TESTNET) checkNotNull(token) else ByteArray(0))
+                    val needsRead = try {
+                        val status = if (packet.size >= 4) java.nio.ByteBuffer.wrap(packet).int else -1
+                        if (packet.size != 40 || status != 0) {
+                            finish(VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
+                            return
+                        }
+                        token?.fill(0)
+                        token = packet.copyOfRange(4, 36)
+                        java.nio.ByteBuffer.wrap(packet, 36, 4).int
+                    } finally {
+                        packet.fill(0)
                     }
-                    token = packet.copyOfRange(4, 36)
-                    java.nio.ByteBuffer.wrap(packet, 36, 4).int
-                } finally {
-                    packet.fill(0)
+                    if (needsRead == 0) finish(null)
+                    else if (needsRead == 1) nativeVault.prepareNetworkEntry(checkNotNull(token)) {
+                        finish(it.exceptionOrNull())
+                    } else finish(VaultFailure(VaultFailureCode.NATIVE))
                 }
-                if (needsRead == 0) finish(null)
-                else if (needsRead == 1) nativeVault.prepareNetworkEntry(checkNotNull(token)) {
-                    finish(it.exceptionOrNull())
-                } else finish(VaultFailure(VaultFailureCode.NATIVE))
+                if (target != VaultNetwork.TESTNET) {
+                    beginSwitch()
+                    return@runOnUiThread
+                }
+                val authorization = NativeBridge.networkAuthorizationBegin(checkNotNull(generation))
+                try {
+                    if (authorization.size != 36 || java.nio.ByteBuffer.wrap(authorization).int != 0) {
+                        finish(VaultFailure(VaultFailureCode.NATIVE)); return@runOnUiThread
+                    }
+                    token = authorization.copyOfRange(4, 36)
+                } finally { authorization.fill(0) }
+                nativeVault.authorizeNetworkSwitch(checkNotNull(token), deadline) { outcome ->
+                    if (outcome.isFailure) finish(outcome.exceptionOrNull())
+                    else beginSwitch()
+                }
             }
         }
     }
@@ -2051,10 +2088,23 @@ open class MainActivity : FlutterActivity() {
     }
 
 
-    internal open fun handleFixtureChannelCall(
+    private fun handleNetworkChannelCall(
         call: MethodCall,
         result: MethodChannel.Result,
-    ): Boolean = false
+    ): Boolean {
+        if (call.method != "networkSwitch") return false
+        val args = call.arguments as? Map<*, *>
+        val target = (args?.get("target") as? Int)?.let { runCatching { VaultNetwork.fromWire(it) }.getOrNull() }
+        val session = PresentationRequest.session(args, setOf("version", "target", "session"))
+            ?.let(PresentationRequest::sessionBytes)
+        if (target == null || session == null || target == VaultNetwork.selected()) {
+            session?.fill(0)
+            result.error("invalid_argument", "Invalid network selection.", null)
+        } else {
+            switchNetwork(target, session, result)
+        }
+        return true
+    }
 
     private var homePresentationEffects: HomePresentationEffects? = null
     private var keyboardFrame: KeyboardFrame? = null
@@ -2202,7 +2252,7 @@ open class MainActivity : FlutterActivity() {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
-                if (handleFixtureChannelCall(call, result)) return@setMethodCallHandler
+                if (handleNetworkChannelCall(call, result)) return@setMethodCallHandler
                 if (handleWalletAvatar(call, result)) return@setMethodCallHandler
                 if (handleQrPreferenceCall(call, result)) return@setMethodCallHandler
                 if (call.method == "readVaultUnlockSettings") {

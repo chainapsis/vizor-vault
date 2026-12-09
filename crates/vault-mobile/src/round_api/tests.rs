@@ -2060,13 +2060,8 @@ fn install_one_time_testnet_selection() -> fixture_tests::InstalledSelection {
     let generation = [1; 32];
     // SAFETY: Public fixture generation and payload buffers remain readable
     // for each synchronous native call; activation uses the production flow.
-    let switch = unsafe {
-        crate::vault_network_switch_begin(
-            NetworkId::Testnet as u32,
-            generation.as_ptr(),
-            generation.len(),
-        )
-    };
+    let switch =
+        crate::network_api::begin_with_verified_fixture(NetworkId::Testnet as u32, &generation);
     assert_eq!(switch.status, VaultNativeStatus::Ok);
     assert_eq!(
         unsafe {

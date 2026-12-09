@@ -21,8 +21,8 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
-  final cancelled = throwsA(
-    isA<NativeFailure>().having((e) => e.code, 'code', 'vault_cancelled'),
+  final changed = throwsA(
+    isA<NativeFailure>().having((e) => e.code, 'code', 'vault_context_changed'),
   );
 
   test(
@@ -67,12 +67,17 @@ void main() {
       replacement,
       const WalletContextIdentity.unavailable(),
     ]) {
-      expect(() => call.unwrap({'context': receipt.fields}), cancelled);
+      expect(() => call.unwrap({'context': receipt.fields}), changed);
     }
     selected = replacement;
-    expect(() => call.unwrap({'context': hidden.fields}), cancelled);
+    expect(() => call.unwrap({'context': hidden.fields}), changed);
     selected = null;
-    expect(() => WalletContextCall(() => selected), cancelled);
+    expect(
+      () => WalletContextCall(() => selected),
+      throwsA(
+        isA<NativeFailure>().having((e) => e.code, 'code', 'vault_cancelled'),
+      ),
+    );
   });
 
   for (final receipt in [base, replacement]) {
@@ -99,21 +104,21 @@ void main() {
           selectedContext: () => hidden,
           credentialOperations: const TerminalCredentialRunner(),
         );
-        await expectLater(accounts.revealReceiveAddress(id), cancelled);
-        await expectLater(accounts.reveal(id), cancelled);
-        await expectLater(addresses.start(id), cancelled);
-        await expectLater(addresses.verify(id, id), cancelled);
+        await expectLater(accounts.revealReceiveAddress(id), changed);
+        await expectLater(accounts.reveal(id), changed);
+        await expectLater(addresses.start(id), changed);
+        await expectLater(addresses.verify(id, id), changed);
         await expectLater(
           scans.start(id, purpose: UnifiedScanPurpose.any),
-          cancelled,
+          changed,
         );
-        await expectLater(signing.start(id), cancelled);
+        await expectLater(signing.start(id), changed);
         await expectLater(
           signing.finish(
             id,
             SharedRoundBinding.fromNative({'reviewId': id, 'binding': id}),
           ),
-          cancelled,
+          changed,
         );
       },
     );
@@ -127,6 +132,6 @@ void main() {
     final read = client.verify(id, id);
     selected = replacement;
     pending.complete({'context': hidden.fields});
-    await expectLater(read, cancelled);
+    await expectLater(read, changed);
   });
 }

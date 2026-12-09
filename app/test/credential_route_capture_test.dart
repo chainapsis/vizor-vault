@@ -115,6 +115,18 @@ const _scenarios = [
   ),
   (name: 'account-pin', flow: 'account', purpose: 'authorize', method: 'pin'),
   (
+    name: 'testnet-pin',
+    flow: 'networkSwitch',
+    purpose: 'authorize',
+    method: 'pin',
+  ),
+  (
+    name: 'testnet-password',
+    flow: 'networkSwitch',
+    purpose: 'authorize',
+    method: 'password',
+  ),
+  (
     name: 'account-password',
     flow: 'account',
     purpose: 'authorize',
@@ -350,6 +362,12 @@ void main() {
                   );
                 }
                 await _paint(tester);
+                if (flow == CredentialFlow.networkSwitch) {
+                  expect(
+                    find.text('To turn on Testnet for Public fixture vault.'),
+                    findsOneWidget,
+                  );
+                }
                 if (variant == 'invalidFormat') {
                   tester.testTextInput.enterText('12345678');
                   await _paint(tester);

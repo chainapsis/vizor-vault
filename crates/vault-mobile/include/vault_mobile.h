@@ -52,12 +52,19 @@ typedef struct VaultNetworkSwitchResult {
   VaultNativeToken token;
   uint32_t requires_read;
 } VaultNetworkSwitchResult;
+typedef struct VaultNetworkAuthorizationResult {
+  uint32_t status;
+  VaultNativeToken token;
+} VaultNetworkAuthorizationResult;
 VaultNetworkStateResult vault_network_state(void);
 /* Native platform only, after confirmed empty custody and complete cleanup. */
 uint32_t vault_network_wallet_removed(void);
 uint32_t vault_network_bind_current(const uint8_t *generation, size_t len);
+VaultNetworkAuthorizationResult vault_network_authorization_begin(
+    const uint8_t *generation, size_t len);
 VaultNetworkSwitchResult vault_network_switch_begin(
-    uint32_t target, const uint8_t *generation, size_t len);
+    uint32_t target, const uint8_t *generation, size_t len,
+    const uint8_t *authorization, size_t authorization_len);
 uint32_t vault_network_switch_prepare(
     VaultNativeToken token, const uint8_t *payload, size_t len);
 uint32_t vault_network_switch_commit(VaultNativeToken token);

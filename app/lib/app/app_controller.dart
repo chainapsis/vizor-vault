@@ -408,7 +408,11 @@ class AppController extends ChangeNotifier {
        _vault =
            vaultService ??
            PlatformVaultClient(credentialOperations: credentialOperations),
-       _network = networkService ?? PlatformSignerNetworkClient(),
+       _network =
+           networkService ??
+           PlatformSignerNetworkClient(
+             credentialOperations: credentialOperations,
+           ),
        qrAutoClose = QrAutoCloseController(
          qrAutoCloseService ?? PlatformQrAutoCloseClient(),
        ),
@@ -864,6 +868,7 @@ class AppController extends ChangeNotifier {
         CredentialFlow.change ||
         CredentialFlow.biometricRemoval ||
         CredentialFlow.signingPolicy ||
+        CredentialFlow.networkSwitch ||
         CredentialFlow.removal => _operationPresentations[lease]?.ready,
       },
       accept: (result) {
@@ -1110,22 +1115,22 @@ class AppController extends ChangeNotifier {
 
   bool get networkBusy => _privateOwner.isKind(PrivateOperationKind.network);
   String? _networkOperationId;
+  bool networkSwitchFailed = false;
 
   bool get canSwitchNetwork =>
       _networkVerified &&
-      hasLockedVault &&
-      !busy &&
-      !accountNames.busy &&
+      canManageWallet &&
+      hasViewingContext &&
+      !hasPassphraseWallet &&
       !requests.hasOwner &&
-      !addresses.hasOwner &&
-      stage == AppStage.shell;
+      !unified.hasOwner;
 
   Future<String?> captureNetworkEdit() =>
       _network is PlatformSignerNetworkClient
       ? WalletSelectionController.capture()
       : Future.value(null);
 
-  /// Only native E2E fixtures request a network change from the application.
+  /// Selects one process network under the existing native activation owner.
   Future<void> switchNetwork(
     bool testnet, {
     String? session,
@@ -1141,6 +1146,7 @@ class AppController extends ChangeNotifier {
     final route = _state.stamp;
     final operation = newPrivateOperationId();
     _networkOperationId = operation;
+    networkSwitchFailed = false;
     _settingsNamePresentation = null;
     ++_inventoryEpoch;
     inventoryBusy = false;
@@ -1169,16 +1175,16 @@ class AppController extends ChangeNotifier {
       _establishedInventoryFault = false;
       _inventoryRequiresAuthentication = false;
       _expectedCreatedProfile = null;
-      _walletContext = WalletContextKind.unavailable;
       _setupCleanupFault = false;
       _privateOwner.resetCleanupFailure();
-      inventory = null;
       _clearUnifiedScanFailure();
       recoveryMessage = null;
       phraseMessage = null;
       passphraseMessage = null;
       _coldEntryAttempted = false;
       _networkVerified = true;
+      // The network owner still fences actions. Keep this same vault's public
+      // presentation until the target inventory/context is observed atomically.
       final observed = await _vault.inventory();
       if (_disposed || !_operationIsCurrent(lease) || route != _state.stamp) {
         return;
@@ -1201,6 +1207,9 @@ class AppController extends ChangeNotifier {
         _dispatch(AppEvent.storageFault);
       }
     } on NativeFailure catch (failure) {
+      if (!_disposed && _operationIsCurrent(lease)) {
+        networkSwitchFailed = failure.code != 'vault_cancelled';
+      }
       if (!_disposed &&
           _operationIsCurrent(lease) &&
           (committed ||
@@ -1213,6 +1222,8 @@ class AppController extends ChangeNotifier {
               }.contains(NativeFailureInfo(failure).kind))) {
         if (failure is NetworkActivationUncertain) {
           _networkVerified = false;
+        }
+        if (committed || failure is NetworkActivationUncertain) {
           inventory = null;
           _walletContext = WalletContextKind.unavailable;
           _invalidateAccountName();
@@ -1232,6 +1243,13 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
     if (!_disposed && hasLockedVault) {
+      // A cancelled biometric check can settle before its inactive OS prompt
+      // returns. Public metadata reads must wait for the same foreground vault.
+      final walletEpoch = _walletEntryEpoch;
+      if (!_active) await (_resume ??= Completer<void>()).future;
+      if (_disposed || walletEpoch != _walletEntryEpoch || !hasLockedVault) {
+        return;
+      }
       await _refreshWalletContext();
       await _loadPresentationForVerifiedVault();
     }
@@ -2358,6 +2376,7 @@ class AppController extends ChangeNotifier {
     accountMessage = null;
     phraseMessage = null;
     passphraseMessage = null;
+    networkSwitchFailed = false;
     retirementMessage = null;
     walletSecurityMessage = null;
     recoveryMessage = null;
@@ -3140,6 +3159,16 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> _refreshContextAfterRefusal() async {
+    _walletIdentity = const WalletContextIdentity.unavailable();
+    _walletContext = WalletContextKind.unavailable;
+    _clearHomePresentation();
+    if (_disposed || !_active) return;
+    notifyListeners();
+    await _refreshWalletContext();
+    if (!_disposed) notifyListeners();
+  }
+
   Future<void> openPassphraseWallet() => _changePassphraseWallet(close: false);
 
   Future<void> closePassphraseWallet() => _changePassphraseWallet(close: true);
@@ -3879,14 +3908,9 @@ class AppController extends ChangeNotifier {
           requests.phase == RequestPhase.permission ||
           addresses.phase == AddressPhase.permission);
 
+  // Vault entry uses Flutter input. Its pending native result cannot turn a
+  // real hidden/paused transition into a temporary native-modal cover.
   bool get _nativeModalOwnsPresentation =>
-      _inventoryAuthenticating ||
-      (_privateOwner.isKind(PrivateOperationKind.account) &&
-          _privateOwner.current!.phase == PrivateOperationPhase.nativeOwned &&
-          !_showReceiveAddress &&
-          _accountId != null &&
-          accountDisplay == null &&
-          _pendingAccountDisplay == null) ||
       // Native wallet-selection retirement remains authoritative for actual
       // background/lock. A full-screen native controller can hide or pause its
       // Flutter host without surrendering the operation it is presenting.
@@ -4456,6 +4480,14 @@ class AppController extends ChangeNotifier {
       _accountDisplayDeadline = deadline;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
+        if (const {
+          'vault_cancelled',
+          'vault_inactive',
+          'vault_context_changed',
+        }.contains(failure.code)) {
+          await _refreshContextAfterRefusal();
+          if (_disposed || epoch != _accountEpoch) return;
+        }
         if (NativeFailureInfo(failure).deferred) {
           accountMessage = null;
           return;
@@ -5340,6 +5372,13 @@ class AppController extends ChangeNotifier {
       } else if (outcome == PrivateCloseOutcome.released &&
           stage == AppStage.unifiedScan) {
         _unifiedScanFailureNotice = unified.terminalFailure;
+        if (const {
+          'cancelled',
+          'inactive',
+          'unavailable',
+        }.contains(unified.terminalFailure?.supportCode)) {
+          unawaited(_refreshContextAfterRefusal());
+        }
         if (_scanExitPresentationRoute != route) {
           _dispatch(AppEvent.closeUnifiedScan, from: route);
         }

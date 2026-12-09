@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -29,6 +30,7 @@ class HomeStatusContent extends StatelessWidget {
     this.scanBusy = false,
     this.scrollStorageKey,
     this.isHidden = false,
+    this.isTestnet = false,
     this.warning,
     this.admittedWithRisk = false,
     this.unavailable,
@@ -40,7 +42,7 @@ class HomeStatusContent extends StatelessWidget {
   final VoidCallback? onScan;
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
-  final bool isHidden;
+  final bool isHidden, isTestnet;
   final bool animateEntrance, scanBusy;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
@@ -172,11 +174,24 @@ class HomeStatusContent extends StatelessWidget {
                                       ),
                                     ],
                                   ),
-                                  if (isHidden)
-                                    const SizedBox(
-                                      height: 44,
+                                  if (isHidden || isTestnet)
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 44,
+                                      ),
                                       child: Center(
-                                        child: PassphraseWalletBadge(),
+                                        child: Wrap(
+                                          alignment: WrapAlignment.center,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          children: [
+                                            if (isTestnet) const TestnetBadge(),
+                                            if (isHidden)
+                                              const PassphraseWalletBadge(),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   if (showsWarning) ...[

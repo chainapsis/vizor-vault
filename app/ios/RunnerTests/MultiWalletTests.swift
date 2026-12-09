@@ -887,7 +887,7 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertNotEqual(premature.status, 0)
       XCTAssertNil(premature.response.data)
       vault_mobile_free(premature.response)
-      let authorized = try store.verifyAccountReveal(
+      let authorized = try store.verifySelectedOperation(
         pin: pin([1, 2, 3, 4, 5, 6]), lease: lease,
         selectedSession: try store.selectionSession(), policy: policy,
         deadline: IOSMonotonicClock.now() + 120, current: { true })
@@ -925,14 +925,14 @@ final class MultiWalletTests: XCTestCase {
     defer { _ = vault_custody_export_cancel(begun.lease) }
     let lease = withUnsafeBytes(of: begun.lease) { Data($0) }
     let before = try walletFiles.snapshot()
-    XCTAssertThrowsError(try store.verifyAccountReveal(
+    XCTAssertThrowsError(try store.verifySelectedOperation(
       pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
       policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { false })) {
       XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
     }
     XCTAssertEqual(try walletFiles.snapshot(), before)
     var observedCheckpoint = false
-    XCTAssertThrowsError(try store.verifyAccountReveal(
+    XCTAssertThrowsError(try store.verifySelectedOperation(
       pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
       policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: {
         if (try? walletFiles.snapshot().counter) != before.counter {
@@ -951,7 +951,7 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertNil(denied.response.data)
     vault_mobile_free(denied.response)
     XCTAssertEqual(vault_custody_export_cancel(begun.lease), 0)
-    let cancelled = try store.verifyAccountReveal(
+    let cancelled = try store.verifySelectedOperation(
       pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
       policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
     XCTAssertNotEqual(cancelled.outcome, .ok)
@@ -4885,8 +4885,26 @@ final class MultiWalletTests: XCTestCase {
       vault_network_bind_current($0.baseAddress, $0.count)
     }, 0)
     let target: UInt32 = vault_network_state().network == 1 ? 2 : 1
-    let pending = binding.withBytes {
-      vault_network_switch_begin(target, $0.baseAddress, $0.count)
+    var authorization = Data()
+    defer { authorization.resetBytes(in: authorization.startIndex..<authorization.endIndex) }
+    if target == 2 {
+      var challenge = binding.withBytes { vault_network_authorization_begin($0.baseAddress, $0.count) }
+      defer { withUnsafeMutableBytes(of: &challenge.token) { IOSSharedSpendBytes.erase($0) } }
+      XCTAssertEqual(challenge.status, 0)
+      authorization = withUnsafeBytes(of: challenge.token) { Data($0) }
+      let credential = IOSWalletPIN()
+      defer { credential.erase() }
+      [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = credential.append($0) }
+      let verified = try store.verifySelectedOperation(pin: credential, lease: authorization, purpose: .networkSwitch,
+        selectedSession: store.selectionSession(), policy: .credential,
+        deadline: IOSMonotonicClock.now() + 120, current: { true })
+      XCTAssertEqual(verified.outcome, .ok)
+    }
+    let pending = binding.withBytes { generation in
+      authorization.withUnsafeBytes { proof in
+        vault_network_switch_begin(target, generation.baseAddress, generation.count,
+          proof.isEmpty ? nil : proof.bindMemory(to: UInt8.self).baseAddress, proof.count)
+      }
     }
     XCTAssertEqual(pending.status, 0)
     let token = withUnsafeBytes(of: pending.token) { Data($0) }
