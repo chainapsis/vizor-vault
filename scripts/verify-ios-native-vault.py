@@ -85,7 +85,7 @@ SELECTED_PIN_TESTS = [
     "AppPrivacyCoverTests/testDuplicateProtectionCoalescesAndDetachedReadyCannotRelease()",
     "MultiWalletTests/testCurrentAttributesWithShortRootPreserveEmptyDocumentDuringObservation()",
     "MultiWalletTests/testOrphanObservationsAllowOnlySafeSetupConvergence()",
-    "MultiWalletTests/testRestoredCredentialBackResumesAdmissionWithoutAWalletStart()",
+    "MultiWalletTests/testRestoredCredentialBackResumesAdmission()",
     "CredentialChannelTests/testOneTokenCannotCompareTwiceAndOldTokenCannotSubmitToSuccessor()",
     "CredentialChannelTests/testWrongOperationAndTokenDoNotCancelOrCompareTheCurrentOwner()",
     "VaultTests/testSetupCreateCredentialsReturnDetachedPublicIntroductionBeforeWordReveal()",
