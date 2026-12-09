@@ -195,6 +195,11 @@ Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
 cover in place before the first Flutter frame. The one global privacy tuple,
 matching opaque app frame and native recheck control that cover. Ordinary
 unlock and same-vault credential changes add no new rendered-frame dependency.
+Successful foreground setup settlement likewise observes the opened state without
+retiring the selection or adding a logo plate while already uncovered. Android
+user Cancel/Back from a foreground scan may omit only that transient plate;
+preview removal, camera stop, revocation and exact hidden cleanup remain required.
+Interruption, expiry, background, screen lock and cleanup failure still protect immediately.
 An explicit foreground Lock retires wallet presentation immediately and may
 wait at most 100ms for a value-free, disabled opaque PIN frame. The existing
 Lock call may then carry `publicFramePainted: true`. Native omits only that

@@ -153,7 +153,8 @@ internal class AndroidVaultAddressScan(
     private val registerCamera: (String) -> Boolean,
     private val clearCamera: (String) -> Unit,
     private val cancelNative: (ByteArray) -> Int,
-    private val revoke: (String) -> Unit,
+    private val revoke: (String, Boolean) -> Unit,
+    private val protect: () -> Unit,
     private val selectedNetwork: () -> Int,
 ) {
     data class Adoption(val handle: String, val lifetime: AndroidQrLifetime)
@@ -235,11 +236,11 @@ internal class AndroidVaultAddressScan(
         }
     }
 
-    fun cancelAndDrain(id: String, completion: (Result<Unit>) -> Unit) {
+    fun cancelAndDrain(id: String, userCancelled: Boolean = false, completion: (Result<Unit>) -> Unit) {
         scheduler.requireMain(); val current = operation
         if (current == null) { completion(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(Unit)); return }
         if (current.id != id) { completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); return }
-        if (current.phase != Phase.RETIRING) retire(current, VaultFailureCode.CANCELLED)
+        retire(current, VaultFailureCode.CANCELLED, userCancelled)
         val cleanup = current.cleanup
         if (cleanup != null) completion(cleanup.map { Unit }) else current.cleanupWaiters.add(completion)
     }
@@ -315,13 +316,16 @@ internal class AndroidVaultAddressScan(
         val remaining = current.lifetime.remainingMilliseconds(scheduler.now()) ?: return
         current.timer = scheduler.timeout(remaining.toLong()) { if (operation === current) retire(current, VaultFailureCode.EXPIRED) }
     }
-    private fun retire(current: Operation, reason: VaultFailureCode) {
-        if (operation !== current || current.phase == Phase.RETIRING) return
+    private fun retire(current: Operation, reason: VaultFailureCode, userCancelled: Boolean = false) {
+        if (operation !== current) return
+        val userCancellation = userCancelled && !hasCleanupFault && current.lifetime.failure(scheduler.now()) == null
+        if (current.phase == Phase.RETIRING) { if (!userCancellation) protect(); return }
         current.phase = Phase.RETIRING; if (reason == VaultFailureCode.STORAGE) cleanupFault = true
         current.timer?.close(); current.result?.close(); current.result = null
-        if (runCatching { revoke(current.id) }.isFailure) cleanupFault = true
+        if (runCatching { revoke(current.id, userCancellation) }.isFailure) cleanupFault = true
         current.hex?.let { if (runCatching { clearCamera(it) }.isFailure) cleanupFault = true }
         current.handle?.let { if (runCatching { cancelNative(it) }.getOrNull() !in setOf(0, 2, 5)) cleanupFault = true }
+        if (cleanupFault) protect()
         coordinator.cancel { cleanup ->
             if (cleanup.isFailure) cleanupFault = true
             current.handle?.fill(0); current.handle = null; current.hex = null
@@ -329,6 +333,7 @@ internal class AndroidVaultAddressScan(
             val callback = current.completion; current.completion = null
             val failure = VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else reason)
             runCatching { callback?.invoke(Result.failure(failure)) }
+            if (hasCleanupFault) protect()
             current.cleanup = if (hasCleanupFault) Result.failure(failure) else Result.success(true)
             current.cleanupWaiters.toList().also { current.cleanupWaiters.clear() }.forEach { waiter -> runCatching { waiter(checkNotNull(current.cleanup).map { Unit }) } }
             finishAcknowledged(current)
