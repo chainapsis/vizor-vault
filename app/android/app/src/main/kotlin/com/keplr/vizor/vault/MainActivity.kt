@@ -2934,7 +2934,7 @@ open class MainActivity : FlutterActivity() {
         if (!preserveNativeVault) {
             if (stopped) nativeVault.stop() else nativeVault.pause()
         }
-        cameraAdmissions.invalidate()?.invoke()
+        if (!unifiedScans.hasOwner) cameraAdmissions.invalidate()?.invoke()
         if (!ownedReview && !preserveNativeVault) resetNativeSession()
     }
 
