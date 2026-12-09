@@ -5,7 +5,7 @@ import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test
 
-private class UnifiedScheduler : VaultScheduler {
+internal class UnifiedScheduler(private val queuedMain: Boolean = false) : VaultScheduler {
     private val mainThread = Thread.currentThread()
     private val mains = ArrayDeque<() -> Unit>()
     var clock = 10L
@@ -13,7 +13,7 @@ private class UnifiedScheduler : VaultScheduler {
     override fun now() = clock
     override fun requireMain() { check(Thread.currentThread() === mainThread) }
     override fun worker(body: () -> Unit) = body()
-    override fun main(body: () -> Unit) { if (Thread.currentThread() === mainThread) body() else mains.addLast(body) }
+    override fun main(body: () -> Unit) { if (!queuedMain && Thread.currentThread() === mainThread) body() else mains.addLast(body) }
     fun drain() { requireMain(); while (mains.isNotEmpty()) mains.removeFirst()() }
     override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable {
         val closed = booleanArrayOf(false)
@@ -121,13 +121,13 @@ class UnifiedScanCoordinatorTest {
         assertEquals(1, f.rootReleases)
     }
 
-    private class Fixture(val timed: Boolean = false, var ready: Boolean = false, val withCapture: Boolean = true,
-        val registrationElapsed: Long = 0) {
+    internal class Fixture(val timed: Boolean = false, var ready: Boolean = false, val withCapture: Boolean = true,
+        val registrationElapsed: Long = 0, queuedMain: Boolean = false) {
         val revocations = mutableListOf<Boolean>()
         val targetCancelOrigins = mutableListOf<Boolean>()
         var protections = 0
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
-        val scheduler = UnifiedScheduler()
+        val scheduler = UnifiedScheduler(queuedMain)
         var awake = false
         val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, scheduler)
         val keepAwake = AndroidRequestKeepAwakeController(idle)
