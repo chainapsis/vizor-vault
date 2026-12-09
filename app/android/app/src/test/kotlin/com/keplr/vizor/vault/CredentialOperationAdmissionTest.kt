@@ -60,6 +60,18 @@ class CredentialOperationAdmissionTest {
         assertEquals(1, reply.calls)
     }
 
+    @Test fun confirmedBiometricRetirementIsReportedOnlyWithSuccessfulCompletion() {
+        for (status in listOf("opened", "cancelled")) {
+            val reply = Reply()
+            val start = CredentialOperationAdmission(operation, registry(), reply)
+            start.admit({ true }, {}).recordBiometricEnrollmentRetired()
+            start.success(mapOf("version" to 1, "status" to status))
+            val result = (reply.value as Map<*, *>)["result"] as Map<*, *>
+            assertEquals(status == "opened", result["biometricEnrollmentRetired"])
+            assertEquals(if (status == "opened") "completed" else "cancelled", result["outcome"])
+        }
+    }
+
     @Test fun aPrivacyPublicationFailureCannotStrandTheAlreadySettledNativeFailure() {
         val reply = Reply()
         val start = CredentialOperationAdmission(operation, registry(), reply,

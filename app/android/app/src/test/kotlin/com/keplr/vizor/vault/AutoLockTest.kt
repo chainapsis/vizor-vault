@@ -52,6 +52,19 @@ class AutoLockTest {
         }
     }
 
+    @Test fun backgroundGraceRetainsSelectionButNeverAdmitsPrivateWork() {
+        val f = Fixture(60)
+        assertTrue(f.owner.checkBeforeAdmission())
+        f.background()
+        f.clock.time = 1
+        assertFalse(f.owner.checkBeforeAdmission())
+        assertEquals(0, f.fences)
+        assertEquals(0, f.locks)
+        f.owner.start(f.activity)
+        assertTrue(f.owner.checkBeforeAdmission())
+        assertEquals(0, f.fences)
+    }
+
     @Test fun immediateAndUnavailablePreferencesNeverGrantGrace() {
         for (bad in listOf(false, true)) {
             val f = Fixture(0); f.unreadable = bad; f.background()
@@ -196,15 +209,25 @@ class AutoLockTest {
         assertThrows(VaultPresentationStorageException::class.java) { store.readAutoLockDelay() }
     }
 
-    @Test fun aFailedNativePreferenceWriteStaysFailClosedUntilAnExplicitSuccessfulWrite() {
+    @Test fun aFailedNativePreferenceWriteDoesNotPoisonTheNextRead() {
         val valid = AndroidVaultPresentationStore(temporary.newFolder("valid").toPath())
         val invalid = AndroidVaultPresentationStore(temporary.newFile("not-a-directory").toPath())
         try {
             assertThrows(VaultPresentationStorageException::class.java) { AndroidAutoLock.write(invalid, 60) }
-            assertThrows(VaultPresentationStorageException::class.java) { AndroidAutoLock.read(valid) }
+            assertEquals(30, AndroidAutoLock.read(valid))
             assertEquals(0, AndroidAutoLock.write(valid, 0))
             assertEquals(0, AndroidAutoLock.read(valid))
         } finally { AndroidAutoLock.write(valid, 30) }
+    }
+
+    @Test fun repairedAutoLockFileIsReadAgainWithoutASettingsWrite() {
+        val directory = temporary.newFolder("retry-read").toPath()
+        val store = AndroidVaultPresentationStore(directory)
+        val record = directory.resolve("auto-lock.v1")
+        Files.write(record, byteArrayOf(1, 2, 3))
+        assertThrows(VaultPresentationStorageException::class.java) { AndroidAutoLock.read(store) }
+        Files.delete(record)
+        assertEquals(30, AndroidAutoLock.read(store))
     }
 
     private class Reply : MethodChannel.Result {
