@@ -7,6 +7,7 @@ use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, AttemptReservation, Clock, CommittedDocument, MultiWalletError,
     Passcode, PasscodeChange, PendingWrite, PreparedAddition, RootRecord, SelectedWallet,
     SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, is_setup_month,
+    is_valid_wallet_name,
 };
 use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletAction};
 
@@ -1538,7 +1539,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 let [avatar] = f[7] else {
                     return Err(MultiWalletError::InvalidInput);
                 };
-                if name.len() > 128 || name.chars().any(char::is_control) || *avatar > 15 {
+                if !is_valid_wallet_name(name) || *avatar > 15 {
                     return Err(MultiWalletError::InvalidInput);
                 }
                 let replacement =
@@ -1924,7 +1925,25 @@ mod tests {
         let after_hidden = call(11, [&[]; 8]).extra;
         assert_eq!(&after_hidden[..131], &original[..131]);
 
-        let renamed = b"Renamed public fixture";
+        for rejected in ["line\nbreak", " padded", "e\u{301}", "left\u{202E}right"] {
+            let refused = call(
+                12,
+                [
+                    &root,
+                    &added.doc,
+                    &added.counter,
+                    &[],
+                    rejected.as_bytes(),
+                    &clock(),
+                    &call(15, [&[]; 8]).extra,
+                    &[avatar],
+                ],
+            );
+            assert_eq!(refused.code, INVALID, "{rejected:?}");
+        }
+        // One rule on both platforms: emoji, variation selectors and Thai marks.
+        let renamed_name = "Renamed \u{1F600}\u{2764}\u{FE0F} \u{0E2A}\u{0E27}\u{0E31}";
+        let renamed = renamed_name.as_bytes();
         let staged = call(
             12,
             [
@@ -1957,7 +1976,7 @@ mod tests {
         let shown = call(11, [&[]; 8]).extra;
         assert_eq!(
             presentation_name_avatar(&shown),
-            ("Renamed public fixture".to_owned(), avatar)
+            (renamed_name.to_owned(), avatar)
         );
 
         call(6, [&[]; 8]);
@@ -1965,7 +1984,7 @@ mod tests {
         assert_eq!(unlocked.code, OK);
         assert_eq!(
             presentation_name_avatar(&call(11, [&[]; 8]).extra),
-            ("Renamed public fixture".to_owned(), avatar)
+            (renamed_name.to_owned(), avatar)
         );
         call(6, [&[]; 8]);
     }

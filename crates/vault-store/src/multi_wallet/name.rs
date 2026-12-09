@@ -1,0 +1,114 @@
+//! The single vault-name rule. Native code checks only transport bounds.
+
+/// UTF-8 bytes in the fixed slot name field.
+pub const WALLET_NAME_MAX_BYTES: usize = 128;
+/// Unicode scalar values, the same cap the Flutter editor applies.
+pub const WALLET_NAME_MAX_CHARS: usize = 48;
+
+/// Unicode 16.0 general category Cf, generated from the UCD. ZWJ (U+200D)
+/// is allowed separately for emoji sequences. Marks, including variation
+/// selectors, are not format characters.
+const FORMAT: &[(u32, u32)] = &[
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+];
+
+/// Empty selects the default name. Otherwise the name is NFC, has no leading
+/// or trailing whitespace and contains no control, format (except ZWJ), line
+/// or paragraph separator, private-use or noncharacter scalar.
+pub fn is_valid_wallet_name(name: &str) -> bool {
+    name.is_empty()
+        || (name.len() <= WALLET_NAME_MAX_BYTES
+            && name.chars().count() <= WALLET_NAME_MAX_CHARS
+            && name.trim() == name
+            && unicode_normalization::is_nfc(name)
+            && !name.chars().any(hidden))
+}
+
+fn hidden(c: char) -> bool {
+    let v = u32::from(c);
+    c.is_control()
+        || (c != '\u{200D}' && FORMAT.iter().any(|&(lo, hi)| (lo..=hi).contains(&v)))
+        || matches!(c, '\u{2028}' | '\u{2029}')
+        || matches!(v, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)
+        || matches!(v, 0xFDD0..=0xFDEF)
+        || v & 0xFFFE == 0xFFFE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_emoji_marks_and_complex_scripts_on_every_platform() {
+        for name in [
+            "",
+            "Vault One",
+            "\u{2764}\u{FE0F}",
+            "\u{2764}\u{FE0E} text",
+            "\u{1F600}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",
+            "\u{1F44D}\u{1F3FD}",
+            "\u{1F1F0}\u{1F1F7}",
+            "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}",
+            "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947}",
+            "\u{D55C}\u{AE00} \u{C9C0}\u{AC11}",
+            "caf\u{00E9}",
+            &"a".repeat(WALLET_NAME_MAX_CHARS),
+            &"\u{AC00}".repeat(WALLET_NAME_MAX_BYTES / 3),
+        ] {
+            assert!(is_valid_wallet_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_hidden_unnormalized_padded_and_overlong_names() {
+        for name in [
+            " padded",
+            "padded ",
+            "\u{3000}",
+            "line\nbreak",
+            "tab\tname",
+            "nul\u{0}",
+            "del\u{7F}",
+            "c1\u{85}",
+            "left\u{202E}right",
+            "mark\u{200E}",
+            "zero\u{200B}width",
+            "soft\u{00AD}hyphen",
+            "bom\u{FEFF}",
+            "tag\u{E0041}",
+            "line\u{2028}sep",
+            "para\u{2029}sep",
+            "private\u{E000}",
+            "plane\u{F0000}",
+            "non\u{FDD0}char",
+            "non\u{FFFE}char",
+            "e\u{0301}",
+            &"a".repeat(WALLET_NAME_MAX_CHARS + 1),
+            &"\u{AC00}".repeat(WALLET_NAME_MAX_BYTES / 3 + 1),
+            &"\u{1F600}".repeat(WALLET_NAME_MAX_BYTES / 4 + 1),
+        ] {
+            assert!(!is_valid_wallet_name(name), "{name:?}");
+        }
+    }
+}

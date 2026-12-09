@@ -35,6 +35,14 @@ is public. The unauthenticated empty/nonempty startup hint may choose Welcome or
 credential entry under the native owner; it never authorizes Home,
 initialization or overwrite.
 
+A vault name has one rule, owned by `vault-store` and applied to every slot
+write and read on both platforms. Empty selects the default name. Otherwise it
+is NFC, at most 128 UTF-8 bytes and 48 Unicode scalars, has no leading or
+trailing whitespace, and contains no control, format (except ZWJ U+200D),
+line or paragraph separator, private-use or noncharacter scalar. Emoji,
+variation selectors and combining marks are allowed. Native code checks only
+the transport bounds; a refused name reaches Flutter as `vault_invalid_input`.
+
 Each vault has one native credential:
 
 - A PIN is exactly six ASCII digits, including leading zeroes.

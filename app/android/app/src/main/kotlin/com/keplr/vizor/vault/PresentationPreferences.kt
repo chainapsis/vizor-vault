@@ -3,6 +3,9 @@ package com.keplr.vizor.vault
 import android.view.Window
 import android.view.WindowManager
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -11,27 +14,21 @@ import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.text.Normalizer
 import java.time.Clock
 import java.time.YearMonth
 
+/** Transport bounds only. Rust's vault-name rule (SECURITY.md) judges the content. */
 internal object VaultAccountName {
     const val MAX_UTF8_BYTES = 128
 
-    fun canonical(value: String): String? {
-        if (value.isEmpty()) return ""
-        if (value != value.trim() || value.isBlank()) return null
-        val normalized = Normalizer.normalize(value, Normalizer.Form.NFC)
-        if (normalized != value || value.toByteArray(StandardCharsets.UTF_8).size > MAX_UTF8_BYTES) return null
-        if (value.any(::isUnsafe)) return null
-        return value
-    }
-
-    private fun isUnsafe(character: Char): Boolean = when (Character.getType(character)) {
-        Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.LINE_SEPARATOR.toInt(),
-        Character.PARAGRAPH_SEPARATOR.toInt(), Character.SURROGATE.toInt(),
-        Character.PRIVATE_USE.toInt(), Character.UNASSIGNED.toInt() -> true
-        else -> false
+    fun withinTransportBounds(value: String): String? {
+        val encoded = try {
+            StandardCharsets.UTF_8.newEncoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .encode(CharBuffer.wrap(value))
+        } catch (_: CharacterCodingException) { return null }
+        return value.takeIf { encoded.remaining() <= MAX_UTF8_BYTES }
     }
 }
 
@@ -61,7 +58,7 @@ internal object PresentationRequest {
         if ((source.keys != setOf("version", "name", "session") &&
              source.keys != setOf("version", "name", "session", "avatar")) ||
             source["version"] !is Int || source["version"] != 2) return null
-        val name = (source["name"] as? String)?.let(VaultAccountName::canonical) ?: return null
+        val name = (source["name"] as? String)?.let(VaultAccountName::withinTransportBounds) ?: return null
         val session = (source["session"] as? String)?.takeIf(sessionPattern::matches) ?: return null
         val avatar = if (source.containsKey("avatar")) {
             VaultAvatarId.parse(source["avatar"] as? String ?: return null) ?: return null
