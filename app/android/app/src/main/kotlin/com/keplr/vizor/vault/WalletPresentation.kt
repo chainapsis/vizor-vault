@@ -41,7 +41,6 @@ internal class WalletPresentation(
             val name = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(bytes, 2, length)).toString()
-            if (VaultAccountName.canonical(name) == null) throw VaultFailure(VaultFailureCode.CORRUPT)
             val avatar = bytes[130].toInt()
 
             val origin = bytes[132].toInt()

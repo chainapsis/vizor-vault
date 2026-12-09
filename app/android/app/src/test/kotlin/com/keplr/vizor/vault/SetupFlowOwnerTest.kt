@@ -64,6 +64,26 @@ class SetupFlowOwnerTest {
         assertEquals("vault_recovery_interrupted", replies.last()["code"])
     }
 
+    @Test fun setBackReportsTheLastAdmittedMethodAndBiometricChoice() {
+        val owner = owner()
+        assertEquals("pin", owner.snapshot()["method"])
+        assertEquals(false, owner.snapshot()["useBiometrics"])
+        val replies = mutableListOf<Map<String, Any>>()
+        owner.continueFlow(SetupFlowRequest(id, owner.generation, 1,
+            method = WalletCredentialMethod.PASSWORD, useBiometrics = true), replies::add)
+        owner.returnToSetupChoice()
+        val choice = replies.single()
+        assertEquals("lockChoice", choice["phase"])
+        assertEquals("password", choice["method"])
+        assertEquals(true, choice["useBiometrics"])
+        assertEquals(choice, owner.snapshot())
+        owner.continueFlow(SetupFlowRequest(id, owner.generation, 3,
+            method = WalletCredentialMethod.PIN, useBiometrics = false), replies::add)
+        owner.returnToSetupChoice()
+        assertEquals("pin", replies.last()["method"])
+        assertEquals(false, replies.last()["useBiometrics"])
+    }
+
     @Test fun restorePublishesOnlyInputAndRetainsExactTerminationOwnership() {
         val owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, {}, mode = AndroidRecoverySession.Mode.RESTORE)

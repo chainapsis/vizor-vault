@@ -112,7 +112,6 @@ struct IOSWalletPresentation: Equatable {
     guard nameCount <= IOSVaultAccountName.maxUTF8Bytes,
           bytes[(2 + nameCount)..<130].allSatisfy({ $0 == 0 }),
           let decoded = String(bytes: bytes[2..<(2 + nameCount)], encoding: .utf8),
-          IOSVaultAccountName.canonical(decoded) == decoded,
           (0...15).contains(bytes[130]), bytes[131] <= 1,
           bytes[132] <= 2, bytes[133] <= 1 else {
       throw IOSVaultFailure.corrupt
@@ -2000,7 +1999,7 @@ final class IOSMultiWalletStore {
     expectedSession: IOSWalletSelectionSession,
     current: @escaping () -> Bool
   ) throws -> IOSWalletPresentation {
-    guard IOSVaultAccountName.canonical(name) == name, (0...15).contains(avatar), current() else {
+    guard IOSVaultAccountName.withinTransportBounds(name) != nil, (0...15).contains(avatar), current() else {
       throw IOSVaultFailure.invalidInput
     }
     guard try selectionSession() == expectedSession else { throw IOSVaultFailure.cancelled }
@@ -2033,6 +2032,8 @@ final class IOSMultiWalletStore {
           }
         }
         defer { prepared.close() }
+        // Rust owns the vault-name rule; its refusal is input, not storage.
+        if prepared.outcome == IOSWalletOutcome.invalid.rawValue { throw IOSVaultFailure.invalidInput }
         guard prepared.outcome == IOSWalletOutcome.pending.rawValue, prepared.hasToken,
               prepared.counter.count == IOSWalletFiles.counterBytes,
               prepared.document.count == IOSWalletFiles.documentBytes else {

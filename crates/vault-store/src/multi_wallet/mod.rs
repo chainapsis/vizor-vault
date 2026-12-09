@@ -5,10 +5,12 @@
 //! publishing its ciphertext and acknowledging durability are platform responsibilities.
 
 mod attempts;
+mod name;
 mod security_log;
 pub use attempts::{
     Attempt, AttemptBudget, AttemptKind, AttemptReservation, Clock, DELAYS_MS, FAILURE_DECAY_MS,
 };
+pub use name::{WALLET_NAME_MAX_BYTES, WALLET_NAME_MAX_CHARS, is_valid_wallet_name};
 
 use argon2::{Algorithm, Argon2, AssociatedData, Block, ParamsBuilder, Version};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, Tag, aead::AeadInOut};
@@ -238,7 +240,7 @@ impl WalletPlaintext {
         name: &str,
         avatar: u8,
     ) -> Result<Self, MultiWalletError> {
-        if name.len() > 128 || name.chars().any(char::is_control) || avatar > 15 {
+        if !is_valid_wallet_name(name) || avatar > 15 {
             return Err(MultiWalletError::InvalidDocument);
         }
         let mut value = Self(zero_box());
@@ -286,7 +288,7 @@ impl WalletPlaintext {
         std::str::from_utf8(&self.0[34..34 + len]).expect("validated wallet name")
     }
     fn set_presentation(&mut self, name: &str, avatar: u8) -> Result<(), MultiWalletError> {
-        if name.len() > 128 || name.chars().any(char::is_control) || avatar > 15 {
+        if !is_valid_wallet_name(name) || avatar > 15 {
             return Err(MultiWalletError::InvalidDocument);
         }
         self.0[32..162].fill(0);
@@ -328,7 +330,7 @@ impl WalletPlaintext {
             return Err(MultiWalletError::InvalidDocument);
         }
         let len = u16::from_be_bytes([bytes[32], bytes[33]]) as usize;
-        if len > 128
+        if len > WALLET_NAME_MAX_BYTES
             || bytes[34 + len..162].iter().any(|b| *b != 0)
             || bytes[162] > 15
             || bytes[163] != 1
@@ -340,7 +342,7 @@ impl WalletPlaintext {
         }
         let name = std::str::from_utf8(&bytes[34..34 + len])
             .map_err(|_| MultiWalletError::InvalidDocument)?;
-        if name.chars().any(char::is_control) {
+        if !is_valid_wallet_name(name) {
             return Err(MultiWalletError::InvalidDocument);
         }
         let mut value = Self(zero_box());

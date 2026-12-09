@@ -1305,6 +1305,21 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun rustNameRefusalIsInvalidInputWithoutADocumentCommit() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val session = fixture.wallet.selectionSession.copyOf()
+        val document = fixture.files.document()!!.copyOf()
+        fixture.wallet.presentationRefusal = 8
+
+        expect(VaultFailureCode.INVALID_INPUT) {
+            fixture.finishRead(fixture.store.preparePresentation(" padded".encodeToByteArray(), 3, session))
+        }
+
+        assertArrayEquals(document, fixture.files.document())
+        fixture.close()
+    }
+
     @Test fun lockAndSameSlotReopenEpochChangeRejectsPresentationBeforeDurableCommit() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -1583,6 +1598,7 @@ class AndroidMultiWalletStoreTest {
         var selectionSessionOutcome = 0
         val selectionSession = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
         var afterPresentationPrepare: (() -> Unit)? = null
+        var presentationRefusal: Int? = null
         var requireProofForCancel = false
         val selectedReadNetworkTokens = mutableListOf<ByteArray>()
         var selectedAuthorizationReservations = 0
@@ -1677,6 +1693,7 @@ class AndroidMultiWalletStoreTest {
                 lastPresentationClock?.fill(0)
                 lastPresentationClock = supplied[5].copyOf()
                 if (!supplied[6].contentEquals(selectionSession)) reply(outcome = 6)
+                else if (presentationRefusal != null) reply(outcome = presentationRefusal!!)
                 else {
                     busy = true
                     generation++

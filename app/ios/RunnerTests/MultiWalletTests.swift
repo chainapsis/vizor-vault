@@ -2607,6 +2607,31 @@ final class MultiWalletTests: XCTestCase {
       "A protected read may normalize an unreadable counter but must not invent a checkpoint")
   }
 
+  func testRustVaultNameRuleIsTheOnlyJudgeAndRefusesAsInput() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-name-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = IOSMultiWalletStore(
+      files: files(directory),
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()))
+    try store.prepareEmptyStore()
+    assertOK(try addPublicWallet(to: store, pin: pin([1, 2, 3, 4, 5, 6]), origin: 2))
+    for rejected in ["line\nbreak", " padded", "e\u{0301}", "left\u{202E}right"] {
+      XCTAssertThrowsError(try store.updateSelectedPresentation(
+        name: rejected, avatar: 3, expectedSession: try store.selectionSession(),
+        current: { true }), rejected) { XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput) }
+    }
+    for accepted in ["\u{2764}\u{FE0F}", "\u{1F600}", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}"] {
+      let saved = try store.updateSelectedPresentation(
+        name: accepted, avatar: 3, expectedSession: try store.selectionSession(),
+        current: { true })
+      XCTAssertEqual(saved.name, accepted)
+      XCTAssertEqual(try store.selectedPresentation().name, accepted)
+    }
+  }
+
   func testCounterTempFailureDoesNotLatchSharedWriterUncertainty() throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("multi-wallet-reconcile-\(UUID().uuidString)", isDirectory: true)
