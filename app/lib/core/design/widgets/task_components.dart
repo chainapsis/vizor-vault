@@ -413,7 +413,7 @@ class VaultSupportDetails extends StatelessWidget {
         child: Builder(
           builder: (sheetContext) {
             onRouteChanged?.call(ModalRoute.of<void>(sheetContext));
-            return details;
+            return VaultSupportSection(details: details);
           },
         ),
       );
@@ -446,6 +446,22 @@ class VaultSupportDetails extends StatelessWidget {
           const Icon(VaultIcons.chevronRight, size: 18),
         ],
       ),
+    ),
+  );
+}
+
+/// Public support lines shared by a support sheet and an existing Details sheet.
+class VaultSupportSection extends StatelessWidget {
+  const VaultSupportSection({super.key, required this.details});
+
+  final Widget details;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    child: DefaultTextStyle.merge(
+      style: const TextStyle(fontSize: 16, height: 22 / 16),
+      child: details,
     ),
   );
 }
