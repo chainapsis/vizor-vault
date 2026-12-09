@@ -978,6 +978,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   var testRecoveryAdmissionHasFault: Bool { recoveryAdmission.hasFault }
+  var testRecoveryAdmissionIsBusy: Bool { recoveryAdmission.isBusy }
   var testRecoveryOwner: IOSRecoveryOwner? { recoveryPresenter }
 
   func testBeginRestoredMultiWalletRecovery(
@@ -2689,11 +2690,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     allScenesBackground = Self.allScenesBackground
     #endif
     guard allScenesBackground else { return }
-    holdBackgroundRetirement()
     // Failure is strict immediate lock, never a silently restored grace default.
     let delay = Result { try readAutoLockDelay() }
     autoLock.didEnterBackground(delaySeconds: (try? delay.get()) ?? 0) { self.retireSensitiveState() }
     if case .failure = delay { autoLock.lockImmediately() }
+    // Retirement has enqueued its cleanup; the drain check queues behind it.
+    holdBackgroundRetirement()
   }
 
   /// Background retirement hands Rust cleanup and Lock to async workers. Ask
@@ -2714,9 +2716,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     observeBackgroundRetirementDrain()
   }
 
+  /// Every owner retired above stays pending until its exact cleanup receipt.
   private var backgroundRetirementPending: Bool {
     multiWalletBackgroundLockAttemptInFlight || walletAttempt != nil ||
-      walletPasscodeChange != nil || biometricSettings != nil || vault.isBusy
+      walletPasscodeChange != nil || biometricSettings != nil || vault.isBusy ||
+      recoveryAdmission.isBusy || setupFlow?.isTerminal == false ||
+      phraseAdmission.isBusy || passphraseAdmission.isBusy ||
+      signingRounds.hasOwner || addressScans.hasOwner || unifiedScans.hasOwner
   }
 
   /// Each check first drains work already queued on the Rust worker.

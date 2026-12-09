@@ -2279,6 +2279,74 @@ final class VaultTests: XCTestCase {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, quizReadFailure: .native)
   }
 
+  func testGraceBackgroundTaskWaitsForBlockedSetupRecoveryCleanupReceipt() throws {
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, messenger)
+    defer { onMain { context.close() } }
+    let presenter = context.root
+    let preferences = FileManager.default.temporaryDirectory
+      .appendingPathComponent("grace-recovery-task-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: preferences) }
+    let id = String(repeating: "d", count: 64)
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", ["version": 1, "id": id,
+      "mode": "create", "profile": "ios-keychain-device-passcode"]) as? [String: Any])
+    let owner: [String: Any] = ["version": 1, "id": id, "generation": try XCTUnwrap(begun["generation"])]
+    let introduction = expectation(description: "setup reaches its retained recovery owner")
+    onMain {
+      messenger.call("continueSetupFlow", arguments: owner.merging([
+        "revision": 1, "method": "pin", "useBiometrics": false,
+      ]) { _, new in new }) { _ in introduction.fulfill() }
+    }
+    waitForWalletPIN(in: presenter)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
+    let confirming = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
+    }, evaluatedWith: presenter)
+    wait(for: [confirming], timeout: 8)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
+    wait(for: [introduction], timeout: 12)
+    XCTAssertTrue(onMainValue { bridge.testRecoveryAdmissionIsBusy })
+
+    var ends = 0
+    var recoveryBusyAtEnd: Bool?
+    let taskEnded = expectation(description: "background task ends after the recovery receipt")
+    let workerHeld = expectation(description: "recovery cleanup worker is blocked")
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    try onMain {
+      let store = IOSVaultPresentationStore(directory: preferences)
+      try store.writeAutoLockDelay(30)
+      bridge.testAutoLockStore = store
+      bridge.testProtectedDataAvailable = { true }
+      bridge.testAllScenesBackground = { true }
+      bridge.testBeginBackgroundTask = { _ in UIBackgroundTaskIdentifier(rawValue: 43) }
+      bridge.testEndBackgroundTask = { _ in
+        ends += 1
+        recoveryBusyAtEnd = bridge.testRecoveryAdmissionIsBusy
+        taskEnded.fulfill()
+      }
+      // Hold the shared Rust worker so recovery cleanup queues behind it.
+      bridge.testEnqueueRustWork { workerHeld.fulfill(); _ = release.wait(timeout: .now() + 8) }
+      bridge.didEnterBackground()
+    }
+    wait(for: [workerHeld], timeout: 2)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    XCTAssertEqual(ends, 0, "Grace has no Lock in flight; the blocked recovery cleanup holds the task")
+    release.signal()
+    wait(for: [taskEnded], timeout: 8)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    XCTAssertEqual(ends, 1)
+    XCTAssertEqual(recoveryBusyAtEnd, false, "The task ends only after the recovery owner's receipt")
+    onMain { bridge.didBecomeActive() }
+  }
+
   private func checkSetupCreatePublicIntroduction(interruptBackup: Bool, captureWords: Bool = false,
                                                 quizInterruption: String? = nil,
                                                 quizReadFailure: IOSVaultFailure? = nil) throws {
