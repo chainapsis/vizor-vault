@@ -354,7 +354,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var walletPasscodeChange: IOSWalletPasscodeChangeFlow?
   private var walletPasscodeChangeRequestId: String?
   private var walletPasscodeChangeReply: ((Result<Void, IOSVaultFailure>) -> Void)?
-  private var completedPasscodeChangeParents: [String] = []
+  private var completedPasscodeChangeParents: [(id: String, expired: Bool)] = []
   private var credentialChannel: IOSCredentialChannel?
   private var credentialPrompt: IOSCredentialPrompt?
   private var credentialMessenger: FlutterBinaryMessenger?
@@ -978,6 +978,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   var testRecoveryAdmissionHasFault: Bool { recoveryAdmission.hasFault }
+  var testRecoveryAdmissionIsBusy: Bool { recoveryAdmission.isBusy }
   var testRecoveryOwner: IOSRecoveryOwner? { recoveryPresenter }
 
   func testBeginRestoredMultiWalletRecovery(
@@ -1711,7 +1712,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       catch { flow.failSetAdvance((error as? IOSVaultFailure) ?? .storage) }
       return
     }
-    guard !completedPasscodeChangeParents.contains(requestId) else { completion(.failure(.cancelled)); return }
+    if let completed = completedPasscodeChangeParents.first(where: { $0.id == requestId }) {
+      completion(.failure(completed.expired ? .expired : .cancelled)); return
+    }
     guard walletAttempt == nil, walletPasscodeChange == nil,
           !credentialOperations.hasPrivateWork,
           lifecycleGate.ticketIfActive() != nil,
@@ -1774,7 +1777,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       let reply = self.walletPasscodeChangeReply
       self.walletPasscodeChangeReply = nil
-      self.completedPasscodeChangeParents.append(requestId)
+      var expired = false
+      if case .failure(.expired) = outcome { expired = true }
+      self.completedPasscodeChangeParents.append((requestId, expired))
       if self.completedPasscodeChangeParents.count > 8 { self.completedPasscodeChangeParents.removeFirst() }
       use.close(); owner.close(); reply?(outcome)
     }
@@ -2695,11 +2700,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     allScenesBackground = Self.allScenesBackground
     #endif
     guard allScenesBackground else { return }
-    holdBackgroundRetirement()
     // Failure is strict immediate lock, never a silently restored grace default.
     let delay = Result { try readAutoLockDelay() }
     autoLock.didEnterBackground(delaySeconds: (try? delay.get()) ?? 0) { self.retireSensitiveState() }
     if case .failure = delay { autoLock.lockImmediately() }
+    // Retirement has enqueued its cleanup; the drain check queues behind it.
+    holdBackgroundRetirement()
   }
 
   /// Background retirement hands Rust cleanup and Lock to async workers. Ask
@@ -2720,9 +2726,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     observeBackgroundRetirementDrain()
   }
 
+  /// Every owner retired above stays pending until its exact cleanup receipt.
   private var backgroundRetirementPending: Bool {
     multiWalletBackgroundLockAttemptInFlight || walletAttempt != nil ||
-      walletPasscodeChange != nil || biometricSettings != nil || vault.isBusy
+      walletPasscodeChange != nil || biometricSettings != nil || vault.isBusy ||
+      recoveryAdmission.isBusy || setupFlow?.isTerminal == false ||
+      phraseAdmission.isBusy || passphraseAdmission.isBusy ||
+      signingRounds.hasOwner || addressScans.hasOwner || unifiedScans.hasOwner
   }
 
   /// Each check first drains work already queued on the Rust worker.

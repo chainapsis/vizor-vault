@@ -28,6 +28,7 @@ final class IOSRecoveryAdmission {
   private var fault = false
   var unavailable: Bool { lock.lock(); defer { lock.unlock() }; return busy || fault }
   var hasFault: Bool { lock.lock(); defer { lock.unlock() }; return fault }
+  var isBusy: Bool { lock.lock(); defer { lock.unlock() }; return busy }
   func reserve() -> IOSVaultFailure? {
     lock.lock(); defer { lock.unlock() }
     if fault { return .storage }
