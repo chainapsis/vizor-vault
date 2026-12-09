@@ -8,6 +8,9 @@ enum IOSVaultFailure: Error, Equatable {
   case biometricPolicyChangedFaceID, biometricPolicyChangedTouchID
   case biometricPolicyChangedOpticID, biometricPolicyChangedBiometrics
   case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure
+  /// A screenshot notification retired a secret surface. Distinct from
+  /// recording/mirroring (`screenCaptureActive`) so copy names the cause.
+  case screenshotTaken
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, oneTimeAddressVerificationDisabled
   case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
@@ -47,6 +50,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .phraseInterrupted: return "vault_phrase_interrupted"
     case .screenCaptureActive: return "vault_screen_capture_active"
     case .recoveryScreenshotExposure: return "vault_recovery_screenshot_exposure"
+    case .screenshotTaken: return "vault_screenshot_taken"
     case .invalidInput: return "vault_invalid_input"
     case .bindingMismatch: return "vault_binding_mismatch"
     case .signingFailed: return "vault_signing_failed"

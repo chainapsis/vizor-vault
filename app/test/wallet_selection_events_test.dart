@@ -97,4 +97,34 @@ void main() {
       expect(replies, [null]);
     });
   }
+
+  test(
+    'native screenshot-shield event accepts only the exact version map',
+    () async {
+      var blocked = 0;
+      final subscription = client.screenshotsBlocked.listen((_) => blocked++);
+      addTearDown(subscription.cancel);
+      const codec = StandardMethodCodec();
+      Future<void> send(Object? arguments) => TestDefaultBinaryMessengerBinding
+          .instance
+          .defaultBinaryMessenger
+          .handlePlatformMessage(
+            'com.keplr.vizor.vault/native',
+            codec.encodeMethodCall(MethodCall('screenshotBlocked', arguments)),
+            (_) {},
+          );
+      await send({'version': 1});
+      expect(blocked, 1);
+      for (final value in <Object?>[
+        null,
+        {},
+        {'version': 2},
+        {'version': true},
+        {'version': 1, 'screen': 'home'},
+      ]) {
+        await send(value);
+      }
+      expect(blocked, 1);
+    },
+  );
 }

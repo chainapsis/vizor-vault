@@ -22,6 +22,18 @@ final class SetupFlowTests: XCTestCase {
     XCTAssertFalse(deliberate.cancellationAllowsAdditionRetry)
   }
 
+  func testScreenshotOutsideQuizPublishesScreenshotCode() throws {
+    let flow = owner()
+    try flow.proceed(request()) { _ in }
+    var receipt: [String: Any]?
+    try flow.awaitTermination(request("awaitSetupTermination")) { receipt = $0 }
+    flow.interrupt(.screenshotTaken)
+    flow.settle(.failure(.cancelled))
+    XCTAssertEqual(receipt?["phase"] as? String, "failed")
+    XCTAssertEqual(receipt?["code"] as? String, "vault_screenshot_taken")
+    XCTAssertNil(receipt?["quizEnd"])
+  }
+
   private func request(_ command: String = "continueSetupFlow", revision: Int64 = 1,
                        generation: Int64 = 1, method: String = "pin", biometrics: Bool = false,
                        action: String? = nil) -> IOSSetupFlowRequest {
@@ -267,6 +279,7 @@ final class SetupFlowTests: XCTestCase {
   func testQuizTerminalKeepsSpecificCauseAndActualUncertainCleanupBeforeParentReply() throws {
     for (failure, cause, code) in [(IOSVaultFailure.screenCaptureActive, "capture", "vault_screen_capture_active"),
                                   (.recoveryScreenshotExposure, "exposure", "vault_recovery_screenshot_exposure"),
+                                  (.screenshotTaken, "exposure", "vault_recovery_screenshot_exposure"),
                                   (.inactive, "interrupted", "vault_recovery_interrupted"),
                                   (.expired, "expired", "vault_expired"), (.unavailable, "unavailable", "vault_unavailable")] {
       let flow = owner()

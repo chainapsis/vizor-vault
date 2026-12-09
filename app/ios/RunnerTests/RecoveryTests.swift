@@ -1325,7 +1325,28 @@ extension RecoveryTests {
     }
   }
 
-  func testFlutterRestoreScreenshotInterruptsWithGenericCauseAndReleasesWake() throws {
+  func testFlutterRestoreScreenshotKeepsInputWithConfirmedShield() throws {
+    try onMain {
+      var disabled = false
+      var shielded = true
+      var terminal: Result<Void, IOSVaultFailure>?
+      let owner = IOSRecoveryOwner(mode: .restore, native: RecoveryFaultNative(),
+        committer: ManualRecoveryCommitter(), screenshotShielded: { shielded }, safe: { true },
+        cleanupFailure: { XCTFail() },
+        idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
+      owner.configurePublicBackup(accepted: {}, transition: { _, _ in })
+      try owner.start()
+      NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+      XCTAssertNil(terminal)
+      XCTAssertFalse(owner.closed)
+      XCTAssertTrue(disabled)
+      shielded = false
+      NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+      assertFailure(try XCTUnwrap(terminal), .screenshotTaken)
+    }
+  }
+
+  func testFlutterRestoreScreenshotInterruptsWithScreenshotCauseAndReleasesWake() throws {
     try onMain {
       var disabled = false
       var terminal: Result<Void, IOSVaultFailure>?
@@ -1337,7 +1358,7 @@ extension RecoveryTests {
       XCTAssertTrue(disabled)
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertFalse(disabled)
-      assertFailure(try XCTUnwrap(terminal), .recoveryInterrupted)
+      assertFailure(try XCTUnwrap(terminal), .screenshotTaken)
       XCTAssertTrue(owner.closed)
     }
   }

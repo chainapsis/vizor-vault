@@ -217,7 +217,10 @@ final class IOSCredentialOperationOwner {
     operation.revoked = true; operation.eraseToken()
     if let reason { sendRevoked(operation.id, reason) }
     let handled = operation.cancel(allowRewind && operation.current() && safe(), reason)
-    if !handled { operation.prompt?.interrupt(reason == "capture" ? .screenCaptureActive : .cancelled) }
+    if !handled {
+      operation.prompt?.interrupt(reason == "capture" ? .screenCaptureActive :
+        reason == "screenshot" ? .screenshotTaken : .cancelled)
+    }
   }
 
   func complete(id: String, value: Any?, cancelledChild: Bool = false) {

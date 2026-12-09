@@ -262,6 +262,66 @@ void main() {
       ),
     );
   });
+  testWidgets(
+    'iOS screenshot shield event explains the blank image and keeps setup',
+    (tester) async {
+      final controller = _controller(ProductNative());
+      addTearDown(controller.dispose);
+      final screenshots = StreamController<void>.broadcast(sync: true);
+      addTearDown(screenshots.close);
+
+      await tester.pumpWidget(
+        VaultApp(
+          credentialClient: appCredentialClient(),
+          connectionStateService: ConnectionFake(),
+          passphraseService: PassphraseFake(),
+          controller: controller,
+          vaultService: MemoryVaultService(),
+          screenshotBlockedEvents: screenshots.stream,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
+        240,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+      await continueSetupLockThroughUi(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Two phones,\none wallet'), findsOneWidget);
+
+      screenshots.add(null);
+      await tester.pumpAndSettle();
+      screenshots.add(null);
+      await tester.pumpAndSettle();
+      final sheet = find.byKey(const ValueKey('screenshot-blocked-sheet'));
+      expect(sheet, findsOneWidget, reason: 'Repeated events show one sheet');
+      expect(find.text(ShellCopy.screenshotBlockedTitle), findsOneWidget);
+      expect(find.text(ShellCopy.screenshotBlockedBody), findsOneWidget);
+      expect(
+        find.textContaining('recording or mirroring', findRichText: true),
+        findsNothing,
+      );
+      expect(
+        find.text('Two phones,\none wallet', skipOffstage: false),
+        findsOneWidget,
+        reason: 'The setup step stays underneath the informational sheet',
+      );
+
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(find.text('Two phones,\none wallet'), findsOneWidget);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Disconnect from all networks'), findsOneWidget);
+
+      screenshots.add(null);
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget, reason: 'A later screenshot informs again');
+    },
+  );
   testWidgets('setup screens hint at more content at narrow large text', (
     tester,
   ) async {

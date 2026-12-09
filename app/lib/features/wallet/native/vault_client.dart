@@ -332,7 +332,8 @@ class PlatformVaultClient implements VaultClient {
     } on PlatformException catch (error) {
       // This is a PIN presentation refusal, not an inventory/storage outcome.
       // Keep it scoped to explicit entry; passive observation stays unchanged.
-      if (error.code == 'vault_screen_capture_active') {
+      if (error.code == 'vault_screen_capture_active' ||
+          error.code == 'vault_screenshot_taken') {
         throw NativeFailure(
           error.code,
           diagnostic: NativeSupportDiagnostic.tryParse(error.details),

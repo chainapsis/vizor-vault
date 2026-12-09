@@ -3,6 +3,13 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/widgets/note.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart';
+
+import 'support/vault_semantic_finders.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
@@ -157,6 +164,43 @@ void main() {
       input.submitReply.complete(RecoveryInputSubmit.accepted);
       await tester.pump();
       expect(input.submissions, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'screenshot sheet over restore input keeps entered words and submission',
+    (tester) async {
+      final (flow, _) = await restoreFlow();
+      final input = InputActor();
+      addTearDown(flow.dispose);
+      await mount(tester, flow, input);
+      await enterPublicFixture(tester);
+      expect(find.text('All 24 words entered.'), findsOneWidget);
+      final context = tester.element(find.byType(RecoveryInputScreen));
+      unawaited(
+        showVaultDetailsSheet<void>(
+          context,
+          title: ShellCopy.screenshotBlockedTitle,
+          child: const Note(ShellCopy.screenshotBlockedBody),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(ShellCopy.screenshotBlockedTitle), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.pumpAndSettle();
+      expect(find.text('All 24 words entered.'), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+      );
+      await tester.pump();
+      expect(input.submissions, 1);
+      expect(input.adopted, hasLength(48));
+      input.submitReply.complete(RecoveryInputSubmit.accepted);
+      await tester.pump();
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

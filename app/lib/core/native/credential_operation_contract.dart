@@ -59,6 +59,7 @@ enum CredentialFailureCode {
 enum CredentialRevocationReason {
   background,
   capture,
+  screenshot,
   lock,
   expired,
   selectionReplaced,

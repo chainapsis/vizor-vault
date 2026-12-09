@@ -396,6 +396,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #if DEBUG
   var testCredentialPrompt: IOSCredentialPrompt? { credentialPrompt }
   var testCredentialInputIsActive: Bool { credentialOperations.testAcceptsSubmission }
+  var testScreenshotBlocked: (() -> Void)?
   func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
   var testBackgroundLockIsInFlight: Bool { multiWalletBackgroundLockAttemptInFlight }
   #endif
@@ -781,11 +782,22 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var hasRecoveryInput: Bool { recoveryPresenter?.restoreInputActive == true }
+  /// Bound by the scene; owners with their own screenshot observers consult it
+  /// so a confirmed shield keeps their flow.
+  var screenshotShieldConfirmed: () -> Bool = { false }
   func recoveryInputScreenshotTaken() {
     guard hasRecoveryInput else { return }
     privacyCover.require()
-    if let setupFlow, !setupFlow.isTerminal { setupFlow.interrupt(.recoveryInterrupted) }
+    if let setupFlow, !setupFlow.isTerminal { setupFlow.interrupt(.screenshotTaken) }
     else { recoveryPresenter?.interrupt() }
+  }
+  /// Informational only: the current flow, cover and owners are unchanged.
+  func screenshotBlocked() {
+    precondition(Thread.isMainThread)
+    #if DEBUG
+    testScreenshotBlocked?()
+    #endif
+    channel?.invokeMethod("screenshotBlocked", arguments: ["version": 1])
   }
   var requiresPrivacyCover: Bool {
     privacyCover.requiresCover || blocksPrivacyCoverRemoval
@@ -1267,6 +1279,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     #endif
     let controller = IOSRecoveryOwner(mode: mode, native: native,
       committer: committer,
+      screenshotShielded: { [weak self] in self?.screenshotShieldConfirmed() == true },
       safe: { [weak self, weak presenter] in
         guard let self, let presenter else { return false }
         return root.isCurrent && self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe &&
@@ -2916,14 +2929,22 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
   }
 
-  func revokePrivatePresentation() {
-    wordCoverReason = "capture"
+  enum PrivacyRevocationCause { case capture, screenshot }
+
+  /// Screenshot termination names its own cause so Flutter never describes a
+  /// screenshot as recording or mirroring.
+  func revokePrivatePresentation(cause: PrivacyRevocationCause = .capture) {
+    // Delivered words take the scene's exposure path first; an undelivered
+    // word owner retired here was not recorded or mirrored.
+    wordCoverReason = cause == .screenshot ? "interrupted" : "capture"
     defer { wordCoverReason = nil }
     privacyCover.require()
     extraWordInput?.close()
-    credentialOperations.revoke(reason: "capture")
+    credentialOperations.revoke(reason: cause == .screenshot ? "screenshot" : "capture")
     walletPasscodeChange?.cancel()
-    if setupFlow?.isPublicChoice == true { setupFlow?.interrupt(.screenCaptureActive) }
+    if setupFlow?.isPublicChoice == true {
+      setupFlow?.interrupt(cause == .screenshot ? .screenshotTaken : .screenCaptureActive)
+    }
     revokePrivatePresentation(closePhrase: true)
     biometricSettings?.revoke()
   }
@@ -3167,6 +3188,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       let failure: IOSVaultFailure
       switch reason {
       case "capture": failure = .screenCaptureActive
+      case "screenshot": failure = .screenshotTaken
       case "expired": failure = .expired
       case nil: failure = .cancelled
       default: failure = .recoveryInterrupted
@@ -3176,7 +3198,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       if let parentID {
         if let phrase = phrasePresenter, phrase.id == parentID {
           if reason == nil { phrase.close() }
-          else { phrase.interrupt(reason == "capture" ? .screenCaptureActive : reason == "expired" ? .expired : .phraseInterrupted) }
+          else {
+            phrase.interrupt(reason == "capture" ? .screenCaptureActive : reason == "screenshot" ? .screenshotTaken :
+              reason == "expired" ? .expired : .phraseInterrupted)
+          }
         }
         else { vault.closePhrase(id: parentID) { _ in } }
       }

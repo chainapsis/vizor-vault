@@ -1,0 +1,229 @@
+import QuartzCore
+import UIKit
+import XCTest
+@testable import Runner
+
+private final class TextFieldWithoutSecureCanvas: UITextField {
+  override var subviews: [UIView] { [] }
+}
+
+/// Shield lifecycle uses injected window/canvas/notification boundaries; no
+/// test captures the screen or depends on the simulator's secure renderer.
+@MainActor
+final class ScreenshotShieldTests: XCTestCase {
+  private func hostedWindow(width: CGFloat = 393, height: CGFloat = 852) -> (CALayer, UIWindow) {
+    let host = CALayer()
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
+    host.addSublayer(window.layer)
+    return (host, window)
+  }
+
+  func testRetriesPendingAttachOnActivationAndDisables() {
+    let notifications = NotificationCenter()
+    var activeWindow: UIWindow?
+    let canvas = CALayer()
+    let shield = IOSScreenshotShield(
+      windowProvider: { activeWindow },
+      canvasProvider: { field in field.layer.addSublayer(canvas); return canvas },
+      notificationCenter: notifications)
+    var states: [IOSScreenshotShield.State] = []
+    shield.onStateChanged = { states.append($0) }
+    shield.setEnabled(true)
+    XCTAssertEqual(shield.state, .pending("no_window"))
+    let (_, window) = hostedWindow()
+    XCTAssertFalse(shield.isConfirmedAttached(to: window))
+    activeWindow = window
+    notifications.post(name: UIScene.didActivateNotification, object: nil)
+    XCTAssertEqual(shield.state, .applied)
+    XCTAssertTrue(window.layer.superlayer === canvas)
+    XCTAssertEqual(canvas.frame.size, window.bounds.size)
+    XCTAssertTrue(shield.isConfirmedAttached(to: window))
+    shield.setEnabled(false)
+    XCTAssertEqual(shield.state, .disabled)
+    XCTAssertFalse(shield.isConfirmedAttached(to: window), "A disabled shield cannot be confirmed")
+    XCTAssertEqual(states, [.pending("no_window"), .applied, .disabled])
+  }
+
+  func testSceneReassertRetriesPendingAttachWithoutNotification() {
+    var activeWindow: UIWindow?
+    let canvas = CALayer()
+    let shield = IOSScreenshotShield(
+      windowProvider: { activeWindow },
+      canvasProvider: { field in field.layer.addSublayer(canvas); return canvas },
+      notificationCenter: NotificationCenter())
+    shield.setEnabled(true)
+    XCTAssertEqual(shield.state, .pending("no_window"))
+    let (_, window) = hostedWindow()
+    activeWindow = window
+    shield.reassert()
+    XCTAssertEqual(shield.state, .applied)
+    XCTAssertTrue(shield.isConfirmedAttached(to: window))
+  }
+
+  func testDoesNotAttachAfterPendingRequestIsDisabled() {
+    let notifications = NotificationCenter()
+    var resolutions = 0
+    let shield = IOSScreenshotShield(
+      windowProvider: { resolutions += 1; return nil },
+      notificationCenter: notifications)
+    shield.setEnabled(true)
+    shield.setEnabled(false)
+    notifications.post(name: UIScene.didActivateNotification, object: nil)
+    XCTAssertEqual(resolutions, 1)
+    XCTAssertEqual(shield.state, .disabled)
+  }
+
+  func testRepeatedEnableAndActivationGraftOnce() {
+    let notifications = NotificationCenter()
+    let (host, window) = hostedWindow()
+    let canvas = CALayer()
+    var canvasRequests = 0
+    let shield = IOSScreenshotShield(
+      windowProvider: { window },
+      canvasProvider: { field in
+        canvasRequests += 1
+        field.layer.addSublayer(canvas)
+        return canvas
+      },
+      notificationCenter: notifications)
+    var states: [IOSScreenshotShield.State] = []
+    shield.onStateChanged = { states.append($0) }
+    shield.setEnabled(true)
+    shield.setEnabled(true)
+    shield.reassert()
+    notifications.post(name: UIScene.didActivateNotification, object: nil)
+    notifications.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+    XCTAssertEqual(canvasRequests, 1)
+    XCTAssertEqual(states, [.applied])
+    XCTAssertTrue(window.layer.superlayer === canvas)
+    XCTAssertEqual(host.sublayers?.count, 1, "Only the secure field layer replaces the window layer")
+    XCTAssertTrue(shield.isConfirmedAttached(to: window))
+  }
+
+  func testKillSwitchFailsWithoutTouchingWindow() {
+    let (host, window) = hostedWindow()
+    var resolutions = 0
+    let shield = IOSScreenshotShield(
+      windowProvider: { resolutions += 1; return window },
+      canvasProvider: { field in let canvas = CALayer(); field.layer.addSublayer(canvas); return canvas },
+      notificationCenter: NotificationCenter(), blankingEnabled: false)
+    shield.setEnabled(true)
+    shield.reassert()
+    XCTAssertEqual(shield.state, .failed("native_blanking_disabled"))
+    XCTAssertEqual(resolutions, 0)
+    XCTAssertTrue(window.layer.superlayer === host)
+    XCTAssertFalse(shield.isConfirmedAttached(to: window))
+  }
+
+  func testRejectsUnknownCanvasWithoutChangingWindow() {
+    let (host, window) = hostedWindow()
+    let shield = IOSScreenshotShield(
+      windowProvider: { window }, canvasProvider: { _ in nil },
+      notificationCenter: NotificationCenter())
+    shield.setEnabled(true)
+    XCTAssertTrue(window.layer.superlayer === host)
+    XCTAssertEqual(shield.state, .failed("secure_canvas_unavailable"))
+    XCTAssertFalse(shield.isConfirmedAttached(to: window))
+    let plainField = TextFieldWithoutSecureCanvas()
+    plainField.layer.addSublayer(CALayer())
+    XCTAssertNil(IOSScreenshotShield.secureCanvasLayer(of: plainField))
+  }
+
+  func testRestoresOldWindowOnReplacementAndConfirmsOnlyCurrentWindow() {
+    let host = CALayer()
+    let first = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+    let second = UIWindow(frame: CGRect(x: 0, y: 0, width: 852, height: 393))
+    host.addSublayer(first.layer)
+    host.addSublayer(second.layer)
+    var active = first
+    let canvas = CALayer()
+    let notifications = NotificationCenter()
+    let shield = IOSScreenshotShield(
+      windowProvider: { active },
+      canvasProvider: { field in field.layer.addSublayer(canvas); return canvas },
+      notificationCenter: notifications)
+    shield.setEnabled(true)
+    XCTAssertTrue(shield.isConfirmedAttached(to: first))
+    active = second
+    notifications.post(name: UIScene.didActivateNotification, object: nil)
+    XCTAssertTrue(first.layer.superlayer === host)
+    XCTAssertTrue(second.layer.superlayer === canvas)
+    XCTAssertEqual(canvas.frame.size, second.bounds.size)
+    XCTAssertEqual(shield.state, .applied)
+    XCTAssertFalse(shield.isConfirmedAttached(to: first))
+    XCTAssertTrue(shield.isConfirmedAttached(to: second))
+  }
+
+  func testDetachedGraftIsNotConfirmed() {
+    let (host, window) = hostedWindow()
+    let canvas = CALayer()
+    let shield = IOSScreenshotShield(
+      windowProvider: { window },
+      canvasProvider: { field in field.layer.addSublayer(canvas); return canvas },
+      notificationCenter: NotificationCenter())
+    shield.setEnabled(true)
+    XCTAssertTrue(shield.isConfirmedAttached(to: window))
+    host.addSublayer(window.layer)
+    XCTAssertFalse(shield.isConfirmedAttached(to: window), "A window layer moved off the canvas fails closed")
+    XCTAssertFalse(shield.isConfirmedAttached(to: nil))
+  }
+
+  func testAppliesInlineOnMainThread() {
+    var didApply = false
+    IOSScreenshotShield.performOnMain { didApply = true }
+    XCTAssertTrue(didApply)
+  }
+
+  func testRestoresWindowLayerBeforeRegrafting() {
+    let hostLayer = CALayer()
+    let secureLayer = CALayer()
+    let canvasLayer = CALayer()
+    let windowLayer = CALayer()
+    hostLayer.addSublayer(secureLayer)
+    secureLayer.addSublayer(canvasLayer)
+    canvasLayer.addSublayer(windowLayer)
+    IOSScreenshotShield.restoreLayerHierarchy(windowLayer: windowLayer, secureLayer: secureLayer)
+    XCTAssertTrue(windowLayer.superlayer === hostLayer)
+    XCTAssertNil(secureLayer.superlayer)
+    XCTAssertFalse(canvasLayer.sublayers?.contains(windowLayer) ?? false)
+  }
+
+  func testRouteInformsForEveryConfirmedSurfaceAndOtherwiseKeepsTermination() {
+    typealias Route = IOSScreenshotRoute
+    XCTAssertEqual(Route.decide(shieldConfirmed: true, privatePresentation: true), .inform)
+    XCTAssertEqual(Route.decide(shieldConfirmed: true, privatePresentation: false), .inform)
+    // Without a confirmed shield the pre-shield policy is unchanged.
+    XCTAssertEqual(Route.decide(shieldConfirmed: false, privatePresentation: true), .terminate)
+    XCTAssertEqual(Route.decide(shieldConfirmed: false, privatePresentation: false), .ignore)
+  }
+
+  func testSceneInformsWithConfirmedShieldAndIgnoresWithoutOne() {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testVault: IOSVaultCoordinator(admission: admission), admission: admission)
+    var blocked = 0
+    bridge.testScreenshotBlocked = { blocked += 1 }
+    XCTAssertFalse(bridge.hasPrivatePresentation)
+    let coverBefore = bridge.requiresPrivacyCover
+    let scene = SceneDelegate()
+    scene.testNativeBridge = bridge
+    var confirmed = false
+    scene.testScreenshotShieldConfirmed = { confirmed }
+    scene.testScreenshotTaken()
+    XCTAssertEqual(blocked, 0, "Without a confirmed shield an idle screen keeps today's no-op")
+    confirmed = true
+    scene.testScreenshotTaken()
+    XCTAssertEqual(blocked, 1)
+    XCTAssertEqual(bridge.requiresPrivacyCover, coverBefore, "Informing changes no cover requirement")
+  }
+
+  func testCredentialScreenshotRevocationNamesScreenshotCause() throws {
+    var result: Result<IOSWalletPIN, IOSVaultFailure>?
+    let prompt = IOSCredentialPrompt(purpose: .unlock) { result = $0 }
+    let client = try CredentialProtocolTestClient.forPrompt(prompt)
+    client.owner.revoke(reason: "screenshot")
+    guard case .failure(let failure)? = result else { return XCTFail("PIN entry was not interrupted") }
+    XCTAssertEqual(failure, .screenshotTaken)
+    XCTAssertEqual(failure.channelCode, "vault_screenshot_taken")
+    XCTAssertFalse(prompt.isCurrent)
+  }
+}

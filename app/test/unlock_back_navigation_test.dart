@@ -7,6 +7,7 @@ import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -25,6 +26,73 @@ void main() {
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
+
+  testWidgets('screenshot sheet waits for PIN entry to close, then shows', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final native = CredentialOperationActor();
+    native.onAttach = () =>
+        native.covers.add(const PrivacyCover(1, 1, PrivacyState.open));
+    final signer = VaultController(ProductNative());
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    );
+    final screenshots = StreamController<void>.broadcast(sync: true);
+    await tester.pumpWidget(
+      VaultApp(
+        controller: signer,
+        credentialClient: native,
+        vaultService: vault,
+        recoveryService: RecordingRecoveryService(),
+        passphraseService: PassphraseFake(),
+        connectionStateService: ConnectionFake(),
+        screenshotBlockedEvents: screenshots.stream,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final app = tester
+        .widget<ProductShell>(find.byType(ProductShell))
+        .controller;
+    final credentials = tester
+        .widget<CredentialRoutePresenter>(find.byType(CredentialRoutePresenter))
+        .credentials;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await screenshots.close();
+      signer.dispose();
+      await native.dispose();
+    });
+    const operation =
+        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    vault.onEntry = () async {
+      final result = await credentials.run(
+        operation,
+        CredentialFlow.unlock,
+        () async => native.need(operation, method: CredentialMethod.pin),
+      );
+      return result.outcome == CredentialOutcome.cancelled
+          ? const VaultEntryCancelled()
+          : VaultEntryOpened(await vault.inventory());
+    };
+    unawaited(app.lockWallet());
+    await tester.pumpAndSettle();
+    expect(credentials.frame, isNotNull);
+    final sheet = find.text(ShellCopy.screenshotBlockedTitle);
+
+    screenshots.add(null);
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing, reason: 'PIN entry stays above the navigator');
+    expect(credentials.frame, isNotNull);
+
+    await credentials.revoke(operation);
+    await tester.pumpAndSettle();
+    expect(credentials.frame, isNull);
+    expect(sheet, findsOneWidget, reason: 'The deferred sheet is not dropped');
+  });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final method in CredentialMethod.values) {

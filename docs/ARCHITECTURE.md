@@ -31,7 +31,9 @@ Native production code is limited to these six responsibilities:
    OS API.
 3. **One app-wide privacy cover.** Synchronously cover the app on inactivity,
    backgrounding, app switching and capture, and enforce Android `FLAG_SECURE`.
-   Use one cover for the whole app, not a cover per screen.
+   Use one cover for the whole app, not a cover per screen. iOS adds the
+   undocumented app-wide [screenshot shield](SECURITY.md#ios-screenshot-shield)
+   and routes screenshot notifications by its live state.
 4. **Lifecycle authority.** Observe actual background, device-lock and capture
    state, enforce Auto-lock timing, and revoke tokens when locking.
 5. **Flutter secret presentation.** Recovery input and indexed review,
@@ -184,7 +186,7 @@ authority. The secret channel continues to reject every error envelope.
 | Pre-admission code group | Allowed codes |
 | --- | --- |
 | Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
-| Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
+| Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_screenshot_taken`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
 | Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
 
@@ -284,7 +286,7 @@ new cover/ready dependency. Matching fault guidance can release only the visual
 cover; the custody fault stays latched.
 
 `operationRevoked` has exactly `{version:1,operation,reason}` with reason
-`background|capture|lock|expired|selectionReplaced|detached`. Native covers/revokes
+`background|capture|screenshot|lock|expired|selectionReplaced|detached`. Native covers/revokes
 first; Dart clears that operation's input immediately and rejects its late UI
 result. Unused tokens and in-flight verify/commit count as private presentation.
 Temporary inactive clears input but preserves the admitted operation/token;
@@ -322,8 +324,9 @@ failure consumes the token and erases both drafts; Start over opens fresh empty
 input with a new operation/token. Accepted submission retires Dart buffers before
 awaiting native and keeps constant public paint until the existing setup terminal
 reaches Home or failure. Background, capture or the global cover retires local
-input immediately and cancels the exact parent. Screenshot interruption is generic;
-there is no secret-progress RPC, route presentation ticket or render ACK.
+input immediately and cancels the exact parent. A screenshot interrupts with
+`vault_screenshot_taken`, which does not claim words were captured; there is no
+secret-progress RPC, route presentation ticket or render ACK.
 See [Security](SECURITY.md#flutter-recovery-word-entry) for accepted framework
 residue and the independent Android accessibility/keyboard runtime checks.
 

@@ -1145,6 +1145,7 @@ class StorageScreen extends StatelessWidget {
     final recoveryPrimary = problem.requiresRestart || !problem.canInspect;
     final explained =
         problem.isPasscodeCaptureRefusal ||
+        problem.isPasscodeScreenshotRefusal ||
         problem.isPasscodeInactiveRefusal ||
         problem.isEntryCancelled ||
         problem.kind == VaultProblemKind.networkMismatch ||

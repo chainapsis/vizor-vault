@@ -9,6 +9,7 @@ final class IOSRecoveryOwner {
   private let committer: IOSRecoveryCommitter
   private let cleanupFailure: () -> Void
   private let safe: () -> Bool
+  private let screenshotShielded: () -> Bool
   private let idle: IOSIdlePreferenceController
   private let wakeOwner = "recovery:\(UUID().uuidString)"
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
@@ -28,17 +29,19 @@ final class IOSRecoveryOwner {
   private var observers: [NSObjectProtocol] = []
 
   init(mode: IOSRecoverySession.Mode, native: IOSRecoveryNative,
-       committer: IOSRecoveryCommitter, safe: @escaping () -> Bool,
+       committer: IOSRecoveryCommitter, screenshotShielded: @escaping () -> Bool = { false },
+       safe: @escaping () -> Bool,
        cleanupFailure: @escaping () -> Void, idle: IOSIdlePreferenceController = .shared,
        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     self.mode = mode; self.native = native; self.committer = committer
-    self.safe = safe; self.cleanupFailure = cleanupFailure
+    self.safe = safe; self.screenshotShielded = screenshotShielded; self.cleanupFailure = cleanupFailure
     self.idle = idle; self.completion = completion
     observers.append(NotificationCenter.default.addObserver(
       forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main
     ) { [weak self] _ in
-      guard let self, !self.closed else { return }
-      if self.restoreInputActive { self.finish(.failure(.recoveryInterrupted)) }
+      // A confirmed shield keeps restore input and the quiz; the scene informs.
+      guard let self, !self.closed, !self.screenshotShielded() else { return }
+      if self.restoreInputActive { self.finish(.failure(.screenshotTaken)) }
       else if self.quizExposed() { self.finish(.failure(.recoveryScreenshotExposure)) }
     })
   }

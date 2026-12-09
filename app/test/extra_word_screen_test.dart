@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
+import 'package:vizor_vault/core/design/widgets/note.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart'
+    show showVaultDetailsSheet;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
@@ -111,6 +115,33 @@ void main() {
     );
     expect(bounds.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
   }
+
+  testWidgets('screenshot sheet over extra-word entry keeps typed input', (
+    tester,
+  ) async {
+    final (_, client) = await mountInput(tester);
+    await enter(tester, 'Extra word', 'public fixture');
+    await enter(tester, 'Confirm extra word', 'public fixture');
+    final context = tester.element(find.byType(ExtraWordScreen));
+    unawaited(
+      showVaultDetailsSheet<void>(
+        context,
+        title: ShellCopy.screenshotBlockedTitle,
+        child: const Note(ShellCopy.screenshotBlockedBody),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(ShellCopy.screenshotBlockedTitle), findsOneWidget);
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+    expect(find.text(ShellCopy.screenshotBlockedTitle), findsNothing);
+    await tester.ensureVisible(openButton());
+    await tester.tap(openButton());
+    await tester.pump();
+    expect(client.submits, 1);
+    client.terminal.complete(true);
+    await tester.pumpAndSettle();
+  });
 
   testWidgets(
     'Open keeps the frame and masks; retry replaces only field owners',
