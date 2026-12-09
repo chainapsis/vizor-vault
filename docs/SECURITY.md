@@ -789,10 +789,10 @@ hidden-vault spending authority. No UFVK or raw account payload reaches Dart or
 storage; only bounded QR matrices do. Account QR presentation is private wallet
 data and uses the same revocation, hidden-frame ACK and cleanup barriers.
 
-Creation and restore store the local `YYYY-MM` of setup. Only a vault created on this
-phone shows it, beside its account QR. No date or start height leaves the Vault: an
-offline clock and a fixed table cannot be trusted to find every payment, so the
-importing wallet asks. Birthday data is private wallet data.
+Creation and restore store the local `YYYY-MM` of setup. No screen shows it, and no
+date or start height leaves the Vault: an offline clock and a fixed table cannot be
+trusted to find every payment, so the importing wallet asks. Birthday data is private
+wallet data.
 
 ## Review, signing and QR presentation
 
