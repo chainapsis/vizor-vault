@@ -296,14 +296,7 @@ class VaultStatusPanel extends StatelessWidget {
         secondary,
       ],
       if (supportDetails case final details?)
-        VaultSurface(
-          padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
-          child: VaultDetailsRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            child: details,
-          ),
-        ),
+        VaultSupportDetails(details: details),
     ];
     if (centerContent) {
       return VaultShortStatusLayout(
@@ -387,6 +380,47 @@ Future<T?> showVaultDetailsSheet<T>(
     child: child,
   ),
 );
+
+/// One support entry and floating sheet; the header owns its only Close.
+class VaultSupportDetails extends StatelessWidget {
+  const VaultSupportDetails({
+    super.key,
+    required this.details,
+    this.onRouteChanged,
+  });
+
+  final Widget details;
+
+  /// The observer used by the screen owner to retire this exact sheet route.
+  final ValueChanged<ModalRoute<void>?>? onRouteChanged;
+
+  Future<void> _open(BuildContext context) async {
+    try {
+      await showVaultDetailsSheet<void>(
+        context,
+        title: ScreenCopy.detailsForSupport,
+        child: Builder(
+          builder: (sheetContext) {
+            onRouteChanged?.call(ModalRoute.of<void>(sheetContext));
+            return details;
+          },
+        ),
+      );
+    } finally {
+      onRouteChanged?.call(null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => VaultSurface(
+    padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
+    child: VaultListRow(
+      label: ScreenCopy.detailsForSupport,
+      semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+      onTap: () => _open(context),
+    ),
+  );
+}
 
 /// Shares the same route and dismissal fence with multi-step sheet contents.
 Future<T?> showVaultSheet<T>(

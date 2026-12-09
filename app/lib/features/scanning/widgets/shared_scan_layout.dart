@@ -20,7 +20,6 @@ import 'scan_permission_page.dart';
 import '../../../core/design/motion/scan_card_transition.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
-import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/warn_mark.dart';
@@ -160,12 +159,7 @@ class SharedScanPresentation extends StatelessWidget {
                       : message,
                   content: [
                     if (permissionSupport case final support?)
-                      VaultDetailsRow(
-                        label: ScreenCopy.detailsForSupport,
-                        semanticsIdentifier:
-                            VaultSemanticIds.reviewSupportDetails,
-                        child: support,
-                      ),
+                      VaultSupportDetails(details: support),
                   ],
                   actions: [
                     ?bottomNavigationBar,
@@ -1315,25 +1309,7 @@ class _PermissionCard extends StatelessWidget {
                               actions,
                             ],
                             if (support case final support?)
-                              VaultIdentifiedSemantics(
-                                identifier:
-                                    VaultSemanticIds.reviewSupportDetails,
-                                child: TextButton(
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: context.secondaryText,
-                                    textStyle: VaultType.action,
-                                  ),
-                                  onPressed: () => showVaultDetailsSheet<void>(
-                                    context,
-                                    title: ScreenCopy.detailsForSupport,
-                                    child: support,
-                                  ),
-                                  child: const Text(
-                                    ScreenCopy.detailsForSupport,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ),
+                              VaultSupportDetails(details: support),
                           ],
                         ),
                       ),

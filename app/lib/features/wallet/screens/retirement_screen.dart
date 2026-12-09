@@ -20,7 +20,8 @@ import '../../../core/design/widgets/vault_components.dart'
 import '../../../core/design/widgets/step_scaffold.dart'
     show BackChevron, StepScaffold;
 import '../../../core/design/widgets/slide_to_approve.dart';
-import '../../../core/design/widgets/task_components.dart' show VaultListRow;
+import '../../../core/design/widgets/task_components.dart'
+    show VaultListRow, VaultSupportDetails;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
@@ -112,7 +113,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                     confirmation: false,
                   ),
                   actions: [
-                    if (support != null) ResultSupportAction(support: support),
+                    if (support != null) VaultSupportDetails(details: support),
                     if (_presentation.canCheck)
                       foundation.VaultButton(
                         label: ScreenCopy.checkRemovalAgain,
@@ -265,7 +266,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   _accountCard(context, walletName, confirmation: true),
                   // Confirmed cancellation returns quietly; any retained
                   // native diagnostic still has its support disclosure.
-                  if (support != null) ResultSupportAction(support: support),
+                  if (support != null) VaultSupportDetails(details: support),
                 ],
               ),
             ),

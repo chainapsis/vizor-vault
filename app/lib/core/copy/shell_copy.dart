@@ -44,7 +44,6 @@ abstract final class ShellCopy {
   static const checkAgain = 'Check again';
   static const details = 'Details';
   static const createWallet = 'Create wallet';
-  static const detailsForSupport = 'Details for support';
   static const checkThisWallet = 'Check this vault';
   static const checkThisWalletBeforeContinuing =
       'Check this vault before continuing.';

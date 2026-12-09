@@ -509,7 +509,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           onClose: () => unawaited(widget.onExit()),
           handlesSystemBack: false,
           actions: [
-            if (support != null) ResultSupportAction(support: support),
+            if (support != null) VaultSupportDetails(details: support),
             if (controller.canStart && !_needsNewPreparation(controller))
               ResultAction(
                 label:

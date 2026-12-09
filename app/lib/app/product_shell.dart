@@ -1164,16 +1164,7 @@ class StorageScreen extends StatelessWidget {
       title: problem.title,
       detail: problem.description,
       actions: [
-        if (support != null)
-          VaultListRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            onTap: () => showVaultDetailsSheet<void>(
-              context,
-              title: ScreenCopy.detailsForSupport,
-              child: support,
-            ),
-          ),
+        if (support != null) VaultSupportDetails(details: support),
         foundation.VaultButton(
           key: const ValueKey('storage-primary-action-dock'),
           label: recoveryPrimary
@@ -1388,31 +1379,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _showAttentionSupport(
-    BuildContext context,
-    String code,
-    _HomeAttentionRoutes routes,
-  ) async {
-    try {
-      await showVaultSheet<void>(
-        context,
-        builder: (context, onClose) {
-          routes.support = ModalRoute.of(context);
-          return VaultSheetContents(
-            title: ShellCopy.detailsForSupport,
-            onClose: onClose,
-            child: ResultSupportContents(
-              support: Text(ShellCopy.supportCode(code)),
-              onClose: onClose,
-            ),
-          );
-        },
-      );
-    } finally {
-      routes.support = null;
-    }
-  }
-
   void _scheduleAttention(HomeAttention? attention) {
     if (attention == null ||
         _attentionScheduled ||
@@ -1536,11 +1502,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             ControllerMessageCode
                                 .unifiedScanSigningRequest) ...[
                       const SizedBox(height: 16),
-                      _HomeGuidanceAction(
-                        label: ShellCopy.detailsForSupport,
-                        identifier: VaultSemanticIds.reviewSupportDetails,
-                        onTap: () =>
-                            _showAttentionSupport(sheetContext, code, routes),
+                      VaultSupportDetails(
+                        details: Text(ShellCopy.supportCode(code)),
+                        onRouteChanged: (route) => routes.support = route,
                       ),
                     ],
                     if (attention.appMessage ==
