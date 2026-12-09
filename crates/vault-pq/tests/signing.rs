@@ -2,6 +2,7 @@
 //! refusal is asserted for review and, separately, for signing. Only a false
 //! ownership claim passes review, which has no seed, and is refused at signing.
 
+use sha2::{Digest as _, Sha256};
 use vault_pq::{PqAccount, PqError, PqOutputKind, PqReview, review, sign};
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, ReviewHash,
@@ -316,6 +317,57 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
             assert_eq!(refusal_for(account(), &request), PqError::KeyOrigin);
         }
     }
+}
+
+/// `bytes` with every `from` replaced, and how many there were.
+fn replaced(bytes: &[u8], from: &[u8; 32], to: &[u8; 32]) -> (Vec<u8>, usize) {
+    let mut bytes = bytes.to_vec();
+    let mut count = 0;
+    for at in 0..bytes.len().saturating_sub(31) {
+        if bytes[at..at + 32] == *from {
+            bytes[at..at + 32].copy_from_slice(to);
+            count += 1;
+        }
+    }
+    (bytes, count)
+}
+
+/// Both commitments are computed here, because the test wallet uses the library
+/// under test.
+#[test]
+fn our_key_is_paid_only_by_its_zip_273_commitment() {
+    let wallet = wallet();
+    // The script that spends the key: push it, then OP_CHECKPQSIG.
+    let script = [&[40], &wallet.public_keys(0, 1).unwrap()[0][..], &[0xba]].concat();
+    let current: [u8; 32] = blake2b_simd::Params::new()
+        .hash_length(32)
+        .personal(b"ZcashIP273Script")
+        .hash(&script)
+        .as_bytes()
+        .try_into()
+        .unwrap();
+    let former: [u8; 32] = Sha256::digest(&script).into();
+    let pay_change = |commitment| {
+        let mut payment = wallet.payment().unwrap();
+        payment.outputs[1].to = Receiver::PqTransparent(commitment);
+        payment.outputs[1].origin = Some(wallet.origin(0).unwrap());
+        wallet.build(&payment).unwrap()
+    };
+
+    // The coin and its change.
+    let unsigned = pay_change(current);
+    let (stale, commitments) = replaced(&unsigned.pczt, &current, &former);
+    assert_eq!(commitments, 2);
+    assert_eq!(replaced(&unsigned.funding[0], &current, &former).1, 1);
+    let accepted = export(&unsigned);
+    let approved = accept(&accepted).hash();
+    sign(wallet.seed(), account(), &accepted, approved).unwrap();
+
+    // Testnet coins made before zakura-core/common#862 commit with SHA-256.
+    let change = export(&pay_change(former));
+    assert_eq!(refusal_after_approval(&change), PqError::NotOwned);
+    let coin = request(&stale, &unsigned.funding[0]);
+    assert_eq!(refusal_for(account(), &coin), PqError::Malformed);
 }
 
 #[test]

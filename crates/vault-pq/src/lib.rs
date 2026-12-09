@@ -45,7 +45,7 @@ use zcash_address::{
 use zcash_primitives::transaction::{
     Transaction,
     fees::zip317::{GRACE_ACTIONS, P2PKH_STANDARD_OUTPUT_SIZE},
-    pq::pczt::KeyOrigin,
+    pq::pczt::{KeyOrigin, ParseError},
     v7::PqTxOut,
 };
 use zcash_protocol::{
@@ -536,7 +536,11 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
         Error::WrongNetwork => PqError::WrongNetwork,
         Error::InvalidExpiryHeight => PqError::ExpiryOutOfRange,
         Error::Inactive => PqError::ExpiresBeforeActivation,
-        Error::DuplicateInput => PqError::Outpoint,
+        Error::DuplicateInput
+        | Error::InvalidPq(ParseError::NullPrevout | ParseError::DuplicatePrevout(_)) => {
+            PqError::Outpoint
+        }
+        Error::InvalidPq(ParseError::InvalidKeyOrigin) => PqError::KeyOrigin,
         Error::InvalidAmounts => PqError::Amounts,
         Error::InvalidVersion
         | Error::UnsupportedLockTime

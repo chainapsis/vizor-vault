@@ -29,3 +29,15 @@ overflow-checks = true
 zakura-protocol = { path = "third_party/zakura-protocol-5.4.0" }
 zakura-primitives = { path = "third_party/zakura-primitives-5.4.0" }
 zakura-pczt = { path = "third_party/zakura-pczt-0.1.0-rc9.1" }
+
+# Common with ZIP 273 commitments (zakura-core/common#862), which no wallet-libraries
+# revision pins yet. Cargo refuses to patch a URL with itself, hence the second slash.
+# Remove this when wallet-libraries pins a Common that has them.
+[patch."https://github.com/zakura-core/common.git"]
+zakura-address = { git = "https://github.com//zakura-core/common.git", rev = "93763dd2808422a8980e090b1e12ff8076d9ec5d" }
+zakura-note-encryption = { git = "https://github.com//zakura-core/common.git", rev = "93763dd2808422a8980e090b1e12ff8076d9ec5d" }
+zakura-orchard = { git = "https://github.com//zakura-core/common.git", rev = "93763dd2808422a8980e090b1e12ff8076d9ec5d" }
+zakura-primitives = { git = "https://github.com//zakura-core/common.git", rev = "93763dd2808422a8980e090b1e12ff8076d9ec5d" }
+zakura-protocol = { git = "https://github.com//zakura-core/common.git", rev = "93763dd2808422a8980e090b1e12ff8076d9ec5d" }
+zakura-transparent = { git = "https://github.com//zakura-core/common.git", rev = "93763dd2808422a8980e090b1e12ff8076d9ec5d" }
+zakura-zcash-script = { git = "https://github.com//zakura-core/common.git", rev = "93763dd2808422a8980e090b1e12ff8076d9ec5d" }

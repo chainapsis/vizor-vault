@@ -90,6 +90,7 @@ impl From<Origin> for KeyOrigin {
         Self::new(
             origin.seed_fingerprint,
             origin.account,
+            PqKeyScope::External.code(),
             origin.key_index,
             origin.profile,
             origin.derivation_version,
@@ -216,15 +217,20 @@ impl PqWallet {
         })
     }
 
-    fn signer(&self, network: NetworkType) -> Result<SeedPqSigner<'_>> {
-        SeedPqSigner::new(&self.seed, &Schedule(network), TARGET_HEIGHT.into())
-            .map_err(|e| anyhow!("{e}"))
+    /// Upstream derives no Mainnet key yet, so a Mainnet payment uses Testnet ones.
+    fn signer(&self) -> Result<SeedPqSigner<'_>> {
+        SeedPqSigner::new(
+            &self.seed,
+            &Schedule(NetworkType::Test),
+            TARGET_HEIGHT.into(),
+        )
+        .map_err(|e| anyhow!("{e}"))
     }
 
-    fn public_key(&self, network: NetworkType, key_index: u32) -> Result<[u8; 40]> {
+    fn public_key(&self, key_index: u32) -> Result<[u8; 40]> {
         let index = PqKeyIndex::new(key_index).context("key index")?;
         Ok(self
-            .signer(network)?
+            .signer()?
             .keygen_public(
                 AccountId::ZERO,
                 PqKeyPolicy::first_slice(),
@@ -237,20 +243,20 @@ impl PqWallet {
     /// What upstream's own signer derives for a range of Testnet keys.
     pub fn public_keys(&self, start: u32, count: u32) -> Result<Vec<[u8; 40]>> {
         (start..start + count)
-            .map(|index| self.public_key(NetworkType::Test, index))
+            .map(|index| self.public_key(index))
             .collect()
     }
 
-    fn input_key(&self, network: NetworkType, input: &Input) -> Result<[u8; 40]> {
+    fn input_key(&self, input: &Input) -> Result<[u8; 40]> {
         match input.exported_key {
             Some(key) => Ok(key),
-            None => self.public_key(network, input.key_index),
+            None => self.public_key(input.key_index),
         }
     }
 
     /// What a Testnet output to this wallet's key commits to.
     pub fn commitment(&self, key_index: u32) -> Result<[u8; 32]> {
-        key_commitment(&self.public_key(NetworkType::Test, key_index)?)
+        key_commitment(&self.public_key(key_index)?)
     }
 
     fn transparent_account(&self, network: NetworkType) -> Result<AccountPrivKey> {
@@ -502,7 +508,7 @@ impl PqWallet {
                 let coin = PqTxOut::new(
                     zatoshis(input.claimed_value.unwrap_or(COIN_VALUE))?,
                     ParameterSet::Bonsai,
-                    key_commitment(&self.input_key(network, input)?)?,
+                    key_commitment(&self.input_key(input)?)?,
                 );
                 let outpoint = match input.claimed_outpoint {
                     Some((txid, index)) => OutPoint::new(txid, index),
@@ -521,7 +527,7 @@ impl PqWallet {
                 };
                 builder
                     .add_transparent_pq_input_external::<Infallible>(
-                        &self.input_key(network, input)?,
+                        &self.input_key(input)?,
                         outpoint,
                         coin,
                     )
@@ -673,7 +679,7 @@ impl PqWallet {
                 )
                 .map_err(|e| anyhow!("{e}"))?;
             for input in &coins {
-                let to = Receiver::PqTransparent(key_commitment(&self.input_key(network, input)?)?);
+                let to = Receiver::PqTransparent(key_commitment(&self.input_key(input)?)?);
                 add_output(&mut builder, to, zatoshis(COIN_VALUE)?, &memo)?;
             }
             add_output(&mut builder, Receiver::P2pkh, zatoshis(remainder)?, &memo)?;
@@ -697,7 +703,7 @@ impl PqWallet {
 
     /// Signs with this wallet's own seed, without any signer.
     pub fn sign_itself(&self, unsigned: &Unsigned) -> Result<Vec<u8>> {
-        let mut signer = self.signer(unsigned.network)?;
+        let mut signer = self.signer()?;
         let keys = unsigned.parse()?;
         let indices: Vec<_> = keys
             .pq_transparent()
