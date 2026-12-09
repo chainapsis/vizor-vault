@@ -497,16 +497,19 @@ pub extern "C" fn vault_passphrase_context_status() -> VaultPassphraseContextSta
                 VaultPassphraseContextStateResult {
                     status: VaultNativeStatus::Ok,
                     kind: 2,
+                    generation: owner.generation,
                 }
             } else if owner.pending_hidden.is_some() || owner.closing_hidden.is_some() {
                 VaultPassphraseContextStateResult {
                     status: VaultNativeStatus::Pending,
                     kind: u32::from(owner.base_ready.is_some()),
+                    generation: 0,
                 }
             } else if owner.base_ready.is_some() {
                 VaultPassphraseContextStateResult {
                     status: VaultNativeStatus::Ok,
                     kind: 1,
+                    generation: owner.generation,
                 }
             } else {
                 VaultPassphraseContextStateResult::failure(VaultNativeStatus::ViewingUnavailable)

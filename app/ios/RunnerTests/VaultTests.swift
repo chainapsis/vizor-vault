@@ -820,6 +820,23 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   }
 
   func call(_ method: String, arguments: Any?, completion: @escaping (Any?) -> Void) {
+    let contextMethods: Set<String> = ["revealAccount", "revealReceiveAddress", "readAccountReveal", "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState", "startSigningScan", "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "startVaultAddressScan", "verifyVaultAddress"]
+    if contextMethods.contains(method), var fields = arguments as? [String: Any], fields["contextKind"] == nil {
+      call("passphraseWalletStatus", arguments: ["version": 1]) { value in
+        if var context = value as? [String: Any] {
+          context.removeValue(forKey: "version")
+          fields["contextKind"] = context["kind"]
+          fields["contextGeneration"] = context["generation"]
+          self.call(method, arguments: fields, completion: completion)
+        } else { completion(value) }
+      }
+      return
+    }
+    let originalCompletion = completion
+    let completion: (Any?) -> Void = { value in
+      if var fields = value as? [String: Any] { fields.removeValue(forKey: "context"); originalCompletion(fields) }
+      else { originalCompletion(value) }
+    }
     let starts: Set<String> = ["vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
       "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView", "revealAccount",
       "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow"]
@@ -855,6 +872,46 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission)
     return NativeBridge(testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds)
+  }
+
+  func testWalletDataContextMismatchRejectsBeforeCredentialOrPrivateOwnerAdmission() throws {
+    let sessions = FaultVaultSessions()
+    sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 9) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive() }
+    let id = String(repeating: "ab", count: 32)
+    let contexts: [[String: Any]] = [["kind": "passphrase", "generation": "9"], ["kind": "base", "generation": "8"]]
+    for context in contexts {
+      for method in ["revealAccount", "revealReceiveAddress", "startUnifiedScan", "startVaultAddressScan", "verifyVaultAddress", "finishSharedSpend", "sharedSpendResponseFrame"] {
+        let result = bridgeCall(messenger, method, ["version": 1, "id": id, "contextKind": context["kind"]!, "contextGeneration": context["generation"]!]) as? FlutterError
+        XCTAssertEqual(result?.code, "vault_cancelled", method)
+        XCTAssertNil(messenger.credentialChallenge)
+      }
+    }
+    let accepted = bridgeCall(messenger, "startUnifiedScan", ["version": 1, "id": id,
+      "contextKind": "base", "contextGeneration": "9", "purpose": "invalid"]) as? FlutterError
+    XCTAssertEqual(accepted?.code, "invalid_argument", "An exact context reaches the purpose decoder")
+    onMain {
+      XCTAssertEqual(coordinator.walletContext(), IOSWalletContext(kind: .base, generation: 9))
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+    XCTAssertEqual((bridgeCall(messenger, "cancelAccountReveal", ["version": 1, "id": id]) as? [String: Any])?["status"] as? String, "absent")
+  }
+
+  func testWalletContextObservationIsExactAndDoesNotCarryAnAuthorization() {
+    let hidden = IOSWalletContext(kind: .passphrase, generation: UInt64.max)
+    XCTAssertTrue(hidden.matches(["kind": "passphrase", "generation": "18446744073709551615"]))
+    let malformed: [[String: Any]] = [["kind": "base", "generation": "18446744073709551615"],
+      ["kind": "passphrase", "generation": "1"], ["kind": "passphrase", "generation": UInt64.max],
+      ["kind": "passphrase", "generation": "18446744073709551615", "extra": true]]
+    for value in malformed {
+      XCTAssertFalse(hidden.matches(value))
+    }
   }
 
   func testSetupBiometricAvailabilityDoesNotReuseAuthorizationFailurePolicy() {
@@ -3754,7 +3811,7 @@ final class VaultTests: XCTestCase {
       testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
       sessions: sessions)
     sessions.passphraseStatusOverride = {
-      VaultPassphraseContextStateResult(status: 4, kind: 1)
+      VaultPassphraseContextStateResult(status: 4, kind: 1, generation: 0)
     }
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .unavailable) }
   }
@@ -4319,7 +4376,7 @@ final class VaultTests: XCTestCase {
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
     wait(for: [opened], timeout: 8)
     sessions.passphraseStatusOverride = {
-      VaultPassphraseContextStateResult(status: 14, kind: 0)
+      VaultPassphraseContextStateResult(status: 14, kind: 0, generation: 0)
     }
     let closed = expectation(description: "native owner closes despite unavailable public status")
     onMain {
@@ -7862,7 +7919,7 @@ final class VaultTests: XCTestCase {
     observation = IOSVaultInventoryObservation(.locked, recoveryEligible: true)
     ready = true
     sessions.passphraseStatusOverride = {
-      VaultPassphraseContextStateResult(status: 0, kind: 1)
+      VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 1)
     }
     let opened = bridgeCall(messenger, "vaultInspect", ["version": 2]) as? [String: Any]
     XCTAssertEqual(Set(opened?.keys.map { $0 } ?? []),
@@ -8889,7 +8946,7 @@ final class VaultTests: XCTestCase {
     sessions.passphraseStatusOverride = {
       reportActualViewing
         ? vault_passphrase_context_status()
-        : VaultPassphraseContextStateResult(status: 14, kind: 0)
+        : VaultPassphraseContextStateResult(status: 14, kind: 0, generation: 0)
     }
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(),

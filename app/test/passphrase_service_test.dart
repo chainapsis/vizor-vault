@@ -90,9 +90,13 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'passphraseWalletStatus');
         expect(call.arguments, {'version': 1});
-        return {'version': 1, 'kind': kind.name};
+        return {
+          'version': 1,
+          'kind': kind.name,
+          'generation': kind == WalletContextKind.unavailable ? '0' : '1',
+        };
       });
-      expect(await service.context(), kind);
+      expect((await service.context()).kind, kind);
     }
   });
 

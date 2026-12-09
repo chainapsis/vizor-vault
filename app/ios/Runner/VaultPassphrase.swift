@@ -165,6 +165,16 @@ final class IOSPassphraseContextOwner {
 
 enum IOSPassphraseContextKind: String { case base, passphrase, unavailable }
 
+struct IOSWalletContext: Equatable {
+  let kind: IOSPassphraseContextKind
+  let generation: UInt64
+  var fields: [String: Any] { ["kind": kind.rawValue, "generation": String(generation)] }
+  func matches(_ value: Any?) -> Bool {
+    guard let value = value as? [String: Any], value.count == 2 else { return false }
+    return value["kind"] as? String == kind.rawValue && value["generation"] as? String == String(generation)
+  }
+}
+
 /// Owns one Flutter input capability; the existing coordinator owns Rust state,
 /// authentication, attempts, deadlines and verified custody cleanup.
 final class IOSExtraWordInputOwner {

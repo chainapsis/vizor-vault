@@ -433,31 +433,37 @@ class AppController extends ChangeNotifier {
        _retirement =
            retirementService ??
            PlatformRetirementClient(credentialOperations: credentialOperations),
-       _account =
-           accountService ??
-           PlatformAccountClient(credentialOperations: credentialOperations),
        _setupMetadata = setupMetadataService,
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _canWaitForHiddenFrame = waitForHiddenFrame != null,
        _accountNow = accountNow ?? _newAccountClock(),
-       requests = SharedRequestController(
-         sharedSpendService ??
-             PlatformSigningRoundClient(
-               credentialOperations: credentialOperations,
-             ),
-         camera: requestCameraService,
-         waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
-       ),
-       addresses = AddressController(
-         addressService ?? PlatformAddressCheckClient(),
-         camera: addressCameraService,
-         waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
-       ),
        _state = AppState(initialStage) {
+    _account =
+        accountService ??
+        PlatformAccountClient(
+          credentialOperations: credentialOperations,
+          selectedContext: () => _selectedContext,
+        );
+    requests = SharedRequestController(
+      sharedSpendService ??
+          PlatformSigningRoundClient(
+            credentialOperations: credentialOperations,
+            selectedContext: () => _selectedContext,
+          ),
+      camera: requestCameraService,
+      waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
+    );
+    addresses = AddressController(
+      addressService ??
+          PlatformAddressCheckClient(selectedContext: () => _selectedContext),
+      camera: addressCameraService,
+      waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
+    );
     _passphrase = passphraseService ?? PlatformPassphraseClient(extraWords);
     extraWords.addListener(_extraWordChanged);
     unified = UnifiedScanController(
-      unifiedScanService ?? PlatformUnifiedScanClient(),
+      unifiedScanService ??
+          PlatformUnifiedScanClient(selectedContext: () => _selectedContext),
       prepareSelection: _prepareUnifiedSelection,
       waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
       camera: unifiedCameraService,
@@ -555,8 +561,8 @@ class AppController extends ChangeNotifier {
   final OneTimeAddressVerificationController oneTimeAddressVerification;
   late final AccountDisplayNameController accountNames;
   late final AccountAvatarController accountAvatars;
-  final SharedRequestController requests;
-  final AddressController addresses;
+  late final SharedRequestController requests;
+  late final AddressController addresses;
   late final UnifiedScanController unified;
   final VaultClient _vault;
   WalletEntryState _walletEntryState = WalletEntryState.closed;
@@ -781,6 +787,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  WalletContextIdentity _walletIdentity =
+      const WalletContextIdentity.unavailable();
+  WalletContextIdentity? get _selectedContext =>
+      _walletContext == _walletIdentity.kind && _walletIdentity.available
+      ? _walletIdentity
+      : null;
   WalletContextKind _walletContext = WalletContextKind.unavailable;
   WalletContextKind? _homePresentationContext;
   AccountDisplayName? _homePresentationName;
@@ -797,7 +809,7 @@ class AppController extends ChangeNotifier {
   int _passphraseEpoch = 0;
   int _walletContextEpoch = 0;
   final RetirementClient _retirement;
-  final AccountClient _account;
+  late final AccountClient _account;
   final SetupMetadataClient? _setupMetadata;
   final Future<void> Function() _waitForHiddenFrame;
   final bool _canWaitForHiddenFrame;
@@ -3161,7 +3173,11 @@ class AppController extends ChangeNotifier {
     final epoch = ++_walletContextEpoch;
     var context = WalletContextKind.unavailable;
     try {
-      context = await _passphrase.context();
+      final observed = await _passphrase.context();
+      context = observed.kind;
+      if (!_disposed && epoch == _walletContextEpoch) {
+        _walletIdentity = observed;
+      }
     } catch (_) {
       // No base label or viewing action follows an unavailable native result.
     }
@@ -3274,7 +3290,8 @@ class AppController extends ChangeNotifier {
         return;
       }
       final contextEpoch = ++_walletContextEpoch;
-      final selected = await _passphrase.context();
+      final identity = await _passphrase.context();
+      final selected = identity.kind;
       if (_disposed ||
           epoch != _passphraseEpoch ||
           contextEpoch != _walletContextEpoch) {
@@ -3286,6 +3303,7 @@ class AppController extends ChangeNotifier {
           (close && selected != WalletContextKind.base)) {
         throw const NativeFailure('invalid_passphrase_result');
       }
+      _walletIdentity = identity;
       _walletContext = selected;
       if (selected != WalletContextKind.passphrase) _hiddenBaseProfile = null;
     } on NativeFailure catch (failure) {
@@ -4435,8 +4453,7 @@ class AppController extends ChangeNotifier {
         throw const NativeFailure('account_unavailable');
       }, operation: NativeOperation.account);
       final display = result.valueOrThrow;
-      if (_showReceiveAddress != (display.receiveAddress != null) ||
-          (hasPassphraseWallet && display.walletStartHeight != null)) {
+      if (_showReceiveAddress != (display.receiveAddress != null)) {
         display.close();
         throw const NativeFailure('invalid_account_display');
       }

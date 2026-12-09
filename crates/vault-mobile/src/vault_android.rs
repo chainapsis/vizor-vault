@@ -551,7 +551,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseStatus<
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = vault_passphrase_context_status();
-        native_packet(&env, result.status, &result.kind.to_be_bytes()).unwrap_or(ptr::null_mut())
+        let mut value = [0u8; 12];
+        value[..4].copy_from_slice(&result.kind.to_be_bytes());
+        value[4..].copy_from_slice(&result.generation.to_be_bytes());
+        native_packet(&env, result.status, &value).unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }

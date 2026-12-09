@@ -222,6 +222,7 @@ open class MainActivity : FlutterActivity() {
         var pendingFinish: Boolean? = null
         var credential: CredentialOperationOwner? = null
     }
+    private var walletDataContext: Pair<String, WalletContext>? = null
     @Volatile private var nativeScope: NativeScope? = null
     private fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope {
         AndroidWalletLockAdmission.process.requireAdmission()
@@ -2139,6 +2140,21 @@ open class MainActivity : FlutterActivity() {
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { incoming, originalResult ->
+                val contextual = incoming.method in WalletContextRead.methods
+                val context = if (contextual) rustAdmission.withPolicyBarrier { nativeVault.walletContext() } else null
+                val contextArguments = incoming.arguments as? Map<*, *>
+                val contextId = contextArguments?.get("id") as? String
+                if (contextual && (context == null || contextArguments?.get("contextKind") != context.fields()["kind"] ||
+                    contextArguments?.get("contextGeneration") != context.fields()["generation"] ||
+                    incoming.method !in WalletContextRead.starts && walletDataContext != (contextId to context))) {
+                    originalResult.error("vault_cancelled", "Wallet context changed.", null)
+                    return@setMethodCallHandler
+                }
+                val observed = context?.let { WalletContextRead(it) { rustAdmission.withPolicyBarrier { nativeVault.walletContext() } } }
+                val incoming = if (contextual) MethodCall(incoming.method, contextArguments!! - setOf("contextKind", "contextGeneration")) else incoming
+                fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = observed?.wrap(reply) {
+                    if (incoming.method in WalletContextRead.starts && contextId != null) walletDataContext = contextId to context!!
+                } ?: reply
                 val operation = (incoming.arguments as? Map<*, *>)?.get("operation")
                 val converted = incoming.method in CredentialWorkMessenger.starts
                 if (converted && !CredentialOperationProtocol.operation(operation)) {
@@ -2154,8 +2170,8 @@ open class MainActivity : FlutterActivity() {
                     }, nativeFailure = { code ->
                         if (code in setOf("vault_storage", "vault_custody_missing", "vault_custody_corrupt"))
                             appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
-                    }, observeCompletion = { securityLogObserver.wrap(call, it) })
-                    else securityLogObserver.wrap(call, originalResult)
+                    }, observeCompletion = { observeContext(securityLogObserver.wrap(call, it)) })
+                    else observeContext(securityLogObserver.wrap(call, originalResult))
                 AndroidAutoLock.checkBeforeAdmission()
                 if (autoLockSettings.handle(call, result)) return@setMethodCallHandler
                 if (securityLogObserver.handle(call, result)) return@setMethodCallHandler
@@ -2952,7 +2968,6 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
-        nativeVault.retireForInactivity()
         walletFlow?.close()
         super.onUserLeaveHint()
     }
@@ -3531,15 +3546,8 @@ open class MainActivity : FlutterActivity() {
         } else {
             // Context status is an observation. Serialize it with mutations
             // without invalidating the completed entry's unchanged selection.
-            val kind = rustAdmission.withPolicyBarrier { nativeVault.passphraseContextKind() }
-            result.success(mapOf(
-                "version" to 1,
-                "kind" to when (kind) {
-                    AndroidPassphraseContextKind.BASE -> "base"
-                    AndroidPassphraseContextKind.PASSPHRASE -> "passphrase"
-                    AndroidPassphraseContextKind.UNAVAILABLE -> "unavailable"
-                },
-            ))
+            val context = rustAdmission.withPolicyBarrier { nativeVault.walletContext() }
+            result.success(mapOf("version" to 1) + (context?.fields() ?: mapOf("kind" to "unavailable", "generation" to "0")))
         }
     }
 
