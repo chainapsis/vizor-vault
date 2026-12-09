@@ -582,6 +582,8 @@ Credential pages install opaque ground immediately, then reveal content with a
 return through stationary public ground fading over 220 ms using ease-out;
 never reconstruct an outgoing credential form. Keep the existing public shell
 mounted while phrase authorization prepares above it.
+Late destination adoption does not restart or cut off the public return fade;
+privacy, concealment and a newly admitted credential still supersede it.
 Keep Settings navigation chrome fully opaque on entry and return, including
 About and update pages. Reveal Settings content only on its first entry;
 returning from a pushed page or switching back does not replay that Reveal.

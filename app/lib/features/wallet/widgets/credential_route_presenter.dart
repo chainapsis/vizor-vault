@@ -137,8 +137,14 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
       final ordinaryReturn = retired && !_previousCovered;
       final destination = widget.destinationIdentity ?? widget.child.key;
       final destinationChanged = _destination != destination;
+      // Native cancellation may publish its destination after return begins.
+      // Public ground carries no preceding page, so that publication must not
+      // cut the fade short. Active entry still settles on destination changes.
       final interruptedDestination =
-          _transition.isAnimating && destinationChanged;
+          _transition.isAnimating &&
+          destinationChanged &&
+          !ordinaryReturn &&
+          !_returning;
       if (!_allowed || covered || concealed || interruptedDestination) {
         _finish();
       } else if (frame != null && _previous == null) {

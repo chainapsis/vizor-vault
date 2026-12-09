@@ -433,7 +433,7 @@ void main() {
     'reduced',
   ]) {
     testWidgets(
-      '$interruption stops the empty exit paint without restoring a preceding page',
+      '$interruption interrupts the page without restoring a preceding destination',
       (tester) async {
         final rig = _Rig();
         await rig.mount(tester);
@@ -471,7 +471,7 @@ void main() {
         await _paint(tester);
         expect(
           find.byKey(const ValueKey("credential-return-ground")),
-          findsNothing,
+          interruption == 'destination' ? findsOneWidget : findsNothing,
         );
         await tester.pump(const Duration(milliseconds: 224));
         expect(
@@ -567,6 +567,36 @@ void main() {
         method: CredentialMethod.pin,
         pixels: true,
       );
+    },
+  );
+  testWidgets(
+    'late destination adoption keeps the public return clock continuous',
+    (tester) async {
+      final rig = _Rig();
+      await rig.mount(tester);
+      final running = rig.enter(CredentialFlow.phrase, CredentialMethod.pin);
+      await _paint(tester);
+      await tester.pumpAndSettle();
+      final drain = Completer<CredentialStep>();
+      rig.actor.onRevoke = (_) => drain.future;
+      final cancelling = rig.controller.perform(CredentialAction.cancel);
+      await _paint(tester);
+      await tester.pump(const Duration(milliseconds: 80));
+      final ground = find.byKey(const ValueKey('credential-return-ground'));
+      final alpha = _alpha(tester, ground);
+      expect(alpha, inExclusiveRange(0, 1));
+      rig.destination.value = ('Returned Settings', _newColor);
+      drain.complete(CredentialDone(_operation, rig.actor.terminal));
+      await cancelling;
+      await running;
+      await _paint(tester);
+      expect(ground, findsOneWidget);
+      expect(_alpha(tester, ground), closeTo(alpha, .00001));
+      expect(find.text('Settings'), findsNothing);
+      expect(_alpha(tester, find.text('Returned Settings')), 1);
+      expect(find.byType(CredentialRouteForm), findsNothing);
+      await tester.pumpAndSettle();
+      expect(ground, findsNothing);
     },
   );
   testWidgets(
