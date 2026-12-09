@@ -14,8 +14,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultSurface, VaultPage;
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart'
-    show VaultSupportDetails, VaultSupportSection;
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
@@ -260,37 +258,6 @@ void main() {
                 find.ancestor(of: remove, matching: find.byType(VaultSurface)),
                 findsOneWidget,
               );
-            }
-            if (surface.endsWith('guide')) {
-              expect(find.byType(VaultSupportDetails), findsNothing);
-              if (surface != 'security-guide') {
-                final details = vaultControl(VaultSemanticIds.recoveryDetails);
-                await tester.scrollUntilVisible(details, 200);
-                await tester.tap(details);
-                await tester.pumpAndSettle();
-                final support = find.byType(VaultSupportSection);
-                expect(support, findsOneWidget);
-                expect(find.byType(BottomSheet), findsOneWidget);
-                final code = find.text('Code: vault_custody_corrupt');
-                await tester.scrollUntilVisible(
-                  code,
-                  250,
-                  scrollable: find.byType(Scrollable).last,
-                );
-                expect(code.hitTestable(), findsOneWidget);
-                expect(
-                  tester.getTopLeft(support).dy,
-                  greaterThan(
-                    tester
-                        .getBottomLeft(
-                          find.text(ScreenCopy.recoveryGuideDetail),
-                        )
-                        .dy,
-                  ),
-                );
-                await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-                await tester.pumpAndSettle();
-              }
             }
             final terminal = vaultControl(
               surface.endsWith('guide')

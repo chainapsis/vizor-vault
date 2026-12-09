@@ -24,10 +24,6 @@ class RecoveryGuide extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final exposure = controller.recoveryTopic == RecoveryTopic.phraseExposure;
-    final problem = controller.guideProblem;
-    final support = problem == null
-        ? null
-        : VaultProblemDetails.content(problem);
     final steps = exposure
         ? const [
             (ScreenCopy.freshWalletStep, ScreenCopy.freshWalletStepDetail),
@@ -152,10 +148,6 @@ class RecoveryGuide extends StatelessWidget {
                                 const SizedBox(height: 16),
                               ],
                               const Text(ScreenCopy.recoveryGuideDetail),
-                              if (support != null) ...[
-                                const Divider(height: VaultSpacing.lg),
-                                VaultSupportSection(details: support),
-                              ],
                             ],
                           ),
                         ),
@@ -198,6 +190,9 @@ class RecoveryGuide extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (!controller.guideFromStorage)
+                    if (controller.guideProblem case final problem?)
+                      VaultProblemDetails(problem: problem),
                 ],
               ),
             ),
@@ -205,10 +200,17 @@ class RecoveryGuide extends StatelessWidget {
         ),
         bottomNavigationBar: controller.guideFromStorage
             ? VaultActionDock(
-                child: VaultButton(
-                  label: ScreenCopy.backToWalletCheck,
-                  onPressed: controller.closeRecoveryGuide,
-                  semanticsIdentifier: VaultSemanticIds.setupBackToCheck,
+                child: VaultSupportActions(
+                  details: controller.guideProblem == null
+                      ? null
+                      : VaultProblemDetails.content(controller.guideProblem!),
+                  actions: [
+                    VaultButton(
+                      label: ScreenCopy.backToWalletCheck,
+                      onPressed: controller.closeRecoveryGuide,
+                      semanticsIdentifier: VaultSemanticIds.setupBackToCheck,
+                    ),
+                  ],
                 ),
               )
             : null,

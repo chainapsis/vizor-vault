@@ -340,13 +340,11 @@ radius and a 3-point stroke.
   the Details for support label and chevron, without a surface.
   VaultSupportActions keeps this link VaultSpacing.md (16 points) above the
   first action, with VaultSpacing.sm between actions. Keep support and actions
-  in this same group rather than separating them across the scroll body and dock.
-  The link opens the existing floating sheet, whose fixed header X is the only
-  Close. Use ScreenCopy.detailsForSupport for both labels. When the screen already has Details, append VaultSupportSection
-  as that sheet's last section and omit the separate support link. The same
-  section renders support lines in standalone support sheets. A caller may observe
-  its exact sheet route to retain dismissal and retirement ownership. Keep typed
-  causes, retry admission and exit/cleanup guards.
+  in this same group rather than separating them across the scroll body and dock. It opens the existing floating sheet,
+  whose fixed header X is the only Close. Use ScreenCopy.detailsForSupport for
+  both labels. A caller may observe its exact sheet route to retain dismissal
+  and retirement ownership. Keep typed causes, retry admission
+  and exit/cleanup guards.
   Viewing stopped keeps available support details and a single Close action;
   a new recovery-word view starts from Settings.
   Review leads with the amount, its unit on a separate line and 44 points of
