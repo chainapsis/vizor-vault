@@ -180,7 +180,12 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
         await tester.pump(const Duration(milliseconds: 420));
       }
       await tester.pumpAndSettle();
-      expect(find.text('You confirmed'), findsOneWidget);
+      expect(
+        find.text('You confirmed'),
+        presentation.controller.recoveryProfiles.isEmpty
+            ? findsNothing
+            : findsOneWidget,
+      );
     }
   } finally {
     handle.dispose();
@@ -1859,7 +1864,7 @@ void main() {
           tester
               .getSize(find.byKey(const ValueKey('home-lock-artwork')))
               .height,
-          286,
+          160,
         );
         final connect = tester.getRect(
           vaultControl(VaultSemanticIds.homeConnectWallet),
@@ -2048,12 +2053,6 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           return switch (call.method) {
             'oneTimeAddressVerificationRead' => read.future,
-            'qrAutoCloseRead' => {
-              'version': 1,
-              'enabled': true,
-              'revision': 1,
-              'retryRequired': false,
-            },
             'appVersion' => {
               'version': 1,
               'name': 'host test',
@@ -2105,13 +2104,6 @@ void main() {
             case 'oneTimeAddressVerificationSet':
               writes++;
               return {'version': 1, 'enabled': true};
-            case 'qrAutoCloseRead':
-              return {
-                'version': 1,
-                'enabled': true,
-                'revision': 1,
-                'retryRequired': false,
-              };
             case 'appVersion':
               return {
                 'version': 1,

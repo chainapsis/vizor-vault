@@ -115,12 +115,6 @@ String controllerMessageText(
   ControllerMessageCode.scanNotApproved =>
     'The scan was not approved. Start a new scan when you are ready.',
   ControllerMessageCode.scanStorageUnavailable => 'The scan could not access secure storage. Close and reopen the app, then try again.',
-  ControllerMessageCode.qrSettingUnconfirmed =>
-    'The setting could not be confirmed. Check it again.',
-  ControllerMessageCode.qrSettingUnchecked =>
-    'The setting could not be checked. Try again.',
-  ControllerMessageCode.qrSettingCheckBeforeContinuing =>
-    'Check the setting before continuing.',
   ControllerMessageCode.experimentalSettingUnchecked =>
     'This setting could not be checked. Try again.',
   ControllerMessageCode.experimentalSettingSaveFailed =>

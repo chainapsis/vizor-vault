@@ -222,12 +222,8 @@ class ConnectionSettingsTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun queriesAndSettingsDoNotTouchBusyPreferenceOrPrivateOwners() {
+    @Test fun queriesAndSettingsDoNotTouchPrivateOwners() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
-        val idField = MainActivity::class.java.getDeclaredField("qrPreferenceRequestId").apply { isAccessible = true }
-        val readyField = MainActivity::class.java.getDeclaredField("qrPreferencePolicyReady").apply { isAccessible = true }
-        idField.set(activity, "synthetic preference busy")
-        readyField.setBoolean(activity, false)
         val gate = AndroidVaultStorageGate.process
         val owner = gate.reserveOwner()
         try {
@@ -239,8 +235,6 @@ class ConnectionSettingsTest {
             assertEquals(1, open(activity).successes)
             assertTrue(gate.hasForeignOwner(null))
             assertTrue(owner.isCurrent)
-            assertEquals("synthetic preference busy", idField.get(activity))
-            assertFalse(readyField.getBoolean(activity))
         } finally { owner.close() }
     }
 

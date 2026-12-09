@@ -231,7 +231,7 @@ void main() {
     'account-consent': ['Show account QR'],
     'account-reveal': ['Done'],
     'receive-verified': ['Done'],
-    'security': ['Auto-close QR screens'],
+    'security': ['Auto-lock'],
     'settings': ['Name and picture'],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Slide to remove'],

@@ -75,10 +75,7 @@ fn untimed_ordinary_and_unified_collecting_ignore_round_metadata_deadline() {
     let _guard = crate::lock_process_owner_for_test();
     let fragments = intake_tests::abi_unified_fragments(80);
     assert!(fragments.len() > 1);
-    assert_eq!(
-        crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(false);
 
     let ordinary = crate::vault_custody_round_scan_begin();
     assert_eq!(ordinary.status, VaultNativeStatus::Ok);
@@ -129,10 +126,7 @@ fn untimed_ordinary_and_unified_collecting_ignore_round_metadata_deadline() {
 fn untimed_unified_camera_and_hidden_barriers_do_not_add_a_deadline() {
     let _guard = crate::lock_process_owner_for_test();
     let fragments = intake_tests::abi_unified_fragments(80);
-    assert_eq!(
-        crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(false);
     let neutral = crate::vault_unified_scan_begin();
     age_neutral_round_metadata_past_timeout();
     let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
@@ -160,10 +154,7 @@ fn timed_unified_collecting_uses_the_original_lifetime_without_renewal() {
     let _guard = crate::lock_process_owner_for_test();
     let fragments = intake_tests::abi_unified_fragments(80);
     assert!(fragments.len() > 1);
-    assert_eq!(
-        crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let neutral = crate::vault_unified_scan_begin();
     let captured = {
         let owner = OWNER.get().unwrap().lock().unwrap();
@@ -192,10 +183,7 @@ fn timed_unified_camera_and_hidden_barriers_expire_the_selected_owner() {
     for expire_hidden in [false, true] {
         let _guard = crate::lock_process_owner_for_test();
         let fragment = intake_tests::abi_unified_single_fragment();
-        assert_eq!(
-            crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-            VaultNativeStatus::Ok
-        );
+        qr_lifetime::finite_captures_for_test(true);
         let neutral = crate::vault_unified_scan_begin();
         let adopted = adopt_unified_first(neutral.lease, &fragment);
         assert_eq!(adopted.status, VaultNativeStatus::Ok);

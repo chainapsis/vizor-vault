@@ -439,7 +439,6 @@ void main() {
               exitLabel,
               if (code == 'invalid_input' || code == 'network_mismatch')
                 ScreenCopy.scanAgain,
-              if (code == 'binding_mismatch') ScreenCopy.lockVault,
               if (code == 'one_time_address_verification_disabled')
                 ScreenCopy.refusalOpenSettings,
               if (code == 'unsupported_version') ScreenCopy.howToUpdate,
@@ -457,6 +456,7 @@ void main() {
           expect(find.text(ShellCopy.supportCode(code)), findsNothing);
           expect(support, findsNothing);
           expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
+          expect(find.text(ScreenCopy.lockVault), findsNothing);
           final action = find.bySemanticsIdentifier(
             VaultSemanticIds.actionRetry,
           );

@@ -273,6 +273,15 @@ fn quiescent(owner: &ViewingOwner, session: &SessionOwner) -> Result<(), VaultNa
     }
 }
 
+/// A hidden vault never spans a network switch: close it first. Passphrase
+/// opening refuses while a switch is pending, so the two never overlap.
+fn refuse_hidden(owner: &ViewingOwner) -> Result<(), VaultNativeStatus> {
+    if owner.active_hidden.is_some() {
+        return Err(VaultNativeStatus::BindingMismatch);
+    }
+    Ok(())
+}
+
 fn authorization_is_current(owner: &ViewingOwner, authorization: &SwitchAuthorization) -> bool {
     selected_network() == NetworkId::Mainnet
         && authorization.source_epoch == activation_epoch()
@@ -305,6 +314,7 @@ pub unsafe extern "C" fn vault_network_authorization_begin(
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
+        refuse_hidden(&owner)?;
         if mutation_pending(&owner) || owner.network.authorization.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
@@ -415,6 +425,7 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
+        refuse_hidden(&owner)?;
         if mutation_pending(&owner) {
             return Err(VaultNativeStatus::Pending);
         }
@@ -1138,11 +1149,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn network_cancel_and_success_keep_the_same_hidden_wallet_across_networks() {
-        let _guard = crate::global_c_abi_test_guard();
-        let bytes = install_mainnet();
-        let base = snapshot().unwrap().identity;
+    fn open_hidden(bytes: &[u8]) {
         let hidden = vault_passphrase_context_begin();
         assert_eq!(hidden.status, VaultNativeStatus::Ok);
         let phrase = b"public test passphrase";
@@ -1173,38 +1180,9 @@ mod tests {
             VaultNativeStatus::Ok
         );
         assert_eq!(vault_passphrase_context_status().kind, 2);
-        let cancelled = begin(NetworkId::Testnet, &[1; 32]);
-        assert_eq!(cancelled.status, VaultNativeStatus::Ok);
-        assert_eq!(
-            vault_network_switch_cancel(cancelled.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(vault_passphrase_context_status().kind, 2);
-        let accepted = begin(NetworkId::Testnet, &[1; 32]);
-        assert_eq!(accepted.requires_read, 1);
-        assert_eq!(
-            prepare(accepted.token, bytes.as_slice()),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(
-            vault_network_switch_commit(accepted.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(vault_passphrase_context_status().kind, 2);
-        let back = begin(NetworkId::Mainnet, &[1; 32]);
-        assert_eq!(back.requires_read, 0);
-        assert_eq!(
-            vault_network_switch_commit(back.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(vault_passphrase_context_status().kind, 2);
-        assert!(!Arc::ptr_eq(&snapshot().unwrap().identity, &base));
-        let again = begin(NetworkId::Testnet, &[1; 32]);
-        assert_eq!(again.requires_read, 0);
-        assert_eq!(
-            vault_network_switch_commit(again.token),
-            VaultNativeStatus::Ok
-        );
+    }
+
+    fn close_hidden() {
         let close = vault_passphrase_context_close_begin();
         assert_eq!(close.status, VaultNativeStatus::Ok);
         assert_eq!(
@@ -1212,10 +1190,57 @@ mod tests {
             VaultNativeStatus::Ok
         );
         assert_eq!(vault_passphrase_context_status().kind, 1);
-        let base_back = begin(NetworkId::Mainnet, &[1; 32]);
-        assert_eq!(base_back.requires_read, 0);
+    }
+
+    #[test]
+    fn hidden_vault_and_network_switch_never_overlap() {
+        let _guard = crate::global_c_abi_test_guard();
+        let bytes = install_mainnet();
+        let base = snapshot().unwrap().identity;
+        open_hidden(bytes.as_slice());
+        let before = vault_network_state();
+        let generation = [1; 32];
         assert_eq!(
-            vault_network_switch_commit(base_back.token),
+            unsafe { vault_network_authorization_begin(generation.as_ptr(), generation.len()) }
+                .status,
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(
+            begin(NetworkId::Testnet, &generation).status,
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(vault_network_state().network, before.network);
+        assert_eq!(vault_network_state().epoch, before.epoch);
+        assert_eq!(vault_passphrase_context_status().kind, 2);
+        close_hidden();
+
+        let pending = begin(NetworkId::Testnet, &generation);
+        assert_eq!(pending.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_passphrase_context_begin().status,
+            VaultNativeStatus::Pending
+        );
+        assert_eq!(
+            prepare(pending.token, bytes.as_slice()),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            vault_network_switch_commit(pending.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(selected_network(), NetworkId::Testnet);
+
+        open_hidden(bytes.as_slice());
+        assert_eq!(
+            begin(NetworkId::Mainnet, &generation).status,
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(selected_network(), NetworkId::Testnet);
+        close_hidden();
+        let back = begin(NetworkId::Mainnet, &generation);
+        assert_eq!(back.requires_read, 0);
+        assert_eq!(
+            vault_network_switch_commit(back.token),
             VaultNativeStatus::Ok
         );
         assert!(Arc::ptr_eq(&snapshot().unwrap().identity, &base));
@@ -1384,12 +1409,11 @@ mod tests {
                 Arc::downgrade(hidden.other_identity.as_ref().unwrap()),
             )
         };
-        let target = begin(NetworkId::Testnet, &[1; 32]);
-        assert_eq!(target.requires_read, 0);
         assert_eq!(
-            vault_network_switch_commit(target.token),
-            VaultNativeStatus::Ok
+            begin(NetworkId::Testnet, &[1; 32]).status,
+            VaultNativeStatus::BindingMismatch
         );
+        assert_eq!(selected_network(), NetworkId::Mainnet);
         assert_eq!(vault_passphrase_context_status().kind, 2);
         let close = vault_passphrase_context_close_begin();
         assert_eq!(close.status, VaultNativeStatus::Ok);
@@ -1400,10 +1424,10 @@ mod tests {
         assert!(authorization.upgrade().is_none());
         assert!(other.upgrade().is_none());
         assert_eq!(vault_passphrase_context_status().kind, 1);
-        let back = begin(NetworkId::Mainnet, &[1; 32]);
-        assert_eq!(back.requires_read, 0);
+        let target = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(target.requires_read, 0);
         assert_eq!(
-            vault_network_switch_commit(back.token),
+            vault_network_switch_commit(target.token),
             VaultNativeStatus::Ok
         );
     }

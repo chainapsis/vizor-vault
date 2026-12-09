@@ -292,6 +292,8 @@ radius and a 3-point stroke.
   between rows. Settings rows are at least 60 points tall. Separate the
   label, value and trailing navigation or status control. Use an ink check
   for the selected network and a filled check for a ticked confirmation.
+  Prepare status rows reserve the pending value width after a reading resolves,
+  so a shorter result does not rewrap its label or shift the following rows.
   Expose selection and disabled state to assistive technology. Keep a
   visible focus ring for enabled keyboard-operated controls. Press over the
   shared 120 ms ease-out. On a pressed Settings removal row use the existing
@@ -1180,9 +1182,11 @@ design and keep their recovery presentation.
   that the amount moving out of Sapling is visible on the blockchain.
   Report the verified pool direction and keep the applicable warning with
   the response QR.
-- Pair each typed refusal with its own heading, detail and action. A request
-  for another vault offers Lock, a wrong network offers Scan again, a disabled
-  one-time setting offers Settings, an update requirement offers the offline
+- Pair each typed refusal with its own heading, detail and action. An account
+  mismatch says **This vault can't sign this request.**, **Nothing was signed.**,
+  and **Check the account in your wallet app.** It offers only normal dismissal
+  and never suggests another vault or credential. A wrong network offers Scan
+  again, a disabled one-time setting offers Settings, an update requirement offers the offline
   guide, and unreadable QR input offers **Scan again**. Keep **Details for
   support** when available,
   **Back to Home**, and **Nothing was signed.** for unsigned refusals.

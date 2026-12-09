@@ -93,7 +93,7 @@ and hidden passphrase contexts under their existing cleanup/drain rules; no
 protected action, input or approval resumes automatically. Grace delays only
 selection locking, never private-operation retirement. Explicit Lock, removal,
 selection replacement, capture-policy failure and storage faults still lock
-immediately. Keep protected-action deadlines and QR auto-close independent.
+immediately. Keep protected-action deadlines independent of QR presentation time.
 
 The native single writer commits every mutation through a temporary file,
 `fsync`, atomic replacement, directory `fsync` and exact readback before Rust
@@ -743,8 +743,10 @@ proof even when the target is already cached. Neither a Dart toggle, an unlocked
 phone nor earlier signing authorization can supply it. Cancellation, failure,
 expiry and selection replacement leave the previous network selected. Returning
 from Testnet to Mainnet needs no credential or biometric prompt.
-The choice is process-only and is never persisted. Disable the switch while a
-hidden vault is open: the current iOS selection gate refuses that context.
+The choice is process-only and is never persisted. A hidden vault and a
+network switch never overlap: Rust refuses switch authorization and begin while
+a hidden vault is open and refuses opening one while a switch is pending, and
+Settings disables the switch for an open hidden vault.
 The switch also requires an open, idle viewing session with no live request,
 address or scan owner. One canonical Mainnet custody record derives both networks by
 explicit native ZIP32 intent; QR bytes never select a network or custody
@@ -834,17 +836,16 @@ reassembly, decoding, parsing, action execution and rendering. Request IDs and
 checksums are transport bindings, not peer authentication. Vizor must verify
 the signed response against its original PCZT and all scoped key relations.
 
-### Optional QR auto-close boundary
+### QR presentation and protected actions
 
 Image ownership and capture/hidden acknowledgements follow the
 [native scan presentation handoff](QR_TRANSPORT.md#native-scan-presentation-handoff).
 
-QR auto-close is one native app-wide preference, OFF by default. A captured
-Untimed/Timed policy remains fixed across retained responses and dependent
-continuation; Settings affects only new exchanges. Changing either direction
-uses exact native commit/readback, requires no authentication and reads no
-custody material. Untimed review/display retains no seed or spending key.
-Protected reads, authentication and signing keep a 120-second action cap.
+QR presentation does not expire with elapsed time and has no auto-close
+preference. Explicit exit, background, replacement and privacy revocation still
+retire the exact owner through cleanup and hidden-frame acknowledgement.
+Untimed review/display retains no seed or spending key. Protected reads,
+authentication and signing keep a 120-second action cap.
 Recovery/passphrase input, authentication-retry-ready state and successful
 phrase display have no app timer, but their protected actions and cleanup
 budgets remain finite. Follow [QR presentation lifetime](QR_TRANSPORT.md#qr-presentation-lifetime).
@@ -983,8 +984,7 @@ read. Account disclosure uses only viewing identity. Persist no verifier,
 registry, passphrase, derived key or last-selected marker. Actual background or
 Lock begins retirement of the hidden session. Cancellation and close retain the
 exact native token until all pending workers and claims drain; an expired open
-status alone is not cleanup proof. The same hidden identity spans authorized
-network switches.
+status alone is not cleanup proof.
 
 A full wallet Lock may absorb a hidden close. Rust retains one zeroizing
 acknowledgement bound to the exact retired hidden token and viewing generation.
@@ -1021,7 +1021,11 @@ correlatable request/review hashes as private. Exclude them from production
 logs, exceptions, diagnostics, analytics, remote crash reports, state
 restoration and unneeded persistence. Fixtures use synthetic data only.
 Production failure text is fixed and value-free; debug output does not justify
-release leakage. Voting contexts, padding and blinding follow the same rule:
+release leakage. Request-account mismatch refusals say only that this vault
+cannot sign, nothing was signed, and the account should be checked in the wallet
+app. They must not imply another vault exists or offer credential switching or
+Lock; normal dismissal stays available.
+Voting contexts, padding and blinding follow the same rule:
 clear directly owned fields, partial decoders, parser scratch, canonical
 encoding/digest buffers and retained payloads on rejection and cancellation.
 Explicit ownership transfer makes the receiver responsible for cleanup.

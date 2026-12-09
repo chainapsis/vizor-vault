@@ -1056,10 +1056,7 @@ mod tests {
             let SessionState::ExportAuthorizing(value) = &mut owner.state else {
                 panic!("export authorizing")
             };
-            value.lifetime = qr_lifetime::QrLifetime::Timed {
-                deadline: Instant::now(),
-                revision: 1,
-            };
+            value.lifetime = qr_lifetime::QrLifetime::timed_for_test(Instant::now());
         })
         .unwrap();
         let expired = vault_custody_export_finish(begun.lease);

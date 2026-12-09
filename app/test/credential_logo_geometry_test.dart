@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_inset_motion.dart';
+import 'package:vizor_vault/core/design/motion/credential_page_motion.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
@@ -216,6 +217,16 @@ void main() {
                 .where((s) => s['phase'] == 'closing')
                 .toList();
             for (final sample in closing) {
+              if (action == 'cancel' && (sample['marks'] as List).isEmpty) {
+                expect(
+                  (sample['frame'] as int) * 16,
+                  greaterThanOrEqualTo(
+                    CredentialPageMotion.duration.inMilliseconds,
+                  ),
+                );
+                expect(sample['pageOffset'], isNull);
+                continue;
+              }
               final mark = markOf(sample);
               final insetFraction = (sample['inset'] as double) / endpoint;
               final pageOffset = action == 'cancel'
@@ -239,6 +250,9 @@ void main() {
                   .01,
                 ),
               );
+            }
+            if (action == 'cancel') {
+              expect(closing.last['marks'], isEmpty);
             }
             const path = String.fromEnvironment('LOGO_PROBE_DIRECTORY');
             if (path.isNotEmpty) {

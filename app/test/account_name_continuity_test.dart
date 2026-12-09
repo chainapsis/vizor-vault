@@ -13,7 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
+import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -31,23 +32,14 @@ import 'support/credential_terminal_fixture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/visual_capture_helpers.dart';
 
-class _Qr implements QrAutoCloseClient {
-  Completer<QrAutoCloseResult>? pending;
+class _HeldPreference implements OneTimeAddressVerificationClient {
+  Completer<OneTimeAddressVerificationPreference>? pending;
   @override
-  Future<QrAutoClosePreference> read() async => const QrAutoClosePreference(
-    enabled: true,
-    revision: 1,
-    retryRequired: false,
-  );
+  Future<OneTimeAddressVerificationPreference> read() async =>
+      const OneTimeAddressVerificationPreference(enabled: true);
   @override
-  Future<void> cancel(String id) async {}
-  @override
-  Future<QrAutoCloseResult> set(
-    String id, {
-    required bool enabled,
-    required int expectedRevision,
-  }) {
-    pending = Completer<QrAutoCloseResult>();
+  Future<OneTimeAddressVerificationPreference> set({required bool enabled}) {
+    pending = Completer<OneTimeAddressVerificationPreference>();
     return pending!.future;
   }
 }
@@ -61,7 +53,7 @@ class _Rig {
     profile: RecoveryProfile.androidStrongBox.wireId,
   );
   final passphrase = PassphraseFake();
-  final qr = _Qr();
+  final qr = _HeldPreference();
   late AppController app;
   late VaultController signer;
   Future<void>? operation;
@@ -109,7 +101,7 @@ class _Rig {
       passphraseService: passphrase,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
-      qrAutoCloseService: qr,
+      oneTimeAddressVerificationService: qr,
     );
     addTearDown(() async {
       app.dispose();
@@ -171,7 +163,7 @@ class _Rig {
       .data;
 
   Future<void> pause(WidgetTester t) async {
-    operation = app.setQrAutoClose(false);
+    operation = app.setOneTimeAddressVerification(false);
     await t.pump();
     app.onLifecycle(AppLifecycleState.inactive);
     await t.pump(const Duration(milliseconds: 16));
@@ -179,10 +171,7 @@ class _Rig {
 
   Future<void> resume(WidgetTester t) async {
     qr.pending!.complete(
-      const QrAutoCloseResult(
-        QrAutoClosePreference(enabled: true, revision: 1, retryRequired: false),
-        QrAutoCloseOutcome.cancelled,
-      ),
+      const OneTimeAddressVerificationPreference(enabled: true),
     );
     await t.pump();
     app.onLifecycle(AppLifecycleState.resumed);
