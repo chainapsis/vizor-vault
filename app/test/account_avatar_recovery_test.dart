@@ -181,7 +181,12 @@ void main() {
             boundaryKey: boundary,
             scenario: 'avatar-${error ?? 'none'}-$state',
             viewport: view,
-            primaryControls: const ['Save'],
+            primaryControls: [
+              app.accountAvatars.available ||
+                      app.accountAvatars.replacementRequired
+                  ? 'Save'
+                  : 'Try again',
+            ],
             devicePixelRatio: 3,
             evidence: {
               'source': _source,
@@ -195,6 +200,15 @@ void main() {
         await snapshot('opened');
         if (error == 'vault_busy') {
           expect(find.text(ScreenCopy.profileImageReadFailed), findsOneWidget);
+          expect(find.text('Save'), findsNothing);
+          expect(find.text('Try again'), findsOneWidget);
+          expect(
+            find.descendant(
+              of: vaultControl(VaultSemanticIds.settingsNameSave),
+              matching: find.text('Try again'),
+            ),
+            findsOneWidget,
+          );
           final firstPicture = vaultControl(
             VaultSemanticIds.settingsProfileImageOption('01'),
           );
@@ -211,6 +225,8 @@ void main() {
           await t.pump();
           await t.pumpAndSettle();
           expect(app.accountAvatars.available, isTrue);
+          expect(find.text('Try again'), findsNothing);
+          expect(find.text('Save'), findsOneWidget);
         } else if (error != null) {
           expect(
             find.text(ScreenCopy.replaceUnavailableProfileMetadata),
