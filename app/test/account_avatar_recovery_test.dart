@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -52,6 +53,7 @@ const _views = <CaptureViewport>[
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  WalletSelectionController.observe('0100000000000000');
   const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -222,8 +224,6 @@ void main() {
           await t.ensureVisible(find.text('Try again'));
           await t.pumpAndSettle();
           await t.tap(find.text('Try again'));
-          if (_capture)
-            await t.runAsync(() => Future<void>.delayed(Duration.zero));
           await t.pump();
           await t.pumpAndSettle();
           expect(app.accountAvatars.available, isTrue);
