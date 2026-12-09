@@ -260,6 +260,7 @@ abstract final class ScreenCopy {
   // Storage and address outcome family.
   static const screenRecordingOrMirroringIsOn =
       'Screen recording or mirroring is on';
+  static const screenshotTaken = 'Screenshot taken';
   static const addressCannotBeShown = 'Address can’t be shown';
 
   // Recovery-word viewing and recovery guidance.

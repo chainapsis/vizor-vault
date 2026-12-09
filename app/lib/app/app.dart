@@ -7,6 +7,10 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/copy/shell_copy.dart';
+import '../core/design/theme/vault_icons.dart';
+import '../core/design/widgets/note.dart';
+import '../core/design/widgets/task_components.dart';
+import '../core/native/privacy_event_client.dart';
 import '../core/native/credential_operation_client.dart';
 import 'privacy_cover_controller.dart';
 import 'app_privacy_host.dart';
@@ -57,6 +61,7 @@ class VaultApp extends StatefulWidget {
     this.unifiedCameraService,
     this.connectionStateService,
     this.credentialClient,
+    this.screenshotBlockedEvents,
   });
 
   final VaultController controller;
@@ -80,6 +85,9 @@ class VaultApp extends StatefulWidget {
   final ConnectionStateClient? connectionStateService;
   final CredentialOperationClient? credentialClient;
 
+  /// Defaults to the native iOS screenshot-shield event.
+  final Stream<void>? screenshotBlockedEvents;
+
   @override
   State<VaultApp> createState() => _VaultAppState();
 }
@@ -91,6 +99,9 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   late final CredentialRouteController _credentials;
   int _presentationReadinessEpoch = 0;
   Completer<void>? _explicitLockFrame;
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  StreamSubscription<void>? _screenshotsBlocked;
+  bool _screenshotSheetOpen = false;
   late final _connectionState = ConnectionStateController(
     widget.connectionStateService ?? const PlatformConnectionStateClient(),
   );
@@ -155,6 +166,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       released: _credentials.restoreAfterPrivacy,
     );
     _privacy.addListener(_privacyChanged);
+    _screenshotsBlocked =
+        (widget.screenshotBlockedEvents ??
+                PlatformPrivacyEventClient.instance.screenshotsBlocked)
+            .listen((_) => _showScreenshotBlocked());
     WidgetsBinding.instance.deferFirstFrame();
     _appController.addListener(_releaseInitialFrameWhenReady);
     if (kDebugMode) bindFixtureNetwork(_appController);
@@ -170,6 +185,33 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         _schedulePresentationReadiness();
       }
     });
+  }
+
+  /// Native kept the current flow; this only explains the blank image. It is a
+  /// route above the current screen, so no flow, owner or deadline changes.
+  void _showScreenshotBlocked() {
+    if (_screenshotSheetOpen ||
+        _privacy.covered ||
+        _credentials.hasOpaquePresentation) {
+      return;
+    }
+    final context = _navigatorKey.currentState?.overlay?.context;
+    if (context == null) return;
+    _screenshotSheetOpen = true;
+    unawaited(
+      showVaultDetailsSheet<void>(
+        context,
+        title: ShellCopy.screenshotBlockedTitle,
+        child: Semantics(
+          key: const ValueKey('screenshot-blocked-sheet'),
+          liveRegion: true,
+          child: const Note(
+            ShellCopy.screenshotBlockedBody,
+            icon: VaultIcons.screenshotOff,
+          ),
+        ),
+      ).whenComplete(() => _screenshotSheetOpen = false),
+    );
   }
 
   void _privacyChanged() {
@@ -235,6 +277,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     ++_presentationReadinessEpoch;
+    unawaited(_screenshotsBlocked?.cancel());
     _appController.removeListener(_releaseInitialFrameWhenReady);
     _credentials.removeListener(_releaseInitialFrameWhenReady);
     _privacy.removeListener(_privacyChanged);
@@ -257,6 +300,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: ShellCopy.vizorVault,
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(Brightness.light),

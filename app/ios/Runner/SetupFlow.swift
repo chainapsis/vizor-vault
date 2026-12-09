@@ -208,7 +208,7 @@ final class IOSSetupFlowOwner {
     let reason: String = switch value {
     case .cancelled: "cancelled"
     case .screenCaptureActive: "capture"
-    case .recoveryScreenshotExposure: "exposure"
+    case .recoveryScreenshotExposure, .screenshotTaken: "exposure"
     case .expired: "expired"
     case .inactive, .recoveryInterrupted: "interrupted"
     default: "unavailable"
@@ -219,6 +219,7 @@ final class IOSSetupFlowOwner {
       interruptedFailure = switch reason {
       case "interrupted": .recoveryInterrupted
       case "unavailable": .unavailable
+      case "exposure": .recoveryScreenshotExposure
       default: value
       }
     }
@@ -458,7 +459,7 @@ final class IOSSetupFlowOwner {
     let allowed: Set<String> = ["invalid_argument", "vault_inactive", "vault_busy", "vault_expired",
       "vault_denied", "vault_unavailable", "vault_already_exists", "vault_missing", "vault_corrupt",
       "vault_storage", "vault_native", "vault_not_empty", "vault_wallet_full", "vault_recovery_interrupted",
-      "vault_screen_capture_active", "vault_recovery_screenshot_exposure"]
+      "vault_screen_capture_active", "vault_recovery_screenshot_exposure", "vault_screenshot_taken"]
     return allowed.contains(code) ? code : "vault_unavailable"
   }
 }

@@ -63,11 +63,13 @@ import '../core/design/theme/design_tokens.dart';
 const _recoveryPresentationFailureCodes = {
   'vault_recovery_interrupted',
   'vault_screen_capture_active',
+  'vault_screenshot_taken',
   'vault_recovery_screenshot_exposure',
 };
 const _phrasePresentationFailureCodes = {
   'vault_phrase_interrupted',
   'vault_screen_capture_active',
+  'vault_screenshot_taken',
   'vault_recovery_screenshot_exposure',
 };
 
@@ -169,7 +171,8 @@ final class _EntryInspectionFailure {
       NativeFailureInfo(NativeFailure(code)).terminal ||
           code == 'vault_cancelled' ||
           code == 'vault_inventory_unavailable' ||
-          code == 'vault_screen_capture_active'
+          code == 'vault_screen_capture_active' ||
+          code == 'vault_screenshot_taken'
       ? code
       : 'vault_inventory_unavailable';
 
@@ -3433,6 +3436,7 @@ class AppController extends ChangeNotifier {
           'vault_recovery_interrupted' => AppMessage.recoveryInterrupted,
           'vault_screen_capture_active' =>
             AppMessage.recoveryScreenCaptureActive,
+          'vault_screenshot_taken' => AppMessage.recoveryScreenshotTaken,
           'vault_recovery_screenshot_exposure' =>
             mode == RecoveryMode.restore
                 ? AppMessage.recoveryScreenshotExposure
@@ -3708,6 +3712,7 @@ class AppController extends ChangeNotifier {
                 'vault_phrase_interrupted' => AppMessage.phraseInterrupted,
                 'vault_screen_capture_active' =>
                   AppMessage.recoveryScreenCaptureActive,
+                'vault_screenshot_taken' => AppMessage.phraseScreenshotTaken,
                 'vault_recovery_screenshot_exposure' =>
                   AppMessage.phraseScreenshotExposure,
                 'vault_unavailable' ||

@@ -191,6 +191,7 @@ void main() {
   for (final (code, message) in [
     ('vault_recovery_interrupted', AppMessage.recoveryInterrupted),
     ('vault_screen_capture_active', AppMessage.recoveryScreenCaptureActive),
+    ('vault_screenshot_taken', AppMessage.recoveryScreenshotTaken),
   ]) {
     test(
       'Welcome restore preserves the factual presentation reason $code',

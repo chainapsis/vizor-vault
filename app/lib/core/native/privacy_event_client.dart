@@ -94,6 +94,14 @@ class PlatformPrivacyEventClient implements WalletSelectionEventClient {
       if (call.method == 'privacyRevoked') {
         final event = PrivacyRevocation.parse(call.arguments);
         if (event != null) _events.add(event);
+      } else if (call.method == 'screenshotBlocked') {
+        final args = call.arguments;
+        if (args is Map &&
+            args.length == 1 &&
+            args['version'] is int &&
+            args['version'] == 1) {
+          _screenshotsBlocked.add(null);
+        }
       } else if (call.method == 'connectionPathChanged') {
         _connectionPathChanges.add(call.arguments);
       } else if (call.method == 'sharedSpendEvent') {
@@ -142,6 +150,12 @@ class PlatformPrivacyEventClient implements WalletSelectionEventClient {
   Stream<Object?> get connectionPathChanges => _connectionPathChanges.stream;
 
   final _sharedSpendEvents = StreamController<Object?>.broadcast(sync: true);
+  final _screenshotsBlocked = StreamController<void>.broadcast(sync: true);
+
+  /// iOS only: a screenshot was taken while the native screenshot shield was
+  /// confirmed and no secret surface was open. Informational; native already
+  /// kept the current flow.
+  Stream<void> get screenshotsBlocked => _screenshotsBlocked.stream;
   final _unifiedScanEvents = StreamController<Object?>.broadcast(sync: true);
   final _selectedScanStateChanges = StreamController<Object?>.broadcast(
     sync: true,

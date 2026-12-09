@@ -1319,7 +1319,7 @@ extension RecoveryTests {
     }
   }
 
-  func testFlutterRestoreScreenshotInterruptsWithGenericCauseAndReleasesWake() throws {
+  func testFlutterRestoreScreenshotInterruptsWithScreenshotCauseAndReleasesWake() throws {
     try onMain {
       var disabled = false
       var terminal: Result<Void, IOSVaultFailure>?
@@ -1331,7 +1331,7 @@ extension RecoveryTests {
       XCTAssertTrue(disabled)
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertFalse(disabled)
-      assertFailure(try XCTUnwrap(terminal), .recoveryInterrupted)
+      assertFailure(try XCTUnwrap(terminal), .screenshotTaken)
       XCTAssertTrue(owner.closed)
     }
   }

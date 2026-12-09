@@ -38,7 +38,7 @@ final class IOSRecoveryOwner {
       forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main
     ) { [weak self] _ in
       guard let self, !self.closed else { return }
-      if self.restoreInputActive { self.finish(.failure(.recoveryInterrupted)) }
+      if self.restoreInputActive { self.finish(.failure(.screenshotTaken)) }
       else if self.quizExposed() { self.finish(.failure(.recoveryScreenshotExposure)) }
     })
   }

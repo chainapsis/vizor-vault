@@ -59,10 +59,12 @@ abstract final class AppCopy {
       'Vault setup did not finish. Start again when you’re ready.',
     AppMessage.recoveryInterrupted => 'Vault setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.',
     AppMessage.recoveryScreenCaptureActive => 'Your secret passphrase was hidden because screen recording or mirroring is active. Turn it off, then try again.',
+    AppMessage.recoveryScreenshotTaken => 'Setup stopped because a screenshot was taken. Nothing was saved. Delete the screenshot from Photos and Recently Deleted, then start setup again.',
     AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so that secret passphrase won\'t be used. Delete the screenshot, then start setup again.',
     AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
     AppMessage.phraseInterrupted => 'Your secret passphrase was hidden because the screen locked or you left Vizor Vault. View it again in a private place.',
     AppMessage.phraseScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
+    AppMessage.phraseScreenshotTaken => 'Secret passphrase viewing stopped because a screenshot was taken. Delete the screenshot, then try again in a private place.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
     AppMessage.phraseExpired =>
       'Secret passphrase viewing expired. Start again in a private space.',
