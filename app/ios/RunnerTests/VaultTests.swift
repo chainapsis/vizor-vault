@@ -7844,6 +7844,61 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testPasscodeChangeDeadlineRevokesIdleSetPhaseAsExpiredWithoutInput() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    var now: TimeInterval = 1_000
+    var timers: [(TimeInterval, () -> Void)] = []
+    bridge.testPasscodeChangeNow = { now }
+    bridge.testPasscodeChangeSchedule = { delay, fire in timers.append((delay, fire)); return {} }
+    let peer = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, peer)
+    defer { onMain { context.close() } }
+    let id = String(repeating: "e", count: 64)
+    var revocations: [String] = []
+    let finished = expectation(description: "Flutter receives the expiry without another submission")
+    var outcome: Any?
+    onMain {
+      peer.outbound = { call in
+        if call.method == "operationRevoked" {
+          revocations.append((call.arguments as? [String: Any])?["reason"] as? String ?? "")
+        }
+      }
+      peer.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": id]) {
+        outcome = $0; finished.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.root)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    let set = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "set" }
+    }, evaluatedWith: nil)
+    wait(for: [set], timeout: 8)
+    onMain {
+      XCTAssertEqual(timers.map { $0.0 }, [120])
+      now += 120
+      timers[0].1()
+    }
+    wait(for: [finished], timeout: 8)
+    onMain {
+      XCTAssertEqual(revocations, ["expired"])
+      XCTAssertEqual((outcome as? FlutterError)?.code, "vault_expired",
+        "Expiry must reach Flutter as a terminal failure that shows the change-failed message")
+      XCTAssertNil(bridge.testCredentialPrompt)
+      peer.outbound = nil
+    }
+    let drained = expectation(for: NSPredicate { _, _ in
+      guard let removal = try? coordinator.storageGate.reserveRemoval() else { return false }
+      removal.close(); return true
+    }, evaluatedWith: nil)
+    wait(for: [drained], timeout: 3)
+  }
+
   func testEngineReplacementRetiresIdleSetupParentBeforeReleasingStorage() throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }

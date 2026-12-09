@@ -1052,6 +1052,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   var testProtectedDataAvailable: (() -> Bool)?
   var testAllScenesBackground: (() -> Bool)?
+  var testPasscodeChangeNow: (() -> TimeInterval)?
+  var testPasscodeChangeSchedule: IOSWalletPasscodeChangeFlow.Schedule?
   var testBeginBackgroundTask: ((@escaping () -> Void) -> UIBackgroundTaskIdentifier)?
   var testEndBackgroundTask: ((UIBackgroundTaskIdentifier) -> Void)?
   var testAutoLockStore: IOSVaultPresentationStore?
@@ -1732,8 +1734,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       use.close(); owner.close()
       completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
     }
+    #if DEBUG
+    let changeNow = testPasscodeChangeNow ?? IOSMonotonicClock.now
+    let changeSchedule = testPasscodeChangeSchedule ?? IOSWalletPasscodeChangeFlow.mainSchedule
+    #else
+    let changeNow: () -> TimeInterval = IOSMonotonicClock.now
+    let changeSchedule = IOSWalletPasscodeChangeFlow.mainSchedule
+    #endif
     let flow = IOSWalletPasscodeChangeFlow(
       store: multiWallet, oldMethod: oldMethod, worker: rustQueue,
+      monotonicNow: changeNow, schedule: changeSchedule,
       willPromptBiometrics: { current in
         try self.beginCredentialBiometrics(current: { use.isCurrent && current() })
       },
@@ -1744,6 +1754,15 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         }
         try self.requestCredential(controller, from: presenter, current: { use.isCurrent })
       })
+    flow.deadlineReached = { [weak self, weak flow] in
+      guard let self, let flow, self.walletPasscodeChange === flow else { return }
+      // Flutter learns of the expiry from the same revocation event as other
+      // native interruptions; the cancel hook below expires the flow.
+      if self.credentialOperations.operationID != nil {
+        self.credentialOperations.revoke(reason: "expired")
+      }
+      flow.expireAtDeadline()
+    }
     walletPasscodeChange = flow
     walletPasscodeChangeRequestId = requestId
     walletPasscodeChangeReply = completion
@@ -3116,7 +3135,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     switch method {
     case "vaultInspect": walletAttempt?.cancel()
     case "launchVaultPasscodeChange":
-      if walletPasscodeChangeRequestId == parentID { walletPasscodeChange?.cancel() }
+      if walletPasscodeChangeRequestId == parentID {
+        if reason == "expired", walletPasscodeChange?.grantExpired == true {
+          walletPasscodeChange?.expireAtDeadline()
+        }
+        else { walletPasscodeChange?.cancel() }
+      }
     case "launchVaultRetirement":
       if walletAttemptRequestId == parentID { walletAttempt?.cancel() }
     case "configureVaultBiometrics", "configureVaultSigningSettings":

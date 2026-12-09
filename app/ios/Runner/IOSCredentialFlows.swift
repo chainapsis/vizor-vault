@@ -324,6 +324,8 @@ final class IOSWalletPasscodeChangeFlow {
   private var cancellationResultWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var presentedPINFailure: IOSVaultFailure?
   private(set) var awaitsSetAdvance = false
+  /// Set by the owner before start; called on main when the grant deadline passes.
+  var deadlineReached: (() -> Void)?
 
   init(
     store: IOSMultiWalletStore,
@@ -622,7 +624,21 @@ final class IOSWalletPasscodeChangeFlow {
     guard !closed, terminal != nil, authorizationDeadline == deadline else { return }
     guard monotonicNow() >= deadline else { armExpiry(deadline); return }
     // Without a prompt, Dart's set-advance resume reports the expiry itself.
-    guard !awaitsSetAdvance, let controller else { return }
+    guard !awaitsSetAdvance, controller != nil else { return }
+    if let deadlineReached { deadlineReached() } else { expireAtDeadline() }
+  }
+
+  var grantExpired: Bool {
+    precondition(Thread.isMainThread)
+    return authorizationDeadline.map { monotonicNow() >= $0 } == true
+  }
+
+  /// Closes the presented phase as expired. The owner routes the deadline
+  /// through its credential revocation so Flutter learns of it without input.
+  func expireAtDeadline() {
+    precondition(Thread.isMainThread)
+    guard !closed, terminal != nil, !awaitsSetAdvance, grantExpired,
+          let controller else { return }
     controller.interrupt(.expired)
     if !closed { cancelFromPresentedPIN(.expired) }
   }
