@@ -271,8 +271,10 @@ final class PresentationPreferencesTests: XCTestCase {
   }
 }
 
+/// Drives the shared Rust owner. Each test starts and ends in the foreground,
+/// because every bridge in this process reports to the same owner.
 private final class AutoLockHarness {
-  var clock: TimeInterval = 100
+  var clock: UInt64 = 100_000
   var protectedData = true
   var locks = 0
   var retirements = 0
@@ -281,23 +283,30 @@ private final class AutoLockHarness {
     protectedDataAvailable: { [unowned self] in protectedData },
     schedule: { [unowned self] _, callback in callbacks.append(callback); return {} },
     requestLock: { [unowned self] in locks += 1 })
-  @discardableResult func background(_ seconds: Int) -> Bool {
+  @discardableResult func background(_ seconds: Int?) -> Bool {
     owner.didEnterBackground(delaySeconds: seconds) { self.retirements += 1 }
+  }
+  static func foreground() {
+    _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
   }
 }
 
 final class AutoLockTests: XCTestCase {
+  override func setUp() { super.setUp(); AutoLockHarness.foreground() }
+  override func tearDown() { AutoLockHarness.foreground(); super.tearDown() }
+
   func testCapturedPoliciesBoundaryAndDuplicateCallbacks() {
     for delay in [0, 30, 60] {
+      AutoLockHarness.foreground()
       let h = AutoLockHarness()
       XCTAssertTrue(h.background(delay))
       XCTAssertFalse(h.background(60))
       XCTAssertEqual(h.retirements, 1)
       if delay > 0 {
-        h.clock = 100 + Double(delay) - 0.001
+        h.clock = 100_000 + UInt64(delay) * 1_000 - 1
         h.callbacks.last?()
         XCTAssertEqual(h.locks, 0)
-        h.clock = 100 + Double(delay)
+        h.clock = 100_000 + UInt64(delay) * 1_000
         XCTAssertFalse(h.owner.admitsProtectedWork())
       }
       XCTAssertEqual(h.locks, 1)
@@ -314,13 +323,14 @@ final class AutoLockTests: XCTestCase {
     let h = AutoLockHarness()
     h.background(30)
     let stale = h.callbacks[0]
-    h.clock = 129.999
+    h.clock = 129_999
     h.owner.didBecomeActive()
     XCTAssertTrue(h.owner.admitsProtectedWork())
     XCTAssertEqual(h.retirements, 1)
-    h.clock = 1_000
+    h.clock = 1_000_000
     stale()
     XCTAssertEqual(h.locks, 0)
+    XCTAssertTrue(h.owner.admitsProtectedWork())
   }
 
   func testSleepJumpOnResumeFencesRealLifecycleAdmissionUntilDrain() throws {
@@ -329,8 +339,9 @@ final class AutoLockTests: XCTestCase {
     gate.didBecomeActive()
     let old = try XCTUnwrap(gate.ticketIfActive())
     gate.didBecomeInactive()
+    h.owner.didResignActive()
     h.background(60)
-    h.clock = 10_000
+    h.clock = 10_000_000
     h.owner.didBecomeActive()
     gate.didBecomeActive()
     XCTAssertNil(gate.ticketIfActive())
@@ -348,7 +359,8 @@ final class AutoLockTests: XCTestCase {
     gate.didBecomeActive()
     let old = try XCTUnwrap(gate.ticketIfActive())
     gate.didBecomeInactive()
-    h.clock += 3_600
+    h.owner.didResignActive()
+    h.clock += 3_600_000
     h.owner.didBecomeActive()
     gate.didBecomeActive()
     XCTAssertNotNil(gate.ticketIfActive())
@@ -360,7 +372,7 @@ final class AutoLockTests: XCTestCase {
   func testDeviceLockOverridesGraceAndCannotReleaseAdmissionBeforeDrain() {
     let h = AutoLockHarness()
     h.background(60)
-    h.clock += 1
+    h.clock += 1_000
     h.protectedData = false
     XCTAssertFalse(h.owner.admitsProtectedWork())
     XCTAssertEqual(h.locks, 1)
@@ -391,38 +403,43 @@ final class AutoLockTests: XCTestCase {
     let h = AutoLockHarness()
     h.background(30)
     let old = h.callbacks[0]
-    h.clock = 110; h.owner.didBecomeActive()
-    h.clock = 120; h.background(60)
-    h.clock = 130; old()
+    h.clock = 110_000; h.owner.didBecomeActive()
+    h.clock = 120_000; h.background(60)
+    h.clock = 130_000; old()
     XCTAssertEqual(h.locks, 0)
-    h.clock = 180; h.callbacks.last?()
+    XCTAssertEqual(h.callbacks.count, 2, "A stale callback cannot schedule another timer")
+    h.clock = 180_000; h.callbacks.last?()
     XCTAssertEqual(h.locks, 1)
   }
 
-  func testImmediateLockInvalidatesGraceAndCorruptClockFailsClosed() {
+  func testImmediateLockInvalidatesGraceAndUnreadableOrOverflowingInputFailsClosed() {
     let h = AutoLockHarness()
     h.background(60)
     let old = h.callbacks[0]
     h.owner.lockImmediately()
-    h.clock = 1_000; old()
+    h.clock = 1_000_000; old()
     XCTAssertEqual(h.locks, 1)
     XCTAssertTrue(h.owner.requiresCover)
-    let invalid = AutoLockHarness()
-    invalid.clock = .nan
-    invalid.background(30)
-    XCTAssertEqual(invalid.locks, 1)
-    XCTAssertTrue(invalid.callbacks.isEmpty)
+    let failClosed: [(UInt64, Int?)] = [(100_000, nil), (.max - 1, 30)]
+    for (clock, delay) in failClosed {
+      AutoLockHarness.foreground()
+      let invalid = AutoLockHarness()
+      invalid.clock = clock
+      XCTAssertTrue(invalid.background(delay))
+      XCTAssertEqual(invalid.locks, 1)
+      XCTAssertEqual(invalid.retirements, 1)
+      XCTAssertTrue(invalid.callbacks.isEmpty)
+    }
   }
 
   func testFreshProcessDoesNotRestoreAnyDeadlineOrUnlockedSession() {
-    let old = AutoLockHarness()
-    old.background(30)
     let fresh = AutoLockHarness()
-    fresh.clock = 1_000
+    fresh.clock = 1_000_000
     fresh.owner.didBecomeActive()
     XCTAssertEqual(fresh.locks, 0)
     XCTAssertTrue(fresh.callbacks.isEmpty)
-    // This owner never contains a selected session; Rust still starts locked.
+    XCTAssertTrue(fresh.owner.admitsProtectedWork())
+    // The owner never contains a selected session; Rust still starts locked.
   }
 
   func testStoreDefaultsAndExactPolicyReadbackWithoutBackups() throws {

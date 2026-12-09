@@ -1418,6 +1418,13 @@ final class VaultTests: XCTestCase {
     _ = nativeJSON(["op": "reset"])
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     XCTAssertTrue(IOSNativeOwner.reset())
+    Self.foregroundSharedAutoLock()
+  }
+
+  /// Every bridge in this process reports to one Rust Auto-lock owner. A clock
+  /// of zero precedes any real deadline, so this never answers lock.
+  static func foregroundSharedAutoLock() {
+    _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
   }
 
   override func tearDown() {
@@ -1430,6 +1437,7 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     XCTAssertTrue(IOSNativeOwner.reset())
+    Self.foregroundSharedAutoLock()
     _ = nativeJSON(["op": "reset"])
     super.tearDown()
   }

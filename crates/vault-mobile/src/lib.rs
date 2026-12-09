@@ -59,8 +59,8 @@ pub use vault_api::{
 };
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
-    VaultPassphraseContextStateResult, VaultViewingInstallResult,
+    VaultAutoLockResult, VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
+    VaultPassphraseContextStateResult, VaultViewingInstallResult, vault_auto_lock_event,
     vault_custody_passphrase_context_prepare, vault_custody_viewing_install_prepare,
     vault_passphrase_context_begin, vault_passphrase_context_cancel,
     vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,

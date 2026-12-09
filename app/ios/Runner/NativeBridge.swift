@@ -2715,7 +2715,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     guard allScenesBackground else { return }
     // Failure is strict immediate lock, never a silently restored grace default.
     let delay = Result { try readAutoLockDelay() }
-    autoLock.didEnterBackground(delaySeconds: (try? delay.get()) ?? 0) { self.retireSensitiveState() }
+    autoLock.didEnterBackground(delaySeconds: try? delay.get()) { self.retireSensitiveState() }
     if case .failure = delay { autoLock.lockImmediately() }
     // Retirement has enqueued its cleanup; the drain check queues behind it.
     holdBackgroundRetirement()
@@ -2850,6 +2850,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   func willResignActive() {
     privacyCover.require()
+    autoLock.didResignActive()
     revokeQrKeepAwake()
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()

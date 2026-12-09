@@ -35,7 +35,8 @@ Native production code is limited to these six responsibilities:
    undocumented app-wide [screenshot shield](SECURITY.md#ios-screenshot-shield)
    and routes screenshot notifications by its live state.
 4. **Lifecycle authority.** Observe actual background, device-lock and capture
-   state, enforce Auto-lock timing, and revoke tokens when locking.
+   state, report them to the shared Rust Auto-lock owner, and revoke tokens
+   when locking.
 5. **Flutter secret presentation.** Recovery input and indexed review,
    extra-word input, word display and backup quiz use their separate
    bounded Flutter exceptions in Security. Native owns their authority.
@@ -603,12 +604,16 @@ physical QR exchange, actual OS protection, paired-app acceptance or safe funds.
 
 ## Auto-lock lifecycle
 
-The iOS process owner captures the app-wide native preference at actual process
-background: 0, 30 (fresh-install default) or 60 seconds. It uses the existing
-sleep-inclusive monotonic clock and rechecks expiry on foreground return and
-native protected admission, including queued worker currentness. Duplicate
-Scene/AppDelegate callbacks share one background epoch. Temporary inactivity
-does not start a grace period. A stale timer cannot lock a newer epoch.
+One Rust owner in the viewing owner holds the background epoch, the deadline
+and the expiry decision for both platforms. Native reads the app-wide
+preference (0, 30 fresh-install default, or 60 seconds) at actual process
+background and reports each lifecycle event with its sleep-inclusive monotonic
+clock: iOS `CLOCK_MONOTONIC_RAW`, Android `SystemClock.elapsedRealtime`. Rust
+rechecks expiry on foreground return, native protected admission (including
+queued worker currentness on iOS) and each timer. Duplicate background callbacks
+share one epoch. Temporary inactivity does not start a grace period. A stale
+timer carries an old epoch and can neither lock nor reschedule. Native keeps
+callback coalescing, the one timer and the lock request fence.
 
 The global cover and private-input/operation retirement remain immediate during
 grace, including closure of the hidden passphrase context. Only the selected

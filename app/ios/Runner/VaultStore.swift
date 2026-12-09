@@ -706,6 +706,8 @@ fileprivate enum IOSVaultReadResult {
 
 enum IOSMonotonicClock {
   static func now() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
+  /// Sleep-inclusive on Darwin, unlike CLOCK_UPTIME_RAW.
+  static func milliseconds() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000 }
 }
 
 enum IOSNativeOwner {

@@ -92,6 +92,43 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_oneTimeAddressVer
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_autoLockEvent<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    event: jint,
+    now_ms: jlong,
+    device_safe: jint,
+    delay_seconds: jint,
+    timer_epoch: jlong,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match (
+            u32::try_from(event),
+            u64::try_from(now_ms),
+            u32::try_from(device_safe),
+        ) {
+            // A negative delay is the unreadable sentinel; the epoch is opaque bits.
+            (Ok(event), Ok(now_ms), Ok(device_safe)) => vault_auto_lock_event(
+                event,
+                now_ms,
+                device_safe,
+                delay_seconds as u32,
+                timer_epoch as u64,
+            ),
+            _ => VaultAutoLockResult::fail_closed(VaultNativeStatus::InvalidInput),
+        };
+        let mut payload = [0_u8; 28];
+        payload[..4].copy_from_slice(&result.lock.to_be_bytes());
+        payload[4..8].copy_from_slice(&result.background.to_be_bytes());
+        payload[8..12].copy_from_slice(&result.entered.to_be_bytes());
+        payload[12..20].copy_from_slice(&result.timer_epoch.to_be_bytes());
+        payload[20..].copy_from_slice(&result.timer_ms.to_be_bytes());
+        native_packet(&env, result.status, &payload).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginVaultRemovalFiles<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
