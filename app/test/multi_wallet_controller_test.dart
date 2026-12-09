@@ -774,19 +774,13 @@ void main() {
   );
 
   test(
-    'fullscreen PIN cover retains native ownership; actual retirement does not',
+    'temporary inactivity retains pending entry; actual retirement does not',
     () async {
       final entry = Completer<VaultEntryResult>();
       rig.vault.onEntry = () => entry.future;
       final pending = rig.app.refreshInventory();
       await settle();
-      for (final state in [
-        AppLifecycleState.inactive,
-        AppLifecycleState.hidden,
-        AppLifecycleState.paused,
-      ]) {
-        rig.app.onLifecycle(state);
-      }
+      rig.app.onLifecycle(AppLifecycleState.inactive);
       expect(rig.vault.walletLocks, 0);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       entry.complete(VaultEntryOpened(occupied()));

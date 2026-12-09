@@ -388,6 +388,37 @@ void main() {
     expect(vault.authenticatedInspections, 1);
   });
 
+  for (final failure in ['vault_cancelled', 'vault_inactive']) {
+    test(
+      'real background retires a pending entry before late $failure',
+      () async {
+        final result = Completer<VaultInventory>();
+        vault.onInspect = () => result.future;
+        final entry = app.refreshInventory();
+        await Future<void>.delayed(Duration.zero);
+        expect(vault.authenticatedInspections, 1);
+        app.onLifecycle(AppLifecycleState.inactive);
+        app.onLifecycle(AppLifecycleState.hidden);
+        app.onLifecycle(AppLifecycleState.paused);
+        vault.onInspect = () async => lockedInventory();
+        app.onLifecycle(AppLifecycleState.resumed);
+        result.completeError(
+          NativeFailure(
+            failure,
+            diagnostic: diagnostic('inventory', 'inactive'),
+          ),
+        );
+        await entry;
+        for (var i = 0; i < 10; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(app.stage, AppStage.shell);
+        expect(app.storageProblem.entryInspectionCode, isNull);
+        expect(vault.authenticatedInspections, 2);
+      },
+    );
+  }
+
   test(
     'a late cold inventory cannot start protected access in the background',
     () async {

@@ -3933,8 +3933,9 @@ class AppController extends ChangeNotifier {
           requests.phase == RequestPhase.permission ||
           addresses.phase == AddressPhase.permission);
 
+  // Vault entry uses Flutter input. Its pending native result cannot turn a
+  // real hidden/paused transition into a temporary native-modal cover.
   bool get _nativeModalOwnsPresentation =>
-      _inventoryAuthenticating ||
       (_privateOwner.isKind(PrivateOperationKind.account) &&
           _privateOwner.current!.phase == PrivateOperationPhase.nativeOwned &&
           !_showReceiveAddress &&
