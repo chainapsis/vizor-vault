@@ -88,7 +88,6 @@ void main() {
       ControllerMessageCode.unconfirmedSigningResponse,
       ControllerMessageCode.unconfirmedVotingSignature,
       ControllerMessageCode.signedResponseUnavailable,
-      ControllerMessageCode.experimentalSettingSaveFailed,
       ControllerMessageCode.experimentalSettingUnchecked,
       ControllerMessageCode.cameraPermissionRequired,
       ControllerMessageCode.externalSaplingRecipient,

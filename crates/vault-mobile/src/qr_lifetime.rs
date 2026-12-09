@@ -125,6 +125,15 @@ impl VaultQrLifetimeLeaseResult {
     }
 }
 
+// Fault injection for finite-boundary cleanup tests; no production setting or ABI.
+#[cfg(test)]
+static FINITE_TEST_CAPTURES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+pub(crate) fn finite_captures_for_test(finite: bool) {
+    FINITE_TEST_CAPTURES.store(finite, std::sync::atomic::Ordering::SeqCst);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,13 +163,4 @@ mod tests {
         let untimed = QrLifetime { deadline: None };
         assert_eq!(later.permissive_union(untimed), untimed);
     }
-}
-
-// Fault injection for finite-boundary cleanup tests; no production setting or ABI.
-#[cfg(test)]
-static FINITE_TEST_CAPTURES: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-#[cfg(test)]
-pub(crate) fn finite_captures_for_test(finite: bool) {
-    FINITE_TEST_CAPTURES.store(finite, std::sync::atomic::Ordering::SeqCst);
 }
