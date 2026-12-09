@@ -4360,13 +4360,15 @@ class RecoveryInstrumentation : Instrumentation() {
                 lifecycle += "lifecycle:${event.name}"
             }
         }
-        val productionLock = mainValue { activity.lifecycleWalletLock }
+        val productionSelection = mainValue { activity.sessionSelection }
         mainNow {
             activity.lifecycle.addObserver(observer)
-            activity.lifecycleWalletLock = {
-                lifecycle += "nativeLock:start"
-                productionLock().also { lifecycle += "nativeLock:result:$it" }
-            }
+            activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+                if (command == SessionCommand.LOCK_STEP) lifecycle += "nativeLock:start"
+                productionSelection.driver.call(command, now, ticket).also {
+                    if (command == SessionCommand.LOCK_STEP) lifecycle += "nativeLock:result:${it.status == 0}"
+                }
+            }, productionSelection::now, productionSelection.pause)
         }
 
         val globalKeys = listOf("airplane_mode_on", "bluetooth_on", "wifi_on")
@@ -4501,7 +4503,7 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally {
             removeMonitor(activityMonitor)
             mainNow {
-                activity.lifecycleWalletLock = productionLock
+                activity.sessionSelection = productionSelection
                 activity.lifecycle.removeObserver(observer)
             }
             executePublicShell("cmd location set-location-enabled $originalLocation")
