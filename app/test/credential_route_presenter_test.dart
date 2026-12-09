@@ -1123,6 +1123,7 @@ void main() {
           _frame(method: 'password', actions: const ['switchToPin']),
         );
         await activate(tester);
+        await tester.pump(const Duration(milliseconds: 320));
         final submit = find.descendant(
           of: find.byType(CredentialRouteForm),
           matching: find.byType(VaultButton),

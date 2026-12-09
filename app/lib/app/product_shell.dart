@@ -29,7 +29,6 @@ import '../features/account/screens/receive_address_screen.dart';
 import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
-import '../features/wallet/screens/pending_unlock_screen.dart';
 import '../features/wallet/screens/extra_word_screen.dart';
 import '../features/wallet/state/extra_word_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
@@ -1130,7 +1129,12 @@ class StorageScreen extends StatelessWidget {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
     if (loading) {
-      if (controller.preparingExplicitLock) return const PendingUnlockScreen();
+      if (controller.preparingExplicitLock) {
+        // AppPrivacyHost owns the one animated, opaque empty PIN surface.
+        return Scaffold(
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        );
+      }
       // Cover native biometric admission and preparation without an input form.
       // The platform launch screen keeps its existing native release rules.
       return const WalletEntryPublicScreen(

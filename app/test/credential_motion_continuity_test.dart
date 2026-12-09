@@ -330,6 +330,7 @@ void main() {
             platform,
             reduced: reduced,
           );
+          await tester.pump(const Duration(milliseconds: 320));
           final mark = tester.element(find.byType(VaultLogoMetal));
           final shader = tester.element(find.byType(LiquidMetal));
           final title = tester.element(find.byType(CredentialTitle));

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/pending_unlock_screen.dart';
 import 'privacy_cover_controller.dart';
+import '../core/design/motion/credential_page_motion.dart';
 
 /// Private input joins the existing global cover without a new rendering ACK.
 class AppPrivacyScope extends InheritedWidget {
@@ -46,8 +47,41 @@ class AppPrivacyHost extends StatefulWidget {
   State<AppPrivacyHost> createState() => _AppPrivacyHostState();
 }
 
-class _AppPrivacyHostState extends State<AppPrivacyHost> {
+class _AppPrivacyHostState extends State<AppPrivacyHost>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int? _queuedGeneration;
+  bool _wasPreparingLock = false;
+  Object? _lockEntryIdentity;
+  late final _lockEntry = AnimationController(
+    vsync: this,
+    duration: CredentialPageMotion.duration,
+    value: 1,
+  );
+  late final Animation<double> _lockProgress = _lockEntry.drive(
+    CurveTween(curve: CredentialPageMotion.curve),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _lockEntry.stop();
+      _lockEntry.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _lockEntry.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.privacy,
@@ -58,6 +92,24 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
           widget.lockFailure || widget.retrying || widget.retryFailed;
       final covered =
           privacy.covered || failure || widget.preparingExplicitLock;
+      final active =
+          WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      final animate =
+          active &&
+          !privacy.covered &&
+          !failure &&
+          !MediaQuery.disableAnimationsOf(context);
+      if (widget.preparingExplicitLock && !_wasPreparingLock) {
+        _lockEntryIdentity = Object();
+        _lockEntry.value = animate ? 0 : 1;
+        if (animate) _lockEntry.forward();
+      }
+      if (!animate) {
+        _lockEntry.stop();
+        _lockEntry.value = 1;
+      }
+      _wasPreparingLock = widget.preparingExplicitLock;
       if (privacy.covered &&
           tuple != null &&
           _queuedGeneration != privacy.frameGeneration) {
@@ -83,7 +135,14 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
               ignoring: covered,
               child: ExcludeFocus(
                 excluding: covered,
-                child: AppPrivacyScope(privacy: privacy, child: widget.child),
+                child: AppPrivacyScope(
+                  privacy: privacy,
+                  child: CredentialLockEntryScope(
+                    identity: _lockEntryIdentity,
+                    progress: _lockEntryIdentity == null ? null : _lockProgress,
+                    child: widget.child,
+                  ),
+                ),
               ),
             ),
           ),
@@ -91,6 +150,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost> {
             PendingUnlockScreen(
               key: widget.explicitLockFrameKey,
               onPresented: widget.onExplicitLockPresented,
+              entryProgress: _lockProgress,
             )
           else if (covered)
             WalletEntryPublicScreen(

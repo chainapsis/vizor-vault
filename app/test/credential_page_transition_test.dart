@@ -167,7 +167,11 @@ Future<void> _frames(
 }) async {
   final images = <ui.Image>[];
   final observations = <Map<String, Object>>[];
-  for (var ms = 0; ms <= 224; ms += 16) {
+  final initialShape = find.byType(CredentialMethodShape);
+  final startingAlpha = leaving && initialShape.evaluate().isNotEmpty
+      ? _alpha(tester, initialShape)
+      : 1.0;
+  for (var ms = 0; ms <= 352; ms += 16) {
     if (ms > 0) await tester.pump(const Duration(milliseconds: 16));
     expect(
       _alpha(tester, find.byKey(const Key('destination'))),
@@ -178,6 +182,17 @@ Future<void> _frames(
     final shape = find.byType(CredentialMethodShape);
     final curtain = leaving ? shape : form;
     final alpha = curtain.evaluate().isEmpty ? 0.0 : _alpha(tester, curtain);
+    if (ms == 64) {
+      expect(
+        alpha,
+        leaving ? greaterThan(startingAlpha * .8) : lessThan(.2),
+        reason:
+            'The transition must remain visible after the first four frames.',
+      );
+    }
+    if (ms == 160) {
+      expect(alpha, closeTo(leaving ? startingAlpha * .5 : .5, .02));
+    }
     if (leaving) {
       expect(form, findsNothing);
       expect(find.byType(VaultSecretTextField), findsNothing);
@@ -471,14 +486,15 @@ void main() {
       }
       await running;
       await _paint(tester);
-      expect(find.byType(CredentialMethodShape), findsNothing);
-      final body = find.byType(VaultBodyReveal).first;
-      final fade = find
-          .descendant(of: body, matching: find.byType(FadeTransition))
-          .first;
-      expect(tester.widget<FadeTransition>(fade).opacity.value, lessThan(1));
-      await tester.pump(const Duration(milliseconds: 160));
-      expect(tester.widget<FadeTransition>(fade).opacity.value, 1);
+      expect(find.byType(CredentialMethodShape), findsOneWidget);
+      expect(_alpha(tester, find.byKey(const Key('destination'))), 1);
+      await _frames(
+        tester,
+        rig,
+        leaving: true,
+        method: CredentialMethod.pin,
+        pixels: true,
+      );
     },
   );
   testWidgets(

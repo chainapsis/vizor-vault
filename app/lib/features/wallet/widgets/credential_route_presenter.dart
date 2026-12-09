@@ -4,6 +4,8 @@ import '../../../core/native/credential_operation_contract.dart';
 import '../../../app/app_privacy_host.dart';
 import '../../../app/privacy_cover_controller.dart';
 import '../../../core/design/motion/reveal.dart';
+import '../../../core/design/motion/credential_page_motion.dart';
+import '../screens/pending_unlock_screen.dart';
 import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/theme/design_tokens.dart';
 
@@ -35,13 +37,15 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final _presentation = GlobalKey<_CredentialPresentationState>();
   late final _transition =
-      AnimationController(vsync: this, duration: VaultMotion.disclosure)
+      AnimationController(vsync: this, duration: CredentialPageMotion.duration)
         ..addStatusListener((status) {
           if (status == AnimationStatus.completed && _outgoing != null) {
             setState(() => _outgoing = null);
           }
         });
   Animation<double> _opacity = const AlwaysStoppedAnimation(1);
+  Animation<double> _offset = const AlwaysStoppedAnimation(0);
+  Object? _consumedLockEntry;
   CredentialFormState? _previous;
   bool _previousCovered = false;
   CredentialMethodShape? _outgoing;
@@ -89,16 +93,26 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   void _finish() {
     _transition.stop();
     _opacity = const AlwaysStoppedAnimation(1);
+    _offset = const AlwaysStoppedAnimation(0);
     _outgoing = null;
   }
 
-  void _fade(double from, double to) {
+  void _fade(
+    double from,
+    double to, {
+    required double fromOffset,
+    required double toOffset,
+  }) {
     _transition.stop();
     _transition.value = 0;
     _opacity = Tween(
       begin: from,
       end: to,
-    ).chain(CurveTween(curve: VaultMotion.easeOut)).animate(_transition);
+    ).chain(CurveTween(curve: CredentialPageMotion.curve)).animate(_transition);
+    _offset = Tween(
+      begin: fromOffset,
+      end: toOffset,
+    ).chain(CurveTween(curve: CredentialPageMotion.curve)).animate(_transition);
     _transition.forward();
   }
 
@@ -107,6 +121,10 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     listenable: widget.credentials,
     builder: (context, _) {
       final credentials = widget.credentials;
+      final lockEntry = CredentialLockEntryScope.maybeOf(context);
+      final freshLockEntry =
+          lockEntry?.identity != null &&
+          lockEntry!.identity != _consumedLockEntry;
       final frame = credentials.frame;
       final checking = credentials.phase == CredentialRoutePhase.checking;
       final covered = credentials.showsCheckingCover;
@@ -114,10 +132,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           _concealment != null &&
           _concealment != credentials.concealmentGeneration;
       final retired = _previous != null && frame == null;
-      final ordinaryReturn =
-          retired &&
-          _previous!.flow != CredentialFlow.unlock &&
-          !_previousCovered;
+      final ordinaryReturn = retired && !_previousCovered;
       final destination = widget.destinationIdentity ?? widget.child.key;
       final destinationChanged = _destination != destination;
       final interruptedDestination =
@@ -126,13 +141,29 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
         _finish();
       } else if (frame != null && _previous == null) {
         _outgoing = null;
-        _fade(0, 1);
+        if (frame.flow == CredentialFlow.unlock && freshLockEntry) {
+          _consumedLockEntry = lockEntry.identity;
+          _opacity = lockEntry.progress!;
+          _offset = Tween(
+            begin: CredentialPageMotion.travel,
+            end: 0.0,
+          ).animate(_opacity);
+        } else {
+          _fade(0, 1, fromOffset: CredentialPageMotion.travel, toOffset: 0);
+        }
       } else if (ordinaryReturn) {
         // The controller has already retired and cleared all live input. Only
         // geometry and static copy can outlive this frame; never retain a form.
         final shape = _presentation.currentState?._shape?.call();
         _outgoing = shape?.hasContent == true ? shape : null;
-        if (_outgoing != null) _fade(_opacity.value, 0);
+        if (_outgoing != null) {
+          _fade(
+            _opacity.value,
+            0,
+            fromOffset: _offset.value,
+            toOffset: CredentialPageMotion.travel,
+          );
+        }
       } else if (frame != null && _outgoing != null) {
         _finish();
       }
@@ -158,7 +189,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                   child: VaultBodyReveal(
                     // Preserve the established unlock-to-Home reveal. The
                     // covering credential page suppresses entrance below it.
-                    identity: frame?.flow == CredentialFlow.unlock || covered,
+                    identity: covered,
                     child: widget.child,
                   ),
                 ),
@@ -166,7 +197,11 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
             ),
           ),
           if (covered)
-            const WalletEntryPublicScreen(state: WalletEntryPublicState.waiting)
+            freshLockEntry
+                ? PendingUnlockScreen(entryProgress: lockEntry.progress)
+                : const WalletEntryPublicScreen(
+                    state: WalletEntryPublicState.waiting,
+                  )
           else if (frame != null)
             _entry(
               child: BlockSemantics(
@@ -190,8 +225,9 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
             ExcludeSemantics(
               child: ExcludeFocus(
                 child: IgnorePointer(
-                  child: FadeTransition(
+                  child: CredentialPagePose(
                     opacity: _opacity,
+                    offset: _offset,
                     child: shape.page(context),
                   ),
                 ),
@@ -203,11 +239,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   );
 
   Widget _entry({required Widget child}) {
-    return FadeTransition(
-      opacity: _opacity,
-      alwaysIncludeSemantics: true,
-      child: child,
-    );
+    return CredentialPagePose(opacity: _opacity, offset: _offset, child: child);
   }
 
   @override
