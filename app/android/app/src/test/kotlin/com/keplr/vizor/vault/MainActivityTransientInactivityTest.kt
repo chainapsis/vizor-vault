@@ -53,7 +53,7 @@ class MainActivityTransientInactivityTest {
             set("sharedSpends\$delegate", lazyOf(shared))
             set("nativeVault\$delegate", lazyOf(vault))
             set("addressScans\$delegate", lazyOf(AndroidVaultAddressScan(vault, scheduler, { false }, { false },
-                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 })))
+                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork())))
             set("requestKeepAwake\$delegate", lazyOf(keepAwake))
             val scopeKind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
             val kind = scopeKind.enumConstants!!.single { (it as Enum<*>).name == "SHARED_SPEND" }
