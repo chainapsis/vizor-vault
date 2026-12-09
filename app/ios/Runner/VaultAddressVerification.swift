@@ -468,6 +468,7 @@ final class IOSVaultAddressScan {
       current.clearHandle()
       current.candidate?.close(); current.candidate = nil
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
+      if let ticket = current.ticket { self.work.end(ticket) }
       let callback = current.completion; current.completion = nil
       callback?(.failure(self.hasCleanupFault ? .storage : reason))
       self.finishAcknowledged(current)
@@ -478,7 +479,6 @@ final class IOSVaultAddressScan {
   private func finishAcknowledged(_ current: Operation) {
     guard operation === current, let cleanup = current.cleanup, !current.waiters.isEmpty else { return }
     operation = nil
-    if let ticket = current.ticket { work.end(ticket) }
     if case .failure = cleanup { current.storageOwner.block() }
     let callbacks = current.waiters; current.waiters.removeAll()
     callbacks.forEach { $0(cleanup.map { true }) }

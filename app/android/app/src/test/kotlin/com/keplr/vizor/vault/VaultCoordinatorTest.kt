@@ -2135,12 +2135,12 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun `address work stays registered until the hidden ACK and a reported fault outlives it`() {
+    @Test fun `address work stays registered until exact cleanup and a reported fault outlives it`() {
         val f = fixture(); f.existingVault()
         var handle: String? = null; f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
         assertNotNull(handle); assertEquals(1, f.addressWork.pending.size)
         assertTrue(f.addressScans.cancel(addressId)); f.scheduler.drain(); f.success()
-        assertEquals(1, f.addressWork.pending.size)
+        assertTrue(f.addressWork.pending.isEmpty())
         var hidden: Result<Boolean>? = null; f.addressScans.acknowledgeHidden(addressId) { hidden = it }
         assertEquals(true, hidden!!.getOrThrow())
         assertTrue(f.addressWork.pending.isEmpty()); assertFalse(f.addressWork.faulted)

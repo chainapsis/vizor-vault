@@ -1,7 +1,7 @@
 //! Process registry of admitted private native work and its cleanup-fault latch.
 //!
 //! Native owners register an operation when they admit it and unregister it
-//! after its exact cleanup is acknowledged. They report uncertain cleanup here
+//! once its exact cleanup settles. They report uncertain cleanup here
 //! as soon as they observe it, and ask here whether a fault is latched. The
 //! latch is process-sticky: no production entry point clears it, and lock,
 //! selection or viewing changes never touch it. This mutex is a leaf: nothing
@@ -59,7 +59,7 @@ pub extern "C" fn vault_work_begin(kind: u32) -> u64 {
     ticket
 }
 
-/// Unregisters work after its exact cleanup. An unknown ticket is an unknown
+/// Unregisters work once its exact cleanup settles. An unknown ticket is an unknown
 /// cleanup result and latches a fault.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {

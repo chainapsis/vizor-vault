@@ -5233,8 +5233,9 @@ final class VaultTests: XCTestCase {
     onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .native); denied.fulfill() } }
     wait(for: [denied], timeout: 8)
     XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertTrue(work.pending.isEmpty, "Exact cleanup ends the registration before the hidden ACK")
     acknowledgeAddress(current)
-    XCTAssertTrue(work.pending.isEmpty); XCTAssertFalse(work.faulted)
+    XCTAssertFalse(work.faulted)
     XCTAssertEqual(sessions.resets, 0)
   }
 

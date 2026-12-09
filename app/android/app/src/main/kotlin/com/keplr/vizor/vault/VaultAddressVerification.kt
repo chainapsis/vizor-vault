@@ -331,6 +331,7 @@ internal class AndroidVaultAddressScan(
             val failure = VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else reason)
             runCatching { callback?.invoke(Result.failure(failure)) }
             current.cleanup = if (hasCleanupFault) Result.failure(failure) else Result.success(true)
+            current.ticket?.let(work::end)
             current.cleanupWaiters.toList().also { current.cleanupWaiters.clear() }.forEach { waiter -> runCatching { waiter(checkNotNull(current.cleanup).map { Unit }) } }
             finishAcknowledged(current)
         }
@@ -338,7 +339,7 @@ internal class AndroidVaultAddressScan(
     private fun finishAcknowledged(current: Operation) {
         if (operation !== current || current.acknowledgements.isEmpty()) return
         val cleanup = current.cleanup ?: return
-        operation = null; current.ticket?.let(work::end)
+        operation = null
         current.acknowledgements.toList().also { current.acknowledgements.clear() }.forEach { runCatching { it(cleanup) } }
     }
 }
