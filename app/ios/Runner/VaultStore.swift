@@ -1926,7 +1926,6 @@ final class IOSVaultCoordinator {
   }
   private var networkActivation: NetworkActivation?
   private var passphraseCloseInFlight = false
-  private var selectedPassphraseId: String?
   private var selectedReauthorization: SelectedReauthorizationHandler?
   private var accountRevealAuthorization: AccountRevealAuthorizationHandler?
   private static let passphraseCloseBudget: TimeInterval = 120
@@ -3042,10 +3041,9 @@ final class IOSVaultCoordinator {
     guard state.status == 0, state.generation != 0 else { return nil }
     switch state.kind {
     case 1:
-      selectedPassphraseId = nil
       return IOSWalletContext(kind: .base, generation: state.generation)
     case 2:
-      return selectedPassphraseId == nil ? nil : IOSWalletContext(kind: .passphrase, generation: state.generation)
+      return IOSWalletContext(kind: .passphrase, generation: state.generation)
     default: return nil
     }
   }
@@ -3054,6 +3052,7 @@ final class IOSVaultCoordinator {
 
   func closePassphraseContext(completion: ((Result<Bool, IOSVaultFailure>) -> Void)?) {
     precondition(Thread.isMainThread)
+    guard !hasCleanupFault else { completion?(.failure(.storage)); return }
     guard !passphraseCloseInFlight else { completion?(.failure(.busy)); return }
     if let operation, case .read(.passphrase) = operation.intent {
       cleanupWaiters.append { completion?($0.map { true }) }
@@ -3061,12 +3060,12 @@ final class IOSVaultCoordinator {
       return
     }
     guard operation == nil else { completion?(.failure(.busy)); return }
-    let closingId = selectedPassphraseId
+    let hadHiddenContext = walletContext()?.kind == .passphrase
     var begun = admission.transition { sessions.beginPassphraseContextClose() }
     let nonzero = withUnsafeBytes(of: begun.close) { $0.contains { $0 != 0 } }
     guard begun.status == 0, nonzero else {
       withUnsafeMutableBytes(of: &begun.close) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-      if begun.status == 15, !nonzero, closingId == nil {
+      if begun.status == 15, !nonzero, !hadHiddenContext {
         completion?(.success(false))
       } else {
         latchCleanupFault()
@@ -3086,7 +3085,6 @@ final class IOSVaultCoordinator {
       DispatchQueue.main.async {
         self.passphraseCloseInFlight = false
         let released = status == 0
-        if released, self.selectedPassphraseId == closingId { self.selectedPassphraseId = nil }
         if !released { self.latchCleanupFault() }
         completion?(released ? .success(true) : .failure(.storage))
         self.notifyCleanupWaiters()
@@ -3575,7 +3573,6 @@ final class IOSVaultCoordinator {
         owner.commit { sessions.commitPassphraseContext($0) }
       }
       lifetime.finishCleanup(released: committed)
-      if committed { selectedPassphraseId = owner.id }
       if !committed { latchCleanupFault() }
       let callback = operation.completion
       operation.completion = nil

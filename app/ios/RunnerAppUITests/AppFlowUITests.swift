@@ -1163,8 +1163,14 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [completed.expectation], timeout: 10)
   }
 
+  private var hiddenCloseCaptureDisabled: Bool {
+    // Lifecycle evidence uses public role facts, including around empty editors.
+    name.contains("testPassphraseWalletNativeFlowLockAndBackgroundWithoutCaptures") ||
+      name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures")
+  }
+
   private func recordDesignScreen(_ name: String, fullDisplay: Bool = false) {
-    if self.name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures") { return }
+    guard !hiddenCloseCaptureDisabled else { return }
     let screenshot = XCTAttachment(screenshot: fullDisplay
       ? XCUIScreen.main.screenshot() : app.screenshot())
     screenshot.name = name
@@ -5033,6 +5039,66 @@ final class AppFlowUITests: XCTestCase {
     add(attachment)
   }
 
+  func testPassphraseWalletNativeFlowLockAndBackgroundWithoutCaptures() throws {
+    restorePublicFixtureForPassphraseTest()
+    waitForLockedHome()
+    let baseName = selectedWalletName()
+    func unlockAfterBackground() {
+      let credential = element(identifier: "vault.screen.credential")
+      if !credential.waitForExistence(timeout: 3) {
+        let recheck = element(identifier: "vault.settings.recheck")
+        let lockFailure = element(identifier: "vault.screen.wallet_lock_failure")
+        print("VAULT_HIDDEN_CLOSE_RESUME credential=\(credential.exists) recheck=\(recheck.exists) lockFailure=\(lockFailure.exists) waiting=\(element(identifier: "vault.screen.wallet_entry_waiting").exists) home=\(element(identifier: "vault.screen.home").exists)")
+        XCTAssertFalse(lockFailure.exists, "Confirmed Lock must not latch a permanent cleanup fault")
+        if recheck.exists { tap(identifier: "vault.settings.recheck") }
+      }
+      unlockPublicFixtureWithPIN("123456")
+    }
+    func openHidden(returnHome: Bool = true) {
+      openSettings()
+      tap(identifier: "vault.passphrase.entry")
+      wait("Open hidden vault")
+      fillFlutterExtraWordFixture()
+      tap(identifier: "vault.extraWord.submit")
+      wait("Close hidden vault")
+      wait(identifier: "vault.screen.settings")
+      guard returnHome else { return }
+      tap(identifier: "vault.action.back")
+      wait(identifier: "vault.screen.home")
+      XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, baseName)
+      XCTAssertTrue(element("Hidden vault").isHittable)
+    }
+    openHidden(returnHome: false)
+    tap(identifier: "vault.settings.lock_wallet")
+    waitForStandalonePIN()
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    unlockAfterBackground()
+    waitForLockedHome()
+    XCTAssertFalse(element("Hidden vault").exists)
+    openHidden()
+    openSettings()
+    tap(identifier: "vault.settings.lock_wallet")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    unlockAfterBackground()
+    waitForLockedHome()
+    openHidden()
+    openSettings()
+    tap(identifier: "vault.settings.auto_lock")
+    tap(identifier: "vault.settings.auto_lock.immediately")
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.action.back")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    unlockAfterBackground()
+    waitForLockedHome()
+    openHidden()
+  }
+
   func testPassphraseWalletNativeFlowAccountViewingOnly() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -6448,7 +6514,8 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10),
       "Protected fixture input must use the actual system keyboard")
     func press(_ key: XCUIElement) {
-      XCTAssertTrue(key.waitForExistence(timeout: 10) && key.isEnabled && key.isHittable,
+      let ready = name.contains("testPassphraseWalletNativeFlowLockAndBackgroundWithoutCaptures") && key.exists
+      XCTAssertTrue((ready || key.waitForExistence(timeout: 10)) && key.isEnabled && key.isHittable,
         "The actual system keyboard key must be ready")
       key.tap()
     }
@@ -6696,6 +6763,7 @@ final class AppFlowUITests: XCTestCase {
   }
   private func wait(_ label: String) {
     guard element(label).waitForExistence(timeout: 15) else {
+      guard !hiddenCloseCaptureDisabled else { XCTFail("Missing public UI label: \(label)"); return }
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = "missing-public-ui-label.png"
       screenshot.lifetime = .keepAlways
@@ -7133,6 +7201,7 @@ final class AppFlowUITests: XCTestCase {
       if isVisible() { return }
       app.swipeDown(velocity: .slow)
     }
+    guard !hiddenCloseCaptureDisabled else { XCTFail("Public UI field is not visible: \(label)"); return }
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.lifetime = .keepAlways
     add(screenshot)
@@ -7171,9 +7240,11 @@ final class AppFlowUITests: XCTestCase {
       if intro.exists && intro.isHittable {
         XCTAssertEqual(intro.label, "Close")
         XCTAssertNil(resolvedAction(identifier: "vault.action.scan_request", requireButton: true))
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "post-setup-introduction-with-status.png"
-        shot.lifetime = .keepAlways; add(shot)
+        if !hiddenCloseCaptureDisabled {
+          let shot = XCTAttachment(screenshot: app.screenshot())
+          shot.name = "post-setup-introduction-with-status.png"
+          shot.lifetime = .keepAlways; add(shot)
+        }
         intro.tap()
         XCTAssertTrue(intro.waitForNonExistence(timeout: 5))
         return

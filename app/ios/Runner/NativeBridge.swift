@@ -3016,7 +3016,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               "generation": fields?.removeValue(forKey: "contextGeneration") as Any]),
             Self.walletContextStarts.contains(incoming.method) ||
               (walletDataContext?.id == contextID && walletDataContext?.context == context) else {
-        result(Self.flutterError(code: "vault_cancelled", message: "Wallet context changed.")); return
+        result(Self.flutterError(code: vault.hasCleanupFault ? "vault_storage" : "vault_cancelled", message: "Wallet context changed.")); return
       }
     }
     let call = contextual ? FlutterMethodCall(methodName: incoming.method, arguments: fields) : incoming
@@ -3026,7 +3026,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         guard let self else { return }
         if value is FlutterError || value as AnyObject === FlutterMethodNotImplemented as AnyObject { reply(value); return }
         guard self.vault.walletContext() == context else {
-          reply(Self.flutterError(code: "vault_cancelled", message: "Wallet context changed.")); return
+          reply(Self.flutterError(code: self.vault.hasCleanupFault ? "vault_storage" : "vault_context_changed", message: "Wallet context changed.")); return
         }
         if Self.walletContextStarts.contains(call.method), let contextID { self.walletDataContext = (contextID, context) }
         else if call.method == "acknowledgeSigningScanHidden", let contextID,

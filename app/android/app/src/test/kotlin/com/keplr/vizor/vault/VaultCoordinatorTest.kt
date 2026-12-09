@@ -1050,7 +1050,7 @@ class VaultCoordinatorTest {
     }
 
     @Test fun inactivityJoinsEarlierSelectedCloseAndDoesNotCloseTwice() {
-        for (status in listOf(0, 5)) {
+        for (status in listOf(0, 5, 8, 9, 15)) {
             val f = fixture()
             f.sessions.passphraseCloseBeginStatus = 0
             f.sessions.passphraseCloseCommitStatus = status

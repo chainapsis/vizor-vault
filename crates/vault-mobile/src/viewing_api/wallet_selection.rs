@@ -296,7 +296,7 @@ fn start_switch(
 
 /// Drain the exact selection transition before publication.
 pub fn poll_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
-    invalidate_viewing(Some(ticket.epoch))
+    invalidate_viewing(Some(ticket.epoch), false)
 }
 
 /// Cancel only the exact not-yet-published transition and wait for its old claims.
@@ -331,7 +331,8 @@ pub(crate) fn cancel_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
 
 pub fn lock() -> VaultNativeStatus {
     // The ordinary invalidation also invalidates an in-flight switch ticket.
-    let status = vault_viewing_invalidate();
+    crate::wallet_api::invalidate_pending();
+    let status = invalidate_viewing(None, true);
     crate::vault_api::reset_draft();
     status
 }

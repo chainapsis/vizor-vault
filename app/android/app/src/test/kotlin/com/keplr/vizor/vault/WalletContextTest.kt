@@ -74,7 +74,7 @@ class WalletContextTest {
             }) { publications++ }
             current = changed
             reply.success(mapOf("version" to 1))
-            assertEquals("vault_cancelled", error)
+            assertEquals("vault_context_changed", error)
             assertNull(delivered)
             assertEquals(0, publications)
         }
