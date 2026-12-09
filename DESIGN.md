@@ -292,6 +292,8 @@ radius and a 3-point stroke.
   between rows. Settings rows are at least 60 points tall. Separate the
   label, value and trailing navigation or status control. Use an ink check
   for the selected network and a filled check for a ticked confirmation.
+  Prepare status rows reserve the pending value width after a reading resolves,
+  so a shorter result does not rewrap its label or shift the following rows.
   Expose selection and disabled state to assistive technology. Keep a
   visible focus ring for enabled keyboard-operated controls. Press over the
   shared 120 ms ease-out. On a pressed Settings removal row use the existing
@@ -958,8 +960,7 @@ checksum and commit. Submission immediately removes the live card along with
 the erased draft, preserving only inert public layout. If
 the checksum fails, show the invalid-phrase message in the reserved review row and
 replace Continue with **Start over**, which returns to word 1 under a fresh
-input capability after both drafts have been erased. Restoring does not collect
-a wallet start.
+input capability after both drafts have been erased.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its Flutter entry has two obscured fields and a leading Back
@@ -1108,10 +1109,22 @@ design and keep their recovery presentation.
   a network**; admitted reviews put that one-line note directly below their
   amount. Corrective instructions stay in the connection sheet. Preserve
   blocking connection facts and security-log history.
-- The app runs on Zcash Mainnet. Settings has no network selector, and
-  Welcome and Home have no network badge. Keep the verified network fact
-  on transaction screens where it identifies what is reviewed. Account QR omits
-  the mainnet Network row; testnet keeps its warning-colored network fact.
+- The app starts on Zcash Mainnet. Settings > Experimental exposes a Testnet
+  switch for an open, idle base vault; disable it while a hidden vault or a
+  request/address/scan is open. Enabling it uses the existing selected-vault
+  authorization page and signing biometric policy. Keep Mainnet selected until
+  native activation succeeds; Cancel returns without changing it. Turning the
+  switch off returns to Mainnet without authorization. The row has no detail text; a hidden-vault tap
+  explains Close the hidden vault first, like other restricted rows. Restarting
+  uses Mainnet while Lock keeps the process choice. Never persist the choice or
+  select it from QR data.
+  When Testnet is active, show a status-only Testnet pill in Home's existing
+  44-point notice row, alongside Hidden vault when both apply. Keep default-size
+  Home at 375×812 without scrolling. The verified network fact remains on review
+  and address screens. Account QR omits the Mainnet Network row; Testnet keeps
+  its warning-colored network fact.
+- Experimental row icons use the existing warning ink: Testnet uses science,
+  One-time address signing uses counter_1.
 - Connection gating and its explicit ignore choice follow the
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.
@@ -1169,9 +1182,11 @@ design and keep their recovery presentation.
   that the amount moving out of Sapling is visible on the blockchain.
   Report the verified pool direction and keep the applicable warning with
   the response QR.
-- Pair each typed refusal with its own heading, detail and action. A request
-  for another vault offers Lock, a wrong network offers Scan again, a disabled
-  one-time setting offers Settings, an update requirement offers the offline
+- Pair each typed refusal with its own heading, detail and action. An account
+  mismatch says **This vault can't sign this request.**, **Nothing was signed.**,
+  and **Check the account in your wallet app.** It offers only normal dismissal
+  and never suggests another vault or credential. A wrong network offers Scan
+  again, a disabled one-time setting offers Settings, an update requirement offers the offline
   guide, and unreadable QR input offers **Scan again**. Keep **Details for
   support** when available,
   **Back to Home**, and **Nothing was signed.** for unsigned refusals.

@@ -35,6 +35,7 @@ import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart'
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
@@ -42,7 +43,6 @@ import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/scanning/widgets/scan_permission_page.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -137,16 +137,12 @@ Future<void> _reachPreparation(
 Future<void> _reachProtection(
   WidgetTester tester, {
   bool restoring = false,
-  bool expectConfirmed = true,
 }) async {
   await _reachPreparation(tester, restoring: restoring);
-  await _confirmAndCheck(tester, expectConfirmed: expectConfirmed);
+  await _confirmAndCheck(tester);
 }
 
-Future<void> _confirmAndCheck(
-  WidgetTester tester, {
-  bool expectConfirmed = true,
-}) async {
+Future<void> _confirmAndCheck(WidgetTester tester) async {
   final action = vaultControl(VaultSemanticIds.setupCheckProtection);
   final handle = tester.ensureSemantics();
   try {
@@ -184,7 +180,12 @@ Future<void> _confirmAndCheck(
         await tester.pump(const Duration(milliseconds: 420));
       }
       await tester.pumpAndSettle();
-      if (expectConfirmed) expect(find.text('You confirmed'), findsOneWidget);
+      expect(
+        find.text('You confirmed'),
+        presentation.controller.recoveryProfiles.isEmpty
+            ? findsNothing
+            : findsOneWidget,
+      );
     }
   } finally {
     handle.dispose();
@@ -405,7 +406,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await _reachProtection(tester, expectConfirmed: false);
+    await _reachProtection(tester);
 
     expect(find.text('Protection could not be confirmed'), findsWidgets);
     expect(controller.capability!.recoveryProfiles, isEmpty);
@@ -848,7 +849,10 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.text('Testnet'), findsNothing);
+    expect(
+      find.text('Testnet'),
+      kSignerNetwork == 'testnet' ? findsOneWidget : findsNothing,
+    );
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
@@ -1500,9 +1504,9 @@ void main() {
 
     for (final brightness in Brightness.values) {
       for (final compact in [false, true]) {
-        for (final origin in VaultSetupOrigin.values) {
+        for (final origin in const ['created', 'restored']) {
           testWidgets(
-            'draft Home replaces the introductory card and ring: ${brightness.name} $compact ${origin.name}',
+            'draft Home replaces the introductory card and ring: ${brightness.name} $compact $origin',
             (tester) async {
               tester.platformDispatcher.accessibilityFeaturesTestValue =
                   const FakeAccessibilityFeatures(disableAnimations: true);
@@ -1522,12 +1526,7 @@ void main() {
                   .widget<ProductShell>(find.byType(ProductShell))
                   .controller;
               final tile = vaultControl(VaultSemanticIds.homeConnectWallet);
-              app
-                ..connectionIntroductionPending = true
-                ..setupMetadata = VaultSetupMetadata(
-                  origin: origin,
-                  month: '2026-10',
-                );
+              app.connectionIntroductionPending = true;
               app.notifyListeners();
               await tester.pump();
               expect(tester.widget<Semantics>(tile).properties.enabled, isTrue);
@@ -1849,7 +1848,10 @@ void main() {
         find.byKey(const ValueKey('home-lock-artwork')),
       );
       expect(account.bottom, lessThanOrEqualTo(hero.top));
-      expect(find.text('Testnet'), findsNothing);
+      expect(
+        find.text('Testnet'),
+        kSignerNetwork == 'testnet' ? findsOneWidget : findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
 
@@ -2017,7 +2019,7 @@ void main() {
       );
       expect(find.text('Network'), findsNothing);
       expect(find.text('Mainnet'), findsNothing);
-      expect(find.text('Testnet'), findsNothing);
+      expect(vaultControl(VaultSemanticIds.settingsTestnet), findsOneWidget);
       expect(
         tester.getRect(profile).bottom,
         lessThan(tester.getRect(about).top),

@@ -498,6 +498,8 @@ class VaultCoordinatorTest {
         val biometricPresenter = TestWalletBiometricPresenter()
         var accountCredentialComparisons = 0
         var accountAuthorizationCommits = 0
+        var networkCredentialComparisons = 0
+        var networkAuthorizationCommits = 0
         var roundAuthorization: VaultSelectedRead? = null
         var walletCredentialAction: VaultCredentialAction? = null
         var walletCredentialActionFactory: ((Int, ByteArray, ByteArray) -> VaultProtectedRead)? = null
@@ -515,6 +517,26 @@ class VaultCoordinatorTest {
                 check(exact === owner)
                 val base = store.coordinatorFixture()
                 object : VaultProtectedStore by base {
+                    override fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization {
+                        check(token.size == 32 && token.any { it != 0.toByte() })
+                        return object : VaultSelectedAuthorization {
+                            override fun prepareWithCredential(credential: ByteArray,
+                                lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt {
+                                lifetime.requireActive(ticket)
+                                networkCredentialComparisons++
+                                return object : VaultCredentialAttempt {
+                                    override val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 })
+                                    override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                                        lifetime.requireActive(ticket)
+                                        networkAuthorizationCommits++
+                                        return ByteArray(0)
+                                    }
+                                    override fun close() = binding.close()
+                                }
+                            }
+                            override fun close() = Unit
+                        }
+                    }
                     override fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization {
                         check(lease.contentEquals(sessions.exportTokens.last()))
                         return object : VaultSelectedAuthorization {
@@ -1050,7 +1072,7 @@ class VaultCoordinatorTest {
     }
 
     @Test fun inactivityJoinsEarlierSelectedCloseAndDoesNotCloseTwice() {
-        for (status in listOf(0, 5)) {
+        for (status in listOf(0, 5, 8, 9, 15)) {
             val f = fixture()
             f.sessions.passphraseCloseBeginStatus = 0
             f.sessions.passphraseCloseCommitStatus = status
@@ -1294,6 +1316,54 @@ class VaultCoordinatorTest {
         assertTrue(result!!.isSuccess)
         assertEquals(1, f.accountAuthorizationCommits)
         assertEquals(1, f.native.exports)
+    }
+
+    @Test fun networkAuthorizationUsesCredentialThenTheCapturedSigningBiometricPolicy() {
+        val f = fixture(); f.existingVault()
+        f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS
+        var result: Result<Unit>? = null
+        f.coordinator.authorizeNetworkSwitch(ByteArray(32) { 9 }, 120_000) { result = it }
+        f.scheduler.drain()
+        assertEquals(listOf(WalletPinAuthorizationDetail.Network), f.passcodePresenter.presentations)
+        assertTrue(f.passcodePresenter.pending)
+        assertEquals(0, f.networkCredentialComparisons)
+        f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL
+        f.passcodePresenter.submit(); f.scheduler.drain()
+        assertEquals(1, f.networkCredentialComparisons)
+        assertTrue(f.biometricPresenter.pending)
+        assertNull(result)
+        assertEquals(0, f.networkAuthorizationCommits)
+        f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+        f.scheduler.drain()
+        assertTrue(result!!.isSuccess)
+        assertEquals(1, f.networkAuthorizationCommits)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun rejectedNetworkBiometricsNeverPublishAuthorization() {
+        for (outcome in listOf(AndroidVaultBiometrics.Outcome.CANCELLED,
+            AndroidVaultBiometrics.Outcome.INVALIDATED, AndroidVaultBiometrics.Outcome.NOT_CONFIGURED)) {
+            val f = fixture(); f.existingVault()
+            f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS
+            var result: Result<Unit>? = null
+            f.coordinator.authorizeNetworkSwitch(ByteArray(32) { 9 }, 120_000) { result = it }
+            f.scheduler.drain()
+            f.passcodePresenter.submit(); f.scheduler.drain()
+            f.biometricPresenter.complete(outcome); f.scheduler.drain()
+            assertTrue(result!!.isFailure)
+            assertEquals(0, f.networkAuthorizationCommits)
+        }
+    }
+
+    @Test fun cancelledNetworkCredentialNeverPublishesAuthorization() {
+        val f = fixture(); f.existingVault()
+        var result: Result<Unit>? = null
+        f.coordinator.authorizeNetworkSwitch(ByteArray(32) { 9 }, 120_000) { result = it }
+        f.scheduler.drain()
+        f.passcodePresenter.fail(VaultFailureCode.CANCELLED, cancelledByUser = true)
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.networkAuthorizationCommits)
     }
 
     @Test fun cancelledAccountCredentialNeverFinishesOrRendersTheExport() {

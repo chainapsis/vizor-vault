@@ -5,11 +5,13 @@ final class EditorStore implements AccountDisplayNameClient {
   AccountDisplayName? stored;
   int saves = 0;
   int clears = 0;
+  Future<AccountDisplayName?> Function()? onLoad;
   Future<void> Function(AccountDisplayName value)? onSave;
   Future<void> Function()? onClear;
 
   @override
-  Future<AccountDisplayName?> load() async => stored;
+  Future<AccountDisplayName?> load() async =>
+      onLoad == null ? stored : onLoad!();
 
   @override
   Future<void> save(AccountDisplayName name) async {

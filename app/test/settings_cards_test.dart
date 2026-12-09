@@ -100,10 +100,11 @@ const _groups = <String, List<(String, String, IconData?)>>{
     ('Offline check', VaultSemanticIds.settingsProtection, VaultIcons.airplane),
   ],
   'Experimental': [
+    ('Testnet', VaultSemanticIds.settingsTestnet, VaultIcons.experimental),
     (
       'One-time address signing',
       VaultSemanticIds.settingsOneTimeAddressVerification,
-      VaultIcons.experimental,
+      VaultIcons.oneTimeAddress,
     ),
   ],
   'About': [
@@ -540,6 +541,7 @@ void main() {
               VaultSemanticIds.settingsSigning,
               VaultSemanticIds.settingsSecurityLog,
               VaultSemanticIds.retirementEntry,
+              VaultSemanticIds.settingsTestnet,
             ],
           };
           const allRows = [
@@ -553,6 +555,7 @@ void main() {
             VaultSemanticIds.settingsSecurityLog,
             VaultSemanticIds.settingsProtection,
             VaultSemanticIds.settingsAutoLock,
+            VaultSemanticIds.settingsTestnet,
             VaultSemanticIds.settingsOneTimeAddressVerification,
             VaultSemanticIds.settingsOfflineUpdate,
             VaultSemanticIds.retirementEntry,
@@ -585,6 +588,7 @@ void main() {
                     VaultSemanticIds.settingsSigning,
                     VaultSemanticIds.settingsSecurityLog,
                     VaultSemanticIds.retirementEntry,
+                    VaultSemanticIds.settingsTestnet,
                   ].contains(id)) {
                 expect(data.hint, hiddenReason);
                 await tester.tap(row);

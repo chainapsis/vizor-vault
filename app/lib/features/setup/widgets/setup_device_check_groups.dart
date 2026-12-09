@@ -100,6 +100,7 @@ class SetupDeviceCheckGroups {
         label: actualLabel,
         state: status,
         value: reading ? null : value(),
+        reservePendingValue: true,
       );
       if (target == null || onOpenSettings == null) {
         rows.add(row);

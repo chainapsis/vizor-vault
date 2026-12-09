@@ -884,37 +884,6 @@ class RecoveryInstrumentation : Instrumentation() {
         recordFixtureNetworkSelection(activatedByFixture = false)
     }
 
-    /** No Flutter wallet exists in these native-component fixtures. Exercise
-     * canonical custody staging with public words and label it as native-only. */
-    private fun selectPublicNativeComponentNetwork() {
-        if (fixtureNetworkTarget == 1) return
-        fun body(packet: ByteArray, size: Int): ByteArray = try {
-            check(packet.size == size + 4 && ByteBuffer.wrap(packet).int == 0)
-            packet.copyOfRange(4, packet.size)
-        } finally { packet.fill(0) }
-        val words = ByteBuffer.allocate(48).apply { repeat(23) { putShort(0) }; putShort(102) }.array()
-        val draft = try { body(NativeBridge.vaultRestore(words), 32) } finally { words.fill(0) }
-        val payload = try { body(NativeBridge.vaultCompleteRestore(draft), 80) } finally { draft.fill(0) }
-        try {
-            check(payload[10] == 1.toByte())
-            val install = body(NativeBridge.viewingInstallBegin(), 32)
-            val direct = ByteBuffer.allocateDirect(80).apply { put(payload); flip() }
-            try {
-                check(NativeBridge.vaultViewingInstallPrepare(install, direct) == 0)
-                check(NativeBridge.viewingInstallCommit(install) == 0)
-            } finally { direct.clear(); repeat(80) { direct.put(0) }; install.fill(0) }
-            val generation = ByteArray(32) { 1 }
-            check(NativeBridge.networkBindCurrent(generation) == 0)
-            val packet = body(NativeBridge.networkSwitchBegin(2, generation), 36)
-            val token = packet.copyOfRange(0, 32)
-            try {
-                check(ByteBuffer.wrap(packet, 32, 4).int == 1)
-                check(NativeBridge.networkSwitchPrepare(token, payload) == 0)
-                check(NativeBridge.networkSwitchCommit(token) == 0)
-            } finally { packet.fill(0); token.fill(0); generation.fill(0) }
-        } finally { payload.fill(0) }
-    }
-
     private fun recordFixtureNetworkSelection(activatedByFixture: Boolean) {
         fixtureNetworkReport?.putString("runtimeNetworkEntry", JSONObject()
             .put("coldNetwork", "mainnet")
@@ -932,6 +901,9 @@ class RecoveryInstrumentation : Instrumentation() {
         try {
             val result = java.util.concurrent.atomic.AtomicReference<Boolean?>()
             mainNow { activity.activateFixtureNetwork(fixtureNetworkTarget, result::set) }
+            val credential = CredentialUi(this)
+            credential.awaitPrompt("Enter your PIN")
+            credential.enterPin(publicTestWalletPasscode.toIntArray())
             await { result.get() != null }
             check(result.get() == true && NativeBridge.signerNetwork() == fixtureNetworkTarget)
             awaitFlutterScreen(FlutterScreenId.HOME)
@@ -7998,7 +7970,6 @@ class RecoveryInstrumentation : Instrumentation() {
                     "restore-entry", "restore-checksum-error", "restore-all-entered", "privacy-cover")) return
             if (polishNativeFollowup && !polishReleased2075 && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-confirm-done", "create-save", "create-protecting", "passphrase-space",
                     "restore-entry", "restore-checksum-error", "restore-all-entered", "restore-protecting",
-                    "restore-wallet-start-none", "restore-wallet-start-month", "restore-wallet-start-back-review", "restore-wallet-start-height",
                     "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
                     "remove-native-pending", "passphrase-empty-error", "privacy-cover")) return
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "recovery-words")) return

@@ -94,7 +94,6 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
 | 6 | account ID `b32` | required and recomputed by the receiver |
 | 21 | text | optional import display name, at most 64 bytes |
-| 22 | wallet-start height `u32` | optional non-authority scan hint; Mainnet only, at least 419200 |
 
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
 Its inclusion changes the account ID because the canonical UFVK is in that
@@ -103,32 +102,8 @@ Orchard-only, no proof-generation key is disclosed, and Sapling spends follow
 the [pool policy](#pool-policy) and the
 [current-contract policy](../../docs/SECURITY.md#current-contract).
 
-Key 22 identifies the earliest block from which an importer should scan for this
-account's funds. Its meaning follows the viewing-key birthday metadata in
-[ZIP 316, typecode 0xC0](https://zips.z.cash/zip-0316#viewing-key-birthday-height-metadata)
-([zcash/zips PR 1402](https://github.com/zcash/zips/pull/1402)); no external code or
-wording is incorporated. It is an ordinary canonical CBOR unsigned integer,
-not a little-endian UFVK metadata item. The UFVK string itself is unchanged.
-The producer must choose a height no later than the earliest relevant receipt.
-
-Vault's lower bound is Mainnet Sapling activation, **419200**, from
-[ZIP 205](https://zips.z.cash/zip-0205#sapling-deployment). A present zero,
-pre-Sapling height, non-unsigned/non-integer value, value above `u32::MAX`, or
-key 22 on Testnet is invalid. An absent value emits no key; `null` is not an
-absent value. The offline protocol applies no current-tip upper bound.
-Producers must omit the field for hidden/passphrase contexts. That context is
-not represented in this map, so context omission is an export-layer obligation.
-
-The height is outside the account ID and every semantic binding preimage,
-including request/review hashes. Raw CBOR/UR bytes and their transport checksum
-do change when the field is present. A decoder that recognizes key 22 retains
-it when re-encoding. A decoder that predates key 22 instead applies the bounded
-unknown-information rule: it accepts the new bytes but omits the hint from its
-model and its reconstructed encoding.
-
-Public synthetic vectors and the test for decoders that predate key 22 are
-under `fixtures/account-wallet-start` and
-`crates/vault-protocol/tests/check_wallet_start_compatibility.py`.
+Key 22 was a wallet-start height. The Vault no longer sends it, and an importer
+treats it as unknown information, so an older account QR imports as the same account.
 
 The account QR has no capability word, TEX extension, transparent public key,
 pairing envelope, or QR-byte commitment. Transparent and TEX public context is

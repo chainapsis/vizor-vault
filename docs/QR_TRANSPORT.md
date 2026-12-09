@@ -184,8 +184,8 @@ telemetry, downloaded decoder/model or remote diagnostics.
 Explicit acknowledgement reveals the selected account-0 viewing export as
 `vv-account`; it grants no signing authority. Native prepares and validates
 matrices before publication. The local receipt includes `protocolVersion:2`,
-network/account index, nullable `walletStartHeight`, primary/coarser frames and
-square row-major binary modules. Keep viewing data out of diagnostics.
+network/account index, primary/coarser frames and square row-major binary
+modules. Keep viewing data out of diagnostics.
 
 | Limit | Cap |
 | --- | ---: |
@@ -202,11 +202,7 @@ and owned-buffer cleanup apply at every density. Hiding cannot revoke a copy.
 Clear owned mutable module buffers without writing borrowed read-only engine
 views or promising erasure of codec copies and garbage-collected strings.
 
-Wallet-start key 22 is non-authority Mainnet information, omitted for restored
-unknown, Testnet and hidden contexts. Resolve it once from the exact selected
-identity/network/activation generation without a new protected read. Local
-`walletStartHeight` comes from the decoded native receipt; Dart never infers it
-from UFVK/CBOR. See the [account schema](../crates/vault-protocol/PROTOCOL.md#vv-account).
+See the [account schema](../crates/vault-protocol/PROTOCOL.md#vv-account).
 
 ## Native signed-response QR conversion
 

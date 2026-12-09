@@ -462,11 +462,11 @@ class MainActivitySecretLockTest {
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
         val walletId = ByteArray(16) { 7 }
-        val presentation = ByteArray(154).apply {
+        val presentation = ByteArray(149).apply {
             val name = "Public fixture".encodeToByteArray()
             ByteBuffer.wrap(this).putShort(name.size.toShort()).put(name)
             this[131] = 1
-            for (index in 146..153) this[index] = 1
+            for (index in 141..148) this[index] = 1
         }
         LockTestDictionaryBridge.selectedCredential = byteArrayOf(1) + walletId
         LockTestDictionaryBridge.selectedPresentation = presentation

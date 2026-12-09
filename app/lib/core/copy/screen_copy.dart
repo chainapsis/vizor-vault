@@ -52,8 +52,6 @@ abstract final class ScreenCopy {
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';
   static const walletLabel = 'Vault';
-  static const walletStarted = 'Started';
-  static const pickWalletStartOnVizor = 'Pick the start date in Vizor Wallet.';
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
   static const later = 'Later';
@@ -193,19 +191,6 @@ abstract final class ScreenCopy {
 
   // Account connection.
   static const accountQr = 'Account QR';
-  static const connectCheckWalletStart =
-      'Check the wallet start it shows, then continue.';
-  static String sharedWalletStartHeight(int height) =>
-      'Shared as block $height';
-  static String walletStartHeightSummary(int height) =>
-      'Wallet start: block $height or earlier';
-  static const unknownWalletStart =
-      'This phone doesn’t know when this vault was created. Pick the earliest date you might have used this secret passphrase.';
-  static String createdWalletStartSummary(String month) =>
-      'Wallet start: $month or earlier';
-  static String restoredWalletStartSummary(String month) =>
-      'Wallet start: its original date, not $month';
-  static const unknownWalletStartSummary = 'Wallet start: pick an early date';
 
   // Receive-address verification.
   static const addressHidden = 'Address hidden';
@@ -648,9 +633,9 @@ abstract final class ScreenCopy {
   static const requestClosed = 'Request closed';
   static const requestUnavailable = 'Request unavailable';
   static const nothingWasSigned = 'Nothing was signed.';
-  static const otherWalletRefusal = 'This request is for another vault';
+  static const otherWalletRefusal = "This vault can't sign this request.";
   static const otherWalletRefusalDetail =
-      "Lock Vizor Vault and unlock with that vault's PIN or password, then scan again.";
+      'Check the account in your wallet app.';
   static const lockVault = 'Lock Vizor Vault';
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';

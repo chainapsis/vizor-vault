@@ -147,10 +147,6 @@ digest_type!(RequestDigest);
 digest_type!(ReviewHash);
 digest_type!(SeedFingerprint);
 
-/// Mainnet Sapling activation, the minimum accepted wallet-start metadata.
-/// Source: ZIP 205, https://zips.z.cash/zip-0205#sapling-deployment.
-pub const MIN_WALLET_START_HEIGHT: u32 = 419_200;
-
 #[derive(Clone)]
 pub struct AccountExport {
     pub network: NetworkId,
@@ -159,11 +155,6 @@ pub struct AccountExport {
     pub canonical_ufvk: String,
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
-    /// Optional scan-start hint, outside the UFVK and every binding preimage.
-    /// Meaning only from ZIP 316 0xC0 (zcash/zips PR #1402); this field uses
-    /// a canonical CBOR uint, not the UFVK metadata's little-endian encoding.
-    /// Source: <https://github.com/zcash/zips/pull/1402>, `zip-0316.rst`.
-    pub wallet_start_height: Option<u32>,
 }
 
 /// Zeroizes a rejected or replaced wallet display name before it is dropped.
@@ -191,8 +182,8 @@ impl Drop for AccountExport {
     }
 }
 
-// Private wallet data (the UFVK, name, commitment, fingerprint and start
-// height) stays out of diagnostic output.
+// Private wallet data (the UFVK, name, commitment and fingerprint) stays out of
+// diagnostic output.
 impl std::fmt::Debug for AccountExport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AccountExport")
@@ -203,9 +194,9 @@ impl std::fmt::Debug for AccountExport {
 }
 
 /// Equality is semantic account identity: network, account index, seed
-/// fingerprint, UFVK and account commitment. The display name and the
-/// wallet-start hint are non-authority information and are deliberately
-/// ignored. Compare encoded bytes when wire equality matters.
+/// fingerprint, UFVK and account commitment. The display name is non-authority
+/// information and is deliberately ignored. Compare encoded bytes when wire
+/// equality matters.
 impl PartialEq for AccountExport {
     fn eq(&self, other: &Self) -> bool {
         self.network == other.network
@@ -248,7 +239,6 @@ impl AccountExport {
             account_commitment,
 
             display_name: None,
-            wallet_start_height: None,
         })
     }
     pub fn with_display_name(mut self, mut name: Option<String>) -> Result<Self, Error> {
@@ -260,25 +250,6 @@ impl AccountExport {
         self.display_name = name;
         Ok(self)
     }
-
-    /// Sets a non-authority Mainnet hint; invalid values return [`Error::CborShape`].
-    pub fn with_wallet_start_height(mut self, height: Option<u32>) -> Result<Self, Error> {
-        if let Err(error) = validate_wallet_start_height(self.network, height) {
-            self.canonical_ufvk.zeroize();
-            return Err(error);
-        }
-        self.wallet_start_height = height;
-        Ok(self)
-    }
-}
-
-fn validate_wallet_start_height(network: NetworkId, height: Option<u32>) -> Result<(), Error> {
-    if height
-        .is_some_and(|height| network != NetworkId::Mainnet || height < MIN_WALLET_START_HEIGHT)
-    {
-        return Err(Error::CborShape);
-    }
-    Ok(())
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -584,7 +555,6 @@ impl Message {
                 if a.display_name.as_ref().is_some_and(|name| name.len() > 64) {
                     return Err(Error::ResourceLimit);
                 }
-                validate_wallet_start_height(a.network, a.wallet_start_height)?;
                 validate_ufvk(&a.canonical_ufvk)?;
                 if compute_account_commitment(a.network, a.account_index, &a.canonical_ufvk)?
                     != a.account_commitment

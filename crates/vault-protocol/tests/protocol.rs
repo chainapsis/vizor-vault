@@ -502,8 +502,6 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
         )
         .unwrap(),
     );
-    // Account key 22 is now defined wallet-start metadata; use the next
-    // unknown information key to keep testing opaque original preservation.
     let account_original = with_information(account.encode().unwrap(), 23);
     let mut encoder =
         UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &account_original, 32)

@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/app_version_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -111,10 +110,6 @@ void main() {
         await app.refreshInventory();
         if (normalBoardState) await app.refreshAccountAvatar();
         if (scene == 'restored-home') {
-          app.setupMetadata = const VaultSetupMetadata(
-            origin: VaultSetupOrigin.restored,
-            month: '2026-10',
-          );
           app.connectionIntroductionPending = true;
         } else if (scene == 'settings' || scene == 'name') {
           app.selectSection(AppSection.settings);
@@ -138,7 +133,8 @@ void main() {
         await tester.pumpAndSettle();
         if (scene == 'home') {
           expect(find.text('Unavailable'), findsNothing);
-          expect(find.text('Testnet'), findsNothing);
+          // The shared host fixture has already confirmed Testnet.
+          expect(find.text('Testnet'), findsOneWidget);
         } else if (scene == 'settings') {
           expect(find.text('Name and picture'), findsOneWidget);
           expect(find.text('Vault'), findsOneWidget);

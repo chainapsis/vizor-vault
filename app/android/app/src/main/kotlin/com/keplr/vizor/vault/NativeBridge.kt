@@ -17,7 +17,8 @@ internal object NativeBridge {
     external fun networkState(): ByteArray
     external fun networkWalletRemoved(): Int
     external fun networkBindCurrent(generation: ByteArray): Int
-    external fun networkSwitchBegin(target: Int, generation: ByteArray): ByteArray
+    external fun networkSwitchBegin(target: Int, generation: ByteArray, authorization: ByteArray): ByteArray
+    external fun networkAuthorizationBegin(generation: ByteArray): ByteArray
     external fun networkSwitchPrepare(token: ByteArray, authenticated: ByteArray): Int
     external fun networkSwitchCommit(token: ByteArray): Int
     external fun networkSwitchCancel(token: ByteArray): Int

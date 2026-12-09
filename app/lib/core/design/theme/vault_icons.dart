@@ -80,6 +80,10 @@ abstract final class VaultIcons {
   ); // account_balance_wallet
   static const network = IconData(0xe80b, fontFamily: _symbols); // public
   static const experimental = IconData(0xea4b, fontFamily: _symbols); // science
+  static const oneTimeAddress = IconData(
+    0xf784,
+    fontFamily: _symbols,
+  ); // counter_1
   static const timer = IconData(0xe425, fontFamily: _symbols);
   static const scan = IconData(0xf206, fontFamily: _symbols); // qr_code_scanner
   static const download = IconData(0xf090, fontFamily: _symbols);

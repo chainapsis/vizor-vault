@@ -733,16 +733,27 @@ has no key, deletion, migration, network or retirement authority.
 
 ## One custody record and derived networks
 
-Build one production app without a network build flag. It is Mainnet and has no
-network selector. Only isolated Android/iOS E2E builds may activate Testnet for
-public fixtures. One canonical Mainnet custody record derives both networks by
+Build one production app without a network build flag. It starts on Mainnet;
+Settings > Experimental may explicitly select Testnet for the same open vault.
+Enabling Testnet requires fresh authorization with that vault's PIN/password and
+the biometric factor required by its signing policy. Native code owns the prompt
+and Rust verifies a one-use challenge bound to the selected wallet/session,
+custody generation and source activation. Network-switch begin consumes this
+proof even when the target is already cached. Neither a Dart toggle, an unlocked
+phone nor earlier signing authorization can supply it. Cancellation, failure,
+expiry and selection replacement leave the previous network selected. Returning
+from Testnet to Mainnet needs no credential or biometric prompt.
+The choice is process-only and is never persisted. Disable the switch while a
+hidden vault is open: the current iOS selection gate refuses that context.
+The switch also requires an open, idle viewing session with no live request,
+address or scan owner. One canonical Mainnet custody record derives both networks by
 explicit native ZIP32 intent; QR bytes never select a network or custody
 namespace. Do not inspect, migrate or adopt old Testnet or single-record
 identities. An empty store cannot switch.
 
 Cold entry installs Mainnet viewing data. Same-process Lock preserves the
 process network. The first uncached switch reads the same selected slot once
-under the network-switch token without a vault credential or OS prompt,
+under the network-switch token after the required Testnet authorization,
 validates source identity and generation, derives the target and erases owned
 spending material. At most two base viewing contexts remain in memory; no UFVK
 is persisted or exposed to Dart. Cached switches perform no protected read.
@@ -794,15 +805,10 @@ hidden-vault spending authority. No UFVK or raw account payload reaches Dart or
 storage; only bounded QR matrices do. Account QR presentation is private wallet
 data and uses the same revocation, hidden-frame ACK and cleanup barriers.
 
-The current creation flow stores local `YYYY-MM`; restore records no wallet-start
-choice. Mainnet account
-QR key 22 is informational and outside identity/hash, derived only for the
-selected base vault. Hidden contexts and Testnet omit it. Use the pinned public
-header table and Sapling floor described in
-[PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md); do not
-extrapolate beyond its last entry. A start height is a scan hint, not proof of
-creation time or chain tip, and a too-late value can miss funds. Birthday data
-is private wallet data.
+Creation and restore store the local `YYYY-MM` of setup. No screen shows it, and no
+date or start height leaves the Vault: an offline clock and a fixed table cannot be
+trusted to find every payment, so the importing wallet asks. Birthday data is private
+wallet data.
 
 ## Review, signing and QR presentation
 
@@ -979,6 +985,14 @@ exact native token until all pending workers and claims drain; an expired open
 status alone is not cleanup proof. The same hidden identity spans authorized
 network switches.
 
+A full wallet Lock may absorb a hidden close. Rust retains one zeroizing
+acknowledgement bound to the exact retired hidden token and viewing generation.
+The close remains pending until that Lock's full drain succeeds; only that
+completed Lock can confirm a concurrent or later close. A successor generation,
+generic viewing invalidation or unknown token cannot use the acknowledgement.
+Unexpected close failures still fail closed. Native reads hidden selection from
+Rust rather than maintaining another selected-hidden identity.
+
 Wallet-data channel reads bind the displayed base/hidden kind to the native
 process-local viewing generation. Native checks that identity before admission
 and again before returning data, and retains it across an operation's follow-up
@@ -987,6 +1001,12 @@ This observation is not an authorization token and is never persisted or added
 to QR wire data. A temporary Android pause retires pending work and private
 presentation while retaining the selected hidden identity until actual stop or
 Lock, matching the iOS inactive/background distinction.
+An identity refusal before scan admission does not create a session to cancel.
+A publication-time identity change is `vault_context_changed`, which is not
+proof that native never admitted work; retain exact cleanup in that case.
+Transport or malformed-start uncertainty still blocks admission. Flutter
+re-reads native context after a refused viewing read, and real storage failures
+retain their storage code even when context observation is unavailable.
 
 Recovery is paper backup only. Exclude seed QR, clipboard, share sheet, cloud
 backup, device transfer and automatic digital backup. Recover invalid or missing
@@ -1000,7 +1020,11 @@ correlatable request/review hashes as private. Exclude them from production
 logs, exceptions, diagnostics, analytics, remote crash reports, state
 restoration and unneeded persistence. Fixtures use synthetic data only.
 Production failure text is fixed and value-free; debug output does not justify
-release leakage. Voting contexts, padding and blinding follow the same rule:
+release leakage. Request-account mismatch refusals say only that this vault
+cannot sign, nothing was signed, and the account should be checked in the wallet
+app. They must not imply another vault exists or offer credential switching or
+Lock; normal dismissal stays available.
+Voting contexts, padding and blinding follow the same rule:
 clear directly owned fields, partial decoders, parser scratch, canonical
 encoding/digest buffers and retained payloads on rejection and cancellation.
 Explicit ownership transfer makes the receiver responsible for cleanup.

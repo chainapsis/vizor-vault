@@ -918,16 +918,35 @@ final class UnifiedScanController extends ChangeNotifier {
         failed = true;
       }
     } else {
+      UnifiedScanSession? session;
       try {
-        final session = current.session ?? await current.start;
-        if (session != null) {
-          current.session = session;
+        session = current.session ?? await current.start;
+      } on NativeFailure catch (failure) {
+        final code = failure.code.startsWith('vault_')
+            ? failure.code.substring('vault_'.length)
+            : failure.code;
+        failed = !const {
+          'cancelled',
+          'inactive',
+          'busy',
+          'denied',
+          'expired',
+          'unavailable',
+          'camera_permission',
+          'invalid_argument',
+        }.contains(code);
+      } catch (_) {
+        failed = true;
+      }
+      if (session != null) {
+        current.session = session;
+        try {
           await _service.cancel(session);
           await _hiddenFrame();
           await _service.acknowledgeCancelledHidden(session);
+        } catch (_) {
+          failed = true;
         }
-      } catch (_) {
-        failed = true;
       }
     }
     if (failed) _cleanupFault = true;
@@ -1040,7 +1059,10 @@ final class UnifiedScanController extends ChangeNotifier {
   }
 
   String _normalizeSupportCode(Object failure) {
-    final code = failure is NativeFailure ? failure.code : failure;
+    final value = failure is NativeFailure ? failure.code : failure;
+    final code = value is String && value.startsWith('vault_')
+        ? value.substring('vault_'.length)
+        : value;
     return code is String &&
             (_admittedSupportCodes.contains(code) ||
                 _localSupportCodes.contains(code))

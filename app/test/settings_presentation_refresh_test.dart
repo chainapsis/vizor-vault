@@ -10,7 +10,6 @@ import 'package:vizor_vault/features/wallet/state/account_display_name_controlle
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -21,6 +20,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/credential_terminal_fixture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart'
@@ -32,8 +32,10 @@ import 'support/design_capture.dart'
 
 final class _Names implements AccountDisplayNameClient {
   bool fail = false;
+  Completer<void>? hold;
   @override
   Future<AccountDisplayName?> load() async {
+    await hold?.future;
     if (fail) throw StateError('Public synthetic read failure');
     return AccountDisplayName.fromLocalInput('Travel');
   }
@@ -42,12 +44,6 @@ final class _Names implements AccountDisplayNameClient {
   Future<void> save(AccountDisplayName name) async {}
   @override
   Future<void> clear() async {}
-}
-
-final class _Metadata implements SetupMetadataClient {
-  Future<VaultSetupMetadata?> Function() read = () async => null;
-  @override
-  Future<VaultSetupMetadata?> load() => read();
 }
 
 final class _HeldPreference implements OneTimeAddressVerificationClient {
@@ -132,7 +128,6 @@ void main() {
               accountDisplayNameStore: _Names(),
               accountAvatarStore: MemoryAvatarStore()
                 ..stored = AccountAvatar.profile01,
-              setupMetadataService: _Metadata(),
             );
             addTearDown(() {
               app.dispose();
@@ -263,7 +258,7 @@ void main() {
 
   for (final failedName in [false, true]) {
     testWidgets(
-      'presentation waits for metadata after name ${failedName ? 'failure' : 'success'}',
+      'presentation waits for the name read after ${failedName ? 'failure' : 'success'}',
       (tester) async {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         final messenger =
@@ -282,7 +277,6 @@ void main() {
         await verifyNativeSignerNetwork();
         final signer = VaultController(CustodyObservationNative());
         final names = _Names();
-        final metadata = _Metadata();
         final app = AppController(
           signer,
           vaultService: MemoryVaultService(
@@ -292,7 +286,6 @@ void main() {
           passphraseService: PassphraseFake(),
           accountDisplayNameStore: names,
           accountAvatarStore: MemoryAvatarStore(),
-          setupMetadataService: metadata,
           initialStage: AppStage.shell,
         );
         addTearDown(() {
@@ -302,12 +295,11 @@ void main() {
         await app.refreshInventory();
         expect(app.accountPresentationRefreshing, isFalse);
         names.fail = failedName;
-        final pending = Completer<VaultSetupMetadata?>();
-        metadata.read = () => pending.future;
+        final pending = Completer<void>();
+        names.hold = pending;
         final refresh = app.refreshInventory();
         for (var frame = 0; frame < 4; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
-          expect(app.accountNames.busy, isFalse);
           expect(app.accountPresentationRefreshing, isTrue);
           expect(
             app.accountNameAvailable,
@@ -316,7 +308,7 @@ void main() {
           );
           expect(app.accountDisplayName.customLabel, 'Travel');
         }
-        pending.complete(null);
+        pending.complete();
         await refresh;
         expect(app.accountPresentationRefreshing, isFalse);
         expect(app.accountNameAvailable, !failedName);
@@ -333,7 +325,7 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var network = 1;
       var nativeEpoch = signerNetworkState.epoch + 1;
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         if (call.method == 'networkState') {
           return {'version': 1, 'network': network, 'epoch': nativeEpoch};
         }
@@ -349,17 +341,17 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await verifyNativeSignerNetwork();
       final signer = VaultController(CustodyObservationNative());
-      final metadata = _Metadata();
+      final names = _Names();
       final app = AppController(
         signer,
+        credentialOperations: const TerminalCredentialRunner(),
         vaultService: MemoryVaultService(
           state: VaultState.locked,
           profile: RecoveryProfile.androidStrongBox.wireId,
         ),
         passphraseService: PassphraseFake(),
-        accountDisplayNameStore: _Names(),
+        accountDisplayNameStore: names,
         accountAvatarStore: MemoryAvatarStore(),
-        setupMetadataService: metadata,
         initialStage: AppStage.shell,
       );
       addTearDown(() {
@@ -367,8 +359,8 @@ void main() {
         signer.dispose();
       });
       await app.refreshInventory();
-      final old = Completer<VaultSetupMetadata?>();
-      metadata.read = () => old.future;
+      final old = Completer<void>();
+      names.hold = old;
       final oldRefresh = app.switchNetwork(true);
       await tester.pump(const Duration(milliseconds: 16));
       expect(app.accountPresentationRefreshing, isTrue);
@@ -376,7 +368,7 @@ void main() {
         app.openRecoveryGuide();
         expect(app.stage, AppStage.recoveryGuide);
         expect(app.accountPresentationRefreshing, isFalse);
-        old.complete(null);
+        old.complete();
         await oldRefresh;
         expect(app.stage, AppStage.recoveryGuide);
         expect(app.accountNameAvailable, isFalse);
@@ -386,20 +378,20 @@ void main() {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       app.onLifecycle(AppLifecycleState.paused);
       expect(app.accountPresentationRefreshing, isFalse);
-      final successor = Completer<VaultSetupMetadata?>();
-      metadata.read = () => successor.future;
+      final successor = Completer<void>();
+      names.hold = successor;
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       app.onLifecycle(AppLifecycleState.resumed);
       await tester.pump(const Duration(milliseconds: 16));
       final nextRefresh = app.refreshInventory();
       await tester.pump(const Duration(milliseconds: 16));
       expect(app.accountPresentationRefreshing, isTrue);
-      old.complete(null);
+      old.complete();
       await oldRefresh;
       await tester.pump(const Duration(milliseconds: 16));
       expect(app.accountPresentationRefreshing, isTrue);
       expect(app.accountNameAvailable, isFalse);
-      successor.complete(null);
+      successor.complete();
       await nextRefresh;
       await tester.pump(const Duration(milliseconds: 16));
       expect(app.accountPresentationRefreshing, isFalse);

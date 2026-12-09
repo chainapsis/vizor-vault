@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -78,40 +77,11 @@ void main() {
           brightness: Brightness.light,
         ),
       ];
-  const homeStates =
-      <
-        ({
-          String name,
-          bool pending,
-          VaultSetupMetadata? metadata,
-          String heading,
-        })
-      >[
-        (
-          name: 'created',
-          pending: true,
-          metadata: VaultSetupMetadata(
-            origin: VaultSetupOrigin.created,
-            month: '2026-10',
-          ),
-          heading: 'Wallet',
-        ),
-        (
-          name: 'restored',
-          pending: true,
-          metadata: VaultSetupMetadata(
-            origin: VaultSetupOrigin.restored,
-            month: '2026-10',
-          ),
-          heading: 'Wallet',
-        ),
-        (
-          name: 'established',
-          pending: false,
-          metadata: null,
-          heading: 'Wallet',
-        ),
-      ];
+  const homeStates = <({String name, bool pending, String heading})>[
+    (name: 'created', pending: true, heading: 'Wallet'),
+    (name: 'restored', pending: true, heading: 'Wallet'),
+    (name: 'established', pending: false, heading: 'Wallet'),
+  ];
 
   for (final variant in variants) {
     for (final homeState in homeStates) {
@@ -141,9 +111,7 @@ void main() {
           signer.dispose();
         });
         await controller.refreshInventory();
-        controller
-          ..connectionIntroductionPending = homeState.pending
-          ..setupMetadata = homeState.metadata;
+        controller.connectionIntroductionPending = homeState.pending;
         final boundary = GlobalKey();
         await tester.pumpWidget(
           RepaintBoundary(

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, AttemptReservation, Clock, CommittedDocument, MultiWalletError,
     Passcode, PasscodeChange, PendingWrite, PreparedAddition, RootRecord, SelectedWallet,
-    SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, WalletStart,
+    SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, is_setup_month,
 };
 use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletAction};
 
@@ -110,6 +110,7 @@ enum Operation {
     Remove(WalletAction),
     Reauthorize(WalletAction, [u8; 33]),
     VerifyAccountReveal(WalletAction, crate::export_api::AccountRevealAuthorization),
+    VerifyNetworkSwitch(WalletAction, crate::network_api::NetworkSwitchAuthorization),
 }
 #[derive(Clone, Copy)]
 enum AdditionLifetime {
@@ -150,6 +151,7 @@ enum Publication {
     AdditionRetry(MultiWalletError, selection::SetupTicket),
     ReadAuthorization(ReadAuthorization),
     AccountRevealVerified(WalletAction, crate::export_api::AccountRevealAuthorization),
+    NetworkSwitchVerified(WalletAction, crate::network_api::NetworkSwitchAuthorization),
     Changed(WalletAction, SelectedWallet, Proof),
     Removal(selection::PreparedRemoval),
     RemovalDraining(selection::CommittedRemoval),
@@ -171,6 +173,7 @@ impl Publication {
                 Some(authorization.action.credential_identity())
             }
             Self::AccountRevealVerified(action, _) => Some(action.credential_identity()),
+            Self::NetworkSwitchVerified(action, _) => Some(action.credential_identity()),
             Self::Removal(removal) => Some(removal.credential_identity()),
             _ => None,
         }
@@ -386,7 +389,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         [6] | [6, 1] | [4] => AttemptKind::Duplicate,
         [3] => AttemptKind::Change,
         [5] => AttemptKind::Delete,
-        [7] | [8] => AttemptKind::Reauthorize,
+        [7] | [8] | [9] => AttemptKind::Reauthorize,
         _ => return Err(MultiWalletError::InvalidInput),
     };
     let mut gate = gate()?;
@@ -477,6 +480,18 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             Operation::VerifyAccountReveal(action, export)
         }
+        [9] => {
+            let action = selection::begin_read_authorization(f[6])?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            let authorization = crate::network_api::capture_switch_authorization(f[4])
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+            if !selection::action_is_current(&action) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::VerifyNetworkSwitch(action, authorization)
+        }
         _ => return Err(MultiWalletError::InvalidDocument),
     };
     let handle = token()?;
@@ -484,6 +499,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     gate.entry_deadline = Some(match &operation {
         Operation::Change(auth) => auth.deadline,
         Operation::VerifyAccountReveal(_, export) => export.deadline(),
+        Operation::VerifyNetworkSwitch(_, authorization) => authorization.deadline(),
         _ => Instant::now() + SESSION_TIMEOUT,
     });
     gate.entry = Some((
@@ -782,6 +798,15 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     Err(error) => Publication::Failure(error, None),
                 }
             }
+            Operation::VerifyNetworkSwitch(action, authorization) => {
+                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
+                    Ok(()) if selection::document_is_current(&action, &document) => {
+                        Publication::NetworkSwitchVerified(action, authorization)
+                    }
+                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
         };
         match reserved.budget.complete(attempt, clock(f[5])?) {
             Ok(()) => {}
@@ -989,6 +1014,19 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 drop(gate);
                 VaultNativeStatus::Ok
             }
+            Publication::NetworkSwitchVerified(action, authorization) => {
+                if !selection::action_is_current(&action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                crate::network_api::authorize_switch(authorization)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                drop(gate);
+                VaultNativeStatus::Ok
+            }
             Publication::Failure(error, retry) => {
                 if error == MultiWalletError::Full {
                     crate::vault_api::reset_draft();
@@ -1100,9 +1138,8 @@ fn finish_addition(
         let (name, avatar) = random_vault_presentation()?;
         let mut plaintext = WalletPlaintext::from_material(material, &name, avatar)?;
         if !f[7].is_empty() {
-            let (origin, month, start) = setup_metadata(f[7])?;
+            let (origin, month) = setup_metadata(f[7])?;
             plaintext.set_setup(origin, Some(month))?;
-            plaintext.set_wallet_start(start)?;
         }
         if let Some(token) = draft {
             crate::vault_api::wallet_storage_is_current(token)
@@ -1294,8 +1331,8 @@ fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     result
 }
 
-fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str, WalletStart), MultiWalletError> {
-    if bytes.len() != 13 {
+fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str), MultiWalletError> {
+    if bytes.len() != 8 {
         return Err(MultiWalletError::InvalidDocument);
     }
     let origin = match bytes[0] {
@@ -1303,13 +1340,11 @@ fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str, WalletStart), Mult
         2 => SetupOrigin::Restored,
         _ => return Err(MultiWalletError::InvalidDocument),
     };
-    let month = std::str::from_utf8(&bytes[1..8]).map_err(|_| MultiWalletError::InvalidDocument)?;
-    let start = WalletStart::from_parts(
-        bytes[8],
-        u32::from_be_bytes(bytes[9..13].try_into().expect("fixed setup value")),
-    )?;
-    start.validate_for(origin, Some(month))?;
-    Ok((origin, month, start))
+    let month = std::str::from_utf8(&bytes[1..])
+        .ok()
+        .filter(|month| is_setup_month(month))
+        .ok_or(MultiWalletError::InvalidDocument)?;
+    Ok((origin, month))
 }
 
 fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
@@ -1346,24 +1381,6 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             let summary = selection::selected_wallet_summary(f[6])?;
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &summary))
-        }
-        19 => {
-            if f[6].len() != 8
-                || f.iter()
-                    .enumerate()
-                    .any(|(index, field)| index != 6 && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let height = selection::wallet_start_preview(f[6])?.map(u32::to_be_bytes);
-            Ok(response(
-                OK,
-                0,
-                EMPTY_TOKEN,
-                &[],
-                &[],
-                height.as_ref().map_or(&[], |bytes| bytes.as_slice()),
-            ))
         }
         0 => {
             let root = RootRecord::generate()?;
@@ -1455,7 +1472,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 .try_into()
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             let token = crate::VaultNativeToken { bytes };
-            let (origin, _, _) = setup_metadata(f[7])?;
+            let (origin, _) = setup_metadata(f[7])?;
             let restored = origin == SetupOrigin::Restored;
             let payload = crate::vault_api::prepare_wallet_storage(token, restored, f[3])
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
@@ -1674,7 +1691,7 @@ mod tests {
             .unwrap()
     }
     fn presentation_name_avatar(bytes: &[u8]) -> (String, u8) {
-        assert_eq!(bytes.len(), 154);
+        assert_eq!(bytes.len(), 149);
         let name_len = usize::from(u16::from_be_bytes(bytes[..2].try_into().unwrap()));
         let name = std::str::from_utf8(&bytes[2..2 + name_len])
             .unwrap()
@@ -1719,26 +1736,27 @@ mod tests {
     }
 
     #[test]
-    fn wallet_start_addition_metadata_has_no_old_length_fallback() {
+    fn addition_metadata_is_an_origin_and_a_month() {
         for bytes in [
             &[][..],
             &[2],
-            b"\x022026-11",
-            b"\x022026-11\x00\x00\x00\x00",
-            b"\x022026-11\x00\x00\x00\x00\x00\x00",
-            b"\x022026-11\x01\x00\x03\x17\x74", // Month202612 exceeds setup202611.
-            b"\x012026-11\x02\x00\x06\x65\x80", // Created cannot set an explicit start.
+            b"\x022026-1",
+            b"\x022026-11\x00",
+            b"\x022026-11\x00\x00\x00\x00\x00",
+            b"\x002026-11",
+            b"\x032026-11",
+            b"\x022026-13",
+            b"\x020000-11",
         ] {
             assert!(setup_metadata(bytes).is_err());
         }
-        let (origin, month, start) = setup_metadata(b"\x022026-11\x02\xff\xff\xff\xff").unwrap();
+        let (origin, month) = setup_metadata(b"\x022026-11").unwrap();
         assert!(origin == SetupOrigin::Restored);
         assert_eq!(month, "2026-11");
-        assert!(start == WalletStart::Height(u32::MAX));
     }
 
     #[test]
-    fn created_draft_command_14_accepts_exact_13_byte_metadata() {
+    fn created_draft_command_14_accepts_exact_8_byte_metadata() {
         let _serial = crate::global_c_abi_test_guard();
         call(6, [&[]; 8]);
         crate::vault_api::reset_draft();
@@ -1801,8 +1819,8 @@ mod tests {
             ],
         );
         assert_eq!(authorized.code, OK);
-        let metadata = b"\x012026-11\x00\x00\x00\x00\x00";
-        assert_eq!(metadata.len(), 13);
+        let metadata = b"\x012026-11";
+        assert_eq!(metadata.len(), 8);
         let staged = call(
             14,
             [
@@ -1832,17 +1850,17 @@ mod tests {
         );
         assert_eq!(done.code, OK);
         let presentation = call(11, [&[]; 8]).extra;
-        assert_eq!(presentation.len(), 154);
+        assert_eq!(presentation.len(), 149);
         assert_generated_presentation(&presentation);
         assert_eq!(presentation[132], SetupOrigin::Created as u8);
         assert_eq!(&presentation[133..141], b"\x012026-11");
-        assert_eq!(&presentation[141..146], &[0; 5]);
-        let preview = call(
-            19,
-            [&[], &[], &[], &[], &[], &[], &presentation[146..154], &[]],
+        let session = &presentation[141..];
+        assert_eq!(session, call(15, [&[]; 8]).extra.as_slice());
+        // Formerly the wallet-start height.
+        assert_eq!(
+            call(19, [&[], &[], &[], &[], &[], &[], session, &[]]).code,
+            INVALID
         );
-        assert_eq!(preview.code, OK);
-        assert_eq!(preview.extra.as_slice(), 3493200u32.to_be_bytes());
         call(6, [&[]; 8]);
     }
 
@@ -2091,6 +2109,16 @@ mod tests {
     }
 
     fn reveal_prepared(root: &[u8], added: &Reply, pin: &[u8], lease: &[u8]) -> Reply {
+        verification_prepared(root, added, pin, lease, 8)
+    }
+
+    fn verification_prepared(
+        root: &[u8],
+        added: &Reply,
+        pin: &[u8],
+        lease: &[u8],
+        kind: u8,
+    ) -> Reply {
         let now = clock();
         let selected = call(15, [&[]; 8]);
         let reserved = call(
@@ -2103,7 +2131,7 @@ mod tests {
                 lease,
                 &now,
                 &selected.extra,
-                &[8],
+                &[kind],
             ],
         );
         assert_eq!(reserved.code, OK);
@@ -2139,6 +2167,312 @@ mod tests {
                 &[],
             ],
         )
+    }
+
+    fn authorize_network_fixture(root: &[u8], added: &Reply, binding: &[u8]) -> VaultNativeToken {
+        // SAFETY: The fixture binding remains live for this synchronous call.
+        let challenge =
+            unsafe { crate::vault_network_authorization_begin(binding.as_ptr(), binding.len()) };
+        assert_eq!(challenge.status, VaultNativeStatus::Ok);
+        let prepared = verification_prepared(root, added, b"012345", &challenge.token.bytes, 9);
+        assert_eq!(reveal_ack(&prepared).code, OK);
+        challenge.token
+    }
+
+    #[test]
+    fn testnet_activation_requires_exact_fresh_credential_ack_even_for_cached_views() {
+        let _serial = crate::global_c_abi_test_guard();
+        for pin in [b"012345".as_slice(), b"ExactCase1!".as_slice()] {
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (mut added, done) = round(&root, &empty, &[], pin, material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            let binding = call(13, [&[]; 8]).extra;
+            // SAFETY: The owned fixture binding is immutable for these calls.
+            assert_eq!(
+                unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
+                VaultNativeStatus::Ok
+            );
+            for cached in [false, true] {
+                assert_eq!(crate::selected_network(), NetworkId::Mainnet);
+                // An open vault, a prior unlock and a cached target are insufficient.
+                assert_eq!(
+                    unsafe {
+                        crate::vault_network_switch_begin(
+                            2,
+                            binding.as_ptr(),
+                            binding.len(),
+                            std::ptr::null(),
+                            0,
+                        )
+                    }
+                    .status,
+                    VaultNativeStatus::InvalidLease
+                );
+                let challenge = unsafe {
+                    crate::vault_network_authorization_begin(binding.as_ptr(), binding.len())
+                };
+                assert_eq!(challenge.status, VaultNativeStatus::Ok);
+                assert_eq!(
+                    unsafe {
+                        crate::vault_network_switch_begin(
+                            2,
+                            binding.as_ptr(),
+                            binding.len(),
+                            std::ptr::null(),
+                            0,
+                        )
+                    }
+                    .status,
+                    VaultNativeStatus::InvalidLease
+                );
+                let prepared = verification_prepared(&root, &added, pin, &challenge.token.bytes, 9);
+                // Prepared PIN verification and biometric preparation cannot activate.
+                assert_eq!(
+                    unsafe {
+                        crate::vault_network_switch_begin(
+                            2,
+                            binding.as_ptr(),
+                            binding.len(),
+                            std::ptr::null(),
+                            0,
+                        )
+                    }
+                    .status,
+                    VaultNativeStatus::InvalidLease
+                );
+                let ack = reveal_ack(&prepared);
+                assert_eq!(ack.code, OK);
+                assert!(ack.extra.is_empty());
+                assert_eq!(
+                    ack.token, EMPTY_TOKEN,
+                    "verification must issue no read grant"
+                );
+                added.counter = prepared.counter.clone();
+                assert_eq!(
+                    unsafe {
+                        crate::vault_network_switch_begin(
+                            2,
+                            binding.as_ptr(),
+                            binding.len(),
+                            [7u8; 32].as_ptr(),
+                            32,
+                        )
+                    }
+                    .status,
+                    VaultNativeStatus::InvalidLease
+                );
+                let pending = unsafe {
+                    crate::vault_network_switch_begin(
+                        2,
+                        binding.as_ptr(),
+                        binding.len(),
+                        challenge.token.bytes.as_ptr(),
+                        32,
+                    )
+                };
+                assert_eq!(pending.status, VaultNativeStatus::Ok);
+                assert_eq!(pending.requires_read, u32::from(!cached));
+                assert_ne!(reveal_ack(&prepared).code, OK, "credential ACK is one-use");
+                if !cached {
+                    let payload = call(
+                        5,
+                        [
+                            &root,
+                            &added.doc,
+                            &[],
+                            &[],
+                            &[],
+                            &[],
+                            &pending.token.bytes,
+                            &[],
+                        ],
+                    );
+                    assert_eq!(payload.code, OK);
+                    assert_eq!(
+                        unsafe {
+                            crate::vault_network_switch_prepare(
+                                pending.token,
+                                payload.extra.as_ptr(),
+                                payload.extra.len(),
+                            )
+                        },
+                        VaultNativeStatus::Ok
+                    );
+                }
+                assert_eq!(
+                    crate::vault_network_switch_commit(pending.token),
+                    VaultNativeStatus::Ok
+                );
+                let back = unsafe {
+                    crate::vault_network_switch_begin(
+                        1,
+                        binding.as_ptr(),
+                        binding.len(),
+                        std::ptr::null(),
+                        0,
+                    )
+                };
+                assert_eq!(
+                    back.status,
+                    VaultNativeStatus::Ok,
+                    "Mainnet needs no credential"
+                );
+                assert_eq!(back.requires_read, 0);
+                assert_eq!(
+                    crate::vault_network_switch_commit(back.token),
+                    VaultNativeStatus::Ok
+                );
+                assert_ne!(
+                    crate::vault_network_switch_cancel(challenge.token),
+                    VaultNativeStatus::Ok
+                );
+            }
+        }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn cancelling_testnet_authorization_before_or_after_preparation_never_changes_mainnet() {
+        let _serial = crate::global_c_abi_test_guard();
+        for phase in 0..=2 {
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            let binding = call(13, [&[]; 8]).extra;
+            // SAFETY: Every binding is owned and unchanged throughout the call.
+            assert_eq!(
+                unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
+                VaultNativeStatus::Ok
+            );
+            let challenge = unsafe {
+                crate::vault_network_authorization_begin(binding.as_ptr(), binding.len())
+            };
+            assert_eq!(challenge.status, VaultNativeStatus::Ok);
+            let prepared = (phase > 0).then(|| {
+                verification_prepared(&root, &added, b"012345", &challenge.token.bytes, 9)
+            });
+            if phase == 2 {
+                assert_eq!(reveal_ack(prepared.as_ref().unwrap()).code, OK);
+            }
+            assert_eq!(
+                crate::vault_network_switch_cancel(challenge.token),
+                VaultNativeStatus::Ok
+            );
+            if let Some(prepared) = prepared {
+                assert_ne!(reveal_ack(&prepared).code, OK);
+            }
+            assert_eq!(crate::selected_network(), NetworkId::Mainnet);
+            assert_eq!(
+                call(13, [&[]; 8]).code,
+                OK,
+                "the original viewing context remains usable"
+            );
+            assert_eq!(
+                unsafe {
+                    crate::vault_network_switch_begin(
+                        2,
+                        binding.as_ptr(),
+                        binding.len(),
+                        std::ptr::null(),
+                        0,
+                    )
+                }
+                .status,
+                VaultNativeStatus::InvalidLease
+            );
+        }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn wrong_testnet_credential_and_lock_cannot_activate_the_target() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let binding = call(13, [&[]; 8]).extra;
+        // SAFETY: Every fixture buffer remains live and immutable for its bounded call.
+        assert_eq!(
+            unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
+            VaultNativeStatus::Ok
+        );
+        let challenge =
+            unsafe { crate::vault_network_authorization_begin(binding.as_ptr(), binding.len()) };
+        assert_eq!(challenge.status, VaultNativeStatus::Ok);
+        let session = call(15, [&[]; 8]).extra;
+        let reserved = call(
+            2,
+            [
+                &root,
+                &added.doc,
+                &added.counter,
+                &[],
+                &challenge.token.bytes,
+                &clock(),
+                &session,
+                &[9],
+            ],
+        );
+        assert_eq!(reserved.code, OK);
+        let wrong = call(
+            3,
+            [
+                &root,
+                &added.doc,
+                &reserved.counter,
+                b"999999",
+                &[],
+                &clock(),
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(wrong.code, PENDING);
+        assert_eq!(reveal_ack(&wrong).code, MISMATCH);
+        assert_ne!(
+            wrong.counter, added.counter,
+            "A wrong Testnet credential uses the shared attempt budget"
+        );
+        added.counter = wrong.counter.clone();
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_begin(
+                    2,
+                    binding.as_ptr(),
+                    binding.len(),
+                    challenge.token.bytes.as_ptr(),
+                    32,
+                )
+            }
+            .status,
+            VaultNativeStatus::InvalidLease
+        );
+        assert_eq!(
+            crate::vault_network_switch_cancel(challenge.token),
+            VaultNativeStatus::Ok
+        );
+        let proof = authorize_network_fixture(&root, &added, &binding);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        assert_ne!(
+            unsafe {
+                crate::vault_network_switch_begin(
+                    2,
+                    binding.as_ptr(),
+                    binding.len(),
+                    proof.bytes.as_ptr(),
+                    32,
+                )
+            }
+            .status,
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(crate::vault_network_state().network, 1);
     }
 
     #[test]
@@ -2909,8 +3243,16 @@ mod tests {
             unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
             VaultNativeStatus::Ok
         );
-        let pending =
-            unsafe { crate::vault_network_switch_begin(2, binding.as_ptr(), binding.len()) };
+        let authorization = authorize_network_fixture(&root, &added, &binding);
+        let pending = unsafe {
+            crate::vault_network_switch_begin(
+                2,
+                binding.as_ptr(),
+                binding.len(),
+                authorization.bytes.as_ptr(),
+                authorization.bytes.len(),
+            )
+        };
         assert_eq!(pending.status, VaultNativeStatus::Ok);
         assert_eq!(pending.requires_read, 1);
         let token = pending.token.bytes;
@@ -2976,8 +3318,15 @@ mod tests {
         // Returning to the already authorized network needs no fresh payload read,
         // but still proves the same selected wallet under its exact pending intent.
         // SAFETY: The fixture binding remains immutable throughout this bounded call.
-        let cached =
-            unsafe { crate::vault_network_switch_begin(1, binding.as_ptr(), binding.len()) };
+        let cached = unsafe {
+            crate::vault_network_switch_begin(
+                1,
+                binding.as_ptr(),
+                binding.len(),
+                std::ptr::null(),
+                0,
+            )
+        };
         assert_eq!(cached.status, VaultNativeStatus::Ok);
         assert_eq!(cached.requires_read, 0);
         assert_eq!(
@@ -3035,9 +3384,19 @@ mod tests {
             } else {
                 1
             };
+            let authorization =
+                (target == 2).then(|| authorize_network_fixture(&root_bytes, &added, &binding));
             // SAFETY: The fixture metadata remains immutable for the bounded call.
             let pending = unsafe {
-                crate::vault_network_switch_begin(target, binding.as_ptr(), binding.len())
+                crate::vault_network_switch_begin(
+                    target,
+                    binding.as_ptr(),
+                    binding.len(),
+                    authorization
+                        .as_ref()
+                        .map_or(std::ptr::null(), |value| value.bytes.as_ptr()),
+                    authorization.as_ref().map_or(0, |value| value.bytes.len()),
+                )
             };
             assert_eq!(pending.status, VaultNativeStatus::Ok);
             let root = RootRecord::from_protected_record(&root_bytes).unwrap();
@@ -3391,7 +3750,7 @@ mod tests {
                     &draft.lease.bytes,
                     &[],
                     &authorized.token,
-                    b"\x022026-11\x02\x00\x06\x65\x80",
+                    b"\x022026-11",
                 ],
             );
             assert_eq!(staged.code, PENDING);
@@ -3450,26 +3809,11 @@ mod tests {
                 assert_eq!(done.code, OK);
                 let presentation = call(11, [&[]; 8]);
                 assert_eq!(presentation.code, OK);
-                assert_eq!(presentation.extra.len(), 154);
-                assert_eq!(&presentation.extra[141..146], b"\x02\x00\x06\x65\x80");
+                assert_eq!(presentation.extra.len(), 149);
+                assert_eq!(&presentation.extra[132..141], b"\x02\x012026-11");
                 assert_eq!(
-                    &presentation.extra[146..154],
+                    &presentation.extra[141..],
                     call(15, [&[]; 8]).extra.as_slice()
-                );
-                let session = call(15, [&[]; 8]).extra;
-                let preview = call(19, [&[], &[], &[], &[], &[], &[], &session, &[]]);
-                assert_eq!(preview.code, OK);
-                assert_eq!(preview.extra.as_slice(), 419200u32.to_be_bytes());
-                assert!(preview.doc.is_empty() && preview.counter.is_empty());
-                let mut stale = session.clone();
-                stale[0] ^= 1;
-                assert_eq!(
-                    call(19, [&[], &[], &[], &[], &[], &[], &stale, &[]]).code,
-                    STALE
-                );
-                assert_eq!(
-                    call(19, [&[1], &[], &[], &[], &[], &[], &session, &[]]).code,
-                    INVALID
                 );
                 let words = crate::vault_custody_words(draft.lease);
                 assert_ne!(
@@ -4949,7 +5293,7 @@ mod tests {
                 bytes,
                 &[],
                 &checked.token,
-                b"\x022026-11\x00\x00\x00\x00\x00",
+                b"\x022026-11",
             ],
         );
         unsafe {
@@ -5106,7 +5450,7 @@ mod tests {
         assert_eq!(done.code, OK);
         let old = call(15, [&[]; 8]).extra;
         assert_eq!(old.len(), 8);
-        assert_eq!(&call(11, [&[]; 8]).extra[146..], old.as_slice());
+        assert_eq!(&call(11, [&[]; 8]).extra[141..], old.as_slice());
         call(6, [&[]; 8]);
         let (_, done) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
         assert_eq!(done.code, OK);
