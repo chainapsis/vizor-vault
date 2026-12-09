@@ -1305,19 +1305,19 @@ class _Row extends StatelessWidget {
         child: _buildRow(context),
       ),
     );
-    if (onPressed != null || onDisabledPressed == null) return row;
+    final explainsDisabled = onPressed == null && onDisabledPressed != null;
     return Semantics(
-      identifier: identifier,
-      label: title,
-      hint: disabledReason,
-      button: true,
-      enabled: false,
-      onTap: onDisabledPressed,
-      excludeSemantics: true,
+      identifier: explainsDisabled ? identifier : null,
+      label: explainsDisabled ? title : null,
+      hint: explainsDisabled ? disabledReason : null,
+      button: explainsDisabled ? true : null,
+      enabled: explainsDisabled ? false : null,
+      onTap: explainsDisabled ? onDisabledPressed : null,
+      excludeSemantics: explainsDisabled,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
-        onTap: onDisabledPressed,
+        onTap: explainsDisabled ? onDisabledPressed : null,
         child: row,
       ),
     );

@@ -97,6 +97,7 @@ void main() {
               expect(opacity, closeTo(.4, .001));
             } else if (phase == 'base-adopted') {
               expect(opacity, greaterThanOrEqualTo(previousOpacity ?? .4));
+              if (ms == 16) expect(opacity, lessThan(1));
               previousOpacity = opacity;
             }
             if (_capture.isNotEmpty) {
