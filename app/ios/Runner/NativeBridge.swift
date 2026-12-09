@@ -2832,7 +2832,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private static let credentialStartMethods: Set<String> = [
     "vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
     "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView",
-    "revealAccount", "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow",
+    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "finishSharedSpend",
+    "continueSetupFlow",
+  ]
+  /// Account QR, My address and its Quantum-Safe view share one private display owner.
+  private static let accountRevealMethods: Set<String> = [
+    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress",
   ]
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -2874,7 +2879,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }, reply: result) else { return }
     handlePurpose(FlutterMethodCall(methodName: method, arguments: arguments)) { [weak self] value in
       guard let self else { return }
-      if ["revealAccount", "revealReceiveAddress"].contains(method),
+      if Self.accountRevealMethods.contains(method),
          let payload = value as? [String: Any], let id = payload["id"] as? String {
         guard current(), !self.credentialOperations.isRevoked, let session = try? self.multiWallet.selectionSession(),
               self.accountDisplayId == id else {
@@ -2948,7 +2953,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       // The credential result rolls back its exact signing lease before the
       // review resumes. Terminal exits keep the parent until that callback drains.
       if !allowRewind || reason != nil { signingRounds.interrupt() }
-    case "revealAccount", "revealReceiveAddress":
+    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress":
       guard let parentID else { return false }
       handlePurpose(FlutterMethodCall(
         methodName: "cancelAccountReveal",
@@ -2995,6 +3000,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }, result: result) { return }
     if !qrPreferencePolicyReady && [
       "startSigningScan", "startVaultAddressScan", "startUnifiedScan", "revealAccount", "revealReceiveAddress",
+      "revealQuantumSafeAddress",
     ].contains(call.method) {
       result(Self.flutterError(code: "qr_preference_unavailable", message: "Check the QR setting before trying again.")); return
     }
@@ -3729,7 +3735,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "vault_cancelled", message: "Account reveal is no longer current.")); return
       }
       result(observation.value)
-    case "revealAccount", "revealReceiveAddress":
+    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account reveal.")); return
       }
@@ -3745,7 +3751,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard accountDisplayIsSafe else {
         result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
       }
-      revealAccount(id: id, kind: call.method == "revealAccount" ? .account : .receiveAddress, result: result)
+      revealAccount(id: id, method: call.method, result: result)
     case "cancelAccountReveal":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account cancellation.")); return
@@ -4475,7 +4481,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
   }
 
-  private func revealAccount(id: String, kind: IOSAccountExportKind, result: @escaping FlutterResult) {
+  private func revealAccount(id: String, method: String, result: @escaping FlutterResult) {
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
     catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
@@ -4498,7 +4504,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       return root.isCurrent
     }
     guard cleared else { recoveryAdmission.latchFault(); failed(.storage); return }
-    vault.withStorageOwner(root) { vault.exportAccount(id: id, kind: kind) { completion in
+    let reveal: (@escaping IOSVaultCoordinator.AccountExportCompletion) -> Void
+    switch method {
+    case "revealQuantumSafeAddress":
+      reveal = { self.vault.revealQuantumSafeAddress(id: id, completion: $0) }
+    case "revealAccount": reveal = { self.vault.exportAccount(id: id, kind: .account, completion: $0) }
+    default: reveal = { self.vault.exportAccount(id: id, kind: .receiveAddress, completion: $0) }
+    }
+    vault.withStorageOwner(root) { reveal { completion in
       let buffer: IOSVaultDisplayBuffer?
       let qrLifetime: IOSQrLifetime
       switch completion {

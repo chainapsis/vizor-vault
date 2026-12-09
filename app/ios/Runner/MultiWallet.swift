@@ -260,6 +260,8 @@ enum IOSSelectedReauthorizationPurpose: UInt8 {
   case sharedSpendFinish = 2
   case signingRoundFinish = 3
   case phrase = 4
+  /// The Quantum-Safe receive address is derived from the seed on every call.
+  case pqReceiveAddress = 5
 
   func intent(token: VaultNativeToken) -> Data {
     var value = Data([rawValue])
@@ -1559,7 +1561,7 @@ final class IOSMultiWalletStore {
     willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)? = nil,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
-    guard intent.count == 33, (1...4).contains(intent[0]),
+    guard intent.count == 33, (1...5).contains(intent[0]),
           intent.dropFirst().contains(where: { $0 != 0 }) else {
       throw IOSVaultFailure.cancelled
     }
@@ -2184,7 +2186,7 @@ final class IOSMultiWalletStore {
     _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
     let authorized = authorizationIntent.count == 33 &&
-      (1...4).contains(authorizationIntent[0]) &&
+      (1...5).contains(authorizationIntent[0]) &&
       authorizationGrant.count == 32 &&
       authorizationGrant.contains(where: { $0 != 0 })
     guard (readIntent.isEmpty && authorized) ||

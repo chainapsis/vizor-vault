@@ -145,7 +145,7 @@ retain their existing lifetime; read/cancel/await APIs retain their typed replie
 | `vaultInspect` | `version:2` |
 | `configureVaultBiometrics` | `version:1` |
 | `configureVaultSigningSettings` | `version:1,policy` |
-| `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `launchVaultRetirement` | `version:1,id` |
+| `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `revealQuantumSafeAddress`, `launchVaultRetirement` | `version:1,id` |
 | `finishSharedSpend` | `version:1,id,reviewId,binding`; a fresh child for every round |
 | credential-capable `continueSetupFlow` | `version:1,id,generation,revision` and `method,useBiometrics` or `action` |
 

@@ -26,7 +26,7 @@ MINIMUM_SUITE_PASSES = {
     "CredentialBiometricLifecycleTests": 7,
     "CredentialChannelTests": 20,
     "HomePresentationEffectsTests": 3,
-    "MultiWalletTests": 120,
+    "MultiWalletTests": 121,
     "NativeWorkTests": 13,
     "OneTimeAddressVerificationPreferenceTests": 14,
     "PassphraseTests": 7,
@@ -46,7 +46,7 @@ MINIMUM_SUITE_PASSES = {
     "UnifiedScanTests": 39,
     "VaultKeyboardToolbarHandlerTests": 15,
     "VaultStorageGateTests": 13,
-    "VaultTests": 276,
+    "VaultTests": 284,
     "WordDisplayTests": 8,
 }
 

@@ -828,6 +828,55 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(reads, 1)
   }
 
+  func testQuantumSafeAddressGrantFollowsSigningPolicyAndIsBoundToPurposeFive() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { _ = $0.initializeMemory(as: UInt8.self, repeating: 0x75) }
+    let intent = IOSSelectedReauthorizationPurpose.pqReceiveAddress.intent(token: token)
+    XCTAssertEqual(intent, Data([5]) + Data(repeating: 0x75, count: 32))
+    var signing = intent
+    signing[0] = IOSSelectedReauthorizationPurpose.ordinarySign.rawValue
+    for policy in IOSSigningAuthorizationPolicy.allCases {
+      var biometricChecks = 0
+      let (store, _, directory) = try selectedReauthorizationStore(
+        pins: [[1, 2, 3, 4, 5, 6]], authenticate: { _, current in
+          XCTAssertTrue(current())
+          biometricChecks += 1
+          return false
+        }, policyReader: { _ in policy })
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let authorized = try store.reauthorizeSelected(
+        pin: pin([1, 2, 3, 4, 5, 6]), intent: intent,
+        selectedSession: try store.selectionSession(), policy: policy,
+        deadline: IOSMonotonicClock.now() + 120, current: { true })
+      assertOK(authorized)
+      XCTAssertEqual(authorized.continuation.count, 32)
+      // The signing policy decides; the phrase-only biometric rule does not apply.
+      XCTAssertEqual(biometricChecks, policy == .credentialThenBiometrics ? 1 : 0)
+      var reads = 0
+      XCTAssertThrowsError(try store.withSelectedPayload(
+        current: { true }, authorizationIntent: signing,
+        authorizationGrant: authorized.continuation
+      ) { _ in reads += 1 }, "A purpose 5 grant must not open a signing read")
+      XCTAssertNoThrow(try store.withSelectedPayload(
+        current: { true }, authorizationIntent: intent,
+        authorizationGrant: authorized.continuation
+      ) { payload in
+        reads += 1
+        XCTAssertEqual(payload.count, IOSVaultQueries.payloadBytes)
+      })
+      XCTAssertThrowsError(try store.withSelectedPayload(
+        current: { true }, authorizationIntent: intent,
+        authorizationGrant: authorized.continuation
+      ) { _ in reads += 1 }) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+      }
+      XCTAssertEqual(reads, 1)
+      try store.lockUntilSettled()
+    }
+  }
+
   func testSelectedPresentationReadUsesBaseOnlyAndPreservesHiddenAndUnavailable() throws {
     let lifecycle = IOSLifecycleGate()
     let admission = IOSRustAdmission()

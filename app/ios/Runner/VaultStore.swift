@@ -10,7 +10,7 @@ enum IOSVaultFailure: Error, Equatable {
   case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, expiryOutOfRange, oneTimeAddressVerificationDisabled
-  /// Status 31. No request path returns it yet; only its code vocabulary exists.
+  /// Status 31: the Quantum-Safe setting is off or changed.
   case pqTransparentSigningDisabled
   case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
   case bindingMismatch, signingFailed
@@ -830,6 +830,8 @@ private enum IOSVaultReadIntent {
   case viewingInstall(IOSViewingInstallOwner)
   case networkEntry(VaultNativeToken)
   case passphrase(IOSPassphraseContextOwner)
+  /// Bound to the reveal id; Rust keeps no lease for this read.
+  case pqReceiveAddress(VaultNativeToken)
 }
 
 struct IOSSelectedReauthorizationRequest {
@@ -1235,6 +1237,35 @@ private final class IOSVaultStore {
         }
         return finished ?? .failure(.cancelled)
       }
+      if case .pqReceiveAddress = intent {
+        guard admission.isCurrent(admissionTicket), isCurrent() else { return failed(.cancelled) }
+        // Rust reads the borrowed record only during this call; the selected
+        // payload owner erases it when this closure returns.
+        let address = IOSNativeVaultBuffer(sessions.pqReceiveAddress(
+          UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)))
+        guard isCurrent(), admission.isCurrent(admissionTicket) else {
+          address.close(); return failed(.cancelled)
+        }
+        guard address.status == 0 else {
+          guard address.isEmptyAllocation else { address.close(); return failed(.native) }
+          // 3 is another vault's record or a changed selection, never corrupt custody.
+          switch address.status {
+          case 4: return failed(.busy)
+          case 7, 14, 15: return failed(.unavailable)
+          default: return failed(IOSVaultFailure.ownerFailure(address.status) ?? .native)
+          }
+        }
+        // Publish only the Quantum-Safe address display, never another kind.
+        let quantumSafe = address.withBytes { bytes -> Bool in
+          guard let base = bytes.baseAddress, bytes.count <= 96 * 1024 else { return false }
+          let borrowed = Data(
+            bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: bytes.count, deallocator: .none)
+          let object = try? JSONSerialization.jsonObject(with: borrowed) as? [String: Any]
+          return object?["kind"] as? String == "pqReceiveAddress"
+        } ?? false
+        guard quantumSafe else { address.close(); return failed(.native) }
+        return address.publicResult(maximumBytes: 96 * 1024)
+      }
       let result: VaultNativeFinishResult
       switch intent {
       case .phrase(let owner):
@@ -1268,7 +1299,7 @@ private final class IOSVaultStore {
         }
         return verified ?? .failure(.cancelled)
       case .signingRoundReview, .signingRoundFinish,
-           .viewingInstall, .networkEntry, .passphrase:
+           .viewingInstall, .networkEntry, .passphrase, .pqReceiveAddress:
         return .failure(.native)
       }
       let buffer = IOSNativeVaultBuffer(result)
@@ -1631,6 +1662,8 @@ protocol IOSVaultNativeSessions {
   func rollbackRound(_ lease: VaultNativeToken) -> VaultNativeRollbackResult
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult
   func responseFrameRound(_ response: VaultRoundResponseHandle, _ index: UInt32) -> VaultRoundFrameResult
+  func qrLifetimePolicy() -> VaultQrLifetimePolicyResult
+  func pqReceiveAddress(_ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult
 }
 
 /// Direct native custody ABI for sessions that do not substitute it.
@@ -1675,6 +1708,10 @@ extension IOSVaultNativeSessions {
   }
   func renderAccount(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
     vault_custody_render_account(pairing.baseAddress, pairing.count)
+  }
+  func qrLifetimePolicy() -> VaultQrLifetimePolicyResult { vault_qr_lifetime_policy() }
+  func pqReceiveAddress(_ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
+    vault_custody_pq_receive_address(protected.baseAddress, protected.count)
   }
   func beginPassphraseContext() -> VaultPassphraseContextBeginResult { vault_passphrase_context_begin() }
   func submitPassphraseContext(
@@ -2025,6 +2062,10 @@ final class IOSVaultCoordinator {
     case .phrase(let owner):
       purpose = .phrase
       token = owner.withHandle { $0 }
+      displayDetail = nil
+    case .pqReceiveAddress(let intent):
+      purpose = .pqReceiveAddress
+      token = intent
       displayDetail = nil
     default:
       return nil
@@ -2743,6 +2784,48 @@ final class IOSVaultCoordinator {
             completion(.failure(.storage))
           }
         }
+      retained = true
+      return nil
+    }
+    if let failure { completion(.failure(failure)) }
+  }
+
+  /// The Quantum-Safe receive address is derived from the seed, so each reveal
+  /// is one fresh protected read with purpose 5 under the signing credential
+  /// policy. The display takes the account export lifetime: the QR setting at
+  /// admission, 120 seconds when timed. Nothing is stored.
+  func revealQuantumSafeAddress(id: String, completion: @escaping AccountExportCompletion) {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    guard let intent = IOSAccountReveal.intentBytes(id), intent.contains(where: { $0 != 0 }) else {
+      completion(.failure(.native)); return
+    }
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { $0.copyBytes(from: intent) }
+    let policy = sessions.qrLifetimePolicy()
+    guard policy.status == 0,
+          let qrLifetime = IOSQrLifetime.capture(
+            kind: policy.lifetime_kind,
+            remainingMs: policy.lifetime_kind == IOSQrLifetime.timedTag ? 120_000 : 0, now: now()),
+          let actionDeadline = qrLifetime.protectedActionDeadline(now: now()) else {
+      completion(.failure(.native)); return
+    }
+    let custody: Custody
+    do { custody = try captureCustody() }
+    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    var retained = false
+    defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
+      guard let ticket = lifetime.reserve(deadline: actionDeadline) else { return .inactive }
+      read(ticket: ticket, intent: .pqReceiveAddress(token), custody: custody,
+           admissionTicket: admissionTicket) { result in
+        switch result {
+        case .failure(let failure): completion(.failure(failure))
+        case .success(.display(let buffer)): completion(.success((buffer, qrLifetime)))
+        case .success:
+          self.latchCleanupFault(); completion(.failure(.storage))
+        }
+      }
       retained = true
       return nil
     }
@@ -3626,6 +3709,10 @@ final class IOSVaultCoordinator {
     case .read(.signingRoundFinish),
          .read(.phrase), .read(.viewingInstall), .read(.passphrase):
       performsFreshProtectedRead = true
+    case .read(.pqReceiveAddress):
+      // Its network refusal only means Mainnet is selected, and comes before
+      // Rust reads the record. Only a damaged record ends viewing.
+      return [.custodyMissing, .custodyCorrupt].contains(failure)
     case .exportAccount(let owner):
       performsFreshProtectedRead = owner.kind == .account
     default:
@@ -3736,7 +3823,7 @@ final class IOSVaultCoordinator {
       owner.close(); return true
     case .read(.phrase(let owner)):
       return owner.withHandle { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false
-    case .read(.networkEntry): return true
+    case .read(.networkEntry), .read(.pqReceiveAddress): return true
     case .read(.viewingInstall(let owner)):
       return owner.cancel()
     case .read(.passphrase):
