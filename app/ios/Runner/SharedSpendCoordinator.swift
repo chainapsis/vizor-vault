@@ -1011,6 +1011,15 @@ final class IOSSigningRoundCoordinator {
     return true
   }
 
+  /// A live scanning stage stays paused across transient inactivity; its
+  /// original deadline still applies.
+  func canPauseCamera(_ alias: String) -> Bool {
+    guard !hasCleanupFault, let current = operation, let stage = current.stage,
+          stage.alias == alias, stage.phase == .scanning, current.storageOwner.isCurrent,
+          stage.lifetime.failure(now: now()) == nil else { return false }
+    return true
+  }
+
   func acceptFrame(_ result: VaultRoundScanResult, handle alias: String) -> [String: Any]? {
     precondition(Thread.isMainThread)
     guard let current = operation, let stage = current.stage,

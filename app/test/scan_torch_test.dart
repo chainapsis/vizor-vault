@@ -175,6 +175,32 @@ void main() {
                 .isToggled,
             Tristate.isTrue,
           );
+          // A focus-only interval (Android notification shade) hides the
+          // toggle. Android restores the lit torch's control on return
+          // without a new native message; iOS waits for its native republish.
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          await tester.pump();
+          expect(find.bySemanticsLabel('Flashlight'), findsNothing);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pump();
+          if (platform == TargetPlatform.android) {
+            expect(
+              tester
+                  .getSemantics(
+                    find.bySemanticsLabel('Flashlight').hitTestable(),
+                  )
+                  .flagsCollection
+                  .isToggled,
+              Tristate.isTrue,
+            );
+          } else {
+            expect(find.bySemanticsLabel('Flashlight'), findsNothing);
+            await state(available: true, enabled: true);
+          }
           await tester.tap(find.bySemanticsLabel('Flashlight'));
           await tester.pump();
           expect(

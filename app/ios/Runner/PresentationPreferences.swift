@@ -141,22 +141,11 @@ enum IOSVaultSetupMonth {
   }
 }
 
+/// Transport bounds only. Rust's vault-name rule (SECURITY.md) judges the content.
 enum IOSVaultAccountName {
   static let maxUTF8Bytes = 128
-  static func canonical(_ value: String) -> String? {
-    if value.isEmpty { return "" }
-    guard value == value.trimmingCharacters(in: .whitespacesAndNewlines),
-          !value.allSatisfy({ $0.isWhitespace }),
-          value.precomposedStringWithCanonicalMapping == value,
-          value.lengthOfBytes(using: .utf8) <= maxUTF8Bytes else { return nil }
-    let rejected = CharacterSet.controlCharacters
-      .union(.illegalCharacters).union(.nonBaseCharacters)
-    guard value.unicodeScalars.allSatisfy({ scalar in
-      !rejected.contains(scalar) && scalar.properties.generalCategory != .format
-        && scalar.properties.generalCategory != .privateUse
-        && scalar.properties.generalCategory != .unassigned
-    }) else { return nil }
-    return value
+  static func withinTransportBounds(_ value: String) -> String? {
+    value.utf8.count <= maxUTF8Bytes ? value : nil
   }
 }
 
@@ -607,7 +596,7 @@ enum IOSPresentationRequest {
           Set(source.keys) == ["version", "session", "name"] ||
             Set(source.keys) == ["version", "session", "name", "avatar"],
           isVersionTwo(source["version"]), let name = source["name"] as? String,
-          let canonical = IOSVaultAccountName.canonical(name),
+          let canonical = IOSVaultAccountName.withinTransportBounds(name),
           let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
     else { return nil }
     var avatar: IOSVaultAvatar?

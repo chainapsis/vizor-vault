@@ -35,6 +35,16 @@ is public. The unauthenticated empty/nonempty startup hint may choose Welcome or
 credential entry under the native owner; it never authorizes Home,
 initialization or overwrite.
 
+A vault name has one rule, owned by `vault-store` and applied to every slot
+write and read on both platforms. Empty selects the default name. Otherwise it
+is NFC, at most 128 UTF-8 bytes and 48 Unicode scalars, has no leading or
+trailing whitespace, and contains no control, format (except ZWJ U+200D),
+line or paragraph separator, private-use, noncharacter or reserved
+default-ignorable scalar. Emoji, variation selectors and combining marks are
+allowed. Native code checks only the transport bounds (128 UTF-8 bytes,
+`invalid_argument`); a name refused by the rule reaches Flutter as
+`vault_invalid_input`.
+
 Each vault has one native credential:
 
 - A PIN is exactly six ASCII digits, including leading zeroes.
@@ -87,15 +97,11 @@ every physical quick-lock race was observed. Verify that boundary on the target
 phone and retain protection if it cannot be confirmed. Never use private OS
 notifications. Unlocking the phone does not open a vault.
 
-The global native snapshot/capture cover and Android `FLAG_SECURE` remain
-immediate. Clear and hide all in-progress PIN/password, revealed input, editing
-state, recovery/quiz/extra-word data and pending approvals on inactivity or
-background, including during grace. Retire scan/review/QR/phrase/account work
-and hidden passphrase contexts under their existing cleanup/drain rules; no
-protected action, input or approval resumes automatically. Grace delays only
-selection locking, never private-operation retirement. Explicit Lock, removal,
-selection replacement, capture-policy failure and storage faults still lock
-immediately. Keep protected-action deadlines independent of QR presentation time.
+Inactivity and background follow [transient inactivity](#transient-inactivity).
+Grace delays only selection locking, never private-operation retirement.
+Explicit Lock, removal, selection replacement, capture-policy failure and
+storage faults still lock immediately. Keep protected-action deadlines
+independent of QR presentation time.
 
 The native single writer commits every mutation through a temporary file,
 `fsync`, atomic replacement, directory `fsync` and exact readback before Rust
@@ -103,6 +109,37 @@ publishes changed selection or key state. Inventory may remove only abandoned
 `.wallet-<UUID>.tmp` files that are no-follow, current-UID, private, single-link
 regular files within the record cap while holding the writer lock. Never treat
 a committed name as temporary or claim forensic erasure from unlinking.
+
+### Transient inactivity
+
+The global native snapshot/capture cover and Android `FLAG_SECURE` apply
+immediately on any inactivity. Transient inactivity means the app is covered
+but not stopped, the phone is interactive and unlocked, and no capture is
+observed: Control Center or the notification shade, opening and closing the app
+switcher or Recents, or a system permission or authentication prompt. Android
+treats `onPause` with an interactive, unlocked screen as transient; iOS treats
+`willResignActive` until `didEnterBackground` as transient. Both platforms
+apply the same rule.
+
+Transient inactivity immediately discards typed PIN, password and extra-word
+values, revealed input, recovery-word display, quiz and restore input,
+standalone address scans and account QR disclosure, and revokes keep-awake and
+brightness leases. Behind the cover it keeps the exact admitted operation and
+unused token, the immutable signing review, an approval in progress (its typed
+input is still discarded), a published signing response QR, and unified and
+multi-frame signing scan progress with frame intake paused. On return,
+keep-awake and brightness are reacquired only for retained work that is still
+live, and capture resumes. Android keeps a retained camera bound until `onStop`
+but admits no frames while paused; iOS stops and restarts its capture session.
+
+Nothing continues automatically. Approval needs a fresh gesture after the
+cover is released. Every original monotonic deadline, including the 120-second
+protected-action cap and request lifetimes, is rechecked on return and never
+renewed; expired work closes. Actual background (Android `onStop`, iOS
+`didEnterBackground`), phone lock or screen off, capture-policy termination,
+explicit Lock and expiry retire all of the above under their existing
+cleanup/drain rules, including during Auto-lock grace. The selected hidden
+identity survives until actual stop or Lock.
 
 ## Platform design principle and protection floor
 
@@ -670,7 +707,7 @@ never triggers a broad-reset fallback.
 
 Actual background, phone lock, capture-policy termination, explicit discard,
 expiry or owner replacement conceals content and retires the exact operation.
-Mere inactive presentation, including Control Center, is not actual background.
+[Transient inactivity](#transient-inactivity) is not actual background.
 Terminal cleanup waits behind running native work, erases owned answers and
 buffers, detaches the exact owner and reaches its acknowledgement before
 replacement custody. An unknown begin, delivery or cancellation result, or
@@ -1011,9 +1048,8 @@ process-local viewing generation. Native checks that identity before admission
 and again before returning data, and retains it across an operation's follow-up
 reads. Flutter accepts the reply only for the same currently displayed identity.
 This observation is not an authorization token and is never persisted or added
-to QR wire data. A temporary Android pause retires pending work and private
-presentation while retaining the selected hidden identity until actual stop or
-Lock, matching the iOS inactive/background distinction.
+to QR wire data. Retention across a temporary pause follows
+[transient inactivity](#transient-inactivity).
 An identity refusal before scan admission does not create a session to cancel.
 A publication-time identity change is `vault_context_changed`, which is not
 proof that native never admitted work; retain exact cleanup in that case.

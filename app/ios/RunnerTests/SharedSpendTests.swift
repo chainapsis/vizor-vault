@@ -1016,6 +1016,54 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testTransientInactivityPausesOnlyUnifiedAndMultiFrameSigningCapture() {
+    XCTAssertTrue(IOSCameraPurpose.unified.pausesOnTransientInactivity)
+    XCTAssertTrue(IOSCameraPurpose.requestReview.pausesOnTransientInactivity)
+    XCTAssertFalse(IOSCameraPurpose.receiveAddress.pausesOnTransientInactivity)
+  }
+
+  func testTransientInactivityKeepsAMultiFrameScanPausedUntilItsOriginalDeadline() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      var clock: TimeInterval = 100
+      var foreground = true
+      var awake = false
+      let idle = IOSIdlePreferenceController(read: { awake }, write: { awake = $0 })
+      let wake = IOSRequestKeepAwakeController(idle: idle)
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { clock }, foreground: { foreground },
+        acknowledge: { _, _ in XCTFail("no hidden acknowledgement") },
+        review: { _, _, _, _ in XCTFail("no review") },
+        finish: { _, _, _, _, _, _, _ in XCTFail("no approval") },
+        redisplay: { _, _, _, _, _ in XCTFail("no response") },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        clearCamera: { _ in },
+        makeAlias: { String(repeating: "1", count: 64) },
+        endKeepAwake: { _ = wake.end(id: $0) },
+        event: { _ in }
+      )
+      let stage = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
+      XCTAssertTrue(coordinator.activateKeepAwake(id: id, begin: wake.begin(id:)))
+      // Transient inactivity: the bridge revokes keep-awake, intake stops, the stage stays.
+      foreground = false
+      XCTAssertTrue(wake.revokeAll()); XCTAssertFalse(awake)
+      XCTAssertFalse(coordinator.allowsCamera(stage.handle))
+      XCTAssertTrue(coordinator.canPauseCamera(stage.handle))
+      coordinator.restoreKeepAwake(begin: wake.begin(id:))
+      XCTAssertFalse(awake, "No grant returns while still inactive")
+      foreground = true
+      coordinator.restoreKeepAwake(begin: wake.begin(id:))
+      XCTAssertTrue(awake, "Return restores the exact scanner grant")
+      XCTAssertTrue(coordinator.allowsCamera(stage.handle))
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertFalse(coordinator.canPauseCamera(String(repeating: "2", count: 64)))
+      clock += 43
+      XCTAssertFalse(coordinator.canPauseCamera(stage.handle), "The original deadline is never renewed")
+    }
+  }
+
   func testSigningRoundHiddenAcknowledgementRequiresCurrentStageAlias() {
     onMain {
       let id = String(repeating: "a", count: 64)

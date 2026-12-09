@@ -172,6 +172,28 @@ class QrCameraViewHandoffTest {
         } as Camera
     }
 
+    @Test fun aQueuedFrameDroppedAtTransientInactivityIsReadAgainAfterResume() {
+        PreviewFixture().use { f ->
+            val last = QrCameraView::class.java.getDeclaredField("lastFragment").apply { isAccessible = true }
+            val analyzing = QrCameraView::class.java.getDeclaredField("analyzing")
+                .apply { isAccessible = true }.get(f.view) as AtomicBoolean
+            for (kind in CameraDeliveryKind.entries - CameraDeliveryKind.FATAL - CameraDeliveryKind.PREFLIGHT) {
+                // analyze() recorded the fragment for dedup and queued its main delivery.
+                last.set(f.view, "ur:test-request/static"); analyzing.set(true)
+                // Transient onPause clears foreground but keeps a retained scan's admission.
+                f.activityField("isForeground", false)
+                assertTrue(f.cameras.isActive(f.physical))
+                f.view.receiveFrame(CameraDelivery(kind, f.physical, bytes = byteArrayOf(1), text = "t1"))
+                assertNull("$kind delivery dropped while inactive must release dedup", last.get(f.view))
+                assertFalse(analyzing.get())
+                // Resume: the same admission is live again and the same QR passes the dedup check.
+                f.activityField("isForeground", true)
+                assertTrue(f.activity.isCameraActive(f.physical))
+                assertNotEquals("ur:test-request/static", last.get(f.view))
+            }
+        }
+    }
+
     @Test fun torchDefaultsOffReportsHardwareStateAndSwitchesOffBeforeClose() {
         PreviewFixture().use { f ->
             val hardware = TorchCamera()
