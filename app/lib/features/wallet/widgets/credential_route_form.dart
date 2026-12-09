@@ -77,6 +77,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   final _keypadShape = GlobalKey();
   final _submitShape = GlobalKey();
   final _switchShape = GlobalKey();
+  final _headingTitleShape = GlobalKey();
+  final _detailShape = GlobalKey();
+  final _navigationShape = GlobalKey();
   VoidCallback? _unregisterShape;
   GlobalKey? _focusedPasswordField;
   double _lastProgress = 0;
@@ -185,6 +188,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       password: bounds(_primaryField),
       submit: bounds(_submitShape),
       switcher: bounds(_switchShape),
+      mark: bounds(_passwordMark),
+      title: bounds(_headingTitleShape),
+      detail: bounds(_detailShape),
+      navigation: bounds(_navigationShape),
+      confirmation: bounds(_confirmationField),
+      prompt: _prompt,
+      detailText: _detail,
+      signing: frame.signing,
+      submitLabel: frame.purpose == CredentialPurpose.unlock
+          ? 'Unlock'
+          : 'Continue',
+      close: frame.actions.contains(CredentialAction.cancel),
     );
   }
 
@@ -427,15 +442,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         children: [
           mark(),
           SizedBox(height: 28 - 16 * progress),
-          CredentialSigningHeading(
-            key: widget.titleKey,
-            instruction: _feedback ?? _prompt,
-            headline: headline,
-            availableWidth: width,
-            amountDisplay: signing.kind == CredentialSigningKind.amount
-                ? signing.display
-                : null,
-            error: _feedback != null,
+          SizedBox(
+            key: _headingTitleShape,
+            child: CredentialSigningHeading(
+              key: widget.titleKey,
+              instruction: _feedback ?? _prompt,
+              headline: headline,
+              availableWidth: width,
+              amountDisplay: signing.kind == CredentialSigningKind.amount
+                  ? signing.display
+                  : null,
+              error: _feedback != null,
+            ),
           ),
         ],
       );
@@ -448,17 +466,21 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           SizedBox(height: 28 - 16 * progress),
         ],
         SizedBox(
-          key: _passwordTitle,
-          child: CredentialTitle(
-            _prompt,
-            key: widget.titleKey,
-            availableWidth: width,
+          key: _headingTitleShape,
+          child: SizedBox(
+            key: _passwordTitle,
+            child: CredentialTitle(
+              _prompt,
+              key: widget.titleKey,
+              availableWidth: width,
+            ),
           ),
         ),
         if (_detail case final detail?) ...[
           const SizedBox(height: 10),
           _entry(
             Text(
+              key: _detailShape,
               detail,
               textAlign: TextAlign.center,
               style: context.type.body.copyWith(
@@ -1516,7 +1538,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               ? () => unawaited(widget.controller.perform(back!))
               : null,
           backFenced: !canNavigate,
-          navigationControl: navigationControl,
+          navigationControl: navigationControl == null
+              ? null
+              : SizedBox(key: _navigationShape, child: navigationControl),
           navigationAtEnd: trailingClose,
           body: body,
           bodyTopOverlap: frame.purpose == CredentialPurpose.unlock
@@ -1661,11 +1685,77 @@ class CredentialMethodShape extends StatelessWidget {
     this.password,
     this.submit,
     this.switcher,
+    this.mark,
+    this.title,
+    this.detail,
+    this.navigation,
+    this.confirmation,
+    this.prompt = '',
+    this.detailText,
+    this.signing,
+    this.submitLabel = 'Unlock',
+    this.close = false,
   });
   final CredentialMethod method;
   final Rect? dots, keypad, password, submit, switcher;
+  final Rect? mark, title, detail, navigation, confirmation;
+  final String prompt, submitLabel;
+  final String? detailText;
+  final CredentialSigningHeader? signing;
+  final bool close;
   bool get hasContent =>
       method == CredentialMethod.pin ? keypad != null : password != null;
+
+  /// Reconstruct an empty opaque page from public geometry and static copy.
+  /// No form, focus, editing state, count, feedback or callback is copied.
+  Widget page(BuildContext context) => Material(
+    color: Theme.of(context).scaffoldBackgroundColor,
+    child: Stack(
+      children: [
+        this,
+        if (mark case final rect?)
+          Positioned.fromRect(
+            rect: rect,
+            child: VaultLogoMetal(size: rect.width),
+          ),
+        if (title case final rect?)
+          Positioned.fromRect(
+            rect: rect,
+            child: signing == null
+                ? CredentialTitle(prompt, availableWidth: rect.width)
+                : CredentialSigningHeading(
+                    instruction: prompt,
+                    headline: switch (signing!.kind) {
+                      CredentialSigningKind.amount =>
+                        'To sign ${signing!.display}',
+                      CredentialSigningKind.vote => 'To sign the vote',
+                      CredentialSigningKind.request => 'To sign this request',
+                    },
+                    amountDisplay: signing!.display,
+                    availableWidth: rect.width,
+                  ),
+          ),
+        if (detail case final rect? when detailText != null)
+          Positioned.fromRect(
+            rect: rect,
+            child: Text(
+              detailText!,
+              textAlign: TextAlign.center,
+              style: context.type.body.copyWith(
+                color: context.colors.inkSecondary,
+              ),
+            ),
+          ),
+        if (navigation case final rect?)
+          Positioned.fromRect(
+            rect: rect,
+            child: close
+                ? CloseButtonRound(onPressed: () {})
+                : BackChevron(onPressed: () {}),
+          ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -1689,10 +1779,15 @@ class CredentialMethodShape extends StatelessWidget {
             rect: rect,
             child: const VaultRetiredSecretField(label: 'Password'),
           ),
+        if (confirmation case final rect?)
+          Positioned.fromRect(
+            rect: rect,
+            child: const VaultRetiredSecretField(label: 'Enter it again'),
+          ),
         if (submit case final rect?)
           Positioned.fromRect(
             rect: rect,
-            child: VaultButton(label: 'Unlock', onPressed: null),
+            child: VaultButton(label: submitLabel, onPressed: null),
           ),
       ],
       if (switcher case final rect?)
