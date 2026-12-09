@@ -30,6 +30,7 @@ import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/wallet_context_fixture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
 
@@ -220,50 +221,47 @@ Future<Widget> _remainingRequestsFrame(
   });
   await app.requests.approve();
   expect(app.requests.phase, RequestPhase.responded);
-  final frame =
-      (jsonDecode(
-            File('../fixtures/native-vault/response-display.json')
-                .readAsStringSync(),
-          ) as Map)['frames'][0]
-          as Map;
-  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .setMockMethodCallHandler(AppVersionClient.channel, (call) async {
-        final args = Map<String, dynamic>.from(call.arguments as Map);
-        return switch (call.method) {
-          'beginQrPresentation' => {
-            'version': 1,
-            'id': args['id'],
-            'status': 'active',
-          },
-          'endQrPresentation' => {
-            'version': 1,
-            'id': args['id'],
-            'status': 'ended',
-          },
-          'sharedSpendResponseFrame' => {
-            'version': 1,
-            'id': args['id'],
-            'displayId': args['displayId'],
-            'index': args['index'],
-            'count': 2,
-            'size': frame['size'],
-            'modules': Uint8List.fromList(
-              (frame['modules'] as String).codeUnits,
-            ),
-          },
-          'concealSharedSpendResponse' => {
-            'version': 1,
-            'id': args['id'],
-            'status': 'hidden',
-          },
-          'terminateSigningOperation' || 'acknowledgeSharedSpendHidden' => {
-            'version': 1,
-            'id': args['id'],
-            'status': 'closed',
-          },
-          _ => throw StateError('Unexpected capture method ${call.method}'),
-        };
-      });
+  mockWalletMethods(
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+    AppVersionClient.channel,
+    (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      return switch (call.method) {
+        'beginQrPresentation' => {
+          'version': 1,
+          'id': args['id'],
+          'status': 'active',
+        },
+        'endQrPresentation' => {
+          'version': 1,
+          'id': args['id'],
+          'status': 'ended',
+        },
+        'sharedSpendResponseFrame' => {
+          'version': 1,
+          'id': args['id'],
+          'displayId': args['displayId'],
+          'index': args['index'],
+          'count': 2,
+          // Match the bounded canonical-round fixture service. This test
+          // exercises retained ownership, not QR wire contents.
+          'size': 21,
+          'modules': Uint8List.fromList(('0' * (21 * 21)).codeUnits),
+        },
+        'concealSharedSpendResponse' => {
+          'version': 1,
+          'id': args['id'],
+          'status': 'hidden',
+        },
+        'terminateSigningOperation' || 'acknowledgeSharedSpendHidden' => {
+          'version': 1,
+          'id': args['id'],
+          'status': 'closed',
+        },
+        _ => throw StateError('Unexpected capture method ${call.method}'),
+      };
+    },
+  );
   return _frame(viewport, boundary, ProductShell(controller: app));
 }
 

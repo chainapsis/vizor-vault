@@ -881,6 +881,28 @@ class MainActivitySecretLockTest {
         }
     }
 
+    @Test fun backgroundBeforePreviewMountRetainsTheExactNoCameraStopUntilOwnerCleanup() {
+        val f = Fixture()
+        val scan = UnifiedScanCoordinatorTest.Fixture(withCapture = false, queuedMain = true)
+        set(f.activity, "cameraAdmissions", scan.cameras)
+        set(f.activity, "unifiedScans\$delegate", lazyOf(scan.coordinator))
+        scan.start()
+        val retire = MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity",
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        retire.invoke(f.activity, false, false)
+        retire.invoke(f.activity, false, true)
+        assertFalse(scan.coordinator.allowsCamera(scan.alias))
+        scan.scheduler.drain()
+        assertFalse(scan.coordinator.hasCleanupFault)
+        assertEquals(1, scan.nativeCancelled)
+        scan.hidden { it.getOrThrow() }
+        scan.scheduler.drain()
+        assertFalse(scan.coordinator.hasOwner)
+        assertFalse(scan.cameras.hasOwner)
+        assertFalse(scan.root.isCurrent)
+        assertEquals(0, scan.stops + scan.releasedViews)
+    }
+
     @Test fun settingIoFailureRevokesActiveInputWithoutWaitingForActivityPause() {
         for (method in WalletCredentialMethod.entries) {
             val f = Fixture()
