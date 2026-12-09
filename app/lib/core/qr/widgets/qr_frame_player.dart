@@ -299,18 +299,22 @@ class QrHelpPlayback extends StatelessWidget {
                     onPressed: onHelp,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        child: Transform.translate(
-                          offset: Offset(0, _labelOffset(context)),
-                          child: Text(
-                            ScreenCopy.scanNotWorking,
-                            style: _helpStyle(context)
-                                .copyWith(color: context.colors.ink),
-                            textAlign: TextAlign.center,
+                      child: Center(
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: Transform.translate(
+                            offset: Offset(0, _labelOffset(context)),
+                            child: Text(
+                              ScreenCopy.scanNotWorking,
+                              style: _helpStyle(context)
+                                  .copyWith(color: context.colors.ink),
+                              textAlign: TextAlign.center,
+                            ),
                           ),
                         ),
                       ),
