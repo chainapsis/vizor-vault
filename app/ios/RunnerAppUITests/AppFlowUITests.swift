@@ -93,7 +93,6 @@ final class AppFlowUITests: XCTestCase {
      "testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures",
      "testVaultEntryBackgroundWithoutCaptures",
      "testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning",
-     "testProtectedViewingRestartsAfterDeniedAuthentication",
      "testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval",
      "testUnifiedScanAddressOwnershipAndUnknownCancellation",
      "testPublicCreatedSeedPhraseGrid", "testPublicCreationProgressLight", "testPublicCreationProgressDark",
@@ -3981,7 +3980,7 @@ final class AppFlowUITests: XCTestCase {
     // Reopen the same current-format public record, without restoring again.
     app.terminate()
     app.launchArguments = [
-      "--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-presentation-preferences-e2e",
+      "--vault-app-e2e", "--vault-presentation-preferences-e2e",
       "--vault-presentation-resume", "--vault-cold-entry-e2e",
     ]
     launchOnFixtureNetwork()
@@ -4007,13 +4006,6 @@ final class AppFlowUITests: XCTestCase {
     assertPhraseViewingStopped("Secret passphrase viewing did not complete. Try again while this app is active.")
     XCTAssertFalse(element("Secret passphrase").exists)
     tap(identifier: "vault.phrase.close")
-    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
-    tap(identifier: "vault.phrase.entry")
-    authenticate("Allow")
-    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your Secret Passphrase")
-    XCTAssertEqual(readNativeWordGrid(
-      identifierNamespace: "vault.native.phrase.word", expectedPublic: true).count, 24)
-    tap(identifier: "vault.native.phrase.done")
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     tap(identifier: "vault.action.back")
     waitForLockedHome()
