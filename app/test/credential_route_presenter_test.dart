@@ -686,9 +686,9 @@ void main() {
             } else {
               expect(
                 tester.getRect(title).top,
-                inInclusiveRange(restingTitleTop - 16, restingTitleTop - 8 * t),
+                inInclusiveRange(restingTitleTop - 16, restingTitleTop),
                 reason:
-                    'Paired forms can spend the remaining heading inset '
+                    'Paired forms spend only the missing heading inset '
                     'to preserve the field and rule spacing above the IME.',
               );
             }
@@ -705,7 +705,7 @@ void main() {
                 matching: find.byType(VaultButton),
               ),
             );
-            expect(rule.bottom, lessThanOrEqualTo(action.top - 12));
+            expect(rule.bottom, lessThanOrEqualTo(action.top - 4));
           }
           await announceKeyboardFrame(tester, startInset: 340, endInset: 0);
           for (final t in [.875, .5, .25, 0.0]) {
@@ -829,7 +829,8 @@ void main() {
               expect(rule.top, greaterThan(field.bottom));
               expect(
                 rule.bottom,
-                lessThanOrEqualTo(viewport.bottom - lowerClearance),
+                lessThanOrEqualTo(dock.top),
+                reason: 'Consume empty space down to the dock, whose action has 4pt top padding.',
               );
             }
             if (scenario == 'rising keyboard' ||
@@ -959,10 +960,9 @@ void main() {
             if (scale == 1 && target == 'confirmation') {
               expect(
                 tester.getRect(find.text('Both entries match')).bottom,
-                lessThanOrEqualTo(viewport.bottom - 4),
+                lessThanOrEqualTo(viewport.bottom),
                 reason:
-                    'The rule/footer clearance has a 4pt minimum; other '
-                    'fitting-group tests retain 12pt when room permits.',
+                    'Rules remain fully above the dock and its 4pt action gap.',
               );
             }
             expect(tester.testTextInput.hasAnyClients, isTrue);

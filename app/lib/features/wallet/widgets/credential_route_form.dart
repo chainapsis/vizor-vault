@@ -1075,6 +1075,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     }
     var destination = math.max(0.0, end - viewport + clearance);
     destination = math.min(destination, math.max(0.0, openFieldTop));
+    double clearPartialSetupTitle(double offset, double remainingTravel) {
+      if (!frame.isSetup || _setupHeadingPinned) return offset;
+      final title = _passwordContentRect(_passwordTitle);
+      if (title == null) return offset;
+      final top = title.top - remainingTravel;
+      final bottom = title.bottom - remainingTravel;
+      return offset > top && offset < bottom ? bottom : offset;
+    }
+
+    // When enlarged text cannot keep the title pinned, finish scrolling it
+    // past the header instead of leaving a clipped last line above the card.
+    destination = clearPartialSetupTitle(destination, topTravel);
     final resized =
         _lastViewport != constraints.viewportMainAxisExtent ||
         _lastViewportWidth != constraints.crossAxisExtent ||
@@ -1096,7 +1108,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         0.0,
         restingEnd - constraints.viewportMainAxisExtent + 12,
       );
-      _restOffset = current.clamp(minimum, math.max(minimum, field.top));
+      _restOffset = clearPartialSetupTitle(
+        current.clamp(minimum, math.max(minimum, field.top)),
+        0,
+      );
     }
     final hasFeedback = _statusText.isNotEmpty;
     if (hasFeedback) {

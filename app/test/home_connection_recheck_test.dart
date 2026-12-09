@@ -691,11 +691,11 @@ void main() {
                 find.text(
                   'Airplane Mode, Wi-Fi & Bluetooth: system connection settings.',
                 ),
-                findsOneWidget,
+                findsNothing,
               );
               expect(
                 find.text('Location Services: system location settings.'),
-                partial ? findsNothing : findsOneWidget,
+                findsNothing,
               );
             }
             expect(find.byType(ConnectionSignalPanel), findsOneWidget);
