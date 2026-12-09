@@ -743,8 +743,10 @@ proof even when the target is already cached. Neither a Dart toggle, an unlocked
 phone nor earlier signing authorization can supply it. Cancellation, failure,
 expiry and selection replacement leave the previous network selected. Returning
 from Testnet to Mainnet needs no credential or biometric prompt.
-The choice is process-only and is never persisted. Disable the switch while a
-hidden vault is open: the current iOS selection gate refuses that context.
+The choice is process-only and is never persisted. A hidden vault and a
+network switch never overlap: Rust refuses switch authorization and begin while
+a hidden vault is open and refuses opening one while a switch is pending, and
+Settings disables the switch for an open hidden vault.
 The switch also requires an open, idle viewing session with no live request,
 address or scan owner. One canonical Mainnet custody record derives both networks by
 explicit native ZIP32 intent; QR bytes never select a network or custody
@@ -983,8 +985,7 @@ read. Account disclosure uses only viewing identity. Persist no verifier,
 registry, passphrase, derived key or last-selected marker. Actual background or
 Lock begins retirement of the hidden session. Cancellation and close retain the
 exact native token until all pending workers and claims drain; an expired open
-status alone is not cleanup proof. The same hidden identity spans authorized
-network switches.
+status alone is not cleanup proof.
 
 A full wallet Lock may absorb a hidden close. Rust retains one zeroizing
 acknowledgement bound to the exact retired hidden token and viewing generation.
