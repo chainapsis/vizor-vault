@@ -195,6 +195,7 @@ final class RecoveryFaultNative: IOSRecoveryNative {
   var abortStatus: UInt32?
   var resetSucceeds = true
   var failWords = false
+  private(set) var wordReads = 0
   var publicDisplay = false
   var zeroRestoreToken = false
   var aborts = 0
@@ -217,7 +218,8 @@ final class RecoveryFaultNative: IOSRecoveryNative {
     return zeroRestoreToken ? VaultNativeLeaseResult(status: 0, lease: VaultNativeToken()) : direct.restore(bytes)
   }
   func words(_ token: VaultNativeToken) -> VaultNativeFinishResult {
-    failWords ? VaultNativeFinishResult(status: 9, response: VaultMobileBuffer(data: nil, len: 0)) : publicWords(direct.words(token))
+    wordReads += 1
+    return failWords ? VaultNativeFinishResult(status: 9, response: VaultMobileBuffer(data: nil, len: 0)) : publicWords(direct.words(token))
   }
   private func publicWords(_ result: VaultNativeFinishResult) -> VaultNativeFinishResult {
     guard publicDisplay, result.status == 0, result.response.len == 48, let data = result.response.data else { return result }
@@ -915,11 +917,12 @@ final class RecoveryTests: XCTestCase {
     XCTAssertTrue(accepted)
   }
 
-  func testAcceptedNativeRestoreCompletionTransfersDraftAndRetainsWordsUntilTerminalClose() throws {
+  func testAcceptedNativeRestoreCompletionTransfersDraftAndErasesWordsOnAcceptance() throws {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native)
     try restoreWords(session)
     try session.beginConfirmation()
+    let reads = native.wordReads
     XCTAssertTrue(try session.commit(confirmed: { _, _ in
       XCTFail("Restore must not use backup answers")
       return false
@@ -931,8 +934,9 @@ final class RecoveryTests: XCTestCase {
       return result.status == 0
     }))
     XCTAssertEqual(session.phase, .committing)
-    XCTAssertEqual(session.selectedCount, 24)
-    XCTAssertNil(try session.wordIndex(at: 23))
+    XCTAssertEqual(native.wordReads, reads, "Admission must not re-read the draft words")
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertTrue(session.testIndicesErased, "Accepted restore drafts keep no word indices")
     XCTAssertTrue(try (0..<24).allSatisfy { try session.wordIndex(at: $0) == nil },
       "Transferred draft words have no post-credential re-reveal path")
     XCTAssertNoThrow(try session.close().get())
@@ -940,7 +944,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(native.aborts, 0)
   }
 
-  func testAcceptedNativeCreateCompletionRetainsExactDraftUntilTerminalClose() throws {
+  func testAcceptedNativeCreateCompletionErasesWordsOnAcceptance() throws {
     let native = RecoveryFaultNative()
     native.publicDisplay = true
     let session = try IOSRecoverySession(mode: .create, native: native)
@@ -948,6 +952,7 @@ final class RecoveryTests: XCTestCase {
     try session.beginQuiz()
     try finishPublicQuiz(session)
     XCTAssertEqual(session.phase, .backupConfirmed)
+    let reads = native.wordReads
     XCTAssertTrue(try session.commit(confirmed: { token, answers in
       XCTAssertEqual(answers.count, 0)
       XCTAssertEqual(vault_custody_abort(token), 0)
@@ -957,8 +962,9 @@ final class RecoveryTests: XCTestCase {
       return false
     }))
     XCTAssertEqual(session.phase, .committing)
-    XCTAssertEqual(session.selectedCount, 24)
-    XCTAssertNil(try session.wordIndex(at: 0))
+    XCTAssertEqual(native.wordReads, reads, "Admission must not re-read the draft words")
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertTrue(session.testIndicesErased, "Accepted creation drafts keep no word indices")
     XCTAssertEqual(original.count, 24)
     XCTAssertTrue(try (0..<24).allSatisfy { try session.wordIndex(at: $0) == nil },
       "No word index is displayable after publication starts")
