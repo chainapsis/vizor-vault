@@ -20,6 +20,7 @@ import 'package:vizor_vault/features/wallet/widgets/testnet_badge.dart';
 import 'support/account_avatar_fakes.dart';
 import 'support/account_name_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/credential_terminal_fixture.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/request_fakes.dart';
@@ -41,9 +42,7 @@ void main() {
     calls = [];
     reply = null;
     WalletSelectionController.observe('0100000000000000');
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(native, (
-      call,
-    ) async {
+    mockCredentialMethods(binding.defaultBinaryMessenger, native, (call) async {
       calls.add(call);
       if (call.method == 'networkState') {
         return {'version': 1, 'network': network, 'epoch': epoch};
@@ -72,6 +71,7 @@ void main() {
     final signer = VaultController(CustodyObservationNative());
     final app = AppController(
       signer,
+      credentialOperations: const TerminalCredentialRunner(),
       vaultService: MemoryVaultService(
         state: VaultState.locked,
         profile: 'ios-keychain-device-passcode',

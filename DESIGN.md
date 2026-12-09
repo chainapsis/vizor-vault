@@ -1065,7 +1065,10 @@ design and keep their recovery presentation.
   blocking connection facts and security-log history.
 - The app starts on Zcash Mainnet. Settings > Experimental exposes a Testnet
   switch for an open, idle base vault; disable it while a hidden vault or a
-  request/address/scan is open. The row has no detail text; a hidden-vault tap
+  request/address/scan is open. Enabling it uses the existing selected-vault
+  authorization page and signing biometric policy. Keep Mainnet selected until
+  native activation succeeds; Cancel returns without changing it. Turning the
+  switch off returns to Mainnet without authorization. The row has no detail text; a hidden-vault tap
   explains Close the hidden vault first, like other restricted rows. Restarting
   uses Mainnet while Lock keeps the process choice. Never persist the choice or
   select it from QR data.

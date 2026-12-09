@@ -56,12 +56,16 @@ a crafted signing request or by getting around Vault's own authentication.
   required by its native signing policy, showing the recovery phrase without
   the credential and any enrolled biometric check, or bypassing the shared
   attempt limit.
+- Enabling Testnet without the selected vault's fresh signing-equivalent
+  authorization, as defined by the [network selection contract](docs/SECURITY.md#one-custody-record-and-derived-networks).
 - Signing a request that Vault must refuse: one it cannot fully verify, one
   that sends Sapling funds to another person's Sapling address, or one that
   adds funds to Orchard.
 - Any channel other than QR: network, Bluetooth, NFC, USB, deep links, sharing
   or the clipboard.
-- Test-only custody or test code reachable in a release build.
+- Test-only custody or test code reachable in a release build. The authorized
+  production Testnet selector follows the network selection contract above;
+  synthetic custody and E2E actors remain excluded from release builds.
 
 ### Moderate
 

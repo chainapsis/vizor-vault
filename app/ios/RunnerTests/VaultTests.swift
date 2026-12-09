@@ -1132,7 +1132,7 @@ final class VaultTests: XCTestCase {
   ) {
     let worker = DispatchQueue(label: "vault-tests-selected-reauthorization")
     onMain {
-      coordinator.installAccountRevealAuthorization { request, completion in
+      coordinator.installSelectedVerification { request, completion in
         worker.async {
           let outcome: Result<Void, IOSVaultFailure>
           do {
@@ -1142,8 +1142,8 @@ final class VaultTests: XCTestCase {
             let session = try store.selectionSession()
             let policy = try store.signingPolicy(
               for: store.selectedCredentialIdentity(), selectedSession: session)
-            let result = try store.verifyAccountReveal(
-              pin: pin, lease: request.lease, selectedSession: session,
+            let result = try store.verifySelectedOperation(
+              pin: pin, lease: request.lease, purpose: request.purpose, selectedSession: session,
               policy: policy, deadline: request.deadline, current: request.isCurrent)
             guard result.outcome == .ok else {
               throw IOSMultiWalletStore.failure(for: result.outcome)
@@ -5922,14 +5922,14 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
-    var request: IOSAccountRevealAuthorizationRequest?
+    var request: IOSSelectedWalletVerificationRequest?
     var complete: ((Result<Void, IOSVaultFailure>) -> Void)?
     let handlerEntered = expectation(description: "account handler reentered exact parent admission on main")
     handlerEntered.assertForOverFulfill = true
     let authorized = expectation(description: "fresh account authorization delivered")
     var handle: IOSVaultDisplayBuffer?
     onMain {
-      coordinator.installAccountRevealAuthorization { capturedRequest, completion in
+      coordinator.installSelectedVerification { capturedRequest, completion in
         XCTAssertTrue(Thread.isMainThread)
         XCTAssertTrue(capturedRequest.isCurrent(),
           "The handler must synchronously inspect its parent outside the admission transition mutex")
@@ -5958,7 +5958,7 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     defer { pin.erase() }
     [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    let verified = try store.verifyAccountReveal(
+    let verified = try store.verifySelectedOperation(
       pin: pin, lease: captured.lease, selectedSession: store.selectionSession(),
       policy: .credential, deadline: captured.deadline, current: captured.isCurrent)
     XCTAssertEqual(verified.outcome, .ok)
@@ -5977,7 +5977,7 @@ final class VaultTests: XCTestCase {
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain {
-      coordinator.installAccountRevealAuthorization { _, completion in completion(.failure(.cancelled)) }
+      coordinator.installSelectedVerification { _, completion in completion(.failure(.cancelled)) }
       coordinator.didBecomeActive()
     }
     XCTAssertNil(export(coordinator, expected: .cancelled))
@@ -5992,14 +5992,14 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
-    var request: IOSAccountRevealAuthorizationRequest?
+    var request: IOSSelectedWalletVerificationRequest?
     var complete: ((Result<Void, IOSVaultFailure>) -> Void)?
     let handlerEntered = expectation(description: "account handler reentered exact parent admission on main")
     handlerEntered.assertForOverFulfill = true
     let terminal = expectation(description: "background account owner drains authorization")
     var callbacks = 0
     onMain {
-      coordinator.installAccountRevealAuthorization { capturedRequest, completion in
+      coordinator.installSelectedVerification { capturedRequest, completion in
         XCTAssertTrue(Thread.isMainThread)
         XCTAssertTrue(capturedRequest.isCurrent(),
           "The handler must synchronously inspect its parent outside the admission transition mutex")
@@ -6044,7 +6044,7 @@ final class VaultTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let ready = expectation(description: "receive address without account authorization")
     onMain {
-      coordinator.installAccountRevealAuthorization { _, _ in XCTFail("RECEIVE must not request account authorization") }
+      coordinator.installSelectedVerification { _, _ in XCTFail("RECEIVE must not request account authorization") }
       coordinator.didBecomeActive()
       coordinator.exportAccount(id: Self.accountRevealId, kind: .receiveAddress) { result in
         XCTAssertNil(result.failure)
@@ -10252,20 +10252,53 @@ final class VaultTests: XCTestCase {
 
     switchNetwork(.testnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1,
-      "The first target activation must use the real protected Root64")
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2,
+      "Testnet requires credential verification and the first protected target read")
 
     switchNetwork(.mainnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1,
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2,
       "Returning to the cached Mainnet identity must not reread Root64")
     XCTAssertEqual(try? selectedBinding(), mainnetBinding)
 
     XCTAssertNotNil(revealPhrase(coordinator))
     closePhrase(coordinator)
     XCTAssertEqual(sessions.phraseWrites, 1)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 3,
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 4,
       "An ordinary protected read must remain valid after the cached return")
+  }
+
+  func testNetworkSwitchRejectsCancelledDeniedAndUnverifiedAuthorization() throws {
+    for refusal: IOSVaultFailure? in [.cancelled, .denied, nil] {
+      let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+        sessions: FaultVaultSessions())
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let session = try store.selectionSession()
+      let before = vault_network_state()
+      let finished = expectation(description: "network refusal retains Mainnet")
+      onMain {
+        coordinator.installSelectedVerification { request, completion in
+          XCTAssertTrue(request.isCurrent())
+          XCTAssertEqual(request.lease.count, 32)
+          XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
+          completion(refusal.map { .failure($0) } ?? .success(()))
+        }
+        coordinator.didBecomeActive()
+        coordinator.switchNetwork(.testnet, expectedSelectionSession: session, current: { true }) { result in
+          XCTAssertEqual(result.failure, refusal ?? .native,
+            "A successful prompt callback without the Rust credential ACK is insufficient")
+          finished.fulfill()
+        }
+      }
+      wait(for: [finished], timeout: 8)
+      XCTAssertEqual(vault_network_state().network, before.network)
+      XCTAssertEqual(vault_network_state().epoch, before.epoch)
+      XCTAssertEqual(try store.selectionSession(), session)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
   }
 
   func testNetworkSwitchRejectsSessionCapturedBeforePresentationEpochChanges() throws {
@@ -10311,9 +10344,26 @@ final class VaultTests: XCTestCase {
       vault_network_bind_current($0.baseAddress, $0.count)
     }, 0)
     let target: IOSVaultNetwork = IOSVaultNetwork.selected == .mainnet ? .testnet : .mainnet
-    let begun = binding.withBytes {
-      vault_network_switch_begin(
-        target.rawValue, $0.baseAddress, $0.count)
+    var authorization = Data()
+    defer { authorization.resetBytes(in: authorization.startIndex..<authorization.endIndex) }
+    if target.rawValue == 2 {
+      var challenge = binding.withBytes { vault_network_authorization_begin($0.baseAddress, $0.count) }
+      defer { withUnsafeMutableBytes(of: &challenge.token) { IOSSharedSpendBytes.erase($0) } }
+      XCTAssertEqual(challenge.status, 0)
+      authorization = withUnsafeBytes(of: challenge.token) { Data($0) }
+      let credential = IOSWalletPIN()
+      defer { credential.erase() }
+      [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = credential.append($0) }
+      let verified = try store.verifySelectedOperation(pin: credential, lease: authorization, purpose: .networkSwitch,
+        selectedSession: store.selectionSession(), policy: .credential,
+        deadline: IOSMonotonicClock.now() + 120, current: { true })
+      XCTAssertEqual(verified.outcome, .ok)
+    }
+    let begun = binding.withBytes { generation in
+      authorization.withUnsafeBytes { proof in
+        vault_network_switch_begin(target.rawValue, generation.baseAddress, generation.count,
+          proof.isEmpty ? nil : proof.bindMemory(to: UInt8.self).baseAddress, proof.count)
+      }
     }
     XCTAssertEqual(begun.status, 0)
     let token = withUnsafeBytes(of: begun.token) { Data($0) }
@@ -11108,7 +11158,7 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     defer { pin.erase() }
     [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    let verified = try store.verifyAccountReveal(
+    let verified = try store.verifySelectedOperation(
       pin: pin, lease: lease, selectedSession: store.selectionSession(),
       policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
     XCTAssertEqual(verified.outcome, .ok)

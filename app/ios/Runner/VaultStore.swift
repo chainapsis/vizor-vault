@@ -833,10 +833,17 @@ struct IOSSelectedReauthorizationRequest {
   let deadline: TimeInterval?
 }
 
-struct IOSAccountRevealAuthorizationRequest {
+enum IOSSelectedWalletVerificationPurpose: UInt8 { case account = 8, networkSwitch = 9 }
+
+struct IOSSelectedWalletVerificationRequest {
   let lease: Data
   let deadline: TimeInterval
   let isCurrent: () -> Bool
+  let purpose: IOSSelectedWalletVerificationPurpose
+  init(lease: Data, deadline: TimeInterval, isCurrent: @escaping () -> Bool,
+       purpose: IOSSelectedWalletVerificationPurpose = .account) {
+    self.lease = lease; self.deadline = deadline; self.isCurrent = isCurrent; self.purpose = purpose
+  }
 }
 
 final class IOSViewingInstallOwner {
@@ -1770,8 +1777,8 @@ final class IOSVaultCoordinator {
     IOSSelectedReauthorizationRequest,
     @escaping (Result<Data, IOSVaultFailure>) -> Void
   ) -> Void
-  typealias AccountRevealAuthorizationHandler = (
-    IOSAccountRevealAuthorizationRequest,
+  typealias SelectedVerificationHandler = (
+    IOSSelectedWalletVerificationRequest,
     @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Void
   typealias Completion = (Result<IOSVaultDisplayBuffer?, IOSVaultFailure>) -> Void
@@ -1928,7 +1935,7 @@ final class IOSVaultCoordinator {
   private var passphraseCloseInFlight = false
   private var selectedPassphraseId: String?
   private var selectedReauthorization: SelectedReauthorizationHandler?
-  private var accountRevealAuthorization: AccountRevealAuthorizationHandler?
+  private var selectedVerification: SelectedVerificationHandler?
   private static let passphraseCloseBudget: TimeInterval = 120
   private static let passphraseActionBudget: TimeInterval = 120
 
@@ -1999,9 +2006,9 @@ final class IOSVaultCoordinator {
     selectedReauthorization = handler
   }
 
-  func installAccountRevealAuthorization(_ handler: @escaping AccountRevealAuthorizationHandler) {
+  func installSelectedVerification(_ handler: @escaping SelectedVerificationHandler) {
     precondition(Thread.isMainThread)
-    accountRevealAuthorization = handler
+    selectedVerification = handler
   }
 
   private func selectedReauthorizationRequest(
@@ -2162,25 +2169,55 @@ final class IOSVaultCoordinator {
         do { let value = try staged.get(); observation = value.0; scope.generation = value.1 }
         catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
         guard let generation = scope.generation else { finish(.failure(.storage)); return }
-        var begun = generation.withBytes {
-          vault_network_switch_begin(target.rawValue, $0.baseAddress, $0.count)
+        let beginTarget = {
+          guard self.networkActivation === scope, scope.current(), scope.owner.isCurrent,
+                self.now() < scope.deadline else { finish(.failure(.cancelled)); return }
+          var authorization = scope.token.map { token in withUnsafeBytes(of: token) { Data($0) } } ?? Data()
+          defer { authorization.resetBytes(in: authorization.startIndex..<authorization.endIndex) }
+          var begun = generation.withBytes { binding in
+            authorization.withUnsafeBytes { proof in
+              vault_network_switch_begin(target.rawValue, binding.baseAddress, binding.count,
+                proof.isEmpty ? nil : proof.bindMemory(to: UInt8.self).baseAddress, proof.count)
+            }
+          }
+          defer { withUnsafeMutableBytes(of: &begun.token) { IOSSharedSpendBytes.erase($0) } }
+          guard begun.status == 0 else { finish(.failure(begun.status == 4 ? .busy : .native)); return }
+          scope.clearToken()
+          scope.token = begun.token
+          if begun.requires_read == 0 { finish(.success(())); return }
+          guard observation.state == .locked, let ticket = self.lifetime.reserve(deadline: scope.deadline) else {
+            finish(.failure(.busy)); return
+          }
+          let custody: Custody
+          do { custody = Custody(owner: root, use: try root.acquireUse(), ownsRoot: false) }
+          catch { self.lifetime.cancel(ticket); finish(.failure(.busy)); return }
+          self.read(ticket: ticket, intent: .networkEntry(begun.token), custody: custody,
+            admissionTicket: self.admission.ticket(), diagnostics: diagnostics, protectedStore: targetStore) { result in
+            switch result {
+            case .success(.inventory): finish(.success(()))
+            case .failure(let failure): finish(.failure(failure))
+            default: finish(.failure(.native))
+            }
+          }
         }
-        defer { withUnsafeMutableBytes(of: &begun.token) { IOSSharedSpendBytes.erase($0) } }
-        guard begun.status == 0 else { finish(.failure(begun.status == 4 ? .busy : .native)); return }
-        scope.token = begun.token
-        if begun.requires_read == 0 { finish(.success(())); return }
-        guard observation.state == .locked, let ticket = self.lifetime.reserve(deadline: scope.deadline) else {
-          finish(.failure(.busy)); return
-        }
-        let custody: Custody
-        do { custody = Custody(owner: root, use: try root.acquireUse(), ownsRoot: false) }
-        catch { self.lifetime.cancel(ticket); finish(.failure(.busy)); return }
-        self.read(ticket: ticket, intent: .networkEntry(begun.token), custody: custody,
-          admissionTicket: self.admission.ticket(), diagnostics: diagnostics, protectedStore: targetStore) { result in
-          switch result {
-          case .success(.inventory): finish(.success(()))
+        guard target == .testnet else { beginTarget(); return }
+        guard let authorize = self.selectedVerification else { finish(.failure(.unavailable)); return }
+        var challenge = generation.withBytes { vault_network_authorization_begin($0.baseAddress, $0.count) }
+        defer { withUnsafeMutableBytes(of: &challenge.token) { IOSSharedSpendBytes.erase($0) } }
+        guard challenge.status == 0 else { finish(.failure(challenge.status == 4 ? .busy : .native)); return }
+        scope.token = challenge.token
+        let request = IOSSelectedWalletVerificationRequest(
+          lease: withUnsafeBytes(of: &challenge.token) { Data($0) }, deadline: scope.deadline,
+          isCurrent: { [weak self] in
+            guard let self else { return false }
+            return self.networkActivation === scope && scope.current() && scope.owner.isCurrent &&
+              self.now() < scope.deadline
+          }, purpose: .networkSwitch)
+        authorize(request) { outcome in
+          guard self.networkActivation === scope else { return }
+          switch outcome {
+          case .success: beginTarget()
           case .failure(let failure): finish(.failure(failure))
-          default: finish(.failure(.native))
           }
         }
       }
@@ -2829,11 +2866,11 @@ final class IOSVaultCoordinator {
       }
     }
     guard let lease = owner.authorizationLease(), lease.count == 32,
-          lease.contains(where: { $0 != 0 }), let accountRevealAuthorization else {
+          lease.contains(where: { $0 != 0 }), let selectedVerification else {
       completed(.failure(.unavailable))
       return
     }
-    let request = IOSAccountRevealAuthorizationRequest(
+    let request = IOSSelectedWalletVerificationRequest(
       lease: lease, deadline: min(owner.deadline, ticket.deadline ?? owner.deadline),
       isCurrent: { [lifetime = self.lifetime, admission = self.admission] in
         lifetime.isCurrent(ticket) && custody.isCurrent &&
@@ -2847,7 +2884,7 @@ final class IOSVaultCoordinator {
         completed(.failure(.cancelled))
         return
       }
-      accountRevealAuthorization(request, completed)
+      selectedVerification(request, completed)
     }
   }
 

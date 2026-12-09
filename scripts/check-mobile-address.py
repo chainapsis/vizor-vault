@@ -67,7 +67,7 @@ def main():
         "vault_viewing_status": ([], ctypes.c_uint32),
         "vault_network_state": ([], NetworkStateResult),
         "vault_network_bind_current": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
-        "vault_network_switch_begin": ([ctypes.c_uint32, pointer, ctypes.c_size_t], NetworkSwitchResult),
+        "vault_network_switch_begin": ([ctypes.c_uint32, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], NetworkSwitchResult),
         "vault_network_switch_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_network_switch_commit": ([Token], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
@@ -172,11 +172,11 @@ def main():
         failed(verify(address_without_view, unavailable_address), 14)
         assert library.vault_native_cancel_handle(address_without_view) == 2
         install_viewing(bytes(payload))
-        generation = bytes_array(bytes([1]) * 32)
         initial_network = library.vault_network_state()
         assert (initial_network.status, initial_network.network, initial_network.epoch) == (0, 1, 1)
-        assert library.vault_network_bind_current(generation, len(generation)) == 0
-        switch = library.vault_network_switch_begin(2, generation, len(generation))
+        generation, authorization = TYPES["authorize_public_testnet_fixture"](library)
+        switch = library.vault_network_switch_begin(2, generation, len(generation), authorization.bytes, 32)
+        ctypes.memset(authorization.bytes, 0, 32)
         assert switch.status == 0 and switch.requires_read == 1
         assert library.vault_network_switch_commit(switch.token) == 4
         assert library.vault_network_state().network == 1

@@ -469,6 +469,8 @@ class CreationModeInstrumentation : Instrumentation() {
             check(NativeBridge.signerNetwork() == 1)
             val result = java.util.concurrent.atomic.AtomicReference<Boolean?>()
             mainNow { owned.activateFixtureNetwork(2, result::set) }
+            CredentialUi(this).awaitPrompt("Enter your PIN")
+            CredentialUi(this).enterPin()
             await { result.get() != null }
             check(result.get() == true && NativeBridge.signerNetwork() == 2)
             await { flutterScreenNode(FlutterScreenId.HOME) != null }

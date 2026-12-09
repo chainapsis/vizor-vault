@@ -2440,9 +2440,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard let self else { completion(.failure(.cancelled)); return }
       self.selectedAuthorizationPresenter.authorize(request, completion: completion)
     }
-    vault.installAccountRevealAuthorization { [weak self] request, completion in
+    vault.installSelectedVerification { [weak self] request, completion in
       guard let self else { completion(.failure(.cancelled)); return }
-      self.selectedAuthorizationPresenter.authorizeAccountReveal(request, completion: completion)
+      self.selectedAuthorizationPresenter.authorizeVerification(request, completion: completion)
     }
     let window: () -> UIWindow? = { [weak self] in
       self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
@@ -2993,7 +2993,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private static let credentialStartMethods: Set<String> = [
     "vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
     "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView",
-    "revealAccount", "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow",
+    "revealAccount", "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow", "networkSwitch",
   ]
 
   private func handle(_ incoming: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -3120,6 +3120,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       if walletAttemptRequestId == parentID { walletAttempt?.cancel() }
     case "configureVaultBiometrics", "configureVaultSigningSettings":
       walletAttempt?.cancel(); biometricSettings?.revoke()
+    case "networkSwitch":
+      selectedAuthorizationPresenter.cancel()
     case "continueSetupFlow":
       let failure: IOSVaultFailure
       switch reason {
@@ -4371,7 +4373,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       multiWalletMutationLock.lock(); mutation = multiWalletMutationEpoch
       multiWalletMutationLock.unlock()
       let current = { [weak self] in
-        guard let self, let foreground, self.lifecycleGate.isCurrent(foreground) else { return false }
+        guard let self, let foreground, self.lifecycleGate.isCurrent(foreground),
+              !self.credentialOperations.isRevoked else { return false }
         self.multiWalletMutationLock.lock(); defer { self.multiWalletMutationLock.unlock() }
         return self.multiWalletMutationEpoch == mutation
       }

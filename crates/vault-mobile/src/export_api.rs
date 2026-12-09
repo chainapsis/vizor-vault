@@ -531,8 +531,7 @@ mod tests {
                     unsafe { crate::vault_network_bind_current(generation.as_ptr(), 32) },
                     VaultNativeStatus::Ok
                 );
-                let switch =
-                    unsafe { crate::vault_network_switch_begin(2, generation.as_ptr(), 32) };
+                let switch = crate::network_api::begin_with_verified_fixture(2, &generation);
                 assert_eq!(switch.status, VaultNativeStatus::Ok);
                 assert_eq!(
                     unsafe {
@@ -1102,7 +1101,13 @@ mod tests {
         let before = crate::network_api::vault_network_state();
         let target = if before.network == 1 { 2 } else { 1 };
         let rejected = unsafe {
-            crate::network_api::vault_network_switch_begin(target, [1u8; 32].as_ptr(), 32)
+            crate::network_api::vault_network_switch_begin(
+                target,
+                [1u8; 32].as_ptr(),
+                32,
+                std::ptr::null(),
+                0,
+            )
         };
         assert_eq!(rejected.status, VaultNativeStatus::Pending);
         assert_eq!(

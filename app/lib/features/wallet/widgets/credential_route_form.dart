@@ -351,6 +351,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     CredentialPurpose.authorize => switch (frame.flow) {
       CredentialFlow.phrase => 'To show the secret passphrase for $_vaultName.',
       CredentialFlow.account => 'To show the account QR for $_vaultName.',
+      CredentialFlow.networkSwitch => 'To turn on Testnet for $_vaultName.',
       _ => null,
     },
   };

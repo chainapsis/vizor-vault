@@ -21,6 +21,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/credential_terminal_fixture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart'
@@ -355,7 +356,7 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var network = 1;
       var nativeEpoch = signerNetworkState.epoch + 1;
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         if (call.method == 'networkState') {
           return {'version': 1, 'network': network, 'epoch': nativeEpoch};
         }
@@ -374,6 +375,7 @@ void main() {
       final metadata = _Metadata();
       final app = AppController(
         signer,
+        credentialOperations: const TerminalCredentialRunner(),
         vaultService: MemoryVaultService(
           state: VaultState.locked,
           profile: RecoveryProfile.androidStrongBox.wireId,

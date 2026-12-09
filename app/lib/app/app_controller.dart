@@ -412,7 +412,11 @@ class AppController extends ChangeNotifier {
        _vault =
            vaultService ??
            PlatformVaultClient(credentialOperations: credentialOperations),
-       _network = networkService ?? PlatformSignerNetworkClient(),
+       _network =
+           networkService ??
+           PlatformSignerNetworkClient(
+             credentialOperations: credentialOperations,
+           ),
        qrAutoClose = QrAutoCloseController(
          qrAutoCloseService ?? PlatformQrAutoCloseClient(),
        ),
@@ -864,6 +868,7 @@ class AppController extends ChangeNotifier {
         CredentialFlow.change ||
         CredentialFlow.biometricRemoval ||
         CredentialFlow.signingPolicy ||
+        CredentialFlow.networkSwitch ||
         CredentialFlow.removal => _operationPresentations[lease]?.ready,
       },
       accept: (result) {
@@ -1202,7 +1207,9 @@ class AppController extends ChangeNotifier {
         _dispatch(AppEvent.storageFault);
       }
     } on NativeFailure catch (failure) {
-      if (!_disposed && _operationIsCurrent(lease)) networkSwitchFailed = true;
+      if (!_disposed && _operationIsCurrent(lease)) {
+        networkSwitchFailed = failure.code != 'vault_cancelled';
+      }
       if (!_disposed &&
           _operationIsCurrent(lease) &&
           (committed ||

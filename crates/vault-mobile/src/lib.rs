@@ -94,9 +94,10 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 use network_api::selected_network;
 pub use network_api::{
-    VaultNetworkStateResult, VaultNetworkSwitchResult, vault_network_bind_current,
-    vault_network_state, vault_network_switch_begin, vault_network_switch_cancel,
-    vault_network_switch_commit, vault_network_switch_prepare, vault_network_wallet_removed,
+    VaultNetworkAuthorizationResult, VaultNetworkStateResult, VaultNetworkSwitchResult,
+    vault_network_authorization_begin, vault_network_bind_current, vault_network_state,
+    vault_network_switch_begin, vault_network_switch_cancel, vault_network_switch_commit,
+    vault_network_switch_prepare, vault_network_wallet_removed,
 };
 use viewing_api::network as network_api;
 

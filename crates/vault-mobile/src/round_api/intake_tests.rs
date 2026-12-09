@@ -4264,8 +4264,7 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
     };
     let original = redisplay(response).unwrap().metadata().to_vec();
     let namespace = [1; 32];
-    let staged =
-        unsafe { crate::vault_network_switch_begin(2, namespace.as_ptr(), namespace.len()) };
+    let staged = crate::network_api::begin_with_verified_fixture(2, &namespace);
     assert_eq!(staged.status, VaultNativeStatus::Ok);
     // A malformed shared custody record cannot replace the selected view.
     let mut corrupt = Zeroizing::new(selection.payload.to_vec());
@@ -4308,8 +4307,7 @@ fn network_activation_waits_for_response_workers_then_retires_the_old_round() {
     let begun = complete_intake(scan.scan, &request);
     let response = sign_response(begun, &selection);
     let namespace = [1; 32];
-    let staged =
-        unsafe { crate::vault_network_switch_begin(2, namespace.as_ptr(), namespace.len()) };
+    let staged = crate::network_api::begin_with_verified_fixture(2, &namespace);
     assert_eq!(staged.status, VaultNativeStatus::Ok);
     let target = fixture_tests::public_bip39_vault(NetworkId::Mainnet)
         .protected_payload()

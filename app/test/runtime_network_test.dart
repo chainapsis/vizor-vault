@@ -1,3 +1,9 @@
+import 'support/credential_terminal_fixture.dart';
+import 'support/credential_operation_actor.dart';
+
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -31,7 +37,7 @@ void main() {
     epoch = signerNetworkState.epoch + 1;
     calls = [];
     switchReply = null;
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+    mockCredentialMethods(binding.defaultBinaryMessenger, channel, (
       call,
     ) async {
       calls.add(call);
@@ -64,6 +70,7 @@ void main() {
     final result = AppController(
       signer,
       vaultService: vault,
+      credentialOperations: const TerminalCredentialRunner(),
       retirementService: retirement,
       passphraseService: PassphraseFake(),
     );
@@ -140,7 +147,125 @@ void main() {
     expect(identical(app.inventory, original), isTrue);
     expect(app.hasLockedVault, isTrue);
     expect(kSignerNetwork, 'mainnet');
+    expect(app.networkSwitchFailed, isFalse);
   });
+
+  for (final method in CredentialMethod.values) {
+    for (final cancel in [false, true]) {
+      test('Testnet waits for $method authorization; cancel=$cancel', () async {
+        final actor = CredentialOperationActor();
+        late AppController app;
+        final credentials = CredentialRouteController(
+          actor,
+          initiallyActive: true,
+          contextFor: (flow) => app.credentialContext(flow),
+        );
+        final signer = VaultController(CustodyObservationNative());
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'ios-keychain-device-passcode',
+        );
+        app = AppController(
+          signer,
+          vaultService: vault,
+          passphraseService: PassphraseFake(),
+          credentialOperations: credentials,
+        );
+        addTearDown(() async {
+          credentials.dispose();
+          app.dispose();
+          signer.dispose();
+          await actor.dispose();
+        });
+        var authorizations = 0;
+        actor.onSubmit = (operation, _) async {
+          authorizations++;
+          network = 2;
+          return CredentialDone(
+            operation,
+            CredentialResult(CredentialOutcome.completed, null, false, {
+              'version': 1,
+              'network': network,
+              'epoch': ++epoch,
+            }),
+          );
+        };
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+          call,
+        ) async {
+          if (call.method == 'networkState') {
+            return {'version': 1, 'network': network, 'epoch': epoch};
+          }
+          if (call.method == 'networkSwitch') {
+            final fields = call.arguments as Map;
+            if (fields['target'] == 1) {
+              network = 1;
+              return terminalCredentialReply(call, {
+                'version': 1,
+                'network': 1,
+                'epoch': ++epoch,
+              });
+            }
+            return {
+              'version': 1,
+              'operation': fields['operation'],
+              'next': 'needCredential',
+              'method': method.name,
+              'purpose': 'authorize',
+              'feedback': 'none',
+              'remainingDelayMs': 0,
+              'token': Uint8List.fromList(List.filled(32, 7)),
+            };
+          }
+          throw MissingPluginException();
+        });
+        await app.refreshInventory();
+        app.selectSection(AppSection.settings);
+        final original = app.inventory;
+        final pending = app.switchNetwork(true);
+        for (var i = 0; i < 10 && credentials.frame == null; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(credentials.frame?.flow, CredentialFlow.networkSwitch);
+        expect(credentials.frame?.method, method);
+        expect(credentials.frame?.purpose, CredentialPurpose.authorize);
+        expect(kSignerNetwork, 'mainnet');
+        expect(app.networkBusy, isTrue);
+        expect(authorizations, 0);
+        if (cancel) {
+          await credentials.perform(CredentialAction.cancel);
+        } else {
+          // Public synthetic credential fixture; no value is retained or logged.
+          await credentials.submit(
+            method == CredentialMethod.pin
+                ? SecretPayload.pin(Uint8List.fromList('123456'.codeUnits))
+                : SecretPayload.password(
+                    Uint8List.fromList('Public9!'.codeUnits),
+                  ),
+          );
+        }
+        await pending;
+        expect(app.section, AppSection.settings);
+        expect(app.networkBusy, isFalse);
+        expect(app.networkSwitchFailed, isFalse);
+        expect(kSignerNetwork, cancel ? 'mainnet' : 'testnet');
+        if (cancel) {
+          expect(identical(app.inventory, original), isTrue);
+          expect(authorizations, 0);
+        } else {
+          expect(authorizations, 1);
+          await app.switchNetwork(false);
+          expect(kSignerNetwork, 'mainnet');
+          expect(credentials.frame, isNull);
+          expect(
+            authorizations,
+            1,
+            reason: 'Returning to Mainnet needs no credential',
+          );
+        }
+      });
+    }
+  }
 
   test(
     'busy preserves selection but a shared custody fault blocks the wallet',
