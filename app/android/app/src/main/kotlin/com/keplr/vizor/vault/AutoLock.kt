@@ -60,7 +60,7 @@ internal class AndroidAutoLockOwner(
             return false
         }
         else if (started.isNotEmpty() && deadline == null && delivery == null) lockRequested = false
-        return true
+        return started.isNotEmpty()
     }
 
     @Synchronized fun lockImmediately() {
@@ -100,7 +100,6 @@ internal class AndroidAutoLockOwner(
 
 internal object AndroidAutoLock {
     @Volatile private var owner: AndroidAutoLockOwner? = null
-    @Volatile private var settingFault = false
 
     @Synchronized fun process(context: Context): AndroidAutoLockOwner = owner ?: run {
         val app = context.applicationContext
@@ -111,15 +110,9 @@ internal object AndroidAutoLock {
 
     fun checkBeforeAdmission(): Boolean = owner?.checkBeforeAdmission() ?: true
 
-    fun read(store: AndroidVaultPresentationStore): Int {
-        if (settingFault) throw VaultPresentationStorageException()
-        return try { store.readAutoLockDelay() }
-        catch (failure: Exception) { settingFault = true; throw failure }
-    }
+    fun read(store: AndroidVaultPresentationStore): Int = store.readAutoLockDelay()
 
-    fun write(store: AndroidVaultPresentationStore, delay: Int): Int = try {
-        store.writeAutoLockDelay(delay).also { settingFault = false }
-    } catch (failure: Exception) { settingFault = true; throw failure }
+    fun write(store: AndroidVaultPresentationStore, delay: Int): Int = store.writeAutoLockDelay(delay)
 
     fun deviceSafe(context: Context): Boolean = runCatching {
         (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true &&

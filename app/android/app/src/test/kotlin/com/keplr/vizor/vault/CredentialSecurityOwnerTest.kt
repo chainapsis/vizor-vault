@@ -166,6 +166,22 @@ class CredentialSecurityOwnerTest {
         }
     }
 
+    @Test fun biometricLockoutAndUnavailableKeepDistinctRetryGuidanceAndRequireFreshSubmission() {
+        for ((code, feedback) in listOf(
+            VaultFailureCode.BIOMETRICS_LOCKED_OUT to "biometricsLockedOut",
+            VaultFailureCode.UNAVAILABLE to "biometricsUnavailable",
+        )) Fixture().use { f ->
+            f.submit()
+            f.owner.prepareBiometrics { assertTrue(it) }
+            f.replies.single()(Result.failure(VaultFailure(code))); f.idle()
+            assertEquals(feedback, f.challenges.last().feedback)
+            assertEquals(1, f.replies.size)
+            assertTrue(f.completed.isEmpty())
+            f.submit()
+            assertEquals(2, f.replies.size)
+        }
+    }
+
     @Test fun cancellationRetainsWorkerBorrowUntilRealDrainAndWipesLateResult() {
         Fixture().use { f ->
             f.autoCleanup = false

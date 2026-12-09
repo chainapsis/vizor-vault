@@ -737,40 +737,49 @@ class VaultCoordinatorTest {
     }
 
     @Test fun unlockBiometricsWaitForExactHiddenProofBeforeTheExistingNativeProviderAndCommit() {
-        val f = fixture()
-        var presented = 0
-        var commits = 0
-        var hiddenReady: ((Boolean) -> Unit)? = null
-        f.walletCredentialAction = object : VaultCredentialAction {
-            override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt = object : VaultCredentialAttempt {
-                override val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, ByteArray(16) { 3 })
-                override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
-                    commits++
-                    return ByteArray(44)
+        for (outcome in listOf(AndroidVaultBiometrics.Outcome.SUCCESS, AndroidVaultBiometrics.Outcome.INVALIDATED,
+            AndroidVaultBiometrics.Outcome.LOCKED_OUT, AndroidVaultBiometrics.Outcome.UNAVAILABLE)) {
+            val f = fixture()
+            var presented = 0
+            var commits = 0
+            var enrollmentRetired = 0
+            var hiddenReady: ((Boolean) -> Unit)? = null
+            f.walletCredentialAction = object : VaultCredentialAction {
+                override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt = object : VaultCredentialAttempt {
+                    override val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, ByteArray(16) { 3 })
+                    override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                        commits++
+                        return ByteArray(44)
+                    }
+                    override fun close() = binding.close()
                 }
-                override fun close() = binding.close()
+                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): ByteArray = error("Prepared action only")
+                override fun close() = Unit
             }
-            override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                ticket: AndroidVaultLifetime.Ticket): ByteArray = error("Prepared action only")
-            override fun close() = Unit
+            assertTrue(f.coordinator.walletAction(1, "PublicFixture1!".encodeToByteArray(),
+                biometricPresented = { ready -> presented++; hiddenReady = ready },
+                biometricEnrollmentRetired = { enrollmentRetired++ }) { f.results.add(it) })
+            f.scheduler.drain()
+            assertEquals(1, presented)
+            assertEquals(0, commits)
+            assertFalse(f.biometricPresenter.pending)
+            assertTrue(f.results.isEmpty())
+            checkNotNull(hiddenReady).invoke(true)
+            assertTrue(f.biometricPresenter.pending)
+            f.biometricPresenter.complete(outcome)
+            f.scheduler.drain()
+            val accepted = outcome in setOf(AndroidVaultBiometrics.Outcome.SUCCESS, AndroidVaultBiometrics.Outcome.INVALIDATED)
+            assertEquals(if (accepted) 1 else 0, commits)
+            assertEquals(accepted, f.results.single().isSuccess)
+            if (!accepted) assertEquals(if (outcome == AndroidVaultBiometrics.Outcome.LOCKED_OUT)
+                VaultFailureCode.BIOMETRICS_LOCKED_OUT else VaultFailureCode.UNAVAILABLE, f.failure())
+            assertEquals(if (outcome == AndroidVaultBiometrics.Outcome.INVALIDATED) 1 else 0, enrollmentRetired)
+            f.coordinator.cancel { }
+            f.scheduler.drain()
         }
-        assertTrue(f.coordinator.walletAction(1, "PublicFixture1!".encodeToByteArray(),
-            biometricPresented = { ready -> presented++; hiddenReady = ready }) { f.results.add(it) })
-        f.scheduler.drain()
-        assertEquals(1, presented)
-        assertEquals(0, commits)
-        assertFalse(f.biometricPresenter.pending)
-        assertTrue(f.results.isEmpty())
-        checkNotNull(hiddenReady).invoke(true)
-        assertTrue(f.biometricPresenter.pending)
-        f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
-        f.scheduler.drain()
-        assertEquals(1, commits)
-        assertTrue(f.results.single().isSuccess)
-        f.coordinator.cancel { }
-        f.scheduler.drain()
     }
 
     @Test fun passcodeChangeExpiryAfterPreparationCancelsExactAuthorizationWithoutCommit() {
@@ -1694,6 +1703,7 @@ class VaultCoordinatorTest {
 
     @Test fun accountBiometricCancellationCannotDowngradeOrPublish() {
         for (outcome in listOf(AndroidVaultBiometrics.Outcome.CANCELLED,
+            AndroidVaultBiometrics.Outcome.UNAVAILABLE, AndroidVaultBiometrics.Outcome.LOCKED_OUT,
             AndroidVaultBiometrics.Outcome.NOT_CONFIGURED, AndroidVaultBiometrics.Outcome.INVALIDATED)) {
             val f = fixture(); f.existingVault()
             f.passcodePresenter.automaticAccount = false
@@ -1706,6 +1716,7 @@ class VaultCoordinatorTest {
             assertEquals(when (outcome) {
                 AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> VaultFailureCode.STORAGE
                 AndroidVaultBiometrics.Outcome.INVALIDATED -> VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS
+                AndroidVaultBiometrics.Outcome.UNAVAILABLE, AndroidVaultBiometrics.Outcome.LOCKED_OUT -> VaultFailureCode.UNAVAILABLE
                 else -> VaultFailureCode.CANCELLED
             }, (result!!.exceptionOrNull() as VaultFailure).code)
             assertEquals(0, f.accountAuthorizationCommits)

@@ -489,7 +489,8 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
         widget.connections.settingsFailure == null &&
         switch (observation.support) {
           ConnectionSupport.observed =>
-            observation.wifi == ConnectionSetting.off &&
+            observation.airplaneMode != ConnectionSetting.off &&
+                observation.wifi == ConnectionSetting.off &&
                 observation.bluetooth == ConnectionSetting.off &&
                 observation.locationServices == ConnectionSetting.off,
           ConnectionSupport.iosPath =>

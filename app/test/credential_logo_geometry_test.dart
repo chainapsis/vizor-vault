@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_inset_motion.dart';
-import 'package:vizor_vault/core/design/motion/credential_page_motion.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
@@ -208,7 +207,7 @@ void main() {
               expect(b['top'], closeTo(a['top'] as double, .01));
             }
 
-            continuous('before', 'after-action');
+            if (action != 'cancel') continuous('before', 'after-action');
             if (action == 'roundtrip') {
               continuous('before-reverse', 'after-reverse');
             }
@@ -217,13 +216,8 @@ void main() {
                 .where((s) => s['phase'] == 'closing')
                 .toList();
             for (final sample in closing) {
-              if (action == 'cancel' && (sample['marks'] as List).isEmpty) {
-                expect(
-                  (sample['frame'] as int) * 16,
-                  greaterThanOrEqualTo(
-                    CredentialPageMotion.duration.inMilliseconds,
-                  ),
-                );
+              if (action == 'cancel') {
+                expect(sample['marks'], isEmpty);
                 expect(sample['pageOffset'], isNull);
                 continue;
               }

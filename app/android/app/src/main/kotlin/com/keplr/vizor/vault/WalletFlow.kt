@@ -140,6 +140,7 @@ internal class AndroidWalletFlow(
                     if (!terminal && !closing) overlay?.prepareBiometrics(ready) ?: ready(false)
                     else ready(false)
                 },
+                biometricEnrollmentRetired = credentialOwner::recordBiometricEnrollmentRetired,
             ) { result ->
                 val packet = result.getOrNull()
                 if (packet == null) {
