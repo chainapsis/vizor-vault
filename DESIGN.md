@@ -621,9 +621,9 @@ form (unlock, current, new and confirmation, setup and signing) against the fina
 OS-announced keyboard inset with the actual dock and text scale. If the complete
 resting group fits, its mark, heading, cards, reserved feedback and rules stay at
 identical positions throughout keyboard travel; only the dock follows the IME.
-Spend empty space above the dock first, then only the missing height on existing
-mark and spacing compression. Reuse at most 52 points of empty top-bar space after
-compression; setup progress keeps its occupied bar. Scroll only the remaining
+Spend empty trailing space first, then compress the 28-point title gaps toward
+12 points. Reuse at most 52 points of empty top-bar space before shrinking the
+56-point logo toward 36 points; setup progress keeps its occupied bar. Scroll only the remaining
 overflow to keep the focused full card and action visible on constrained windows
 or enlarged text. Fade the mark before it reaches the viewport clip.
 Single-field forms reserve feedback space. Paired forms omit empty feedback,
@@ -667,7 +667,10 @@ outgoing shape finishes in the first 70ms. Retarget both from their current
 opacity on reversal so neither disappears before the other is visible.
 Keep the outgoing description out of the shape so it cannot cross the moving title.
 Reduce Motion replaces them immediately. During a closing IME the PIN heading follows the same progress,
-while its keypad keeps the full resting viewport geometry.
+while its keypad keeps the full resting viewport geometry. Preserve the painted
+mark width and top at method handoff, including a reversal while the IME closes.
+An emptied outgoing page follows the same reported IME back to its public resting
+rectangles, with its page-exit displacement applied separately.
 During submission, keep the filled PIN-dot shape and disabled keypad geometry.
 Password submission keeps an obscured mask of the submitted length, including
 after Show, and shows the existing Unlock loader. This is value-free paint after

@@ -279,6 +279,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
   Animation<double> _outgoingOpacity = const AlwaysStoppedAnimation(0);
   CredentialMethodShape Function()? _shape;
   CredentialMethodShape? _outgoing;
+  CredentialMethodShape? _methodOrigin;
 
   @override
   void initState() {
@@ -319,6 +320,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
           ? _shape?.call()
           : null;
       _shape = null;
+      _methodOrigin = shape;
       _outgoing = shape?.hasContent == true ? shape : null;
       if (_outgoing == null) {
         _finishTransition();
@@ -358,6 +360,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
         titleKey: _title,
         entryOpacity: _incomingOpacity,
         registerShape: _registerShape,
+        methodOrigin: _methodOrigin,
       ),
       if (_outgoing case final shape?)
         ExcludeSemantics(

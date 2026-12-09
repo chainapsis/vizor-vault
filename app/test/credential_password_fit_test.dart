@@ -32,6 +32,7 @@ void main() {
     for (final size in [
       const Size(412, 915),
       const Size(375, 812),
+      const Size(384, 832),
       const Size(320, 740),
     ]) {
       for (final scale in [1.0, 2.0]) {
@@ -57,7 +58,8 @@ void main() {
             CredentialSigningHeader.amount('1234567890123456789.12345678 ZEC'),
           ),
         ]) {
-          for (final endInset in [240.0, 337.0]) {
+          for (final endInset
+              in size.width == 384 ? [300.0, 360.0] : [240.0, 337.0]) {
             testWidgets(
               '${platform.name} ${size.width}x${size.height} $scale $flow $purpose ${signing?.kind.name ?? ''} inset=$endInset spends only missing IME room',
               (tester) async {
@@ -207,9 +209,9 @@ void main() {
                   samples.add(tracked.map(tester.getRect).toList());
                   if (fraction == 1) {
                     fits =
-                        groupBottom -
-                            (purpose == CredentialPurpose.set ? 16 : 0) <=
-                        tester.getRect(find.byType(VaultButton)).top - 4;
+                        groupBottom - 16 <=
+                        tester.getRect(find.byType(VaultButton)).top -
+                            (signing == null ? 4 : 16);
                     if (platform == TargetPlatform.android &&
                         size.width == 412 &&
                         scale == 1 &&

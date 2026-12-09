@@ -975,7 +975,7 @@ void main() {
     }
 
     testWidgets(
-      '${platform.name} current password keeps its compact mark visible while IME is visible',
+      '${platform.name} current password keeps its full mark when gaps and top-bar room suffice',
       (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         tester.view
@@ -1008,7 +1008,7 @@ void main() {
         await tester.pumpAndSettle();
         final logo = tester.getRect(mark);
         final title = tester.getRect(find.text('Enter your current password'));
-        expect(logo.height, 36);
+        expect(logo.height, 56);
         expect(title.top - logo.bottom, closeTo(12, .01));
         expect(actions, isEmpty);
         expect(submissions, isEmpty);

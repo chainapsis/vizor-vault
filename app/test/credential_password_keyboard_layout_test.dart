@@ -105,6 +105,7 @@ void main() {
       ),
     );
     await _paint(tester);
+    await tester.pumpAndSettle();
     return actor;
   }
 
