@@ -827,6 +827,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return SettingsScreen(
         controller: controller,
         connectionState: widget.connectionState,
+        revealFirstEntry: false,
         onBack: () => unawaited(controller.closePhraseView()),
         backIdentifier: VaultSemanticIds.phraseClose,
       );
