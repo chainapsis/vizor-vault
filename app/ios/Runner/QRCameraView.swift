@@ -371,6 +371,9 @@ final class IOSQrFrameCoordinator {
       }
       switch IOSQrCameraResponse.classify(response) {
       case .progress:
+        // A paused frame never reached native, so the same static QR must be
+        // read again after resume.
+        if IOSQrCameraResponse.isUnifiedPaused(response) { self.lastSubmittedFragment = nil }
         self.emit(response) { [weak self] in
           releaseOnce.run()
           guard let self, self.active, self.generation == ticket else { return }
