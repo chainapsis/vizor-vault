@@ -2169,9 +2169,15 @@ final class IOSVaultCoordinator {
         do { let value = try staged.get(); observation = value.0; scope.generation = value.1 }
         catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
         guard let generation = scope.generation else { finish(.failure(.storage)); return }
-        let beginTarget = {
+        func beginTarget() {
           guard self.networkActivation === scope, scope.current(), scope.owner.isCurrent,
                 self.now() < scope.deadline else { finish(.failure(.cancelled)); return }
+          // LocalAuthentication may finish before the scene's active callback.
+          // Keep the original owner/deadline; target custody starts on return.
+          if self.lifetime.admissionFailure == .inactive {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: beginTarget)
+            return
+          }
           var authorization = scope.token.map { token in withUnsafeBytes(of: token) { Data($0) } } ?? Data()
           defer { authorization.resetBytes(in: authorization.startIndex..<authorization.endIndex) }
           var begun = generation.withBytes { binding in

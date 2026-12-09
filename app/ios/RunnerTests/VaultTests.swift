@@ -839,7 +839,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     }
     let starts: Set<String> = ["vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
       "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView", "revealAccount",
-      "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow"]
+      "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow", "networkSwitch"]
     var arguments = arguments
     var operation: String?
     if starts.contains(method), arguments == nil || arguments is [String: Any] {
@@ -10266,6 +10266,106 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.phraseWrites, 1)
     XCTAssertEqual(keychain.readPolicies.count, setupReads + 4,
       "An ordinary protected read must remain valid after the cached return")
+  }
+
+  func testBridgeTestnetAuthorizationSurvivesBiometricInactiveAndResume() throws {
+    try checkBridgeTestnetBiometrics(returnWhileInactive: false)
+  }
+
+  func testBridgeTestnetAuthorizationWaitsForForegroundAfterBiometrics() throws {
+    try checkBridgeTestnetBiometrics(returnWhileInactive: true)
+  }
+
+  func testBridgeTestnetBiometricsActualBackgroundNeverActivates() throws {
+    try checkBridgeTestnetBiometrics(returnWhileInactive: false, interruption: "background")
+  }
+
+  func testBridgeTestnetBiometricsCaptureNeverActivates() throws {
+    try checkBridgeTestnetBiometrics(returnWhileInactive: false, interruption: "capture")
+  }
+
+  private func checkBridgeTestnetBiometrics(returnWhileInactive: Bool, interruption: String? = nil) throws {
+    var bridge: NativeBridge!
+    let biometricCheck = expectation(description: "selected biometric second factor")
+    let resumed = expectation(description: "biometric prompt returns to foreground")
+    let (store, _, directory) = try actualMultiWalletStore(
+      authenticateBiometricEnrollment: { _, current in
+        self.onMain {
+          bridge.willResignActive()
+          XCTAssertTrue(current(), "Temporary biometric inactivity must retain the exact Testnet intent")
+          if interruption == "background" { bridge.resetSensitiveState() }
+          if interruption == "capture" { bridge.revokePrivatePresentation() }
+          let resume = {
+            bridge.didBecomeActive()
+            DispatchQueue.main.async { NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+            resumed.fulfill()
+          }
+          if returnWhileInactive { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: resume) }
+          else { resume() }
+        }
+        biometricCheck.fulfill()
+        return false
+      }, signingPolicyReader: { _ in .credentialThenBiometrics })
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let before = try store.selectedPresentation()
+    let document = try store.files.snapshot().document
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      messenger.configure(bridge, presenter: presenter)
+      bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
+    let terminal = expectation(description: "Testnet terminal receipt reaches the original Flutter operation")
+    var reply: Any?
+    onMain {
+      messenger.call("networkSwitch", arguments: ["version": 2, "target": 2, "session": before.session.wire]) {
+        reply = $0
+        terminal.fulfill()
+      }
+    }
+    waitForWalletPIN(in: presenter)
+    enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
+    wait(for: [biometricCheck, resumed, terminal], timeout: 8)
+    if interruption != nil {
+      XCTAssertEqual(vault_network_state().network, 1)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertEqual(try store.files.snapshot().document, document)
+      XCTAssertTrue(reply is FlutterError || (reply as? [String: Any])?["status"] as? String == "cancelled")
+      return
+    }
+    let state = try XCTUnwrap(reply as? [String: Any])
+    XCTAssertEqual(state["network"] as? Int, 2)
+    XCTAssertEqual(vault_network_state().network, 2)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(try store.files.snapshot().document, document, "Network authorization must not rewrite the profile")
+    let after = try store.selectedPresentation()
+    XCTAssertEqual(after.name, before.name)
+    XCTAssertEqual(after.avatar, before.avatar)
+    let returned = expectation(description: "Mainnet return needs no second authorization")
+    onMain {
+      messenger.call("networkSwitch", arguments: ["version": 2, "target": 1, "session": after.session.wire]) { value in
+        XCTAssertEqual((value as? [String: Any])?["network"] as? Int, 1)
+        returned.fulfill()
+      }
+    }
+    wait(for: [returned], timeout: 8)
   }
 
   func testNetworkSwitchRejectsCancelledDeniedAndUnverifiedAuthorization() throws {

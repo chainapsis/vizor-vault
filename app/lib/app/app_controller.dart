@@ -1175,16 +1175,16 @@ class AppController extends ChangeNotifier {
       _establishedInventoryFault = false;
       _inventoryRequiresAuthentication = false;
       _expectedCreatedProfile = null;
-      _walletContext = WalletContextKind.unavailable;
       _setupCleanupFault = false;
       _privateOwner.resetCleanupFailure();
-      inventory = null;
       _clearUnifiedScanFailure();
       recoveryMessage = null;
       phraseMessage = null;
       passphraseMessage = null;
       _coldEntryAttempted = false;
       _networkVerified = true;
+      // The network owner still fences actions. Keep this same vault's public
+      // presentation until the target inventory/context is observed atomically.
       final observed = await _vault.inventory();
       if (_disposed || !_operationIsCurrent(lease) || route != _state.stamp) {
         return;
@@ -1222,6 +1222,8 @@ class AppController extends ChangeNotifier {
               }.contains(NativeFailureInfo(failure).kind))) {
         if (failure is NetworkActivationUncertain) {
           _networkVerified = false;
+        }
+        if (committed || failure is NetworkActivationUncertain) {
           inventory = null;
           _walletContext = WalletContextKind.unavailable;
           _invalidateAccountName();
@@ -1241,6 +1243,13 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
     if (!_disposed && hasLockedVault) {
+      // A cancelled biometric check can settle before its inactive OS prompt
+      // returns. Public metadata reads must wait for the same foreground vault.
+      final walletEpoch = _walletEntryEpoch;
+      if (!_active) await (_resume ??= Completer<void>()).future;
+      if (_disposed || walletEpoch != _walletEntryEpoch || !hasLockedVault) {
+        return;
+      }
       await _refreshWalletContext();
       await _loadPresentationForVerifiedVault();
     }

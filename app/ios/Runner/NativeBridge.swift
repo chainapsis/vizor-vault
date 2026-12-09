@@ -2738,7 +2738,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private func retireSensitiveState() {
     installCredentialCover()
+    multiWalletMutationLock.lock()
     credentialBackgroundEpoch &+= 1
+    multiWalletMutationLock.unlock()
     credentialOperations.revoke(reason: "background")
     revokeQrKeepAwake()
     retireWalletCredentialWork()
@@ -4368,15 +4370,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             self.responseDisplayId == nil else {
         result(Self.flutterError(code: "vault_busy", message: "Finish the current step before switching networks.")); return
       }
-      let foreground = lifecycleGate.ticketIfActive()
+      let backgroundEpoch = credentialBackgroundEpoch
       let mutation: UInt64
       multiWalletMutationLock.lock(); mutation = multiWalletMutationEpoch
       multiWalletMutationLock.unlock()
       let current = { [weak self] in
-        guard let self, let foreground, self.lifecycleGate.isCurrent(foreground),
-              !self.credentialOperations.isRevoked else { return false }
+        // An admitted Face ID / Touch ID check may make the scene inactive.
+        // Actual background, Lock and capture still revoke the credential owner.
+        guard let self, !self.credentialOperations.isRevoked else { return false }
         self.multiWalletMutationLock.lock(); defer { self.multiWalletMutationLock.unlock() }
-        return self.multiWalletMutationEpoch == mutation
+        return self.multiWalletMutationEpoch == mutation && self.credentialBackgroundEpoch == backgroundEpoch
       }
       do {
         guard current(), try multiWallet.selectedPresentation().session == expectedSession else {

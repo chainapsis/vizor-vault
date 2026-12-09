@@ -22,6 +22,9 @@ import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
+import 'support/account_avatar_fakes.dart';
+
+import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 
 void main() {
   WalletSelectionController.observe('0100000000000000');
@@ -266,6 +269,43 @@ void main() {
       });
     }
   }
+
+  test('cancelled biometric switch refreshes the same profile after foreground return', () async {
+    final signer = VaultController(CustodyObservationNative());
+    final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'ios-keychain-device-passcode',
+      ),
+      passphraseService: PassphraseFake(),
+      credentialOperations: const TerminalCredentialRunner(),
+      accountAvatarStore: avatars,
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    expect(app.accountAvatar, AccountAvatar.profile06);
+    switchReply = (_) async {
+      app.onLifecycle(AppLifecycleState.inactive);
+      throw PlatformException(code: 'vault_cancelled');
+    };
+    final pending = app.switchNetwork(true);
+    for (var turn = 0; turn < 20; turn++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    app.onLifecycle(AppLifecycleState.resumed);
+    await pending;
+    await Future<void>.delayed(Duration.zero);
+    expect(kSignerNetwork, 'mainnet');
+    expect(app.networkSwitchFailed, isFalse);
+    expect(app.accountAvatar, AccountAvatar.profile06);
+    expect(avatars.stored, AccountAvatar.profile06);
+    expect(avatars.saves, 0);
+  });
 
   test(
     'busy preserves selection but a shared custody fault blocks the wallet',
