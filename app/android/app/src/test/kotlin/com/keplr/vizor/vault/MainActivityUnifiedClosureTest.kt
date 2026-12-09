@@ -214,8 +214,16 @@ class MainActivityUnifiedClosureTest {
         assertFalse(admission.isCurrent(before))
     }
 
-    @Test fun onPauseDuringVerificationCannotPublishTheQueuedReview() {
+    @Test fun actualStopDuringVerificationCannotPublishTheQueuedReview() = checkLifecycleDuringVerification(stop = true)
+
+    @Test fun transientPauseDuringVerificationKeepsTheRoundAndPublishesTheReviewBehindTheCover() =
+        checkLifecycleDuringVerification(stop = false)
+
+    private fun checkLifecycleDuringVerification(stop: Boolean) {
         val f = Fixture(withSdk = true)
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        assertTrue(AndroidAutoLock.deviceSafe(f.activity))
         f.ready()
         val pending = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
         assertNull(pending.value)
@@ -241,11 +249,20 @@ class MainActivityUnifiedClosureTest {
         }
         val pause = MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }
         pause.invoke(f.activity)
+        if (stop) MainActivity::class.java.getDeclaredMethod("onStop").apply { isAccessible = true }.invoke(f.activity)
         f.scheduler.drain()
-        assertNull(pending.value)
-        assertEquals("vault_cancelled", pending.error)
         assertEquals(0, f.sdk!!.approvals)
-        assertEquals(1, f.sdk!!.terminals)
+        if (stop) {
+            assertNull(pending.value)
+            assertEquals("vault_cancelled", pending.error)
+            assertEquals(1, f.sdk!!.terminals)
+        } else {
+            // The immutable review is retained behind the cover; approval still needs a fresh gesture.
+            assertNull(pending.error)
+            assertEquals("reviewing", (pending.value as Map<*, *>)["phase"])
+            assertEquals(0, f.sdk!!.terminals)
+            assertTrue(f.rounds!!.hasOwner)
+        }
     }
 
     @Test fun sdkPrepareStillRejectsBeforeActualCameraAndAppWorkDrain() {

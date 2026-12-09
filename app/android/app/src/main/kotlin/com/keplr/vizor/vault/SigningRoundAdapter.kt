@@ -226,14 +226,24 @@ internal class AndroidSigningRoundAdapter(
     @Synchronized fun allowsCamera(alias: String): Boolean = operation?.let {
         it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.SCANNING && live(it, stage.lifetime) }
     } == true
+    /** The final frame may land as transient inactivity begins; stopping its camera needs no foreground. */
     @Synchronized fun allowsStopped(alias: String): Boolean = operation?.let {
-        it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.STOPPING && live(it, stage.lifetime) }
+        it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.STOPPING && retained(it, stage.lifetime) }
     } == true
+
+    /** Reacquire keep-awake after transient inactivity for a still-live scanning stage only. */
+    @Synchronized fun restoreKeepAwake() {
+        val current = operation ?: return
+        val stage = current.stage ?: return
+        if (!fault && stage.phase == Phase.SCANNING && live(current, stage.lifetime)) beginKeepAwake(current.id)
+    }
 
     @Synchronized fun scanFrame(alias: String, fragment: ByteArray): Result<SharedSpendScanProgress> = runCatching {
         val current = operation ?: fail(VaultFailureCode.CANCELLED)
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.SCANNING }
             ?: fail(VaultFailureCode.CANCELLED)
+        // Transient inactivity closes frame intake without retiring the stage.
+        if (!foreground()) fail(VaultFailureCode.INACTIVE)
         if (!live(current, stage.lifetime)) fail(VaultFailureCode.EXPIRED)
         val packet = native.frame(stage.scan, fragment)
         try {
@@ -248,7 +258,9 @@ internal class AndroidSigningRoundAdapter(
             if (!matches || unique !in 0..512 || expected !in 0..180 ||
                 state !in 1..3 ||
                 (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
-            if (operation !== current || current.stage !== stage || !live(current, stage.lifetime)) fail(VaultFailureCode.CANCELLED)
+            // Rust already consumed this frame. Inactivity that began meanwhile
+            // must not discard its result; only identity and deadline apply.
+            if (operation !== current || current.stage !== stage || !retained(current, stage.lifetime)) fail(VaultFailureCode.CANCELLED)
             stage.lifetime = if (stage.stagedFinalCandidate && state == 3) {
                 observed
             } else {
@@ -265,7 +277,8 @@ internal class AndroidSigningRoundAdapter(
     }.onFailure { error ->
         val current = operation
         val stage = current?.stage?.takeIf { it.alias == alias }
-        if (current != null && stage != null && !current.terminating &&
+        if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE &&
+            current != null && stage != null && !current.terminating &&
             current.phase != Phase.CLOSING && stage.phase != Phase.CLOSING) publishStageEvent(current, stage, "error", mapOf(
             "code" to ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT),
         ))
@@ -842,8 +855,9 @@ internal class AndroidSigningRoundAdapter(
         if (status == 4) scheduler.timeout(20) { drain(action, done) }
         else done(status in setOf(0, 2, 5))
     }
-    private fun live(current: Operation, lifetime: AndroidQrLifetime) = operation === current &&
-        current.phase != Phase.CLOSING && foreground() && lifetime.failure(scheduler.now()) == null
+    private fun live(current: Operation, lifetime: AndroidQrLifetime) = retained(current, lifetime) && foreground()
+    private fun retained(current: Operation, lifetime: AndroidQrLifetime) = operation === current &&
+        current.phase != Phase.CLOSING && lifetime.failure(scheduler.now()) == null
     private fun lifetime(kind: Int, remainingMs: Int): AndroidQrLifetime =
         AndroidQrLifetime.capture(kind, remainingMs, scheduler.now()) ?: fail(VaultFailureCode.NATIVE)
     private fun tighten(original: AndroidQrLifetime, observed: AndroidQrLifetime): AndroidQrLifetime = when (original) {

@@ -2178,10 +2178,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       cameraAdmissions.isActive(source) && cameraCanStart(selected.handle)
   }
 
-  func shouldRetainPausedUnifiedCamera(_ admission: IOSCameraAdmission) -> Bool {
+  /// A frame refused by transient inactivity keeps a retained unified or
+  /// multi-frame signing capture paused instead of ending it.
+  func shouldRetainPausedCamera(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
-    return admission.purpose == .unified && cameraAdmissions.isActive(admission) &&
-      unifiedScans.canPauseCamera(admission.handle)
+    guard cameraAdmissions.isActive(admission) else { return false }
+    switch admission.purpose {
+    case .unified: return unifiedScans.canPauseCamera(admission.handle)
+    case .requestReview: return signingRounds.canPauseCamera(admission.handle)
+    case .receiveAddress: return false
+    }
   }
 
   func confirmAddressCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
