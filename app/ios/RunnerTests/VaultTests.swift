@@ -866,12 +866,13 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
 }
 
 final class VaultTests: XCTestCase {
-  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator, ownerID: String) -> NativeBridge {
+  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator, ownerID: String,
+                                   storageGate: IOSVaultStorageGate = IOSVaultStorageGate()) -> NativeBridge {
     let admission = IOSRustAdmission()
     let sessions = FaultVaultSessions()
     sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 9) }
     let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
     return NativeBridge(testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds,
       testWalletDataContext: (ownerID, IOSWalletContext(kind: .base, generation: 9)))
@@ -3805,6 +3806,122 @@ final class VaultTests: XCTestCase {
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
     XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+  }
+
+  func testConfirmedWalletLockBeforeHiddenCloseDoesNotLatchAStorageFault() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let opened = expectation(description: "hidden context opens")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "public lock fixture", confirmation: "public lock fixture") { _ in }
+    wait(for: [opened], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    let closed = expectation(description: "confirmed Lock releases hidden metadata")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertNil(result.failure)
+      closed.fulfill()
+    } }
+    wait(for: [closed], timeout: 8)
+    onMain { XCTAssertFalse(coordinator.hasCleanupFault) }
+  }
+
+  func testDeviceLockNotificationJoinsAnInFlightHiddenCloseThroughTheRealAdapter() throws {
+    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission)
+    let releaseCommit = DispatchSemaphore(value: 0)
+    defer {
+      releaseCommit.signal()
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    onMain {
+      bridge.testAllScenesBackground = { true }
+      bridge.testProtectedDataAvailable = { true }
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive(); coordinator.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    let opened = expectation(description: "actual hidden context before screen-off callbacks")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "public lock fixture", confirmation: "public lock fixture") { _ in }
+    wait(for: [opened], timeout: 8)
+
+    let entered = expectation(description: "accepted close waits before its real native commit")
+    sessions.passphraseCloseCommitOverride = { token in
+      entered.fulfill()
+      XCTAssertEqual(releaseCommit.wait(timeout: .now() + 8), .success)
+      let status = vault_passphrase_context_close_commit(token)
+      XCTAssertEqual(status, 0)
+      return status
+    }
+    let closed = expectation(description: "close joins the completed device Lock")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertEqual(try? result.get(), true)
+      closed.fulfill()
+    } }
+    wait(for: [entered], timeout: 8)
+    let locked = expectation(description: "real bridge completes its real Rust Lock")
+    onMain {
+      bridge.testMultiWalletBackgroundLockDidFinish = { locked.fulfill() }
+      bridge.willResignActive()
+      NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                      object: nil)
+      bridge.didEnterBackground()
+    }
+    wait(for: [locked], timeout: 8)
+    let allLocksFinished = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !bridge.testMultiWalletBackgroundLockIsPending &&
+        !NativeBridge.shared.testMultiWalletBackgroundLockIsPending }
+    }, evaluatedWith: nil)
+    wait(for: [allLocksFinished], timeout: 8)
+    XCTAssertEqual(vault_passphrase_context_status().kind, 0)
+    releaseCommit.signal()
+    wait(for: [closed], timeout: 8)
+    onMain {
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
+      bridge.didBecomeActive(); coordinator.didBecomeActive()
+    }
+    try unlockFixedSelectedWallet(store)
+    let reopened = expectation(description: "actual hidden context reopens after device-lock callbacks")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); reopened.fulfill() }
+    submitPassphrase(coordinator, first: "public lock fixture", confirmation: "public lock fixture") { _ in }
+    wait(for: [reopened], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
+  }
+
+  func testUnconfirmedHiddenCloseFailuresStillLatchStorageFault() throws {
+    for status: UInt32 in [15, 8, 9] {
+      let sessions = FaultVaultSessions()
+      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
+      let opened = expectation(description: "hidden context before unconfirmed close")
+      beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+      submitPassphrase(coordinator, first: "public failure fixture", confirmation: "public failure fixture") { _ in }
+      wait(for: [opened], timeout: 8)
+      sessions.passphraseCloseCommitOverride = { _ in status }
+      let closed = expectation(description: "unconfirmed close fails closed")
+      onMain { coordinator.closePassphraseContext { result in
+        XCTAssertEqual(result.failure, .storage)
+        closed.fulfill()
+      } }
+      wait(for: [closed], timeout: 8)
+      onMain { XCTAssertTrue(coordinator.hasCleanupFault) }
+    }
   }
 
   func testPassphrasePendingStatusNeverPublishesBaseOrPassphrase() {
@@ -7125,6 +7242,66 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(bridge.requiresPrivacyCover)
     }
     XCTAssertEqual(store.observation().state, .locked)
+  }
+
+  func testProtectedDataReadinessResumesOnlyTheCurrentForegroundAfterRealLock() throws {
+    for availableBeforeLock in [false, true] {
+      for leavesBeforeAvailability in [false, true] {
+        let (store, _, directory) = try actualMultiWalletStore()
+        defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+        let admission = IOSRustAdmission()
+        let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+          testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+          admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+        var available = true
+        onMain { bridge.testProtectedDataAvailable = { available } }
+        let peer = NativeBridgeTestMessenger()
+        let context = try privacyWindow(bridge, peer)
+        defer { onMain { context.close() } }
+        var resumed = 0
+        let observer = NotificationCenter.default.addObserver(forName: NativeBridge.custodyResumed,
+          object: nil, queue: .main) { _ in resumed += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let started = expectation(description: "real native Lock held")
+        let finished = expectation(description: "real native Lock drained")
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        onMain {
+          bridge.testMultiWalletBackgroundLock = {
+            started.fulfill()
+            guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
+            try store.lock()
+          }
+          bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+          available = false
+          bridge.willResignActive()
+          bridge.resetSensitiveState()
+          bridge.didBecomeActive()
+          XCTAssertEqual(resumed, 0)
+          if availableBeforeLock {
+            available = true
+            NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+            XCTAssertEqual(resumed, 0, "Readiness cannot bypass the actual Lock drain")
+          }
+          if leavesBeforeAvailability { bridge.willResignActive() }
+        }
+        wait(for: [started], timeout: 3)
+        release.signal()
+        wait(for: [finished], timeout: 8)
+        onMain {
+          XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+          XCTAssertEqual(resumed, availableBeforeLock && !leavesBeforeAvailability ? 1 : 0)
+          available = true
+          NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+          XCTAssertEqual(resumed, leavesBeforeAvailability ? 0 : 1)
+          if leavesBeforeAvailability { bridge.didBecomeActive() }
+          XCTAssertEqual(resumed, 1)
+          NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+          XCTAssertEqual(resumed, 1, "Duplicate readiness cannot resume or retry entry twice")
+        }
+        XCTAssertEqual(store.observation().state, .locked, "OS unlock never opens a wallet")
+      }
+    }
   }
 
   func testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations() throws {

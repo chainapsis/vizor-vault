@@ -56,6 +56,8 @@ final class NativeFailureInfo {
     'vault_custody_corrupt' => NativeFailureKind.custodyCorrupt,
     'invalid_vault_inventory' => NativeFailureKind.invalidInventory,
     'vault_unavailable' => NativeFailureKind.unavailable,
+    'vault_context_changed' ||
+    'context_changed' => NativeFailureKind.unavailable,
     'invalid_argument' ||
     'vault_native' ||
     'vault_already_exists' ||

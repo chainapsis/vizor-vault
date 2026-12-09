@@ -66,7 +66,7 @@ final class WalletContextCall {
         !reply.containsKey('context') ||
         WalletContextIdentity.parse(reply['context']) != expected ||
         current() != expected) {
-      throw const NativeFailure('vault_cancelled');
+      throw const NativeFailure('vault_context_changed');
     }
     return Map<String, dynamic>.from(reply)..remove('context');
   }

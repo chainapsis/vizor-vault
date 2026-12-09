@@ -1164,15 +1164,6 @@ class StorageScreen extends StatelessWidget {
       title: problem.title,
       detail: problem.description,
       actions: [
-        if (controller.inventory?.recoveryEligible == true)
-          VaultListRow(
-            label: ShellCopy.viewRecoveryWords,
-            semanticsIdentifier: VaultSemanticIds.phraseEntry,
-            showChevron: controller.canViewRecoveryWords,
-            onTap: controller.canViewRecoveryWords
-                ? controller.openPhraseView
-                : null,
-          ),
         if (support != null)
           VaultListRow(
             label: ScreenCopy.detailsForSupport,

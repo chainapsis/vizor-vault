@@ -150,6 +150,7 @@ enum ClosingKind {
     ContextCancel,
     ContextClose,
     FullInvalidation,
+    WalletLockClose,
 }
 
 #[derive(Default)]
@@ -169,6 +170,7 @@ pub(super) struct ViewingOwner {
     pending_hidden: Option<PendingHiddenContext>,
     active_hidden: Option<ActiveHiddenContext>,
     closing_hidden: Option<ClosingHiddenContext>,
+    locked_hidden_close: Option<(u64, Zeroizing<[u8; HANDLE_BYTES]>)>,
     export_worker_claims: usize,
     pub(super) round: round_api::RoundRuntime,
 }
@@ -681,10 +683,10 @@ pub(super) fn selected_authorization_is_current(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
     crate::wallet_api::invalidate_pending();
-    invalidate_viewing(None)
+    invalidate_viewing(None, false)
 }
 
-fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
+fn invalidate_viewing(switch_epoch: Option<u64>, wallet_lock: bool) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
         return VaultNativeStatus::Internal;
@@ -693,6 +695,9 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = healthy_lock()?;
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
+        if !wallet_lock {
+            owner.locked_hidden_close = None;
+        }
         if let Some(epoch) = switch_epoch {
             if !owner.wallet_transition || owner.wallet_epoch != epoch {
                 return Err(VaultNativeStatus::ViewingStale);
@@ -732,16 +737,33 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
         }
         if let Some(active) = owner.active_hidden.take() {
             owner.closing_hidden = Some(ClosingHiddenContext {
-                token: Zeroizing::new([0; HANDLE_BYTES]),
+                token: if wallet_lock {
+                    active.token
+                } else {
+                    Zeroizing::new([0; HANDLE_BYTES])
+                },
                 authorization: Some(active.authorization),
                 identity: Some(active.identity),
-                kind: ClosingKind::FullInvalidation,
+                kind: if wallet_lock {
+                    ClosingKind::WalletLockClose
+                } else {
+                    ClosingKind::FullInvalidation
+                },
                 round_closing: None,
             });
         }
         if let Some(closing) = owner.closing_hidden.as_mut() {
-            closing.token.zeroize();
-            closing.kind = ClosingKind::FullInvalidation;
+            if wallet_lock
+                && matches!(
+                    closing.kind,
+                    ClosingKind::ContextClose | ClosingKind::WalletLockClose
+                )
+            {
+                closing.kind = ClosingKind::WalletLockClose;
+            } else {
+                closing.token.zeroize();
+                closing.kind = ClosingKind::FullInvalidation;
+            }
         }
         if changed {
             owner.generation = owner.generation.wrapping_add(1);
@@ -784,7 +806,13 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
         {
             return Ok(VaultNativeStatus::Pending);
         }
-        owner.closing_hidden = None;
+        if let Some(closing) = owner.closing_hidden.take()
+            && closing.kind == ClosingKind::WalletLockClose
+        {
+            // Only a completed command-6 Lock confirms this exact close. The
+            // generation makes its acknowledgement unusable by a successor.
+            owner.locked_hidden_close = Some((owner.generation, closing.token));
+        }
         Ok(VaultNativeStatus::Ok)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))

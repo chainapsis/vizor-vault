@@ -313,6 +313,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self?.autoLock.admitsProtectedWork() == true
   })
   private var protectedDataObserver: NSObjectProtocol?
+  private var protectedDataAvailableObserver: NSObjectProtocol?
   private var wordCoverObserver: NSObjectProtocol?
   private var wordCoverReason: String?
   private var wordDisplayCleanupFault = false
@@ -821,7 +822,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if multiWalletBackgroundLockPending { return .lockUnconfirmed }
     if multiWalletCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
       passphraseAdmission.hasFault || vault.hasCleanupFault { return .unavailable }
-    if privacyWindow == nil || custodyUnavailable || credentialOperations.operationID != nil || walletPasscodeChange != nil || setupFlow?.isTerminal == false ||
+    if !protectedDataAvailable || privacyWindow == nil || custodyUnavailable || credentialOperations.operationID != nil || walletPasscodeChange != nil || setupFlow?.isTerminal == false ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable ||
       hasAccountReveal || signingRounds.hasOwner { return lastPrivacyState }
     switch readEntrySelectionFence() {
@@ -920,6 +921,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   deinit {
     if let protectedDataObserver { NotificationCenter.default.removeObserver(protectedDataObserver) }
+    if let protectedDataAvailableObserver { NotificationCenter.default.removeObserver(protectedDataAvailableObserver) }
     if let wordCoverObserver { NotificationCenter.default.removeObserver(wordCoverObserver) }
   }
 
@@ -938,6 +940,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       object: nil, queue: .main) { [weak self] _ in
         self?.installCredentialCover()
         self?.autoLock.lockImmediately()
+      }
+    protectedDataAvailableObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+      object: nil, queue: .main) { [weak self] _ in
+        self?.resumeCustodyIfReady()
       }
   }
 
@@ -1843,10 +1850,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               if skipPlate && self.lifecycleGate.foregroundActive && !self.privacyCover.requiresCover {
                 self.privacyCover.observeOperationSettlement()
               } else { self.privacyCover.require(republish: true) }
-              let resume = self.multiWalletForegroundResumePending &&
-                self.lifecycleGate.ticketIfActive() != nil
-              self.multiWalletForegroundResumePending = false
-              if resume { self.resumeCustodyAfterBackgroundLock() }
+              self.resumeCustodyIfReady()
               finish(["version": 1, "status": "locked"])
             }
           } catch IOSVaultFailure.busy where IOSMonotonicClock.now() < deadline {
@@ -1897,10 +1901,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             self.autoLock.didLock()
             self.multiWalletBackgroundLockFailed = false
             self.privacyCover.require(republish: true)
-            let resume = self.multiWalletForegroundResumePending &&
-              self.lifecycleGate.ticketIfActive() != nil
-            self.multiWalletForegroundResumePending = false
-            if resume { self.resumeCustodyAfterBackgroundLock() }
+            self.resumeCustodyIfReady()
             self.notifyPrivacyCoverMayBeRemovedIfSafe()
             #if DEBUG
             self.testMultiWalletBackgroundLockDidFinish?()
@@ -2797,11 +2798,20 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycleGate.didBecomeActive()
     credentialOperations.resume()
     recoveryPresenter?.resume()
-    guard !multiWalletBackgroundLockPending, !autoLock.requiresCover else {
-      multiWalletForegroundResumePending = true
-      startMultiWalletBackgroundLockAttemptIfIdle()
-      return
-    }
+    multiWalletForegroundResumePending = true
+    startMultiWalletBackgroundLockAttemptIfIdle()
+    resumeCustodyIfReady()
+  }
+
+  private func resumeCustodyIfReady() {
+    precondition(Thread.isMainThread)
+    // Foreground can precede protected-data readiness or the Rust Lock drain.
+    // Retain this foreground's wake-up until both are ready. Inactivity clears
+    // it, so a late OS notification cannot reopen a retired foreground.
+    guard multiWalletForegroundResumePending,
+          !multiWalletBackgroundLockPending, !autoLock.requiresCover,
+          lifecycleGate.ticketIfActive() != nil else { return }
+    multiWalletForegroundResumePending = false
     resumeCustodyAfterBackgroundLock()
   }
 
@@ -2972,7 +2982,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               "generation": fields?.removeValue(forKey: "contextGeneration") as Any]),
             Self.walletContextStarts.contains(incoming.method) ||
               (walletDataContext?.id == contextID && walletDataContext?.context == context) else {
-        result(Self.flutterError(code: "vault_cancelled", message: "Wallet context changed.")); return
+        result(Self.flutterError(code: vault.hasCleanupFault ? "vault_storage" : "vault_cancelled", message: "Wallet context changed.")); return
       }
     }
     let call = contextual ? FlutterMethodCall(methodName: incoming.method, arguments: fields) : incoming
@@ -2982,7 +2992,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         guard let self else { return }
         if value is FlutterError || value as AnyObject === FlutterMethodNotImplemented as AnyObject { reply(value); return }
         guard self.vault.walletContext() == context else {
-          reply(Self.flutterError(code: "vault_cancelled", message: "Wallet context changed.")); return
+          reply(Self.flutterError(code: self.vault.hasCleanupFault ? "vault_storage" : "vault_context_changed", message: "Wallet context changed.")); return
         }
         if Self.walletContextStarts.contains(call.method), let contextID { self.walletDataContext = (contextID, context) }
         else if call.method == "acknowledgeSigningScanHidden", let contextID,
