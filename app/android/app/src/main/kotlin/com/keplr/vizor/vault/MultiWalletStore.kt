@@ -1594,7 +1594,7 @@ internal class AndroidMultiWalletStore(
             wallet: WalletNativeClient,
         ): AndroidVaultInventory = try {
             gate.acquireObservation().use {
-                inspectInventory(files, keys, wallet, allowPendingSetup = true)
+                inspectInventory(files, keys, wallet)
             }
         } catch (_: Exception) {
             AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
@@ -1607,7 +1607,7 @@ internal class AndroidMultiWalletStore(
             wallet: WalletNativeClient,
         ): AndroidVaultInventory = try {
             owner.acquireUse().use {
-                inspectInventory(files, keys, wallet, allowPendingSetup = false)
+                inspectInventory(files, keys, wallet)
             }
         } catch (_: Exception) {
             AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
@@ -1626,14 +1626,13 @@ internal class AndroidMultiWalletStore(
             files: AndroidWalletFiles,
             keys: MultiWalletRootKeys,
             wallet: WalletNativeClient,
-            allowPendingSetup: Boolean,
         ): AndroidVaultInventory {
             return try {
                 files.removeAbandonedTemporaries()
                 val root = files.rootRecord()
                 if (root == null) {
                     val pending = files.pendingRootPreparation()
-                    if (!pending || !allowPendingSetup) keys.requireAbsent()
+                    if (!pending) keys.requireAbsent()
                     else if (keys.contains()) requirePendingSetupKey(keys)
                     return AndroidVaultInventory(VaultInventoryState.EMPTY)
                 }
