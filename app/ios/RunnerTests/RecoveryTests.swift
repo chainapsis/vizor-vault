@@ -209,8 +209,12 @@ final class RecoveryFaultNative: IOSRecoveryNative {
   private var generation: UInt64 = 0
   func dictionary() -> VaultNativeFinishResult { direct.dictionary() }
   func create() -> VaultNativeLeaseResult { creates += 1; return direct.create() }
+  var restoreStatus: UInt32?
+  private(set) var restoreInput: UnsafeRawBufferPointer?
   func restore(_ bytes: UnsafeRawBufferPointer) -> VaultNativeLeaseResult {
-    zeroRestoreToken ? VaultNativeLeaseResult(status: 0, lease: VaultNativeToken()) : direct.restore(bytes)
+    restoreInput = bytes
+    if let restoreStatus { return VaultNativeLeaseResult(status: restoreStatus, lease: VaultNativeToken()) }
+    return zeroRestoreToken ? VaultNativeLeaseResult(status: 0, lease: VaultNativeToken()) : direct.restore(bytes)
   }
   func words(_ token: VaultNativeToken) -> VaultNativeFinishResult {
     failWords ? VaultNativeFinishResult(status: 9, response: VaultMobileBuffer(data: nil, len: 0)) : publicWords(direct.words(token))
@@ -306,6 +310,32 @@ final class RecoveryTests: XCTestCase {
       else { value["method"] = "pin"; value["useBiometrics"] = false }
     }
     return IOSSetupFlowRequest.parse(command, value)!
+  }
+
+  func testFlutterRestoreErasesIndicesOnEveryNonChecksumFailure() throws {
+    var submitted = [UInt8](repeating: 0, count: 48)
+    for position in 0..<24 { submitted[position * 2 + 1] = UInt8(position) }
+    let failures: [(UInt32, IOSVaultFailure)] = [(4, .busy), (5, .expired), (7, .unavailable), (9, .native)]
+    for (status, expected) in failures {
+      let native = RecoveryFaultNative(); native.restoreStatus = status
+      let session = try IOSRecoverySession(mode: .restore, native: native)
+      defer { _ = session.close() }
+      XCTAssertThrowsError(try submitted.withUnsafeBufferPointer { try session.adoptRestoreIndices($0) }) {
+        XCTAssertEqual($0 as? IOSVaultFailure, expected)
+      }
+      XCTAssertTrue(try XCTUnwrap(native.restoreInput).allSatisfy { $0 == 0 })
+      XCTAssertEqual(session.selectedCount, 0)
+      XCTAssertFalse(session.readyForConfirmation)
+    }
+    let native = RecoveryFaultNative(); native.restoreStatus = 1
+    let session = try IOSRecoverySession(mode: .restore, native: native)
+    defer { _ = session.close() }
+    XCTAssertThrowsError(try submitted.withUnsafeBufferPointer { try session.adoptRestoreIndices($0) }) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
+    }
+    XCTAssertTrue(session.readyForConfirmation)
+    try session.restartRestore()
+    XCTAssertTrue(try XCTUnwrap(native.restoreInput).allSatisfy { $0 == 0 })
   }
 
   func testQuizOptionsPacketUsesTheExactPublishedNativeLayout() throws {
