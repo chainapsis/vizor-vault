@@ -331,6 +331,7 @@ class _VaultBodyRevealState extends State<VaultBodyReveal>
     value: 1,
   );
   bool get _allowed =>
+      VaultRevealScope.enabledOf(context) &&
       !VaultMotion.reduced(context) &&
       (WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/motion/credential_page_motion.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/screens/pending_unlock_screen.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
@@ -65,6 +66,13 @@ void main() {
           addTearDown(tester.view.resetDevicePixelRatio);
           final native = CredentialOperationActor();
           final credentials = CredentialRouteController(native);
+          final privacy = PrivacyCoverController(
+            native,
+            clearInput: credentials.clearForPrivacy,
+          );
+          const tuple = PrivacyCover(1, 1, PrivacyState.open);
+          native.covers.add(tuple);
+          await privacy.acknowledgeFrame(tuple);
           final admission = Completer<CredentialStep>();
           final operation = '1'.padLeft(64, '0');
           final pending = credentials.run(
@@ -75,12 +83,26 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               theme: buildAppTheme(brightness).copyWith(platform: platform),
-              home: CredentialRoutePresenter(
-                credentials: credentials,
-                child: const PendingUnlockScreen(),
+              home: ListenableBuilder(
+                listenable: credentials,
+                builder: (_, _) => AppPrivacyHost(
+                  privacy: privacy,
+                  lockFailure: false,
+                  preparingExplicitLock: !credentials.hasOpaquePresentation,
+                  child: CredentialRoutePresenter(
+                    credentials: credentials,
+                    child: const Scaffold(),
+                  ),
+                ),
               ),
             ),
           );
+          await tester.pump(const Duration(milliseconds: 64));
+          final enteringOpacity = tester
+              .widget<CredentialPagePose>(find.byType(CredentialPagePose).first)
+              .opacity
+              .value;
+          expect(enteringOpacity, inExclusiveRange(0.0, .2));
           final dots = tester.getRect(find.byType(VaultPinDots));
           final keypad = tester.getRect(find.byType(VaultPinKeypad));
           expect(find.byType(CredentialRouteForm), findsNothing);
@@ -93,6 +115,16 @@ void main() {
           admission.complete(native.need(operation));
           await tester.pump();
           expect(find.byType(CredentialRouteForm), findsOneWidget);
+          expect(
+            tester
+                .widget<CredentialPagePose>(
+                  find.byType(CredentialPagePose).first,
+                )
+                .opacity
+                .value,
+            enteringOpacity,
+            reason: 'Native admission continues the public Lock clock instead of restarting it.',
+          );
           expect(tester.getRect(find.byType(VaultPinDots).last), dots);
           expect(tester.getRect(find.byType(VaultPinKeypad).last), keypad);
           expect(
@@ -105,6 +137,7 @@ void main() {
           await pending;
           await tester.pumpWidget(const SizedBox.shrink());
           credentials.dispose();
+          privacy.dispose();
           await native.dispose();
         },
       );

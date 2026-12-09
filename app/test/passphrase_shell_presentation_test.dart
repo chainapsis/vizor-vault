@@ -24,6 +24,7 @@ import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
 import 'package:vizor_vault/features/wallet/screens/extra_word_screen.dart';
 import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
@@ -231,11 +232,17 @@ void main() {
     passphrase.onContext = () => observed.future;
     final closing = app.closePassphraseWallet();
     await tester.pump();
+    final settingsReveal = find.ancestor(
+      of: find.bySemanticsIdentifier(VaultSemanticIds.screenSettings),
+      matching: find.byType(VaultBodyReveal),
+    );
+    expect(settingsReveal, findsNothing);
     expect(app.hasViewingContext, isFalse);
     expect(find.text('Hidden vault'), findsOneWidget);
     expect(find.text('Close hidden vault'), findsOneWidget);
     expect(find.byType(WalletEntryPublicScreen), findsNothing);
-    expect(find.text('Daily spending'), findsNothing);
+    // This is the existing confirmed base profile, never hidden account data.
+    expect(find.text('Daily spending'), findsOneWidget);
     closed.complete();
     await tester.pump();
     expect(find.text('Hidden vault'), findsOneWidget);
@@ -252,6 +259,12 @@ void main() {
     expect(find.text('Daily spending'), findsOneWidget);
     expect(app.busy, isFalse);
     expect(tester.takeException(), isNull);
+  });
+
+  test('credential context labels the selected hidden vault', () async {
+    expect(app.credentialContext(CredentialFlow.account).hiddenVault, isFalse);
+    await app.openPassphraseWallet();
+    expect(app.credentialContext(CredentialFlow.account).hiddenVault, isTrue);
   });
 
   testWidgets('compact hidden wallet header remains clear of the dial', (

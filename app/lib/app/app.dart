@@ -291,6 +291,14 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
               shouldReset: () => _appController.stage == AppStage.welcome,
               builder: (context) => CredentialRoutePresenter(
                 credentials: _credentials,
+                destinationIdentity: (
+                  _appController.walletPresentationEpoch,
+                  _appController.stage,
+                  _appController.section,
+                  _appController.requests.phase,
+                  _appController.accountDisplay,
+                  _appController.setupFlow.publicFrame,
+                ),
                 child: child!,
               ),
             ),

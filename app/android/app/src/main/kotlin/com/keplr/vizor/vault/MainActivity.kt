@@ -437,7 +437,7 @@ open class MainActivity : FlutterActivity() {
                 } else if (clean) {
                     walletLockDraining.set(false)
                     AndroidViewingBootstrapState.removed()
-                    if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeLockSettlement()
+                    if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(AppPrivacyState.LOCKED)
                     else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                     result.success(mapOf("version" to 1, "status" to "locked"))
                 } else {
@@ -531,11 +531,8 @@ open class MainActivity : FlutterActivity() {
         { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.RECEIVE_ADDRESS) } },
         { handle -> rustAdmission.transition { cameraAdmissions.clearHandle(handle)?.invoke() } },
         { handle -> rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
-        { id ->
-            addressPrivacyId = id
-            coverReviewDisplay()
-            accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "addressScan", "id" to id))
-        },
+        { id, userCancelled -> addressPrivacyId = id; revokeScan("addressScan", id, userCancelled) },
+        { coverReviewDisplay() },
         NativeBridge::signerNetwork,
     ) }
     private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
@@ -582,11 +579,11 @@ open class MainActivity : FlutterActivity() {
             override fun cameraStopped(id: String, handle: String) = rustAdmission.transition {
                 sharedSpends.ownsUnifiedRound(id, handle) && sharedSpends.cameraStopped(handle)
             }
-            override fun cancel(id: String, selection: String, handle: String?, completion: (Result<Unit>) -> Unit) {
+            override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit) {
                 if (handle == null || !current(id, selection, handle)) { completion(Result.success(Unit)); return }
                 if (selection == "request") {
                     sharedSpends.terminateRound(id) { completion(it.map { Unit }) }
-                } else addressScans.cancelAndDrain(id, completion)
+                } else addressScans.cancelAndDrain(id, userCancelled, completion)
             }
             override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
                 if (selection == "request") completion(Result.success(Unit))
@@ -606,11 +603,8 @@ open class MainActivity : FlutterActivity() {
             scope.kind = if (selection == "request") ScopeKind.SHARED_SPEND else ScopeKind.ADDRESS
         } },
         { value -> accountChannel?.invokeMethod("unifiedScanEvent", value) },
-        { id ->
-            unifiedPrivacyId = id
-            coverReviewDisplay()
-            accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "unifiedScan", "id" to id))
-        },
+        { id, userCancelled -> unifiedPrivacyId = id; revokeScan("unifiedScan", id, userCancelled) },
+        { coverReviewDisplay() },
         { id, verified ->
             nativeScope?.takeIf { it.id == id }?.let { scope -> finishScope(scope, verified) { clearUnifiedPrivacy(id) } }
         },
@@ -1180,7 +1174,7 @@ open class MainActivity : FlutterActivity() {
             val scope = nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }
             if (scope == null) { result.success(mapOf("version" to 1, "status" to "absent")); return true }
             val owned = addressScans.hasOwner
-            joinCaptureCancellation(id, null, { _, done -> addressScans.cancelAndDrain(id) { done(it.map { owned }) } }) { cleanup ->
+            joinCaptureCancellation(id, null, { _, done -> addressScans.cancelAndDrain(id, userCancelled = true) { done(it.map { owned }) } }) { cleanup ->
                 cleanup.fold({ result.success(mapOf("version" to 1, "status" to if (it) "revoked" else "absent")) },
                     { result.error("vault_storage", "Private address closure was not confirmed.", null) })
             }
@@ -1399,7 +1393,7 @@ open class MainActivity : FlutterActivity() {
                                 val deliveredCurrent = current()
                                 if (lockConfirmed) {
                                     AndroidViewingBootstrapState.removed()
-                                    if (painted && transfer.isSuccess && deliveredCurrent && !appPrivacyCover.held) appPrivacyCover.observeLockSettlement()
+                                    if (painted && transfer.isSuccess && deliveredCurrent && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(AppPrivacyState.LOCKED)
                                     else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                                 } else {
                                     if (owner.isCurrent) owner.block()
@@ -2850,13 +2844,16 @@ open class MainActivity : FlutterActivity() {
 
     private fun coverAccountDisplay() {
         accountObservation?.close()
-        frozenPreview.clearAll()
-        appPrivacyCover.protectForOsTransition()
+        coverReviewDisplay()
     }
 
-    private fun coverReviewDisplay() {
+    private fun coverReviewDisplay(userCancelled: Boolean = false) {
         frozenPreview.clearAll()
-        appPrivacyCover.protectForOsTransition()
+        if (!userCancelled || !isForeground || !screenIsInteractive() || appPrivacyCover.held) appPrivacyCover.protectForOsTransition()
+    }
+    private fun revokeScan(kind: String, id: String, userCancelled: Boolean) {
+        coverReviewDisplay(userCancelled)
+        accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to kind, "id" to id))
     }
 
     private fun expireAccountDisplay(id: String, deadline: Long) {
@@ -3943,7 +3940,7 @@ open class MainActivity : FlutterActivity() {
                 launchInventoryObserved = true
                 when (nativeEntry.first) {
                     VaultInspectContract.NativeEntry.OPENED -> {
-                        appPrivacyCover.nativeState(AppPrivacyState.OPEN)
+                        appPrivacyCover.observeOperationSettlement(AppPrivacyState.OPEN)
                         result.success(VaultInspectContract.opened(inventory))
                         return@runOnUiThread
                     }

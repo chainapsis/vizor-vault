@@ -99,6 +99,7 @@ void main() {
         };
         expect(first, hasLength(ios ? 3 : 5));
         expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text('Checking…'), findsNWidgets(ios ? 3 : 5));
         expect(
           tester
               .widgetList<StatusRow>(find.byType(StatusRow))
@@ -153,9 +154,12 @@ void main() {
           await tester.pump(const Duration(milliseconds: 283));
           expect(find.byType(CircularProgressIndicator), findsNothing);
           await tester.pump(const Duration(milliseconds: 1));
+          expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(
-            find.byType(CircularProgressIndicator),
-            findsNWidgets(ios ? 3 : 5),
+            tester
+                .widgetList<StatusRow>(find.byType(StatusRow))
+                .every((row) => row.state == CheckState.pending),
+            isTrue,
           );
           await tester.pump(const Duration(milliseconds: 1200));
         } else if (ios) {

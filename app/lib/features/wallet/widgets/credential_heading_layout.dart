@@ -34,6 +34,38 @@ class CredentialSigningHeading extends StatelessWidget {
   final double availableWidth;
   final bool error;
 
+  /// Public copy geometry shared with the form's final-keyboard fit budget.
+  static double heightFor(
+    BuildContext context, {
+    required String instruction,
+    required String headline,
+    required String? amountDisplay,
+    required double availableWidth,
+  }) {
+    double height(String text, TextStyle style, [double? width]) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: width ?? availableWidth);
+      final result = painter.height;
+      painter.dispose();
+      return result;
+    }
+
+    final title = context.type.title;
+    final scrolling =
+        amountDisplay != null &&
+        _textWidth(context, amountDisplay, title) > availableWidth;
+    return height(instruction, context.type.titleSmall) +
+        10 +
+        (scrolling
+            ? height('To sign', title) +
+                  height(amountDisplay, title, double.infinity) +
+                  10
+            : height(headline, title));
+  }
+
   @override
   Widget build(BuildContext context) {
     final style = context.type.title.copyWith(color: context.colors.ink);

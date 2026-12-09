@@ -38,7 +38,6 @@ void main() {
               name: 'Patient Guardian',
               avatar: const SizedBox.square(dimension: 40),
               animateEntrance: false,
-              autoShowWarning: false,
               onSettings: () {},
               onScan: blocked ? null : () {},
               onConnect: blocked ? null : () {},

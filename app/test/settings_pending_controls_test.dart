@@ -425,7 +425,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 16));
           expect(mutations, 1);
           expect(find.text('Unlock method'), findsOneWidget);
-          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(find.byType(CircularProgressIndicator), findsNothing);
 
           osReply.complete();
           await tester.pump(const Duration(milliseconds: 16));
@@ -504,10 +504,7 @@ void main() {
             if (elapsed == 16 || elapsed == 288) {
               expect(await _pixels(tester, boundary), orderedEquals(idle));
             }
-            expect(
-              find.byType(CircularProgressIndicator),
-              elapsed < 300 ? findsNothing : findsOneWidget,
-            );
+            expect(find.byType(CircularProgressIndicator), findsNothing);
           }
           await tester.tap(toggle, warnIfMissed: false);
           await tester.tap(back);

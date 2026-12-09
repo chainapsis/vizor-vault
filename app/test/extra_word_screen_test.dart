@@ -261,7 +261,8 @@ void main() {
               .every((field) => field.obscuredLength == 0),
           isTrue,
         );
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text('Opening…'), findsOneWidget);
       }
       await tester.pumpWidget(const SizedBox.shrink());
     });

@@ -692,7 +692,7 @@ class AppController extends ChangeNotifier {
   _PreparationSettingsVisit? _preparationSettingsVisit;
   bool get _preservesPreparationSettings =>
       _preparationSettingsVisit?.route == _state.stamp &&
-      stage == AppStage.checklist &&
+      const {AppStage.checklist, AppStage.protection}.contains(stage) &&
       !_setupIntroductionPending &&
       inventory?.state == VaultState.empty &&
       _privateOwner.isIdle &&
@@ -707,7 +707,12 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> openPreparationSettings(Future<bool> Function() open) async {
-    if (_disposed || !_active || busy || stage != AppStage.checklist) return;
+    if (_disposed ||
+        !_active ||
+        busy ||
+        !const {AppStage.checklist, AppStage.protection}.contains(stage)) {
+      return;
+    }
     final visit =
         !busy &&
             inventory?.state == VaultState.empty &&
@@ -847,6 +852,7 @@ class AppController extends ChangeNotifier {
         : const CredentialSigningHeader.request();
     return CredentialContext(
       flow,
+      hiddenVault: hasPassphraseWallet,
       vault: number == null || !hasViewingContext
           ? null
           : CredentialVaultLabel(
