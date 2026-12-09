@@ -20,6 +20,65 @@ import 'support/vault_icon_finders.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('support link keeps its action gap at text scale $scale', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(320, 740),
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 272,
+                  child: VaultSupportActions(
+                    details: const Text('Public diagnostic'),
+                    actions: [
+                      VaultButton(
+                        key: const ValueKey('support-first-action'),
+                        label: 'Continue',
+                        onPressed: () {},
+                      ),
+                      VaultButton(label: 'Close', onPressed: () {}),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final link = find.descendant(
+        of: find.byType(VaultSupportDetails),
+        matching: find.byType(TextButton),
+      );
+      final action = find.byKey(const ValueKey('support-first-action'));
+      expect(tester.getTopLeft(action).dy - tester.getBottomLeft(link).dy, 16);
+      expect(tester.getCenter(link).dx, tester.getCenter(action).dx);
+      expect(
+        find.descendant(
+          of: find.byType(VaultSupportDetails),
+          matching: find.byType(VaultSurface),
+        ),
+        findsNothing,
+      );
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.text('Public diagnostic'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('vault-sheet-close-circle')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('secondary and primary actions share the 56px minimum', (
     tester,
   ) async {

@@ -1165,40 +1165,35 @@ class StorageScreen extends StatelessWidget {
       title: problem.title,
       detail: problem.description,
       actions: [
-        if (support != null)
-          VaultListRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            onTap: () => showVaultDetailsSheet<void>(
-              context,
-              title: ScreenCopy.detailsForSupport,
-              child: support,
+        VaultSupportActions(
+          details: support,
+          actions: [
+            foundation.VaultButton(
+              key: const ValueKey('storage-primary-action-dock'),
+              label: recoveryPrimary
+                  ? ShellCopy.reviewRecoverySteps
+                  : ShellCopy.checkAgain,
+              identifier: recoveryPrimary
+                  ? VaultSemanticIds.recoverySteps
+                  : VaultSemanticIds.settingsRecheck,
+              onPressed: recoveryPrimary
+                  ? controller.canOpenRecoveryGuide
+                        ? controller.openRecoveryGuide
+                        : null
+                  : controller.busy
+                  ? null
+                  : controller.inspectStorage,
             ),
-          ),
-        foundation.VaultButton(
-          key: const ValueKey('storage-primary-action-dock'),
-          label: recoveryPrimary
-              ? ShellCopy.reviewRecoverySteps
-              : ShellCopy.checkAgain,
-          identifier: recoveryPrimary
-              ? VaultSemanticIds.recoverySteps
-              : VaultSemanticIds.settingsRecheck,
-          onPressed: recoveryPrimary
-              ? controller.canOpenRecoveryGuide
+            if (!recoveryPrimary)
+              foundation.VaultButton.plain(
+                label: ShellCopy.reviewRecoverySteps,
+                identifier: VaultSemanticIds.recoverySteps,
+                onPressed: controller.canOpenRecoveryGuide
                     ? controller.openRecoveryGuide
-                    : null
-              : controller.busy
-              ? null
-              : controller.inspectStorage,
+                    : null,
+              ),
+          ],
         ),
-        if (!recoveryPrimary)
-          foundation.VaultButton.plain(
-            label: ShellCopy.reviewRecoverySteps,
-            identifier: VaultSemanticIds.recoverySteps,
-            onPressed: controller.canOpenRecoveryGuide
-                ? controller.openRecoveryGuide
-                : null,
-          ),
       ],
     );
   }
@@ -1389,31 +1384,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _showAttentionSupport(
-    BuildContext context,
-    String code,
-    _HomeAttentionRoutes routes,
-  ) async {
-    try {
-      await showVaultSheet<void>(
-        context,
-        builder: (context, onClose) {
-          routes.support = ModalRoute.of(context);
-          return VaultSheetContents(
-            title: ShellCopy.detailsForSupport,
-            onClose: onClose,
-            child: ResultSupportContents(
-              support: Text(ShellCopy.supportCode(code)),
-              onClose: onClose,
-            ),
-          );
-        },
-      );
-    } finally {
-      routes.support = null;
-    }
-  }
-
   void _scheduleAttention(HomeAttention? attention) {
     if (attention == null ||
         _attentionScheduled ||
@@ -1492,14 +1462,6 @@ class _HomeScreenState extends State<HomeScreen> {
             close: close,
             closeIdentifier: VaultSemanticIds.actionClose,
             homeIdentifier: VaultSemanticIds.actionCloseRequest,
-            onOpenSupport: switch (attention.supportCode) {
-              final code? => () {
-                if (route.isCurrent) {
-                  unawaited(_showAttentionSupport(pageContext, code, routes));
-                }
-              },
-              null => null,
-            },
             onPrimary: switch (refusal.action) {
               RefusalAction.update || null => null,
               _ => act,
@@ -1545,11 +1507,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             ControllerMessageCode
                                 .unifiedScanSigningRequest) ...[
                       const SizedBox(height: 16),
-                      _HomeGuidanceAction(
-                        label: ShellCopy.detailsForSupport,
-                        identifier: VaultSemanticIds.reviewSupportDetails,
-                        onTap: () =>
-                            _showAttentionSupport(sheetContext, code, routes),
+                      VaultSupportDetails(
+                        details: Text(ShellCopy.supportCode(code)),
+                        onRouteChanged: (route) => routes.support = route,
                       ),
                     ],
                     if (attention.appMessage ==

@@ -20,7 +20,6 @@ import 'scan_permission_page.dart';
 import '../../../core/design/motion/scan_card_transition.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
-import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/warn_mark.dart';
@@ -158,21 +157,18 @@ class SharedScanPresentation extends StatelessWidget {
                   subtitle: requestViewfinder
                       ? ScreenCopy.cameraSettingsGuidance
                       : message,
-                  content: [
-                    if (permissionSupport case final support?)
-                      VaultDetailsRow(
-                        label: ScreenCopy.detailsForSupport,
-                        semanticsIdentifier:
-                            VaultSemanticIds.reviewSupportDetails,
-                        child: support,
-                      ),
-                  ],
+                  content: const [],
                   actions: [
-                    ?bottomNavigationBar,
-                    foundation.VaultButton.plain(
-                      label: ScreenCopy.backToHomeAfterScan,
-                      identifier: cancelIdentifier,
-                      onPressed: cancelEnabled ? onCancel : null,
+                    VaultSupportActions(
+                      details: permissionSupport,
+                      actions: [
+                        ?bottomNavigationBar,
+                        foundation.VaultButton.plain(
+                          label: ScreenCopy.backToHomeAfterScan,
+                          identifier: cancelIdentifier,
+                          onPressed: cancelEnabled ? onCancel : null,
+                        ),
+                      ],
                     ),
                   ],
                 )
@@ -1310,30 +1306,13 @@ class _PermissionCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (actions case final actions?) ...[
+                            if (actions != null || support != null) ...[
                               const SizedBox(height: 16),
-                              actions,
-                            ],
-                            if (support case final support?)
-                              VaultIdentifiedSemantics(
-                                identifier:
-                                    VaultSemanticIds.reviewSupportDetails,
-                                child: TextButton(
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: context.secondaryText,
-                                    textStyle: VaultType.action,
-                                  ),
-                                  onPressed: () => showVaultDetailsSheet<void>(
-                                    context,
-                                    title: ScreenCopy.detailsForSupport,
-                                    child: support,
-                                  ),
-                                  child: const Text(
-                                    ScreenCopy.detailsForSupport,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
+                              VaultSupportActions(
+                                details: support,
+                                actions: [?actions],
                               ),
+                            ],
                           ],
                         ),
                       ),

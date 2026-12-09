@@ -156,62 +156,41 @@ void main() {
   };
 
   for (final code in {...explained, ...otherRefusals}) {
-    for (final supportRoute in [false, true, null]) {
-      testWidgets('${code.name} result with support route=$supportRoute', (
-        tester,
-      ) async {
+    for (final inline in [false, true]) {
+      testWidgets('${code.name} result inline=$inline', (tester) async {
         final presentation = requestRefusalPresentation(
           ControllerMessage(code),
           ios: false,
         )!;
+        final page = RequestRefusalPage(
+          presentation: presentation,
+          detail: presentation.detail,
+          close: () {},
+          closeIdentifier: 'test.close',
+          homeIdentifier: 'test.home',
+        );
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(Brightness.light),
-            home: RequestRefusalPage(
-              presentation: presentation,
-              detail: presentation.detail,
-              close: () {},
-              closeIdentifier: 'test.close',
-              homeIdentifier: 'test.home',
-              onOpenSupport: supportRoute == true ? () {} : null,
-              support: supportRoute == false
-                  ? const Text('Code: synthetic')
-                  : null,
-            ),
+            home: inline ? VaultInlineDetails(child: page) : page,
           ),
         );
         await tester.pumpAndSettle();
         expect(
-          find.text(ScreenCopy.detailsForSupport),
-          code == ControllerMessageCode.signingNetworkUnverified &&
-                  supportRoute != null
-              ? findsOneWidget
-              : findsNothing,
+          find.byType(inline ? StepScaffold : ResultScaffold),
+          findsOneWidget,
         );
-        expect(find.byType(ResultScaffold), findsOneWidget);
-        if (code == ControllerMessageCode.signingNetworkUnverified &&
-            supportRoute != null) {
-          final support = find.text(ScreenCopy.detailsForSupport);
-          expect(
-            find.ancestor(of: support, matching: find.byType(Dock)),
-            findsOneWidget,
-          );
-          expect(
-            tester.getBottomLeft(support).dy,
-            lessThan(tester.getTopLeft(find.text(ScreenCopy.close)).dy),
-          );
-        }
         expect(
           find.byType(CloseButtonRound),
-          presentation.homeActions ? findsOneWidget : findsNothing,
+          inline || presentation.homeActions ? findsOneWidget : findsNothing,
         );
         expect(
           find.text(ScreenCopy.close),
-          presentation.homeActions ? findsNothing : findsOneWidget,
+          inline || presentation.homeActions ? findsNothing : findsOneWidget,
         );
         expect(
           find.text(ScreenCopy.backToHome),
-          presentation.homeActions ? findsOneWidget : findsNothing,
+          inline || presentation.homeActions ? findsOneWidget : findsNothing,
         );
         expect(find.text(presentation.title), findsOneWidget);
         if (code == ControllerMessageCode.signingNetworkUnverified) {
@@ -239,9 +218,7 @@ void main() {
           ControllerMessageCode.externalSaplingRecipient,
         );
         final presentation = requestRefusalPresentation(message, ios: false)!;
-        expect(presentation.showSupport, isFalse);
         var homes = 0;
-        var supportOpens = 0;
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(Brightness.light),
@@ -256,8 +233,6 @@ void main() {
               close: () => homes++,
               closeIdentifier: 'test.close',
               homeIdentifier: 'test.home',
-              onOpenSupport: () => supportOpens++,
-              support: const Text('Code: synthetic'),
             ),
           ),
         );
@@ -273,13 +248,10 @@ void main() {
         expect(detail, findsOneWidget);
         expect(tester.widget<Text>(detail).maxLines, isNull);
         expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
-        expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
-        expect(find.text('Code: synthetic'), findsNothing);
         await tester.ensureVisible(find.text(ScreenCopy.close));
         await tester.pumpAndSettle();
         await tester.tap(find.text(ScreenCopy.close).hitTestable());
         expect(homes, 1);
-        expect(supportOpens, 0);
         expect(tester.takeException(), isNull);
       },
     );
@@ -301,7 +273,6 @@ void main() {
             : "This request uses a format this version can't check. Install the new APK from a USB drive or SD card.",
       );
       expect(presentation.action, RefusalAction.update);
-      expect(presentation.showSupport, isFalse);
     });
   }
 }
