@@ -407,25 +407,6 @@ internal class AndroidViewingInstallOwner(
     }
 }
 
-internal object AndroidViewingBootstrapState {
-    enum class State { UNATTEMPTED, READY, INVALIDATED }
-    private var state = State.UNATTEMPTED
-
-    @Synchronized fun classify(nativeStatus: Int): VaultFailureCode? {
-        if (nativeStatus == 0) {
-            ready()
-            return null
-        }
-        return when (state) {
-            State.UNATTEMPTED -> VaultFailureCode.UNAVAILABLE
-            State.READY, State.INVALIDATED -> VaultFailureCode.UNAVAILABLE
-        }
-    }
-    @Synchronized fun ready() { state = State.READY }
-    @Synchronized fun invalidated() { state = State.INVALIDATED }
-    @Synchronized fun removed() { state = State.UNATTEMPTED }
-}
-
 /// Native product UI owns this coordinator. Flutter can never supply a secret,
 /// passcode-verification result, or initialized custody Cipher through a channel.
 internal class AndroidVaultCoordinator(
@@ -1171,14 +1152,12 @@ internal class AndroidVaultCoordinator(
                 scheduler.main {
                     passphraseClosePending = false
                     cleanupFault = true
-                    AndroidViewingBootstrapState.invalidated()
                     completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
                 }
             }
         } catch (_: Exception) {
             passphraseClosePending = false
             cleanupFault = true
-            AndroidViewingBootstrapState.invalidated()
             completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
         }
     }
@@ -2156,7 +2135,7 @@ internal class AndroidVaultCoordinator(
                     if(!current.intent.viewing.cancel() || nativeAccess.viewingStatus()!=0){
                         nativeAccess.viewingInvalidate();retire(current,VaultFailure(VaultFailureCode.STORAGE));return
                     }
-                    AndroidViewingBootstrapState.ready();complete(current,Result.success(null));return
+                    complete(current,Result.success(null));return
                 }
                 if (current.intent is Intent.Create) {
                     val token = result.getOrNull() ?: run {
@@ -2279,8 +2258,7 @@ internal class AndroidVaultCoordinator(
                 if (!committed) {
                     viewing.cancel()
                     cleanupFault = true
-                    AndroidViewingBootstrapState.invalidated()
-                } else AndroidViewingBootstrapState.ready()
+                }
                 scheduler.main {
                     cleanupsPending--
                     callback?.invoke(if (committed) Result.success(null)
@@ -2295,7 +2273,6 @@ internal class AndroidVaultCoordinator(
             closeReservation(current.reservation)
             if (!runCatching { viewing.cancel() }.getOrDefault(false)) cleanupFault = true
             cleanupFault = true
-            AndroidViewingBootstrapState.invalidated()
             cleanupsPending--
             callback?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
             notifyCleanupWaiters()
@@ -2369,7 +2346,6 @@ internal class AndroidVaultCoordinator(
         if (uncertainCreation || failure != null && protectedCustodyFault(current.intent, failure.code)) {
             val invalidated = runCatching { admission.transition { nativeAccess.viewingInvalidate() == 0 } }
                 .getOrDefault(false)
-            AndroidViewingBootstrapState.invalidated()
             if (!invalidated) cleanupFault = true
         }
         (current.intent as? Intent.PhraseReveal)?.let { intent ->

@@ -153,7 +153,6 @@ class MainActivityLaunchTest {
 
     @Test fun destroyedActivityAbandonsQueuedLockAndRecreatedForegroundRetriesBeforeOpening() {
         assertFalse(AndroidWalletLockAdmission.process.isDraining())
-        AndroidViewingBootstrapState.ready()
         val first = Robolectric.buildActivity(MainActivity::class.java).get()
         first.setContentView(android.widget.FrameLayout(first))
         first.lifecycleWalletLock = {
@@ -196,10 +195,6 @@ class MainActivityLaunchTest {
             try {
                 retry.invoke(recreated)
                 assertFalse(AndroidWalletLockAdmission.process.isDraining())
-                assertEquals(
-                    VaultFailureCode.UNAVAILABLE,
-                    AndroidViewingBootstrapState.classify(nativeStatus = 1),
-                )
                 assertNotNull(
                     privacyCover(recreated),
                 )
@@ -209,7 +204,6 @@ class MainActivityLaunchTest {
         } finally {
             releaseBlocker.countDown()
             if (!executor.isShutdown) shutdown.invoke(first)
-            AndroidViewingBootstrapState.removed()
         }
     }
 
@@ -264,14 +258,12 @@ class MainActivityLaunchTest {
             AndroidWalletLockAdmission.process.begin()?.let {
                 AndroidWalletLockAdmission.process.complete(it, true)
             }
-            AndroidViewingBootstrapState.removed()
         }
     }
 
     @Test @Config(shadows = [LockTestDictionaryBridge::class])
     fun persistentLifecycleLockFailurePublishesOnlyAGlobalFactAndPrivacyReadinessCannotClearTheFault() {
         assertFalse(AndroidWalletLockAdmission.process.isDraining())
-        AndroidViewingBootstrapState.ready()
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         activity.setContentView(android.widget.FrameLayout(activity))
         val coordinator = AndroidVaultCoordinator({ error("Guidance cannot access protected storage") },
@@ -300,10 +292,6 @@ class MainActivityLaunchTest {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
             assertTrue(AndroidWalletLockAdmission.process.isDraining())
-            assertEquals(
-                VaultFailureCode.UNAVAILABLE,
-                AndroidViewingBootstrapState.classify(nativeStatus = 1),
-            )
             val privacy = privacyCover(activity)
             assertTrue(privacy.held)
             val events = mutableListOf<AppPrivacyTuple>()
@@ -311,7 +299,6 @@ class MainActivityLaunchTest {
             privacy.bind(engine, events::add)
             privacy.ready(engine, events.last())
             assertTrue("Pixel readiness cannot release native lock admission", AndroidWalletLockAdmission.process.isDraining())
-            assertEquals(VaultFailureCode.UNAVAILABLE, AndroidViewingBootstrapState.classify(nativeStatus = 1))
             activity.lifecycleWalletLock = { true }
             retry.invoke(activity)
             assertFalse(AndroidWalletLockAdmission.process.isDraining())
@@ -320,7 +307,6 @@ class MainActivityLaunchTest {
             shutdown.invoke(activity)
             val cleanup = checkNotNull(AndroidWalletLockAdmission.process.begin())
             AndroidWalletLockAdmission.process.complete(cleanup, true)
-            AndroidViewingBootstrapState.removed()
         }
     }
 

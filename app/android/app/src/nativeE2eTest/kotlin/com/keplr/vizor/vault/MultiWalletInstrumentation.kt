@@ -725,7 +725,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                 step = "actual-keystore-lock-and-native-wallet-flow-unlock"
                 check(WalletNative.lock())
                 check(NativeBridge.viewingInvalidate() == 0)
-                AndroidViewingBootstrapState.removed()
                 var unlock: Result<Unit>? = null
                 runOnMainSync { activity.presentActualSystemUnlock { unlock = it } }
                 awaitCondition("actual-keystore-unlock-keypad") { CredentialUi(this).isVisible() }

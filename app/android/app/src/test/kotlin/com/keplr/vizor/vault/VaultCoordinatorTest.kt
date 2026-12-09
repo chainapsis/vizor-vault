@@ -2177,24 +2177,19 @@ class VaultCoordinatorTest {
 
     @Test fun `address viewing failures remain typed and do not invalidate replacement viewing context`() {
         for (status in listOf(14, 15)) {
-            AndroidViewingBootstrapState.ready()
             val f = fixture()
-            try {
-                f.existingVault()
-                f.native.viewingReady = true
-                addressCandidate(f)
-                f.native.addressPacketOverride = ByteBuffer.allocate(560).putInt(status).array()
-                f.addressScans.verify(addressId) { f.addressResults.add(it) }
-                f.scheduler.drain()
+            f.existingVault()
+            f.native.viewingReady = true
+            addressCandidate(f)
+            f.native.addressPacketOverride = ByteBuffer.allocate(560).putInt(status).array()
+            f.addressScans.verify(addressId) { f.addressResults.add(it) }
+            f.scheduler.drain()
 
-                assertEquals(VaultFailureCode.UNAVAILABLE,
-                    (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
-                assertFalse(f.addressScans.hasCleanupFault)
-                assertNull(f.coordinator.viewingInventoryFailure())
-                assertEquals(0, f.sessions.resets)
-            } finally {
-                AndroidViewingBootstrapState.removed()
-            }
+            assertEquals(VaultFailureCode.UNAVAILABLE,
+                (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
+            assertFalse(f.addressScans.hasCleanupFault)
+            assertNull(f.coordinator.viewingInventoryFailure())
+            assertEquals(0, f.sessions.resets)
         }
     }
 
