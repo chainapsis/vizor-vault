@@ -576,7 +576,9 @@ void main() {
                 final dim = find.descendant(
                   of: row,
                   matching: find.byWidgetPredicate(
-                    (w) => w is AnimatedOpacity && w.opacity == .4,
+                    (w) =>
+                        (w is AnimatedOpacity && w.opacity == .4) ||
+                        (w is Opacity && w.opacity == .4),
                   ),
                 );
                 expect(dim, findsOneWidget, reason: '$id must look disabled');
