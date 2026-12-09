@@ -19,6 +19,7 @@ internal class CredentialOperationOwner(
     private var retiring = false
     private var disposed = false
     private var completedFact = false
+    private var enrollmentRetired = false
     private var nativeRevocationReason: String? = null
 
     init { require(CredentialOperationProtocol.operation(operation)) }
@@ -109,13 +110,18 @@ internal class CredentialOperationOwner(
 
     fun resume() { if (!disposed && !retiring && terminal == null) credential?.resume() }
 
+    fun recordBiometricEnrollmentRetired() {
+        if (!disposed && terminal == null) enrollmentRetired = true
+    }
+
     /** Invoke only after the purpose's real native completion/cleanup callback. */
     fun completed(outcome: String, selectionSession: String? = null,
         biometricEnrollmentRetired: Boolean = false, value: Map<String, Any?>? = null) {
         if (disposed || terminal != null) return
         val owned = value?.let(::copyValue)
         val result = try {
-            CredentialOperationStep.Done(operation, outcome, selectionSession, biometricEnrollmentRetired, owned)
+            CredentialOperationStep.Done(operation, outcome, selectionSession,
+                biometricEnrollmentRetired || outcome == "completed" && enrollmentRetired, owned)
         } catch (error: Exception) {
             CredentialOperationProtocol.erase(owned)
             throw error

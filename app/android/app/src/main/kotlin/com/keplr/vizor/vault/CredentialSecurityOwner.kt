@@ -145,14 +145,20 @@ internal class CredentialSecurityOwner(
         if (ending) { outcome.getOrNull()?.fill(0); return }
         val failure = outcome.exceptionOrNull() as? VaultFailure
         val biometricRetry = biometricWasPresented && input.purpose == WalletPasscodePurpose.UNLOCK &&
-            failure?.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.UNAVAILABLE)
+            failure?.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.UNAVAILABLE,
+                VaultFailureCode.BIOMETRICS_LOCKED_OUT)
         biometricWasPresented = false
         val advance = input.settled(outcome.isSuccess)
         when {
             !live() -> { outcome.getOrNull()?.fill(0); interrupt(VaultFailure(VaultFailureCode.EXPIRED)) }
             biometricRetry -> {
                 outcome.getOrNull()?.fill(0)
-                feedback = "biometricCancelled"; waitUntil = 0; next()
+                feedback = when (failure!!.code) {
+                    VaultFailureCode.BIOMETRICS_LOCKED_OUT -> "biometricsLockedOut"
+                    VaultFailureCode.UNAVAILABLE -> "biometricsUnavailable"
+                    else -> "biometricCancelled"
+                }
+                waitUntil = 0; next()
             }
             advance -> {
                 outcome.getOrNull()?.fill(0)

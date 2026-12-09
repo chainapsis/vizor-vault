@@ -682,7 +682,7 @@ class AndroidMultiWalletStoreTest {
 
         val inventory = fixture.cleanupInventory()
 
-        assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        assertEquals(VaultInventoryState.CORRUPT, inventory.state)
         assertArrayEquals(unusableRoot, fixture.files.rootRecord())
         fixture.close()
     }
@@ -714,7 +714,8 @@ class AndroidMultiWalletStoreTest {
             fixture.keys.inventoryFailures = 1
             fixture.keys.inventoryFailureCode = code
 
-            assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
+            assertEquals(if (code == VaultFailureCode.MISSING) VaultInventoryState.MISSING
+                else VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
             assertEquals(VaultInventoryState.LOCKED, fixture.cleanupInventory().state)
 
             assertArrayEquals(root, fixture.files.rootRecord())
@@ -796,7 +797,7 @@ class AndroidMultiWalletStoreTest {
                 Files.delete(fixture.files.directory.resolve("root.bin"))
 
                 repeat(2) {
-                    assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
+                    assertEquals(VaultInventoryState.MISSING, fixture.cleanupInventory().state)
                 }
                 expect(VaultFailureCode.CUSTODY_MISSING) {
                     fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close()
@@ -806,6 +807,20 @@ class AndroidMultiWalletStoreTest {
                 assertEquals(0, fixture.wallet.startupHintCalls)
                 assertEquals(0, fixture.keys.deleteCalls)
             }
+        }
+    }
+
+    @Test fun inventoryWithDocumentButNeitherRootRecordNorKeyIsMissing() {
+        fixture().use { fixture ->
+            fixture.installRootAndDocument()
+            val document = fixture.files.document()!!
+            Files.delete(fixture.files.directory.resolve("root.bin"))
+            fixture.keys.removeWithoutObservation()
+            assertEquals(VaultInventoryState.MISSING, fixture.cleanupInventory().state)
+            assertArrayEquals(document, fixture.files.document())
+            assertEquals(0, fixture.wallet.startupHintCalls)
+            assertEquals(0, fixture.keys.deleteCalls)
+            document.fill(0)
         }
     }
 
@@ -851,8 +866,9 @@ class AndroidMultiWalletStoreTest {
                     "counter" -> Files.write(fixture.files.directory.resolve("attempts.bin"), ByteArray(128))
                 }
                 val preparation = Files.readAllBytes(fixture.files.directory.resolve("root.prepare"))
-                assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
-                assertEquals(VaultInventoryState.UNAVAILABLE, fixture.ownedInventory().state)
+                val expected = if (evidence == "malformed") VaultInventoryState.CORRUPT else VaultInventoryState.UNAVAILABLE
+                assertEquals(expected, fixture.cleanupInventory().state)
+                assertEquals(expected, fixture.ownedInventory().state)
                 expectAnyFailure { fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close() }
                 assertTrue(fixture.keys.contains())
                 assertEquals(0, fixture.keys.deleteCalls)
@@ -912,7 +928,7 @@ class AndroidMultiWalletStoreTest {
 
         val inventory = fixture.cleanupInventory()
 
-        assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        assertEquals(VaultInventoryState.CORRUPT, inventory.state)
         assertArrayEquals(unusableRoot, fixture.files.rootRecord())
         assertNotNull(fixture.files.document())
         fixture.close()
