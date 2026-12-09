@@ -41,7 +41,6 @@ class CredentialRouteForm extends StatefulWidget {
     required this.frame,
     this.markKey,
     this.titleKey,
-    this.entryOpacity,
     this.registerShape,
     this.methodOrigin,
   });
@@ -50,7 +49,6 @@ class CredentialRouteForm extends StatefulWidget {
   final CredentialFormState frame;
   final CredentialMethodShape? methodOrigin;
   final GlobalKey? markKey, titleKey;
-  final Animation<double>? entryOpacity;
   final VoidCallback Function(CredentialMethodShape Function())? registerShape;
 
   @override
@@ -507,14 +505,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return 'Try again in ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
 
-  Widget _entry(Widget child) {
-    final opacity = widget.entryOpacity;
-    if (opacity == null || MediaQuery.disableAnimationsOf(context)) {
-      return child;
-    }
-    return FadeTransition(opacity: opacity, child: child);
-  }
-
   Widget _heading(
     BuildContext context,
     double width, {
@@ -596,14 +586,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         ),
         if (_detail case final detail?) ...[
           const SizedBox(height: 10),
-          _entry(
-            Text(
-              key: _detailShape,
-              detail,
-              textAlign: TextAlign.center,
-              style: context.type.body.copyWith(
-                color: context.colors.inkSecondary,
-              ),
+
+          Text(
+            key: _detailShape,
+            detail,
+            textAlign: TextAlign.center,
+            style: context.type.body.copyWith(
+              color: context.colors.inkSecondary,
             ),
           ),
         ],
@@ -613,14 +602,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   String get _statusText => frame.signing == null ? (_feedback ?? '') : '';
 
-  Widget _status(BuildContext context) => _entry(
-    Semantics(
-      liveRegion: _feedback != null,
-      child: Text(
-        _statusText,
-        textAlign: TextAlign.center,
-        style: context.type.footnote.copyWith(color: context.colors.danger),
-      ),
+  Widget _status(BuildContext context) => Semantics(
+    liveRegion: _feedback != null,
+    child: Text(
+      _statusText,
+      textAlign: TextAlign.center,
+      style: context.type.footnote.copyWith(color: context.colors.danger),
     ),
   );
 
@@ -628,54 +615,52 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     for (final action in frame.actions)
       if (action == CredentialAction.switchToPassword ||
           action == CredentialAction.switchToPin)
-        _entry(
-          Pressable(
-            key: _switchShape,
-            semanticLabel: action == CredentialAction.switchToPassword
-                ? 'Use a password'
-                : 'Use a 6-digit PIN',
-            onPressed: _enabled
-                ? () => unawaited(widget.controller.perform(action))
-                : null,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 96, minHeight: 44),
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
+        Pressable(
+          key: _switchShape,
+          semanticLabel: action == CredentialAction.switchToPassword
+              ? 'Use a password'
+              : 'Use a 6-digit PIN',
+          onPressed: _enabled
+              ? () => unawaited(widget.controller.perform(action))
+              : null,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 96, minHeight: 44),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      action == CredentialAction.switchToPassword
+                          ? VaultIcons.password
+                          : VaultIcons.pin,
+                      size: 16,
+                      color: _enabled
+                          ? context.colors.ink
+                          : context.colors.inkTertiary,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
                         action == CredentialAction.switchToPassword
-                            ? VaultIcons.password
-                            : VaultIcons.pin,
-                        size: 16,
-                        color: _enabled
-                            ? context.colors.ink
-                            : context.colors.inkTertiary,
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          action == CredentialAction.switchToPassword
-                              ? 'Use a password'
-                              : 'Use a 6-digit PIN',
-                          textAlign: TextAlign.center,
-                          style: context.type.caption.copyWith(
-                            fontSize: 14,
-                            height: 16 / 14,
-                            fontWeight: FontWeight.w500,
-                            color: _enabled
-                                ? context.colors.ink
-                                : context.colors.inkTertiary,
-                          ),
+                            ? 'Use a password'
+                            : 'Use a 6-digit PIN',
+                        textAlign: TextAlign.center,
+                        style: context.type.caption.copyWith(
+                          fontSize: 14,
+                          height: 16 / 14,
+                          fontWeight: FontWeight.w500,
+                          color: _enabled
+                              ? context.colors.ink
+                              : context.colors.inkTertiary,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -742,27 +727,26 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     );
   }
 
-  Widget _passwordRegion(Widget child, {bool dismissOutside = false}) => _entry(
-    TapRegion(
-      groupId: _passwordInputGroup,
-      onTapOutside: dismissOutside
-          ? (event) {
-              final fieldContext = _primaryField.currentContext;
-              if (fieldContext == null) return;
-              Actions.invoke(
-                fieldContext,
-                EditableTextTapOutsideIntent(
-                  focusNode: _confirmationFocus.hasFocus
-                      ? _confirmationFocus
-                      : _primaryFocus,
-                  pointerDownEvent: event,
-                ),
-              );
-            }
-          : null,
-      child: child,
-    ),
-  );
+  Widget _passwordRegion(Widget child, {bool dismissOutside = false}) =>
+      TapRegion(
+        groupId: _passwordInputGroup,
+        onTapOutside: dismissOutside
+            ? (event) {
+                final fieldContext = _primaryField.currentContext;
+                if (fieldContext == null) return;
+                Actions.invoke(
+                  fieldContext,
+                  EditableTextTapOutsideIntent(
+                    focusNode: _confirmationFocus.hasFocus
+                        ? _confirmationFocus
+                        : _primaryFocus,
+                    pointerDownEvent: event,
+                  ),
+                );
+              }
+            : null,
+        child: child,
+      );
 
   double _pinSwitchHeight(BuildContext context, double width) {
     final style = context.type.caption.copyWith(
@@ -808,25 +792,21 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   Widget _pinBody(BuildContext context, BoxConstraints bounds) =>
       CredentialPinLayout(
         heading: _heading,
-        dots: _entry(
-          Shaker(
-            key: _shake,
-            child: VaultPinDots(
-              length: _checking ? _submittedPinCount : _count,
-              error: _visibleFeedback != CredentialFeedback.none,
-            ),
+        dots: Shaker(
+          key: _shake,
+          child: VaultPinDots(
+            length: _checking ? _submittedPinCount : _count,
+            error: _visibleFeedback != CredentialFeedback.none,
           ),
         ),
         status: _status(context),
-        keypad: _entry(
-          VaultPinKeypad(
-            key: _keypadShape,
-            onDigit: _digit,
-            onDelete: _delete,
-            enabled: _enabled,
-            canDelete: _enabled && _count > 0,
-            focusNode: _primaryFocus,
-          ),
+        keypad: VaultPinKeypad(
+          key: _keypadShape,
+          onDigit: _digit,
+          onDelete: _delete,
+          enabled: _enabled,
+          canDelete: _enabled && _count > 0,
+          focusNode: _primaryFocus,
         ),
         switches: _switches(context),
         switchExtent: _pinSwitchHeight,
@@ -1710,19 +1690,17 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           actions: pin
               ? const []
               : [
-                  _entry(
-                    VaultButton(
-                      key: _submitShape,
-                      identifier: VaultSemanticIds.credentialSubmit,
-                      label: _checking
-                          ? frame.purpose == CredentialPurpose.unlock
-                                ? 'Unlocking…'
-                                : 'Checking…'
-                          : frame.purpose == CredentialPurpose.unlock
-                          ? 'Unlock'
-                          : 'Continue',
-                      onPressed: _canSubmitPassword ? _submitPassword : null,
-                    ),
+                  VaultButton(
+                    key: _submitShape,
+                    identifier: VaultSemanticIds.credentialSubmit,
+                    label: _checking
+                        ? frame.purpose == CredentialPurpose.unlock
+                              ? 'Unlocking…'
+                              : 'Checking…'
+                        : frame.purpose == CredentialPurpose.unlock
+                        ? 'Unlock'
+                        : 'Continue',
+                    onPressed: _canSubmitPassword ? _submitPassword : null,
                   ),
                   ..._switches(context),
                 ],

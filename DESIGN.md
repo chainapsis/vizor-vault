@@ -716,14 +716,13 @@ delay still blocks entry and method switching until its original wait expires.
 Keep the public mark and title elements alive across a method switch so their
 animation does not restart. Retire and replace the input form at its existing
 input identity; never retain the outgoing input for a crossfade. Construct an
-empty public shape from its rectangles and static method copy, with no input
-controller, value or entered count. Crossfade that noninteractive, unfocusable,
-semantics-excluded shape against the incoming input, description and actions
-on one 140ms timeline; the incoming input fades in with ease-out while the empty
-outgoing shape finishes in the first 70ms. Retarget both from their current
-opacity on reversal so neither disappears before the other is visible.
-Keep the outgoing description out of the shape so it cannot cross the moving title.
-Reduce Motion replaces them immediately. During a closing IME the PIN heading follows the same progress,
+empty public geometry record from its rectangles and static method copy, with
+no input controller, value or entered count. Switch the cleared input,
+description and actions directly, matching the native method swap; do not add
+a second opacity timeline over the OS keyboard movement. Keep one current
+input owner and let the layout follow the reported keyboard inset on each
+frame. Reduce Motion keeps the same direct replacement.
+During a closing IME the PIN heading follows the same progress,
 while its keypad keeps the full resting viewport geometry. Preserve the painted
 mark width and top at method handoff, including a reversal while the IME closes.
 An emptied outgoing page follows the same reported IME back to its public resting
