@@ -16,6 +16,8 @@ internal object NativeBridge {
     external fun oneTimeAddressVerificationPolicySet(enabled: Int): Int
     external fun autoLockEvent(event: Int, nowMs: Long, deviceSafe: Int, delaySeconds: Int, timerEpoch: Long): ByteArray?
     external fun sessionTransition(event: Int, nowMs: Long, ticket: Long): ByteArray?
+    external fun privacyTransition(event: Int, owner: Long, facts: Int,
+        cover: Long, selection: Long, state: Int): ByteArray?
     external fun networkState(): ByteArray
     external fun networkWalletRemoved(): Int
     external fun networkBindCurrent(generation: ByteArray): Int

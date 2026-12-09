@@ -1,95 +1,171 @@
 import Foundation
 
-/// One engine/window-bound app privacy barrier, independent of operation results.
+/// OS effects and wire parsing only. Rust owns the tuple and release policy.
 final class IOSAppPrivacyCover {
-  enum State: String { case open, locked, empty, lockUnconfirmed, unavailable }
+  enum State: String {
+    case open, locked, empty, lockUnconfirmed, unavailable
+    var code: UInt32 {
+      switch self {
+      case .open: return 1
+      case .locked: return 2
+      case .empty: return 3
+      case .lockUnconfirmed: return 4
+      case .unavailable: return 5
+      }
+    }
+    init?(code: UInt32) {
+      switch code {
+      case 1: self = .open
+      case 2: self = .locked
+      case 3: self = .empty
+      case 4: self = .lockUnconfirmed
+      case 5: self = .unavailable
+      default: return nil
+      }
+    }
+  }
+  typealias Report = (UInt32, UInt64, UInt32, UInt64, UInt64, UInt32) -> VaultPrivacyCoverResult
   private let safe: () -> Bool
-  private let state: () -> State
+  private let facts: () -> UInt32
+  private let report: Report
   private let install: () -> Void
-  private let release: (@escaping (Bool) -> Void) -> Void
+  private let release: (@escaping () -> Bool, @escaping (Bool) -> Void) -> Void
   private let send: ([String: Any]) -> Void
-  private var coverEpoch: Int64 = 1
-  private var selectionEpoch: Int64 = 1
-  private var observedState = State.unavailable
-  private var attached = false
-  private var waitingForSafe = false
-  private var releasing = false
-  private(set) var requiresCover = true
-  var isPublicGuidance: Bool { observedState == .lockUnconfirmed || observedState == .unavailable }
-  var publicGuidanceReleased: Bool {
-    !requiresCover && isPublicGuidance
-  }
+  // Issued engine/window binding only; no native tuple or policy state copy.
+  private var context: UInt64?
+  /// Resource binding for the OS removal closure's still-current check.
+  var nativeContext: UInt64? { context }
 
-  init(safe: @escaping () -> Bool, state: @escaping () -> State,
-       install: @escaping () -> Void, release: @escaping (@escaping (Bool) -> Void) -> Void,
+  init(safe: @escaping () -> Bool, facts: @escaping () -> UInt32,
+       report: @escaping Report = { vault_privacy_transition($0, $1, $2, $3, $4, $5) },
+       install: @escaping () -> Void,
+       release: @escaping (@escaping () -> Bool, @escaping (Bool) -> Void) -> Void,
        send: @escaping ([String: Any]) -> Void) {
-    self.safe = safe; self.state = state; self.install = install
-    self.release = release; self.send = send
+    self.safe = safe; self.facts = facts; self.report = report
+    self.install = install; self.release = release; self.send = send
   }
 
-  var fields: [String: Any] {
-    ["version": 1, "coverEpoch": coverEpoch, "selectionEpoch": selectionEpoch, "state": observedState.rawValue]
+  private func valid(_ result: VaultPrivacyCoverResult, owner: UInt64? = nil) -> Bool {
+    guard [UInt32(0), 1, 9, 15].contains(result.status), result.reply <= 4,
+          result.flags & ~UInt32(63) == 0 else { return false }
+    if result.status != 0 {
+      return result.owner == 0 && result.cover_epoch == 0 && result.selection_epoch == 0 &&
+        result.state == 0 && result.reply == 3 && result.flags & 1 != 0
+    }
+    return result.owner > 0 && result.owner <= UInt64(Int64.max) &&
+      (owner == nil || owner == result.owner) &&
+      result.cover_epoch > 0 && result.cover_epoch <= UInt64(Int64.max) &&
+      result.selection_epoch > 0 && result.selection_epoch <= UInt64(Int64.max) &&
+      State(code: result.state) != nil
+  }
+  private func wire(_ result: VaultPrivacyCoverResult) -> [String: Any] {
+    guard result.status == 0, valid(result), let state = State(code: result.state) else { return ["version": 1] }
+    return ["version": 1, "coverEpoch": Int64(result.cover_epoch),
+      "selectionEpoch": Int64(result.selection_epoch), "state": state.rawValue]
+  }
+
+  /// Minimal BIND precedes safe(), which may itself read a privacy SNAPSHOT.
+  /// Closures and OS effects always execute after the Rust call has returned.
+  private func ensureContext(alreadyInstalled: Bool = false) -> Bool {
+    if context != nil { return true }
+    let result = report(1, 0, 0, 0, 0, 0)
+    guard valid(result), result.status == 0, result.reply == 0, result.flags & 32 == 0 else {
+      if !alreadyInstalled { install() }
+      return false
+    }
+    context = result.owner
+    effects(result, alreadyInstalled: alreadyInstalled)
+    return true
+  }
+  private func snapshot() -> VaultPrivacyCoverResult? {
+    guard let owner = context else { return nil }
+    let result = report(10, owner, 0, 0, 0, 0)
+    return valid(result, owner: owner) && result.status == 0 && result.reply == 0 &&
+      result.flags & 12 == 0 ? result : nil
+  }
+  private func effects(_ result: VaultPrivacyCoverResult, alreadyInstalled: Bool = false) {
+    guard result.status == 0, result.owner == context else { return }
+    if result.flags & 8 != 0, !alreadyInstalled { install() }
+    if result.flags & 4 != 0, let current = snapshot(), current.owner == result.owner { send(wire(current)) }
+  }
+  private func freshFacts(safety: Bool) -> UInt32 {
+    let raw = facts()
+    return safety && safe() ? raw | 8 : raw
+  }
+  /// A failed finish may have committed in Rust before its result was lost.
+  /// Reinstall pixels first, then retire that frame proof in the same context.
+  /// This is one bounded recovery attempt, never a recursive success fallback.
+  private func reprotect(_ owner: UInt64) {
+    guard context == owner else { return }
+    install()
+    guard context == owner else { return }
+    let input = facts() | 64
+    guard context == owner else { return }
+    let result = report(2, owner, input, 0, 0, 0)
+    guard context == owner else { return }
+    guard valid(result, owner: owner), result.status == 0 else { context = nil; return }
+    effects(result, alreadyInstalled: true)
+  }
+  private func event(_ event: UInt32, extra: UInt32 = 0,
+                     safety: Bool = false, alreadyInstalled: Bool = false) {
+    guard ensureContext(alreadyInstalled: alreadyInstalled), let owner = context else { return }
+    let input = freshFacts(safety: safety) | extra
+    guard context == owner else { return }
+    let result = report(event, owner, input, 0, 0, 0)
+    guard valid(result, owner: owner), result.status == 0 else {
+      context = nil
+      if result.status != 15, !alreadyInstalled { install() }
+      return
+    }
+    effects(result, alreadyInstalled: alreadyInstalled)
+  }
+
+  var fields: [String: Any] { snapshot().map(wire) ?? ["version": 1] }
+  var requiresCover: Bool { snapshot().map { $0.flags & 1 != 0 } ?? true }
+  var isPublicGuidance: Bool { snapshot().map { $0.state == 4 || $0.state == 5 } ?? false }
+  var publicGuidanceReleased: Bool {
+    snapshot().map { $0.flags & 1 == 0 && ($0.state == 4 || $0.state == 5) } ?? false
   }
 
   func attach() {
     precondition(Thread.isMainThread)
-    attached = true
-    // Called asynchronously after the registration reply, never within it.
-    require(republish: true)
+    install()
+    let result = report(1, 0, facts() | 512 | 64, 0, 0, 0)
+    guard valid(result), result.status == 0, result.reply == 0, result.flags & 32 == 0 else {
+      context = nil; return
+    }
+    context = result.owner
+    effects(result, alreadyInstalled: true)
   }
-
   func detach() {
-    attached = false
-    require(republish: true)
+    precondition(Thread.isMainThread)
+    install()
+    event(9, alreadyInstalled: true)
+    // Retire the native window binding as well as Rust's attached policy.
+    // A delayed OS remover must fail its still-current check immediately.
+    context = nil
   }
-
   func require(selectionChanged: Bool = false, republish: Bool = false) {
     precondition(Thread.isMainThread)
     install()
-    recordInstalledCover(selectionChanged: selectionChanged, republish: republish)
+    event(2, extra: (selectionChanged ? 128 : 0) | (republish ? 64 : 0), alreadyInstalled: true)
   }
-
-  /// OS/window owners can install the same global cover directly. Record that
-  /// fact before W cleanup so its settlement still requires a fresh safe frame.
+  /// Records an already-installed OS plate without reentering word cleanup.
   func observeInstalledCover() {
     precondition(Thread.isMainThread)
-    recordInstalledCover(selectionChanged: false, republish: false)
+    event(2, extra: 64, alreadyInstalled: true)
   }
-
-  private func recordInstalledCover(selectionChanged: Bool, republish: Bool) {
-    let next = state()
-    let changed = !requiresCover || next != observedState || selectionChanged || republish
-    requiresCover = true
-    guard changed else { return }
-    guard coverEpoch < Int64.max, !selectionChanged || selectionEpoch < Int64.max else {
-      attached = false; return
-    }
-    coverEpoch += 1
-    if selectionChanged { selectionEpoch += 1 }
-    observedState = next
-    if attached { send(fields) }
+  func observeWordSettlement() {
+    precondition(Thread.isMainThread)
+    event(5, safety: true, alreadyInstalled: true)
   }
-
-  /// Open/PIN-change completion does not install a cover or require a frame ACK.
   func observeOperationSettlement() {
-    let next = state()
-    if requiresCover { require(republish: true) }
-    else if next == .unavailable || next == .lockUnconfirmed {
-      require(selectionChanged: true)
-    } else { observedState = next }
+    precondition(Thread.isMainThread)
+    event(4, safety: true)
   }
-
-  /// A blocked Ready is retried by a native eligibility transition, never a timer.
   func retryIfSafe() {
     precondition(Thread.isMainThread)
-    guard waitingForSafe, requiresCover, attached else { return }
-    if state() != observedState {
-      waitingForSafe = false
-      require(republish: true); return
-    }
-    guard safe() else { return }
-    waitingForSafe = false
-    require(republish: true)
+    event(6, safety: true)
   }
 
   func ready(fields candidate: [String: IOSCredentialWirePacket.Value],
@@ -99,36 +175,70 @@ final class IOSAppPrivacyCover {
           case .integer(1)? = candidate["version"],
           case .integer(let cover)? = candidate["coverEpoch"], cover > 0,
           case .integer(let selection)? = candidate["selectionEpoch"], selection > 0,
-          let name = packet.string(candidate["state"], maximum: 16), State(rawValue: name) != nil else {
+          let name = packet.string(candidate["state"], maximum: 16), let state = State(rawValue: name),
+          ensureContext(), let owner = context else {
       reply(["version": 1, "status": "unsafe"]); return
     }
-    // Refresh native state before equality; a stale open frame cannot release a fault.
-    if state() != observedState { require(republish: true) }
-    guard cover == coverEpoch, selection == selectionEpoch, name == observedState.rawValue else {
-      var stale = fields; stale["status"] = "stale"; reply(stale); return
-    }
-    guard attached, safe() else {
-      waitingForSafe = true
+    let input = freshFacts(safety: true)
+    guard context == owner else { reply(["version": 1, "status": "unsafe"]); return }
+    let begun = report(7, owner, input, UInt64(cover), UInt64(selection), state.code)
+    guard valid(begun, owner: owner), begun.status == 0 else {
+      context = nil
+      if begun.status != 15 { install() }
       reply(["version": 1, "status": "unsafe"]); return
     }
-    guard !releasing else { reply(["version": 1, "status": "unsafe"]); return }
-    waitingForSafe = false
-    releasing = true
-    release { [weak self] removed in
-      guard let self else { reply(["version": 1, "status": "unsafe"]); return }
-      self.releasing = false
-      if self.state() != self.observedState { self.require(republish: true) }
-      guard cover == self.coverEpoch, selection == self.selectionEpoch,
-            name == self.observedState.rawValue, self.state() == self.observedState else {
-        var stale = self.fields; stale["status"] = "stale"; reply(stale); return
+    effects(begun)
+    guard begun.reply == 1 else {
+      if begun.reply == 4 { answer(begun, reply: reply) }
+      else {
+        if begun.reply != 3 { reprotect(owner) }
+        reply(["version": 1, "status": "unsafe"])
       }
-      guard removed, self.attached, self.safe() else {
-        if removed { self.require(republish: true) }
-        self.waitingForSafe = true
+      return
+    }
+    guard context == owner, snapshot()?.owner == owner else {
+      reply(["version": 1, "status": "unsafe"]); return
+    }
+    release({ [weak self] in
+      guard let self, self.context == owner, let current = self.snapshot() else { return false }
+      // The OS remover borrows this exact Rust permission. A later Protect
+      // must stop it before it touches the successor plate, not just at reply.
+      return current.owner == owner && current.cover_epoch == UInt64(cover) &&
+        current.selection_epoch == UInt64(selection) && current.state == state.code &&
+        current.flags & 18 == 18
+    }) { [weak self] removed in
+      guard let self, self.context == owner,
+            let current = self.snapshot(), current.owner == owner else {
         reply(["version": 1, "status": "unsafe"]); return
       }
-      self.requiresCover = false
-      reply(["version": 1, "status": "released"])
+      let input = self.freshFacts(safety: true) | (removed ? 256 : 0)
+      guard self.context == owner else { reply(["version": 1, "status": "unsafe"]); return }
+      let finished = self.report(8, owner, input, UInt64(cover), UInt64(selection), state.code)
+      guard self.context == owner, finished.status != 15 else {
+        if self.context == owner { self.context = nil }
+        reply(["version": 1, "status": "unsafe"]); return
+      }
+      guard self.valid(finished, owner: owner), finished.status == 0,
+            finished.reply != 2 || (removed && finished.flags & 17 == 16 &&
+              finished.cover_epoch == UInt64(cover) && finished.selection_epoch == UInt64(selection) &&
+              finished.state == state.code) else {
+        if removed { self.reprotect(owner) }
+        else { self.context = nil }
+        reply(["version": 1, "status": "unsafe"]); return
+      }
+      // Old contexts never reach these effects after attach rotates the binding.
+      if removed, finished.reply != 2 { self.reprotect(owner) }
+      else { self.effects(finished) }
+      self.answer(finished, reply: reply)
+    }
+  }
+  private func answer(_ result: VaultPrivacyCoverResult, reply: ([String: Any]) -> Void) {
+    switch result.reply {
+    case 2: reply(["version": 1, "status": "released"])
+    case 4:
+      guard let current = snapshot() else { reply(["version": 1, "status": "unsafe"]); return }
+      var fields = wire(current); fields["status"] = "stale"; reply(fields)
+    default: reply(["version": 1, "status": "unsafe"])
     }
   }
 }

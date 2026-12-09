@@ -1,0 +1,250 @@
+use super::*;
+
+fn number(value: &serde_json::Value, key: &str) -> u64 {
+    value[key].as_u64().unwrap()
+}
+
+fn tuple(value: &serde_json::Value) -> Tuple {
+    Tuple {
+        cover: number(value, "coverEpoch"),
+        selection: number(value, "selectionEpoch"),
+        state: State::from_wire(number(value, "state") as u32).unwrap(),
+    }
+}
+
+fn packet(value: &VaultPrivacyCoverResult) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(value.status as u32).to_be_bytes());
+    bytes.extend_from_slice(&value.reply.to_be_bytes());
+    bytes.extend_from_slice(&value.owner.to_be_bytes());
+    bytes.extend_from_slice(&value.cover_epoch.to_be_bytes());
+    bytes.extend_from_slice(&value.selection_epoch.to_be_bytes());
+    bytes.extend_from_slice(&value.state.to_be_bytes());
+    bytes.extend_from_slice(&value.flags.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn shared_event_sequences_match_tuple_and_native_packet_contract() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/mobile/privacy-cover-transitions.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture["schema"], "vizor.privacy-cover-transitions.v1");
+    assert_eq!(std::mem::size_of::<VaultPrivacyCoverResult>(), 40);
+    for case in fixture["cases"].as_array().unwrap() {
+        let mut cover = PrivacyCover::default();
+        for row in case["steps"].as_array().unwrap() {
+            let event = number(row, "event") as u32;
+            assert_eq!(
+                number(row, "owner"),
+                if event == BIND { 0 } else { cover.owner }
+            );
+            let candidate = (!row["candidate"].is_null()).then(|| tuple(&row["candidate"]));
+            let state = State::from_wire(number(row, "resolvedState") as u32).unwrap();
+            let allowed = row["policySafe"].as_bool().unwrap();
+            let (reply, effects) = cover
+                .apply(
+                    event,
+                    number(row, "facts") as u32,
+                    state,
+                    allowed,
+                    candidate,
+                )
+                .unwrap();
+            let actual = cover.result(reply, effects, allowed);
+            let expected = &row["expected"];
+            assert_eq!(
+                actual.reply,
+                number(expected, "reply") as u32,
+                "{}",
+                case["id"]
+            );
+            assert_eq!(actual.owner, number(expected, "owner"), "{}", case["id"]);
+            assert_eq!(
+                actual.cover_epoch,
+                number(expected, "coverEpoch"),
+                "{}",
+                case["id"]
+            );
+            assert_eq!(
+                actual.selection_epoch,
+                number(expected, "selectionEpoch"),
+                "{}",
+                case["id"]
+            );
+            assert_eq!(
+                actual.state,
+                number(expected, "state") as u32,
+                "{}",
+                case["id"]
+            );
+            assert_eq!(
+                actual.flags,
+                number(expected, "flags") as u32,
+                "{}",
+                case["id"]
+            );
+            assert_eq!(
+                hex::encode(packet(&actual)),
+                row["packetHex"].as_str().unwrap(),
+                "{}",
+                case["id"]
+            );
+        }
+    }
+}
+
+fn call(
+    event: u32,
+    owner: u64,
+    facts: u32,
+    candidate: Option<&VaultPrivacyCoverResult>,
+) -> VaultPrivacyCoverResult {
+    vault_privacy_transition(
+        event,
+        owner,
+        facts,
+        candidate.map_or(0, |value| value.cover_epoch),
+        candidate.map_or(0, |value| value.selection_epoch),
+        candidate.map_or(0, |value| value.state),
+    )
+}
+
+#[test]
+fn state_is_derived_from_rust_lock_and_os_inventory_not_an_open_hint() {
+    let _serial = crate::global_c_abi_test_guard();
+    let bound = call(BIND, 0, 2 | ATTACH, None);
+    assert_eq!(bound.status, VaultNativeStatus::Ok);
+    assert_eq!(bound.state, State::Locked as u32);
+    // Occupied storage cannot authorize Open; only the selected Rust owner can.
+    let observed = call(OBSERVE, bound.owner, 2, None);
+    assert_eq!(observed.state, State::Locked as u32);
+    let lock = crate::vault_session_transition(2, 0, 0);
+    assert_eq!(lock.status, VaultNativeStatus::Ok);
+    let locking = call(PROTECT, bound.owner, 2, None);
+    assert_eq!(locking.state, State::LockUnconfirmed as u32);
+    let fault = call(OBSERVE, bound.owner, NATIVE_FAULT, None);
+    assert_eq!(fault.state, State::Unavailable as u32);
+    assert!(owner().lock().unwrap().session_control.lock_pending());
+}
+
+#[test]
+fn late_window_cannot_release_or_cover_its_successor() {
+    let _serial = crate::global_c_abi_test_guard();
+    let old = call(BIND, 0, 2 | ATTACH, None);
+    let permit = call(READY, old.owner, OS_SAFE | SURFACES_SAFE, Some(&old));
+    assert_eq!(permit.reply, Reply::Remove as u32);
+    let current = call(BIND, 0, 2 | ATTACH, None);
+    assert_ne!(old.owner, current.owner);
+    for event in [PROTECT, REMOVED, DETACH] {
+        let late = call(
+            event,
+            old.owner,
+            if event == REMOVED {
+                DID_REMOVE | OS_SAFE | SURFACES_SAFE
+            } else {
+                0
+            },
+            (event == REMOVED).then_some(&old),
+        );
+        assert_eq!(late.status, VaultNativeStatus::ViewingStale);
+        assert_eq!(late.owner, 0);
+    }
+    let snapshot = call(SNAPSHOT, current.owner, 0, None);
+    assert_eq!(snapshot.cover_epoch, current.cover_epoch);
+    assert_ne!(snapshot.flags & HELD, 0);
+}
+
+#[test]
+fn failed_permission_delivery_releases_only_its_exact_pending_os_effect() {
+    let _serial = crate::global_c_abi_test_guard();
+    let old = call(BIND, 0, 2 | ATTACH, None);
+    let first = call(READY, old.owner, OS_SAFE | SURFACES_SAFE, Some(&old));
+    assert_eq!(first.reply, Reply::Remove as u32);
+    delivery_failed(READY, &first);
+    assert_eq!(
+        call(READY, old.owner, OS_SAFE | SURFACES_SAFE, Some(&old)).reply,
+        Reply::Remove as u32
+    );
+    let current = call(BIND, 0, 2 | ATTACH, None);
+    assert_eq!(
+        call(
+            READY,
+            current.owner,
+            OS_SAFE | SURFACES_SAFE,
+            Some(&current)
+        )
+        .reply,
+        Reply::Remove as u32
+    );
+    delivery_failed(READY, &first);
+    assert_eq!(
+        call(
+            READY,
+            current.owner,
+            OS_SAFE | SURFACES_SAFE,
+            Some(&current)
+        )
+        .reply,
+        Reply::Unsafe as u32
+    );
+    let finished = call(
+        REMOVED,
+        current.owner,
+        DID_REMOVE | OS_SAFE | SURFACES_SAFE,
+        Some(&current),
+    );
+    assert_eq!(finished.reply, Reply::Released as u32);
+}
+
+#[test]
+fn overflow_keeps_the_native_plate_and_rejects_old_proof() {
+    let mut cover = PrivacyCover::default();
+    cover.apply(BIND, ATTACH, State::Open, true, None).unwrap();
+    let old = cover.current;
+    cover.current.cover = MAX_EPOCH;
+    let (_, effects) = cover
+        .apply(PROTECT, FORCE, State::Open, true, None)
+        .unwrap();
+    assert_ne!(effects & INSTALL, 0);
+    assert!(cover.held && cover.exhausted && !cover.attached);
+    let (reply, _) = cover
+        .apply(READY, OS_SAFE | SURFACES_SAFE, State::Open, true, Some(old))
+        .unwrap();
+    assert_eq!(reply as u32, Reply::Unsafe as u32);
+    let mut cover = PrivacyCover::default();
+    cover.apply(BIND, ATTACH, State::Open, true, None).unwrap();
+    let old = cover.current;
+    cover.held = false;
+    cover.serial = MAX_EPOCH;
+    let (reply, effects) = cover.apply(BIND, ATTACH, State::Open, true, None).unwrap();
+    assert_eq!(reply as u32, Reply::Unsafe as u32);
+    assert_ne!(effects & INSTALL, 0);
+    assert!(cover.held && cover.exhausted && !cover.attached);
+    let (reply, _) = cover
+        .apply(READY, OS_SAFE | SURFACES_SAFE, State::Open, true, Some(old))
+        .unwrap();
+    assert_eq!(reply as u32, Reply::Unsafe as u32);
+}
+
+#[test]
+fn malformed_commands_do_not_change_a_valid_window_proof() {
+    let _serial = crate::global_c_abi_test_guard();
+    let current = call(BIND, 0, 2 | ATTACH, None);
+    for (event, facts) in [
+        (0, 0),
+        (11, 0),
+        (PROTECT, ATTACH),
+        (PROTECT, 1024),
+        (OBSERVE, FORCE),
+    ] {
+        assert_eq!(
+            call(event, current.owner, facts, None).status,
+            VaultNativeStatus::InvalidInput
+        );
+    }
+    let snapshot = call(SNAPSHOT, current.owner, 0, None);
+    assert_eq!(snapshot.cover_epoch, current.cover_epoch);
+    assert_eq!(snapshot.selection_epoch, current.selection_epoch);
+}

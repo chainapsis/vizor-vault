@@ -68,10 +68,12 @@ class QrCameraViewHandoffTest {
             controller.visible()
             val tuples = mutableListOf<AppPrivacyTuple>()
             val engine = Any()
-            privacy = AppPrivacyCover(activity, { true }, { true })
+            privacy = AppPrivacyCover(activity, { true }, { true }, driver = TestPrivacyDriver(AppPrivacyState.OPEN))
             activityField("appPrivacyCover\$delegate", lazyOf(privacy))
             privacy.bind(engine, tuples::add)
-            privacy.nativeState(AppPrivacyState.OPEN)
+            privacy.attach(engine) {}
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            privacy.testNativeState(AppPrivacyState.OPEN)
             assertEquals("released", privacy.ready(engine, tuples.last()).fields()["status"])
             check(cameras.beginScan("11".repeat(32), CameraPurpose.UNIFIED))
             physical = cameras.reserve(5, "11".repeat(32))!!

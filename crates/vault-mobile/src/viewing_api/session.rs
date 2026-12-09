@@ -92,6 +92,9 @@ pub(super) struct SessionControl {
 }
 
 impl SessionControl {
+    pub(super) fn cleanup_faulted(&self) -> bool {
+        self.cleanup_fault
+    }
     pub(super) fn recovery_admitted(&mut self) {
         // A fresh recovery owner supersedes an undelivered old Lock receipt.
         if self.lock_receipt.take().is_some() {

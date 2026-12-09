@@ -273,6 +273,20 @@ a screen identifier. SelectionEpoch is a lock/selection privacy generation,
 not the Rust selection session. Lock/replacement/removal/custody-state transitions
 advance the privacy generation; a same-vault PIN change does not.
 
+The existing Rust viewing owner stores the privacy tuple, window context,
+attachment and removal permission. Native supplies storage-inventory and OS
+safety observations through `vault_privacy_transition`; it does not supply an
+opened-wallet decision or maintain another epoch counter. Its fixed 40-byte
+result carries only status, reply, context, tuple and effect flags. JNI allocates
+the result buffer before admitting a transition. Native installs protection
+before calling Rust on an OS transition and retains the actual window binding.
+Removal is two-phase: Rust first permits the exact frame, native removes only
+while that binding and OS safety still match, then Rust confirms removal against
+fresh facts. A failed or unknown completion reinstalls protection and fences the
+same context before native can report success. Old-context callbacks cannot
+alter a successor window. The shared privacy transition fixture binds Rust
+decisions to both native result decoders and the unchanged Dart tuple.
+
 The app host clears input and renders its matching opaque frame, then sends
 `privacyReady` with that exact tuple. Reply is `{version:1,status:released|unsafe}`
 or `{version:1,status:stale,coverEpoch,selectionEpoch,state}`. Native binds engine/

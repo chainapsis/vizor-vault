@@ -18,6 +18,27 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class MainActivityLaunchTest {
+    private fun launchController(intent: Intent? = null): org.robolectric.android.controller.ActivityController<MainActivity> {
+        val controller = testMainActivityController(intent)
+        val sessions = java.lang.reflect.Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+            check(method.name == "sessionTransition")
+            testSessionReply(arguments)
+        } as VaultNativeSessions
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            SystemVaultScheduler(), sessions, { error("No custody owner") }, {})
+        ReflectionHelpers.setField(controller.get(), "nativeVault\$delegate", lazyOf(coordinator))
+        val scans = ReflectionHelpers.getField<Lazy<AndroidVaultAddressScan>>(
+            controller.get(), "addressScans\$delegate").value
+        ReflectionHelpers.setField(scans, "work", object : PrivateWork {
+            override val faulted = false
+            override fun begin(): Long? = error("No native scan work")
+            override fun end(ticket: Long) { error("No native scan work") }
+            override fun fault() { error("No native scan work") }
+        })
+        return controller
+    }
+
     @Before fun installManifestLoader() {
         val loader = object : FlutterLoader() {
             override fun findAppBundlePath(): String = "manifest_selected_assets"
@@ -37,7 +58,7 @@ class MainActivityLaunchTest {
             .putExtra("destroy_engine_with_activity", false)
             .putExtra("enable_state_restoration", false)
             .putExtra("trace-startup", true)
-        val activity = testMainActivityController(intent).get()
+        val activity = launchController(intent).get()
         assertNull(activity.getCachedEngineId())
         assertNull(activity.getCachedEngineGroupId())
         assertEquals("main", activity.getDartEntrypointFunctionName())
@@ -64,7 +85,7 @@ class MainActivityLaunchTest {
         assertEquals(0, forwarded.flags)
     }
     @Test fun configurationNoticeIsRepeatedUntilExactAckThenAbsentFromRetention() {
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         val empty = AndroidVaultInventory(VaultInventoryState.EMPTY)
         assertNull(activity.onRetainNonConfigurationInstance())
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
@@ -82,11 +103,11 @@ class MainActivityLaunchTest {
         assertNull(activity.onRetainNonConfigurationInstance())
         assertFalse(activity.inventoryWithSetupInterruption(empty).containsKey("setupInterruption"))
         assertEquals(mapOf("version" to 1, "status" to "absent"), activity.acknowledgeSetupInterruption(ack))
-        assertNull(testMainActivityController().get().onRetainNonConfigurationInstance())
+        assertNull(launchController().get().onRetainNonConfigurationInstance())
     }
 
     @Test fun nonemptyInventoryDiscardsTheOldSetupNotice() {
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         for (state in VaultInventoryState.entries.filter { it != VaultInventoryState.EMPTY }) {
             ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
             assertFalse(activity.inventoryWithSetupInterruption(AndroidVaultInventory(state)).containsKey("setupInterruption"))
@@ -95,7 +116,7 @@ class MainActivityLaunchTest {
     }
 
     @Test fun passiveOccupiedInventoryRemainsALockedVersionOneObservation() {
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         val locked = AndroidVaultInventory(
             VaultInventoryState.LOCKED,
             AndroidVaultProfile.STRONGBOX,
@@ -114,7 +135,7 @@ class MainActivityLaunchTest {
     }
 
     @Test fun explicitLockSettlesWithoutRetirementEventWhileLifecycleStillPublishesOne() {
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
         ReflectionHelpers.setField(activity, "isForeground", true)
         val events = mutableListOf<String>()
@@ -152,7 +173,7 @@ class MainActivityLaunchTest {
     }
 
     @Test fun aSupersededSuccessfulLockReceiptReturnsInactivity() {
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
         activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, _, ticket ->
             when (command) {
@@ -184,7 +205,7 @@ class MainActivityLaunchTest {
 
     @Test fun destroyedActivityAbandonsQueuedLockAndRecreatedForegroundRetriesBeforeOpening() {
         assertFalse(TestSessionEnvironment.process.isDraining())
-        val first = testMainActivityController().get()
+        val first = launchController().get()
         first.setContentView(android.widget.FrameLayout(first))
         first.lifecycleWalletLock = {
             assertNotNull(
@@ -220,7 +241,7 @@ class MainActivityLaunchTest {
             releaseBlocker.countDown()
             assertTrue(TestSessionEnvironment.process.isDraining())
 
-            val recreated = testMainActivityController().get()
+            val recreated = launchController().get()
             recreated.setContentView(android.widget.FrameLayout(recreated))
             recreated.lifecycleWalletLock = { true }
             try {
@@ -240,7 +261,7 @@ class MainActivityLaunchTest {
 
     @Test fun abandonedRunningWorkerCannotLockTheSuccessorSelection() {
         assertFalse(TestSessionEnvironment.process.isDraining())
-        val old = testMainActivityController().get()
+        val old = launchController().get()
         old.setContentView(android.widget.FrameLayout(old))
         val executor = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(old, "probeExecutor")
         val paused = java.util.concurrent.CountDownLatch(1)
@@ -267,7 +288,7 @@ class MainActivityLaunchTest {
             .apply { isAccessible = true }
         val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground")
             .apply { isAccessible = true }
-        val next = testMainActivityController().get()
+        val next = launchController().get()
         next.setContentView(android.widget.FrameLayout(next))
         next.lifecycleWalletLock = { true }
         try {
@@ -295,7 +316,7 @@ class MainActivityLaunchTest {
     @Test @Config(shadows = [LockTestDictionaryBridge::class])
     fun persistentLifecycleLockFailurePublishesOnlyAGlobalFactAndPrivacyReadinessCannotClearTheFault() {
         assertFalse(TestSessionEnvironment.process.isDraining())
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
         val coordinator = AndroidVaultCoordinator({ error("Guidance cannot access protected storage") },
             AndroidRustAdmission(), RoundScheduler(),
@@ -329,6 +350,8 @@ class MainActivityLaunchTest {
             val events = mutableListOf<AppPrivacyTuple>()
             val engine = Any()
             privacy.bind(engine, events::add)
+            privacy.attach(engine) {}
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             privacy.ready(engine, events.last())
             assertTrue("Pixel readiness cannot release native lock admission", TestSessionEnvironment.process.isDraining())
             activity.lifecycleWalletLock = { true }
@@ -346,13 +369,15 @@ class MainActivityLaunchTest {
         ReflectionHelpers.getField<Lazy<AppPrivacyCover>>(activity, "appPrivacyCover\$delegate").value
 
     @Test fun cleanupFaultAfterCredentialSettlementInvalidatesEarlierOpenPrivacyReadiness() {
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
         val privacy = privacyCover(activity)
         val engine = Any()
         val events = mutableListOf<AppPrivacyTuple>()
         privacy.bind(engine, events::add)
-        privacy.nativeState(AppPrivacyState.OPEN)
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        privacy.testNativeState(AppPrivacyState.OPEN)
         val opened = events.last()
         ReflectionHelpers.setField(activity, "phraseFault", true)
         val result = MainActivity::class.java.getDeclaredMethod("readyAppPrivacy", Any::class.java, AppPrivacyTuple::class.java)
@@ -384,7 +409,7 @@ class MainActivityLaunchTest {
     }
 
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         val network = kind.enumConstants!!.single { (it as Enum<*>).name == "NETWORK" }
@@ -400,7 +425,7 @@ class MainActivityLaunchTest {
     }
 
     @Test fun automaticResumeHousekeepingPreservesTheUnconsumedNotice() {
-        val activity = testMainActivityController().get()
+        val activity = launchController().get()
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         val generic = kind.enumConstants!!.single { (it as Enum<*>).name == "GENERIC" }

@@ -119,6 +119,7 @@ internal fun <T : MainActivity> testMainActivityController(
         else Robolectric.buildActivity(activityClass, intent)
     val shared = TestSessionEnvironment.process.driver as TestSessionDriver
     controller.get().sessionSelection = TestSessionDriver(shared).selection()
+    controller.get().privacyTransitionDriver = TestPrivacyDriver(pending = { controller.get().sessionSelection.isDraining() })
     return controller
 }
 

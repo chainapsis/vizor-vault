@@ -743,7 +743,7 @@ class MainActivitySecretLockTest {
         val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
             sessions, { owner }, {}, nativeAccess = SyntheticVaultNative())
         val renderer = CredentialOperationTestDriver()
-        val privacy = AppPrivacyCover(f.activity, { true }, { true })
+        val privacy = AppPrivacyCover(f.activity, { true }, { true }, driver = TestPrivacyDriver())
         renderer.protect = privacy::protectForOsTransition
         val flow = AndroidWalletFlow(f.activity, coordinator, java.util.concurrent.Executor { it.run() }, 1,
             renderer.operation, renderer.owner) {
@@ -988,6 +988,8 @@ class MainActivitySecretLockTest {
         val privacy = cover(f.activity)
         var tuple: AppPrivacyTuple? = null
         privacy.bind(engine) { tuple = it }
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         val display = WordDisplayOwner(WordDisplayRequest("d".repeat(64)), engine, { null },
             { error("Ready must not read or open a W borrow") }, { _, done -> done(true) }, {})
         set(f.activity, "wordDisplay", display)
@@ -1026,6 +1028,8 @@ class MainActivitySecretLockTest {
         val privacy = cover(f.activity)
         var tuple: AppPrivacyTuple? = null
         privacy.bind(engine) { tuple = it }
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(AppPrivacyReadyStatus.RELEASED,
             (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
         val request = WordDisplayRequest("c".repeat(64))
@@ -1078,6 +1082,8 @@ class MainActivitySecretLockTest {
         var tuple: AppPrivacyTuple? = null
         var publications = 0
         privacy.bind(engine) { tuple = it; publications++ }
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(AppPrivacyReadyStatus.RELEASED,
             (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
         val request = WordDisplayRequest("d".repeat(64))

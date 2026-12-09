@@ -360,7 +360,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var credentialMessenger: FlutterBinaryMessenger?
   private weak var privacyWindow: UIWindow?
   private var credentialBackgroundEpoch: UInt64 = 0
-  private var lastPrivacyState = IOSAppPrivacyCover.State.locked
   private lazy var credentialOperations = IOSCredentialOperationOwner(
     safe: { [weak self] in
       guard let self else { return false }
@@ -377,18 +376,22 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         self.lifecycleGate.foregroundActive && self.protectedDataAvailable &&
         self.accountDisplayIsSafe && !self.blocksPrivacyCoverRemoval &&
         self.recoveryPresentationSource()?.viewIfLoaded?.window === window
-    }, state: { [weak self] in self?.appPrivacyState ?? .unavailable },
+    }, facts: { [weak self] in self?.privacyNativeFacts ?? 32 },
     install: { [weak self] in
       if let window = self?.recoveryPresentationSource()?.viewIfLoaded?.window {
         IOSScanPreviewHost.installPrivacyCover(in: window)
       }
-    }, release: { [weak self] completion in
+    }, release: { [weak self] permissionIsCurrent, completion in
       guard let self, let window = self.privacyWindow else { completion(false); return }
+      let context = self.privacyCover.nativeContext
+      let engine = self.credentialMessenger.map { ObjectIdentifier($0 as AnyObject) }
       IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
         captureSafe: self.accountDisplayIsSafe, cleanupRequiresCover: self.blocksPrivacyCoverRemoval,
         stillSafe: { [weak self, weak window] in
           guard let self, let window else { return false }
-          return self.privacyWindow === window && self.lifecycleGate.foregroundActive &&
+          return permissionIsCurrent() && self.privacyCover.nativeContext == context &&
+            self.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == engine &&
+            self.privacyWindow === window && self.lifecycleGate.foregroundActive &&
             self.accountDisplayIsSafe && !self.blocksPrivacyCoverRemoval
         }, completion: completion)
     },
@@ -797,7 +800,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var screenshotShieldConfirmed: () -> Bool = { false }
   func recoveryInputScreenshotTaken() {
     guard hasRecoveryInput else { return }
-    privacyCover.require()
+    privacyCover.require(republish: true)
     if let setupFlow, !setupFlow.isTerminal { setupFlow.interrupt(.screenshotTaken) }
     else { recoveryPresenter?.interrupt() }
   }
@@ -823,25 +826,30 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       scanPreviewPresentation.requiresPrivacyCover || accountCleanup.isBusy || signingRounds.requiresPrivacyCover ||
       addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover
   }
-  private var appPrivacyState: IOSAppPrivacyCover.State {
-    if wordDisplayCleanupFault { return .unavailable }
-    if sessionLockPending { return .lockUnconfirmed }
-    if multiWalletCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
-      passphraseAdmission.hasFault || vault.hasCleanupFault { return .unavailable }
-    if !protectedDataAvailable || privacyWindow == nil || custodyUnavailable || credentialOperations.operationID != nil || walletPasscodeChange != nil || setupFlow?.isTerminal == false ||
-      recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable ||
-      hasAccountReveal || signingRounds.hasOwner { return lastPrivacyState }
-    switch readEntrySelectionFence() {
-    case .selected: lastPrivacyState = .open
-    case .absent:
-      switch inspectVaultInventory() {
-      case .empty: lastPrivacyState = .empty
-      case .locked: lastPrivacyState = .locked
-      default: lastPrivacyState = .unavailable
-      }
-    case .unavailable: lastPrivacyState = .unavailable
+  /// Raw OS observations only. Deferred inventory is not a native decision
+  /// about the selected/viewing identity or an outstanding Rust Lock.
+  private var privacyNativeFacts: UInt32 {
+    var facts: UInt32 = 0
+    if lifecycleGate.foregroundActive, protectedDataAvailable,
+       privacyWindow != nil, accountDisplayIsSafe { facts |= 4 }
+    if wordDisplayBorrow?.isOpen == true || setupFlow?.quizScopeActive == true { facts |= 16 }
+    if wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
+       phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault { facts |= 32 }
+    guard protectedDataAvailable, privacyWindow != nil, !custodyUnavailable,
+          credentialOperations.operationID == nil, walletPasscodeChange == nil,
+          setupFlow?.isTerminal != false, !recoveryAdmission.unavailable,
+          !phraseAdmission.unavailable, !passphraseAdmission.unavailable,
+          !hasAccountReveal, !signingRounds.hasOwner else { return facts }
+    let observation: IOSVaultStorageGate.Observation
+    do { observation = try storageGate.acquireObservation() }
+    catch IOSVaultFailure.busy { return facts }
+    catch { return facts | 3 }
+    defer { observation.close() }
+    switch inspectVaultInventory() {
+    case .empty: return facts | 1
+    case .locked: return facts | 2
+    default: return facts | 3
     }
-    return lastPrivacyState
   }
   var walletLockFailureRequiresGuidance: Bool {
     precondition(Thread.isMainThread)
@@ -1661,7 +1669,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private func installCredentialCover() {
     precondition(Thread.isMainThread)
-    privacyCover.require()
+    privacyCover.require(republish: true)
   }
 
   private func credentialPresentationFailed() {
@@ -1878,7 +1886,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       self.sessionLockTask = lease
       // The explicit caller already owns this transition. A background
       // retirement event here would retire its in-flight Lock again.
-      if !skipPlate { self.privacyCover.require() }
+      if !skipPlate { self.privacyCover.require(republish: true) }
       self.driveSessionLock(lease) { closed in
         guard self.sessionLockTask == lease else {
           finish(Self.flutterError(code: "vault_inactive", message: "Wallet lock was interrupted.")); return
@@ -2704,7 +2712,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         }, settled: { [weak self] confirmed in
           guard let self else { return }
           if !confirmed { self.wordDisplayCleanupFault = true }
-          self.privacyCover.observeOperationSettlement()
+          self.privacyCover.observeWordSettlement()
         })
       guard wordDisplayBorrow != nil else { reply(request.failed("busy")); return }
       if request.round != nil { wordDisplayBorrow?.observe { _ in } }
@@ -2874,7 +2882,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func willResignActive() {
-    privacyCover.require()
+    privacyCover.require(republish: lifecycleGate.foregroundActive)
     autoLock.didResignActive()
     revokeQrKeepAwake()
     connectionPath.didBecomeInactive()
@@ -2964,7 +2972,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     // word owner retired here was not recorded or mirrored.
     wordCoverReason = cause == .screenshot ? "interrupted" : "capture"
     defer { wordCoverReason = nil }
-    privacyCover.require()
+    privacyCover.require(republish: true)
     extraWordInput?.close()
     credentialOperations.revoke(reason: cause == .screenshot ? "screenshot" : "capture")
     walletPasscodeChange?.cancel()
@@ -2981,7 +2989,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     wordCoverReason = "capture"
     defer { wordCoverReason = nil }
     if !accountDisplayIsSafe {
-      privacyCover.require()
+      privacyCover.require(republish: true)
       extraWordInput?.close()
       credentialOperations.revoke(reason: "capture")
       walletPasscodeChange?.cancel()

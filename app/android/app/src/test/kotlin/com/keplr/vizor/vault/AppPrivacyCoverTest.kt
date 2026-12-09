@@ -56,8 +56,10 @@ class AppPrivacyCoverTest {
         val owner: AppPrivacyCover
         init {
             activity.setContentView(flutter)
-            owner = AppPrivacyCover(activity, { osSafe }, { wordsSafe }, { nativeSurface }, showGuidance = onGuidance)
+            owner = AppPrivacyCover(activity, { osSafe }, { wordsSafe }, { nativeSurface }, showGuidance = onGuidance, driver = TestPrivacyDriver())
             owner.bind(engine, events::add)
+            owner.attach(engine) {}
+            shadowOf(Looper.getMainLooper()).idle()
         }
         override fun close() { owner.destroy(); controller.pause().stop().destroy() }
     }
@@ -65,9 +67,9 @@ class AppPrivacyCoverTest {
     @Test fun unavailableGuidanceDoesNotReleaseProtectionAndPendingLockIsNotGuidance() {
         var guidance = 0
         Fixture { guidance++ }.use { f ->
-            f.owner.nativeState(AppPrivacyState.LOCK_UNCONFIRMED)
+            f.owner.testNativeState(AppPrivacyState.LOCK_UNCONFIRMED)
             assertEquals(0, guidance)
-            f.owner.nativeState(AppPrivacyState.UNAVAILABLE)
+            f.owner.testNativeState(AppPrivacyState.UNAVAILABLE)
             assertEquals(1, guidance)
             assertTrue(f.owner.held)
             assertEquals(2, f.root.childCount)
@@ -90,23 +92,27 @@ class AppPrivacyCoverTest {
             assertEquals(1, f.root.childCount)
             assertFalse(f.owner.held)
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.flutter.importantForAccessibility)
+            assertEquals("released", f.owner.ready(f.engine, f.events.single()).fields()["status"])
+            assertEquals(1, f.root.childCount)
         }
     }
 
     @Test fun staleEngineCannotRemoveTheSuccessorsPlateAndUnlockAddsNoNewCoverDependency() {
         Fixture().use { f ->
-            f.owner.nativeState(AppPrivacyState.LOCKED)
+            f.owner.testNativeState(AppPrivacyState.LOCKED)
             val locked = f.events.last()
             assertEquals("released", f.owner.ready(f.engine, locked).fields()["status"])
-            f.owner.nativeState(AppPrivacyState.OPEN)
+            f.owner.testNativeState(AppPrivacyState.OPEN)
             val opened = f.events.last()
             assertEquals(locked.coverEpoch, opened.coverEpoch)
             assertEquals(locked.selectionEpoch, opened.selectionEpoch)
             assertEquals(1, f.root.childCount)
-            f.owner.nativeState(AppPrivacyState.OPEN) // Same-vault PIN session rotation.
+            f.owner.testNativeState(AppPrivacyState.OPEN) // Same-vault PIN session rotation.
             assertEquals(opened, f.events.last())
             val next = Any()
             f.owner.bind(next, f.events::add)
+            f.owner.attach(next) {}
+            shadowOf(Looper.getMainLooper()).idle()
             assertEquals(2, f.root.childCount)
             assertEquals("unsafe", f.owner.ready(f.engine, opened).fields()["status"])
             f.owner.detach(f.engine)

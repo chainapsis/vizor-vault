@@ -1,0 +1,486 @@
+//! Window privacy proof policy. Native owns the pixels and supplies OS facts;
+//! neither this proof nor a released cover grants custody admission.
+
+use super::*;
+
+const BIND: u32 = 1;
+const PROTECT: u32 = 2;
+const OBSERVE: u32 = 3;
+const SETTLE: u32 = 4;
+const WORD_SETTLED: u32 = 5;
+const RETRY: u32 = 6;
+const READY: u32 = 7;
+const REMOVED: u32 = 8;
+const DETACH: u32 = 9;
+const SNAPSHOT: u32 = 10;
+
+const OS_SAFE: u32 = 4;
+const SURFACES_SAFE: u32 = 8;
+const WORD_BORROW: u32 = 16;
+const NATIVE_FAULT: u32 = 32;
+const FORCE: u32 = 64;
+const SELECTION_RETIRED: u32 = 128;
+const DID_REMOVE: u32 = 256;
+const ATTACH: u32 = 512;
+const KNOWN_FACTS: u32 = 1023;
+const MAX_EPOCH: u64 = i64::MAX as u64;
+
+pub(super) const HELD: u32 = 1;
+const RELEASABLE: u32 = 2;
+const PUBLISH: u32 = 4;
+const INSTALL: u32 = 8;
+const ATTACHED: u32 = 16;
+const EXHAUSTED: u32 = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum State {
+    Open = 1,
+    Locked = 2,
+    Empty = 3,
+    LockUnconfirmed = 4,
+    Unavailable = 5,
+}
+
+impl State {
+    fn from_wire(value: u32) -> Result<Self, VaultNativeStatus> {
+        match value {
+            1 => Ok(Self::Open),
+            2 => Ok(Self::Locked),
+            3 => Ok(Self::Empty),
+            4 => Ok(Self::LockUnconfirmed),
+            5 => Ok(Self::Unavailable),
+            _ => Err(VaultNativeStatus::InvalidInput),
+        }
+    }
+
+    fn guidance(self) -> bool {
+        matches!(self, Self::LockUnconfirmed | Self::Unavailable)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Tuple {
+    cover: u64,
+    selection: u64,
+    state: State,
+}
+
+#[derive(Clone, Copy)]
+#[repr(u32)]
+enum Reply {
+    Snapshot = 0,
+    Remove = 1,
+    Released = 2,
+    Unsafe = 3,
+    Stale = 4,
+}
+
+#[repr(C)]
+pub struct VaultPrivacyCoverResult {
+    pub status: VaultNativeStatus,
+    pub reply: u32,
+    pub owner: u64,
+    pub cover_epoch: u64,
+    pub selection_epoch: u64,
+    pub state: u32,
+    pub flags: u32,
+}
+
+impl VaultPrivacyCoverResult {
+    fn failure(status: VaultNativeStatus) -> Self {
+        Self {
+            status,
+            reply: Reply::Unsafe as u32,
+            owner: 0,
+            cover_epoch: 0,
+            selection_epoch: 0,
+            state: 0,
+            flags: HELD | INSTALL,
+        }
+    }
+}
+
+pub(super) struct PrivacyCover {
+    owner: u64,
+    serial: u64,
+    current: Tuple,
+    // Storage is an OS observation: 0 unknown, 1 empty, 2 occupied, 3 unavailable.
+    inventory: u32,
+    attached: bool,
+    held: bool,
+    waiting: bool,
+    release: Option<Tuple>,
+    exhausted: bool,
+}
+
+impl Default for PrivacyCover {
+    fn default() -> Self {
+        Self {
+            owner: 0,
+            serial: 0,
+            current: Tuple {
+                cover: 1,
+                selection: 1,
+                state: State::Unavailable,
+            },
+            inventory: 0,
+            attached: false,
+            held: true,
+            waiting: false,
+            release: None,
+            exhausted: false,
+        }
+    }
+}
+
+impl PrivacyCover {
+    fn bump(&mut self, selection: bool) -> bool {
+        let next_cover = self
+            .current
+            .cover
+            .checked_add(1)
+            .filter(|value| *value <= MAX_EPOCH);
+        let next_selection = if selection {
+            self.current
+                .selection
+                .checked_add(1)
+                .filter(|value| *value <= MAX_EPOCH)
+        } else {
+            Some(self.current.selection)
+        };
+        match (next_cover, next_selection) {
+            (Some(cover), Some(selection)) => {
+                self.current.cover = cover;
+                self.current.selection = selection;
+                true
+            }
+            _ => {
+                self.exhausted = true;
+                self.attached = false;
+                self.held = true;
+                self.release = None;
+                false
+            }
+        }
+    }
+
+    fn protect(&mut self, next: State, selection: bool, force: bool) -> u32 {
+        let changed = !self.held
+            || self.current.state != next
+            || selection
+            || force
+            || self.release.is_some();
+        self.held = true;
+        self.release = None;
+        if !changed {
+            return 0;
+        }
+        if !self.bump(selection) {
+            return INSTALL;
+        }
+        self.current.state = next;
+        INSTALL | if self.attached { PUBLISH } else { 0 }
+    }
+
+    fn apply(
+        &mut self,
+        event: u32,
+        facts: u32,
+        next: State,
+        policy_safe: bool,
+        candidate: Option<Tuple>,
+    ) -> Result<(Reply, u32), VaultNativeStatus> {
+        let os_safe = facts & (OS_SAFE | SURFACES_SAFE) == OS_SAFE | SURFACES_SAFE
+            && facts & WORD_BORROW == 0;
+        let changed = next != self.current.state;
+        let retired = facts & SELECTION_RETIRED != 0;
+        if self.exhausted {
+            return Ok((
+                Reply::Unsafe,
+                if matches!(event, SNAPSHOT | WORD_SETTLED) {
+                    0
+                } else {
+                    INSTALL
+                },
+            ));
+        }
+        match event {
+            BIND => {
+                let Some(serial) = self
+                    .serial
+                    .checked_add(1)
+                    .filter(|value| *value <= MAX_EPOCH)
+                else {
+                    self.exhausted = true;
+                    self.held = true;
+                    self.attached = false;
+                    self.release = None;
+                    return Ok((Reply::Unsafe, INSTALL));
+                };
+                self.serial = serial;
+                self.owner = self.serial;
+                self.attached = facts & ATTACH != 0;
+                self.waiting = false;
+                let effects = self.protect(next, retired || changed && next != State::Open, true);
+                Ok((Reply::Snapshot, effects))
+            }
+            PROTECT => Ok((
+                Reply::Snapshot,
+                self.protect(
+                    next,
+                    retired || changed && next != State::Open,
+                    facts & FORCE != 0,
+                ),
+            )),
+            OBSERVE => {
+                if !changed && !retired {
+                    return Ok((Reply::Snapshot, 0));
+                }
+                if !retired && self.current.state == State::Locked && next == State::Open {
+                    self.current.state = next;
+                    Ok((Reply::Snapshot, if self.attached { PUBLISH } else { 0 }))
+                } else {
+                    let effects = self.protect(next, retired || changed, true);
+                    Ok((Reply::Snapshot, effects))
+                }
+            }
+            SETTLE => {
+                if self.held || !os_safe || next.guidance() {
+                    let effects = self.protect(next, retired || next.guidance() && changed, true);
+                    Ok((Reply::Snapshot, effects))
+                } else {
+                    // Already-painted public Lock may advance privacy generation
+                    // without adding a plate or another frame dependency.
+                    if changed && next != State::Open && !self.bump(true) {
+                        return Ok((Reply::Unsafe, INSTALL));
+                    }
+                    self.current.state = next;
+                    Ok((Reply::Snapshot, 0))
+                }
+            }
+            WORD_SETTLED => {
+                if !self.held {
+                    return Ok((Reply::Snapshot, 0));
+                }
+                let effects = self.protect(next, retired || changed && next != State::Open, true);
+                // The OS plate is already installed; do not reenter word cleanup.
+                Ok((Reply::Snapshot, effects & !INSTALL))
+            }
+            RETRY => {
+                if !self.waiting || !self.held || !self.attached {
+                    return Ok((Reply::Snapshot, 0));
+                }
+                if changed || os_safe && policy_safe {
+                    self.waiting = false;
+                    let effects = self.protect(next, changed && next != State::Open, true);
+                    Ok((Reply::Snapshot, effects))
+                } else {
+                    Ok((Reply::Snapshot, 0))
+                }
+            }
+            READY | REMOVED => {
+                // A word borrow is its own protected surface. A stray public
+                // Ready must not interrupt it or introduce ordinary navigation
+                // cover work; the real OS transition installs protection first.
+                if event == READY && facts & WORD_BORROW != 0 {
+                    return Ok((Reply::Unsafe, 0));
+                }
+                if changed {
+                    let effects = self.protect(next, next != State::Open, true);
+                    return Ok((Reply::Stale, effects));
+                }
+                if candidate != Some(self.current) {
+                    return Ok((Reply::Stale, 0));
+                }
+                if event == READY {
+                    if !self.attached || !os_safe || !policy_safe {
+                        self.waiting = true;
+                        if !self.held {
+                            let effects = self.protect(next, false, true);
+                            return Ok((Reply::Stale, effects));
+                        }
+                        return Ok((Reply::Unsafe, 0));
+                    }
+                    if self.release.is_some() {
+                        return Ok((Reply::Unsafe, 0));
+                    }
+                    self.waiting = false;
+                    self.release = Some(self.current);
+                    Ok((Reply::Remove, 0))
+                } else {
+                    if self.release != candidate {
+                        return Ok((Reply::Unsafe, 0));
+                    }
+                    self.release = None;
+                    if facts & DID_REMOVE != 0 && self.attached && os_safe && policy_safe {
+                        self.held = false;
+                        self.waiting = false;
+                        Ok((Reply::Released, 0))
+                    } else {
+                        self.waiting = true;
+                        let effects = if facts & DID_REMOVE != 0 {
+                            self.protect(next, false, true)
+                        } else {
+                            0
+                        };
+                        Ok((Reply::Unsafe, effects))
+                    }
+                }
+            }
+            DETACH => {
+                self.attached = false;
+                self.waiting = false;
+                Ok((Reply::Snapshot, self.protect(next, false, true)))
+            }
+            SNAPSHOT => Ok((Reply::Snapshot, 0)),
+            _ => Err(VaultNativeStatus::InvalidInput),
+        }
+    }
+
+    fn result(&self, reply: Reply, effects: u32, releasable: bool) -> VaultPrivacyCoverResult {
+        VaultPrivacyCoverResult {
+            status: VaultNativeStatus::Ok,
+            reply: reply as u32,
+            owner: self.owner,
+            cover_epoch: self.current.cover,
+            selection_epoch: self.current.selection,
+            state: self.current.state as u32,
+            flags: effects
+                | if self.held { HELD } else { 0 }
+                | if releasable && self.attached && !self.exhausted {
+                    RELEASABLE
+                } else {
+                    0
+                }
+                | if self.attached { ATTACHED } else { 0 }
+                | if self.exhausted { EXHAUSTED } else { 0 },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+fn state(owner: &ViewingOwner, inventory: u32, facts: u32) -> State {
+    if facts & NATIVE_FAULT != 0 || owner.session_control.cleanup_faulted() || inventory == 3 {
+        State::Unavailable
+    } else if owner.session_control.lock_pending() || owner.wallet_transition {
+        State::LockUnconfirmed
+    } else if owner.wallet.is_some() && selected_identity(owner).is_some() {
+        State::Open
+    } else {
+        match inventory {
+            1 => State::Empty,
+            2 => State::Locked,
+            _ => State::Unavailable,
+        }
+    }
+}
+
+fn releasable(owner: &ViewingOwner, state: State) -> bool {
+    state.guidance()
+        || (!owner.wallet_transition
+            && !owner.session_control.lock_or_fault()
+            && owner.pending.is_none()
+            && owner.pending_hidden.is_none()
+            && owner
+                .closing_hidden
+                .as_ref()
+                .is_none_or(|value| !value.has_claims()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_privacy_transition(
+    event: u32,
+    context: u64,
+    facts: u32,
+    cover_epoch: u64,
+    selection_epoch: u64,
+    candidate_state: u32,
+) -> VaultPrivacyCoverResult {
+    let _entry = crate::network_api::entry();
+    catch_unwind(|| {
+        let common = 63;
+        let allowed_facts = common
+            | if matches!(event, BIND | PROTECT) {
+                FORCE
+            } else {
+                0
+            }
+            | if matches!(event, BIND | PROTECT | OBSERVE | SETTLE) {
+                SELECTION_RETIRED
+            } else {
+                0
+            }
+            | if event == REMOVED { DID_REMOVE } else { 0 }
+            | if event == BIND { ATTACH } else { 0 };
+        if !(BIND..=SNAPSHOT).contains(&event)
+            || facts & !KNOWN_FACTS != 0
+            || facts & !allowed_facts != 0
+            || context > MAX_EPOCH
+            || (event == BIND) != (context == 0)
+        {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
+        let candidate = if matches!(event, READY | REMOVED) {
+            if cover_epoch == 0
+                || selection_epoch == 0
+                || cover_epoch > MAX_EPOCH
+                || selection_epoch > MAX_EPOCH
+            {
+                return Err(VaultNativeStatus::InvalidInput);
+            }
+            Some(Tuple {
+                cover: cover_epoch,
+                selection: selection_epoch,
+                state: State::from_wire(candidate_state)?,
+            })
+        } else {
+            if cover_epoch != 0 || selection_epoch != 0 || candidate_state != 0 {
+                return Err(VaultNativeStatus::InvalidInput);
+            }
+            None
+        };
+        let mut owner = healthy_lock()?;
+        if event != BIND && context != owner.privacy_cover.owner {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        if event != SNAPSHOT && facts & 3 != 0 {
+            owner.privacy_cover.inventory = facts & 3;
+        }
+        let next = if event == SNAPSHOT {
+            owner.privacy_cover.current.state
+        } else {
+            state(&owner, owner.privacy_cover.inventory, facts)
+        };
+        let allowed = releasable(&owner, next);
+        let (reply, effects) = owner
+            .privacy_cover
+            .apply(event, facts, next, allowed, candidate)?;
+        Ok(owner.privacy_cover.result(reply, effects, allowed))
+    })
+    .unwrap_or(Err(VaultNativeStatus::Internal))
+    .unwrap_or_else(VaultPrivacyCoverResult::failure)
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn delivery_failed(event: u32, result: &VaultPrivacyCoverResult) {
+    if event != READY
+        || result.status != VaultNativeStatus::Ok
+        || result.reply != Reply::Remove as u32
+    {
+        return;
+    }
+    if let Ok(mut owner) = healthy_lock() {
+        let cover = &mut owner.privacy_cover;
+        if cover.owner == result.owner
+            && cover.current.cover == result.cover_epoch
+            && cover.current.selection == result.selection_epoch
+            && cover.current.state as u32 == result.state
+            && cover.release == Some(cover.current)
+        {
+            cover.release = None;
+        }
+    }
+}

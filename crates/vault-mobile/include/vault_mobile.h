@@ -150,6 +150,30 @@ typedef struct VaultSessionTransitionResult {
 VaultSessionTransitionResult vault_session_transition(uint32_t event,
     uint64_t now_ms, uint64_t ticket);
 
+/* Window proof only: release never grants custody admission.
+ * Events: bind1, protect2, observe3, settle4, word-settled5, retry6,
+ * ready7, removed8, detach9, snapshot10.
+ * Facts: inventory bits0..1 (deferred0/empty1/occupied2/unavailable3),
+ * OS-safe4, surfaces-safe8, word-borrow16, native-fault32,
+ * force64, selection-retired128, did-remove256, attach512.
+ * Reply: snapshot0, remove1, released2, unsafe3, stale4.
+ * States: open1, locked2, empty3, lock-unconfirmed4, unavailable5.
+ * Flags: held1, releasable2, publish4, install8, attached16, exhausted32.
+ * Ready/removed echo the exact positive tuple; other events pass zeros.
+ * Only bind uses owner0; all later calls echo that native window's owner.
+ */
+typedef struct VaultPrivacyCoverResult {
+  uint32_t status;
+  uint32_t reply;
+  uint64_t owner;
+  uint64_t cover_epoch;
+  uint64_t selection_epoch;
+  uint32_t state;
+  uint32_t flags;
+} VaultPrivacyCoverResult;
+VaultPrivacyCoverResult vault_privacy_transition(uint32_t event, uint64_t owner,
+    uint32_t facts, uint64_t cover_epoch, uint64_t selection_epoch, uint32_t state);
+
 
 typedef struct VaultQrLifetimeLeaseResult {
   uint32_t status;

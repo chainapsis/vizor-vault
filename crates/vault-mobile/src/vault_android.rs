@@ -211,6 +211,58 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_sessionTransition
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_privacyTransition<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    event: jint,
+    owner: jlong,
+    facts: jint,
+    cover: jlong,
+    selection: jlong,
+    state: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let output = match env.new_byte_array(40) {
+            Ok(output) => output,
+            Err(_) => return ptr::null_mut(),
+        };
+        let input = (
+            u32::try_from(event),
+            u64::try_from(owner),
+            u32::try_from(facts),
+            u64::try_from(cover),
+            u64::try_from(selection),
+            u32::try_from(state),
+        );
+        let value = match input {
+            (Ok(event), Ok(owner), Ok(facts), Ok(cover), Ok(selection), Ok(state)) => {
+                vault_privacy_transition(event, owner, facts, cover, selection, state)
+            }
+            _ => vault_privacy_transition(0, 0, 0, 0, 0, 0),
+        };
+        let mut packet = [0_u8; 40];
+        packet[..4].copy_from_slice(&(value.status as u32).to_be_bytes());
+        packet[4..8].copy_from_slice(&value.reply.to_be_bytes());
+        packet[8..16].copy_from_slice(&value.owner.to_be_bytes());
+        packet[16..24].copy_from_slice(&value.cover_epoch.to_be_bytes());
+        packet[24..32].copy_from_slice(&value.selection_epoch.to_be_bytes());
+        packet[32..36].copy_from_slice(&value.state.to_be_bytes());
+        packet[36..].copy_from_slice(&value.flags.to_be_bytes());
+        match env.set_byte_array_region(&output, 0, &packet.map(|byte| byte as i8)) {
+            Ok(()) => output.into_raw(),
+            Err(_) => {
+                crate::viewing_api::privacy_delivery_failed(
+                    u32::try_from(event).unwrap_or(0),
+                    &value,
+                );
+                ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginVaultRemovalFiles<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

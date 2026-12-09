@@ -452,7 +452,8 @@ final class WordDisplayTests: XCTestCase {
     defer { borrow = nil }
     let privacy = IOSAppPrivacyCover(
       safe: { borrow?.isOpen != true && !uncertain },
-      state: { .unavailable }, install: {}, release: { done in releases += 1; done(true) }, send: { _ in })
+      facts: { 3 | 4 | (borrow?.isOpen == true ? 16 : 0) | (uncertain ? 32 : 0) },
+      install: {}, release: { current, done in releases += 1; done(current()) }, send: { _ in })
     func ready() -> String? {
       guard let packet = IOSCredentialWirePacket(codec.encode(FlutterMethodCall(
         methodName: "privacyReady", arguments: privacy.fields))) else {
@@ -470,7 +471,7 @@ final class WordDisplayTests: XCTestCase {
     borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(false) }, settled: { confirmed in
         uncertain = !confirmed
-        privacy.observeOperationSettlement()
+        privacy.observeWordSettlement()
       }))
     borrow?.observe {
       terminal = $0 as? [String: Any]
