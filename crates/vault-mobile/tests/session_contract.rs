@@ -348,20 +348,8 @@ fn case(id: &str) -> Case {
 fn expect_pass(id: &str) {
     match run_case(&case(id)) {
         Outcome::Match => {}
-        other => panic!("{id}: contract not met: {other:?}"),
-    }
-}
-
-/// A case that fails today for the design's stated reason. It must really run
-/// and really disagree; when it starts to pass, move it to `pass` and set its
-/// `status` to `passes_today`.
-fn expect_fail_today(id: &str) {
-    match run_case(&case(id)) {
-        Outcome::Mismatch(found) => eprintln!("{id}: fails today as documented: {found:?}"),
-        Outcome::Match => panic!("{id}: now passes; mark it passes_today"),
-        Outcome::Unsupported(reason) => {
-            panic!("{id}: expected a real mismatch but the driver cannot run it: {reason}")
-        }
+        Outcome::Mismatch(found) => panic!("{id}: contract not met: {found:?}"),
+        Outcome::Unsupported(reason) => panic!("{id}: driver cannot run the contract: {reason}"),
     }
 }
 
@@ -384,7 +372,14 @@ macro_rules! contract_cases {
         mod cases {
             use super::*;
             $( #[test] fn $pass() { expect_pass(stringify!($pass)); } )*
-            $( #[test] fn $fail() { expect_fail_today(stringify!($fail)); } )*
+            $( #[test] fn $fail() {
+                let id = stringify!($fail);
+                match run_case(&case(id)) {
+                    Outcome::Mismatch(found) => eprintln!("{id}: fails today as documented: {found:?}"),
+                    Outcome::Match => panic!("{id}: now passes; mark it passes_today"),
+                    Outcome::Unsupported(reason) => panic!("{id}: expected a real mismatch but the driver cannot run it: {reason}"),
+                }
+            } )*
             $( #[test] #[ignore = $reason] fn $later() { expect_pass(stringify!($later)); } )*
         }
         /// (id, status, step) as registered above.
