@@ -469,8 +469,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('Shield funds'), findsOneWidget);
-    expect(find.text('Transparent'), findsOneWidget);
-    expect(find.text('Shielded'), findsOneWidget);
+    expect(find.text('Mixed'), findsOneWidget);
+    expect(find.text('Ironwood'), findsOneWidget);
     expect(find.byKey(const ValueKey('review-pool-direction')), findsOneWidget);
     expect(find.text('Review payment'), findsNothing);
     expect(find.text('Review transactions'), findsNothing);
