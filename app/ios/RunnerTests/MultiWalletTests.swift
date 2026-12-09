@@ -201,8 +201,11 @@ final class MultiWalletTests: XCTestCase {
 
   /// The Simulator does not expose NSFileProtectionKey. Keep production
   /// verification unchanged while still exercising real modes and backup flags.
-  private func files(_ directory: URL, actualFullSync: Bool = false) -> IOSWalletFiles {
+  private func files(
+    _ directory: URL, actualFullSync: Bool = false, unprotected: String? = nil
+  ) -> IOSWalletFiles {
     let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
+      if location.lastPathComponent == unprotected { throw IOSVaultFailure.corrupt }
       let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
       var isDirectory: ObjCBool = false
       guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
@@ -2492,6 +2495,63 @@ final class MultiWalletTests: XCTestCase {
       clock: { self.walletClock(boot: 2, milliseconds: 3_600_020) })
     assertOK(try elapsed.perform(
       kind: .unlock, pin: walletPIN, current: { true }))
+  }
+
+  func testMalformedAttemptRecordKeepsInventoryLockedAndUnlockWaitsAtMostOneHour() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let counter = Data(repeating: 0x5A, count: IOSWalletFiles.counterBytes)
+    let shapes: [(String, (URL) throws -> Void)] = [
+      ("size", { try Data([0xA5]).write(to: $0, options: .atomic) }),
+      ("permissions", { location in
+        try counter.write(to: location, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: location.path)
+      }),
+      ("protection", { location in
+        try counter.write(to: location, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: location.path)
+      }),
+    ]
+    for (shape, damage) in shapes {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("multi-wallet-observed-counter-\(shape)-\(UUID().uuidString)",
+                                isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let keychain = MultiWalletRoot64Keychain()
+      let initial = IOSMultiWalletStore(
+        files: files(directory), roots: IOSWalletRootStore(keychain: keychain),
+        clock: { self.walletClock(boot: 1, milliseconds: 10) })
+      try initial.prepareEmptyStore()
+      let walletPIN = pin([1, 2, 3, 4, 5, 6])
+      assertOK(try addPublicWallet(to: initial, pin: walletPIN, origin: 2))
+      try initial.lock()
+      try damage(directory.appendingPathComponent("attempts.bin"))
+
+      let observer = IOSMultiWalletStore(
+        files: files(directory, unprotected: shape == "protection" ? "attempts.bin" : nil),
+        roots: IOSWalletRootStore(keychain: keychain))
+      let observed = observer.observation()
+      XCTAssertEqual(observed.state, .locked,
+        "An unusable attempt record (\(shape)) must not make inventory corrupt")
+      XCTAssertTrue(observed.recoveryEligible, shape)
+      XCTAssertTrue(FileManager.default.fileExists(
+        atPath: directory.appendingPathComponent("attempts.bin").path),
+        "Observation must not repair or remove the attempt record")
+      // The protected action uses an ordinary writer, which can re-protect
+      // its replacement checkpoint.
+      let restarted = IOSMultiWalletStore(
+        files: files(directory), roots: IOSWalletRootStore(keychain: keychain),
+        clock: { self.walletClock(boot: 2, milliseconds: 20) })
+      let delayed = try restarted.perform(kind: .unlock, pin: walletPIN, current: { true })
+      XCTAssertEqual(delayed.outcome, .delayed, shape)
+      XCTAssertEqual(delayed.delayMilliseconds, 3_600_000, shape)
+
+      try Data([0x01]).write(
+        to: directory.appendingPathComponent("wallets.bin"), options: .atomic)
+      XCTAssertEqual(restarted.observation().state, .corrupt,
+        "A malformed custody document beside a present root still reports corrupt")
+    }
   }
 
   func testCorruptAttemptRecordDoesNotBlockAdditionPresentationOrSelectedRead() throws {

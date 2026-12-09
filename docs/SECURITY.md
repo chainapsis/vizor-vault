@@ -693,7 +693,9 @@ read secrets, initialize/delete keys, repair storage, reset sessions or launch
 authentication. `locked` means admissible occupied storage, not an authenticated
 document or session. Only definite not-found establishes absence. Provider,
 authentication, decode and unknown-format errors preserve data and fail closed;
-they are never empty storage or a credential mismatch.
+they are never empty storage or a credential mismatch. Inventory does not read
+the attempt checkpoint, so an unusable one never makes storage `corrupt`; it
+follows the attempt-budget rule after authentication.
 
 `vaultInspect` accepts only `{version: 2}` and returns exactly `opened` after
 confirming the selected slot key and live viewing identity, `observed` for a

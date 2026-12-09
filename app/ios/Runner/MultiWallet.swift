@@ -429,9 +429,11 @@ final class IOSWalletFiles {
   /// Validate an unclaimed Root64 before allowing setup. Occupied-wallet
   /// observations stay metadata-only; actual protected actions validate their
   /// fresh root separately. Fence writers through the zero-slot proof and read.
+  /// Observation never inspects the attempt checkpoint: an unusable one is
+  /// normalized only by an authenticated protected action.
   func validateUnclaimedRootForObservation(_ validate: () throws -> Void) throws { try locked {
     guard !uncertain else { throw IOSVaultFailure.storage }
-    let before = try snapshot()
+    let before = try documentSnapshot()
     let prepared = try journal()
     if let document = before.document {
       let hint = try IOSWalletNative.call(7, document: document)
@@ -444,8 +446,8 @@ final class IOSWalletFiles {
       if occupied == 1 { return }
     }
     try validate()
-    try requireSnapshot(before)
-    guard try journal() == prepared else { throw IOSVaultFailure.storage }
+    guard try read("wallets.bin", Self.documentBytes) == before.document,
+          try journal() == prepared else { throw IOSVaultFailure.storage }
   }}
 
   func reconcileEmptySetup(rootPresent: Bool) throws { try locked {
