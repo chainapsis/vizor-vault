@@ -6230,7 +6230,16 @@ final class AppFlowUITests: XCTestCase {
   func testTestnetSwitchRequiresCredentialAndCancelRetainsMainnet() {
     func toggleTestnet() {
       reveal(identifier: "vault.settings.testnet")
-      guard let control = identifiedSettingsSwitch(identifier: "vault.settings.testnet") else {
+      let deadline = Date().addingTimeInterval(10)
+      var resolved = identifiedSettingsSwitch(identifier: "vault.settings.testnet")
+      while resolved == nil && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        resolved = identifiedSettingsSwitch(identifier: "vault.settings.testnet")
+      }
+      guard let control = resolved else {
+        let role = element(identifier: "vault.settings.testnet")
+        print("Testnet role: exists=\(role.exists), enabled=\(role.isEnabled), hittable=\(role.isHittable), frame=\(role.frame), app=\(app.frame)")
+        recordDesignScreen("testnet-switch-unavailable.png")
         XCTFail("Testnet must have one enabled Settings switch"); return
       }
       // Its merged accessibility role spans the row; the visual track is at
