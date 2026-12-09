@@ -3245,6 +3245,84 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [locked], timeout: 2)
   }
 
+  private func backgroundTaskBridge(
+    _ label: String
+  ) throws -> (NativeBridge, URL) {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testVault: IOSVaultCoordinator(admission: admission), admission: admission)
+    let path = FileManager.default.temporaryDirectory
+      .appendingPathComponent("background-task-\(label)-\(UUID().uuidString)", isDirectory: true)
+    let store = IOSVaultPresentationStore(directory: path)
+    try store.writeAutoLockDelay(0)
+    bridge.testAutoLockStore = store
+    bridge.testProtectedDataAvailable = { true }
+    bridge.testAllScenesBackground = { true }
+    return (bridge, path)
+  }
+
+  func testBackgroundRetirementHoldsOneBackgroundTaskUntilLockDrains() throws {
+    let (bridge, path) = try backgroundTaskBridge("drain")
+    defer { try? FileManager.default.removeItem(at: path) }
+    var begins = 0
+    var ended: [UIBackgroundTaskIdentifier] = []
+    let lockStarted = expectation(description: "background lock started")
+    let taskEnded = expectation(description: "background task ended")
+    let allowLock = DispatchSemaphore(value: 0)
+    bridge.testBeginBackgroundTask = { _ in begins += 1; return UIBackgroundTaskIdentifier(rawValue: 41) }
+    bridge.testEndBackgroundTask = { ended.append($0); taskEnded.fulfill() }
+    bridge.testMultiWalletBackgroundLock = {
+      lockStarted.fulfill()
+      _ = allowLock.wait(timeout: .now() + 2)
+    }
+
+    bridge.didBecomeActive()
+    bridge.didEnterBackground()
+    bridge.didEnterBackground()
+    wait(for: [lockStarted], timeout: 1)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    XCTAssertEqual(begins, 1, "AppDelegate and SceneDelegate callbacks share one task")
+    XCTAssertTrue(ended.isEmpty, "The task stays open while Lock is still draining")
+
+    allowLock.signal()
+    wait(for: [taskEnded], timeout: 2)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    XCTAssertEqual(ended, [UIBackgroundTaskIdentifier(rawValue: 41)])
+    XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+    bridge.didBecomeActive()
+  }
+
+  func testBackgroundTaskExpirationEndsOnceBeforeLateLockDrain() throws {
+    let (bridge, path) = try backgroundTaskBridge("expiry")
+    defer { try? FileManager.default.removeItem(at: path) }
+    var expire: (() -> Void)?
+    var ended: [UIBackgroundTaskIdentifier] = []
+    let lockStarted = expectation(description: "background lock started")
+    let lockFinished = expectation(description: "late background lock finished")
+    let allowLock = DispatchSemaphore(value: 0)
+    bridge.testBeginBackgroundTask = { handler in
+      expire = handler
+      return UIBackgroundTaskIdentifier(rawValue: 42)
+    }
+    bridge.testEndBackgroundTask = { ended.append($0) }
+    bridge.testMultiWalletBackgroundLockDidFinish = { lockFinished.fulfill() }
+    bridge.testMultiWalletBackgroundLock = {
+      lockStarted.fulfill()
+      _ = allowLock.wait(timeout: .now() + 2)
+    }
+
+    bridge.didBecomeActive()
+    bridge.didEnterBackground()
+    wait(for: [lockStarted], timeout: 1)
+    try XCTUnwrap(expire)()
+    XCTAssertEqual(ended, [UIBackgroundTaskIdentifier(rawValue: 42)])
+    allowLock.signal()
+    wait(for: [lockFinished], timeout: 2)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    XCTAssertEqual(ended, [UIBackgroundTaskIdentifier(rawValue: 42)],
+      "A late drain must not end the expired task again")
+    bridge.didBecomeActive()
+  }
+
   func testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains() {
     let lockStarted = expectation(description: "background multi-wallet lock started")
     let lockFinished = expectation(description: "background multi-wallet lock finished")

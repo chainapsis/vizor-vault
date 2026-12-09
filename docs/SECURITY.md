@@ -74,7 +74,9 @@ Returning before expiry preserves only the already-open selected base-vault
 session, as confirmed by native readback. Flutter cannot infer that authority
 from its stored delay, an elapsed timer or public locked-storage inventory.
 Stale callbacks cannot affect a successor. Deny admission before entering the
-existing idempotent lock/drain path at expiry.
+existing idempotent lock/drain path at expiry. On iOS, actual background holds
+one OS background task until retirement cleanup and any immediate Lock drain
+settle or the OS expires it; it does not hold the process for a grace period.
 
 Observed phone/device lock overrides grace immediately. Android observes the
 dynamically registered `ACTION_SCREEN_OFF` non-interactive signal and rechecks

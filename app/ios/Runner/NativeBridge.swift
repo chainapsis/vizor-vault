@@ -410,6 +410,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   private var multiWalletBackgroundLockPending = false
   private var multiWalletBackgroundLockAttemptInFlight = false
+  private var backgroundRetirementTask: UIBackgroundTaskIdentifier = .invalid
   private var multiWalletBackgroundLockFailed = false
   private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
@@ -1051,6 +1052,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   var testProtectedDataAvailable: (() -> Bool)?
   var testAllScenesBackground: (() -> Bool)?
+  var testBeginBackgroundTask: ((@escaping () -> Void) -> UIBackgroundTaskIdentifier)?
+  var testEndBackgroundTask: ((UIBackgroundTaskIdentifier) -> Void)?
   var testAutoLockStore: IOSVaultPresentationStore?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
@@ -2667,10 +2670,61 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     allScenesBackground = Self.allScenesBackground
     #endif
     guard allScenesBackground else { return }
+    holdBackgroundRetirement()
     // Failure is strict immediate lock, never a silently restored grace default.
     let delay = Result { try readAutoLockDelay() }
     autoLock.didEnterBackground(delaySeconds: (try? delay.get()) ?? 0) { self.retireSensitiveState() }
     if case .failure = delay { autoLock.lockImmediately() }
+  }
+
+  /// Background retirement hands Rust cleanup and Lock to async workers. Ask
+  /// iOS to defer suspension until they settle; a grace-period Lock is not held.
+  private func holdBackgroundRetirement() {
+    precondition(Thread.isMainThread)
+    guard backgroundRetirementTask == .invalid else { return }
+    let expire: () -> Void = { [weak self] in self?.endBackgroundRetirement() }
+    #if DEBUG
+    let task = testBeginBackgroundTask?(expire) ?? UIApplication.shared.beginBackgroundTask(
+      withName: "VaultBackgroundRetirement", expirationHandler: expire)
+    #else
+    let task = UIApplication.shared.beginBackgroundTask(
+      withName: "VaultBackgroundRetirement", expirationHandler: expire)
+    #endif
+    guard task != .invalid else { return }
+    backgroundRetirementTask = task
+    observeBackgroundRetirementDrain()
+  }
+
+  private var backgroundRetirementPending: Bool {
+    multiWalletBackgroundLockAttemptInFlight || walletAttempt != nil ||
+      walletPasscodeChange != nil || biometricSettings != nil || vault.isBusy
+  }
+
+  /// Each check first drains work already queued on the Rust worker.
+  private func observeBackgroundRetirementDrain() {
+    rustQueue.async {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.backgroundRetirementTask != .invalid else { return }
+        if self.backgroundRetirementPending {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.observeBackgroundRetirementDrain()
+          }
+        } else {
+          self.endBackgroundRetirement()
+        }
+      }
+    }
+  }
+
+  private func endBackgroundRetirement() {
+    precondition(Thread.isMainThread)
+    let task = backgroundRetirementTask
+    guard task != .invalid else { return }
+    backgroundRetirementTask = .invalid
+    #if DEBUG
+    if let testEndBackgroundTask { testEndBackgroundTask(task); return }
+    #endif
+    UIApplication.shared.endBackgroundTask(task)
   }
 
   private static var allScenesBackground: Bool {
