@@ -612,8 +612,14 @@ final class AppFlowUITests: XCTestCase {
 
   private var isWalkthroughFlowMotionCapture: Bool {
     let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"]
-    precondition(value == nil || value == "walkthrough" || value == "group1" || value == "group1-after")
-    return value == "walkthrough"
+    precondition(value == nil || value == "walkthrough" || value == "walkthrough-password" ||
+                 value == "group1" || value == "group1-after")
+    return value == "walkthrough" || value == "walkthrough-password"
+  }
+
+  private var isPasswordPhraseMotionCapture: Bool {
+    flowMotionCaptureFlow == "7" &&
+      ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"] == "walkthrough-password"
   }
 
   private var isGroup1FlowMotionCapture: Bool {
@@ -5425,7 +5431,11 @@ final class AppFlowUITests: XCTestCase {
 
   func testFlowMotionReview() throws {
     let flow = flowMotionCaptureFlow
-    if flow != "1" { restoreFlowMotionWallet(pin: "123456", selectTestnet: flow == "6") }
+    if isPasswordPhraseMotionCapture {
+      restoreFixture(deferFixtureNetworkSelection: true, setupPassword: "Password1!")
+    } else if flow != "1" {
+      restoreFlowMotionWallet(pin: "123456", selectTestnet: flow == "6")
+    }
     switch flow {
     case "1": try runFlowMotionCreation(flow: flow)
     case "2": runFlowMotionCorrectUnlock(flow: flow)
@@ -5697,25 +5707,27 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("home-ready")
     flowMotionEvent("open-settings-action-start")
     openSettings()
-    var walkthroughReturn: (name: String, avatar: String, phraseFrame: CGRect)?
+    var walkthroughReturn: (profile: String, phraseFrame: CGRect)?
     flowMotionEvent("view-phrase-action-start")
     if isWalkthroughFlowMotionCapture {
       waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
-      let name = element(identifier: "vault.settings.name").label
-      let avatar = element(identifier: "vault.settings.profile_image").label
-      XCTAssertFalse(name.contains("Couldn't load"))
-      XCTAssertFalse(avatar.contains("Image unavailable"))
+      let profile = element(identifier: "vault.settings.name").label
+      XCTAssertFalse(profile.contains("Couldn't load"))
+      XCTAssertFalse(profile.contains("Image unavailable"))
       reveal(identifier: "vault.phrase.entry")
       let phraseEntry = element(identifier: "vault.phrase.entry")
-      walkthroughReturn = (name, avatar, phraseEntry.frame)
+      walkthroughReturn = (profile, phraseEntry.frame)
+      flowMotionCaptureCheckpoint("settings-before-credential")
       phraseEntry.tap()
     } else {
       tap(identifier: "vault.phrase.entry")
     }
-    XCTAssertTrue(element(identifier: "native.wallet.pin.back").waitForExistence(timeout: 120))
+    waitForScreen(identifier: "vault.screen.credential",
+                  expectedText: isPasswordPhraseMotionCapture ? "Enter your password" : "Enter your PIN")
     flowMotionEvent("phrase-pin-action-start")
     if isWalkthroughFlowMotionCapture {
-      prepareSelectedWalletPIN(expectedPrompt: 1)
+      if !isPasswordPhraseMotionCapture { prepareSelectedWalletPIN(expectedPrompt: 1) }
+      flowMotionCaptureCheckpoint("phrase-credential-ready")
       flowMotionEvent("phrase-pin-back-action-start")
       exitCredential()
       waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
@@ -5729,9 +5741,7 @@ final class AppFlowUITests: XCTestCase {
         returnedPhraseEntry.frame.minY, expected.phraseFrame.minY, accuracy: 1)
       flowMotionEvent("phrase-pin-cancelled-to-settings")
       reveal(identifier: "vault.settings.name")
-      XCTAssertEqual(element(identifier: "vault.settings.name").label, expected.name)
-      XCTAssertEqual(
-        element(identifier: "vault.settings.profile_image").label, expected.avatar)
+      XCTAssertEqual(element(identifier: "vault.settings.name").label, expected.profile)
       XCTAssertFalse(element("Viewing stopped").exists)
       awaitFlowMotionRecorderStop(flow: flow)
       return
@@ -6409,10 +6419,10 @@ final class AppFlowUITests: XCTestCase {
   // Use actual OS keys without requiring XCTest text-field focus or reading input.
   private func tapPublicFixtureKeyboardText(_ text: String) {
     let keyboard = app.keyboards.firstMatch
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 10),
+    XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10),
       "Protected fixture input must use the actual system keyboard")
     func press(_ key: XCUIElement) {
-      XCTAssertTrue(key.waitForExistence(timeout: 10) && key.isEnabled && key.isHittable,
+      XCTAssertTrue((key.exists || key.waitForExistence(timeout: 10)) && key.isEnabled && key.isHittable,
         "The actual system keyboard key must be ready")
       key.tap()
     }
@@ -6444,10 +6454,10 @@ final class AppFlowUITests: XCTestCase {
 
   private func enterRecoveryWord(_ word: String) {
     let input = element(identifier: "vault.recovery.input.word")
-    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
     let position = app.descendants(matching: .any).matching(NSPredicate(
       format: "label MATCHES %@", "Word [0-9]+ of 24")).firstMatch
-    XCTAssertTrue(position.waitForExistence(timeout: 10))
+    XCTAssertTrue(position.exists || position.waitForExistence(timeout: 10))
     guard let ordinal = position.label.split(separator: " ").dropFirst().first.flatMap({ Int($0) }),
           (1...24).contains(ordinal) else {
       XCTFail("Recovery entry must expose only its current public word position")
