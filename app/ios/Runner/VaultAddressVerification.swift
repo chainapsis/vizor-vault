@@ -455,8 +455,9 @@ final class IOSVaultAddressScan {
       if case .failure = cleanup { self.latch(current.storageOwner) }
       current.clearHandle()
       current.candidate?.close(); current.candidate = nil
-      current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
       if let ticket = current.ticket { self.work.end(ticket) }
+      if self.hasCleanupFault { current.storageOwner.block() }
+      current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
       let callback = current.completion; current.completion = nil
       callback?(.failure(self.hasCleanupFault ? .storage : reason))
       self.finishAcknowledged(current)

@@ -2297,6 +2297,18 @@ class VaultCoordinatorTest {
         assertTrue(f.addressWork.pending.isEmpty())
     }
 
+    @Test fun `address registration end failure reaches the exact hidden cleanup receipt`() {
+        val f = fixture(); f.existingVault()
+        f.addressScans.start(addressId) { assertTrue(it.isSuccess) }
+        f.addressWork.failEnd = true
+        assertTrue(f.addressScans.cancel(addressId)); f.scheduler.drain(); f.success()
+        var hidden: Result<Boolean>? = null
+        f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+        assertEquals(VaultFailureCode.STORAGE, (hidden!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.addressScans.hasCleanupFault)
+        assertTrue(f.addressWork.pending.isEmpty())
+    }
+
     @Test fun `address result carries exact Sapling ownership without unsupported fallback`() {
         val expected = "ztestsapling1synthetic".encodeToByteArray()
         for ((state, verdict) in listOf(1 to 1, 2 to 2, 3 to 4)) {

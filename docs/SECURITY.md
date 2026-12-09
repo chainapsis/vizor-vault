@@ -753,6 +753,13 @@ different owner. Mutex poison is process-sticky. Only terminal cleanup may
 detach and erase poisoned state, and the process must restart before further
 custody work.
 
+Receive-address verification reports its exact work registration and cleanup
+faults to the Rust viewing owner. An unknown registration-end receipt is a
+cleanup fault, including when the other cleanup already succeeded; the hidden
+acknowledgement must report that failure. Lock and owner replacement cannot
+clear the fault. The [registry contract](ARCHITECTURE.md#private-work-cleanup-registry)
+does not replace other features' existing native cleanup gates.
+
 Signing and recovery work use serial native workers. Expensive validation and
 signing occur outside viewing/session locks; generation checks fence
 publication. Exact lease abort is allowed only for the accepted owner. Flutter

@@ -3,13 +3,12 @@
 //! Native owners register an operation when they admit it and unregister it
 //! once its exact cleanup settles. They report uncertain cleanup here
 //! as soon as they observe it, and ask here whether a fault is latched. The
-//! latch is process-sticky: no production entry point clears it, and lock,
-//! selection or viewing changes never touch it. This mutex is a leaf: nothing
-//! else is locked while it is held. Every entry point is panic-free; poison
+//! latch lives inside ViewingOwner: no production entry point clears it, and
+//! lock, selection or viewing changes never touch it. Entry points take only
+//! the viewing mutex and never call native code while it is held. Poison
 //! still reads as a latched fault.
 
-use std::sync::Mutex;
-
+use super::owner;
 use crate::native_api::VaultNativeStatus;
 
 /// Receive-address verification, from its one-use owner to the hidden ACK.
@@ -20,17 +19,12 @@ const UNATTRIBUTED: u32 = 1;
 /// Bounds leaked registrations; each kind admits one owner at a time today.
 const MAX_PENDING: usize = 16;
 
-struct Registry {
+#[derive(Default)]
+pub(super) struct Registry {
     last_ticket: u64,
     pending: Vec<(u64, u32)>,
     faults: u32,
 }
-
-static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
-    last_ticket: 0,
-    pending: Vec::new(),
-    faults: 0,
-});
 
 fn kind_bit(kind: u32) -> Option<u32> {
     match kind {
@@ -47,9 +41,13 @@ pub extern "C" fn vault_work_begin(kind: u32) -> u64 {
     let Some(bit) = kind_bit(kind) else {
         return 0;
     };
-    let Ok(mut registry) = REGISTRY.lock() else {
+    if crate::ensure_custody_healthy().is_err() {
+        return 0;
+    }
+    let Ok(mut viewing) = owner().lock() else {
         return 0;
     };
+    let registry = &mut viewing.private_work;
     let ticket = registry.last_ticket.saturating_add(1);
     if registry.faults != 0 || registry.pending.len() >= MAX_PENDING || ticket > i64::MAX as u64 {
         return 0;
@@ -63,9 +61,10 @@ pub extern "C" fn vault_work_begin(kind: u32) -> u64 {
 /// cleanup result and latches a fault.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
-    let Ok(mut registry) = REGISTRY.lock() else {
+    let Ok(mut viewing) = owner().lock() else {
         return VaultNativeStatus::Internal;
     };
+    let registry = &mut viewing.private_work;
     let found = registry
         .pending
         .iter()
@@ -86,9 +85,10 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
 /// latches, as an unattributed fault.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_fault(kind: u32) -> VaultNativeStatus {
-    let Ok(mut registry) = REGISTRY.lock() else {
+    let Ok(mut viewing) = owner().lock() else {
         return VaultNativeStatus::Internal;
     };
+    let registry = &mut viewing.private_work;
     registry.faults |= kind_bit(kind).unwrap_or(UNATTRIBUTED);
     if kind_bit(kind).is_some() {
         VaultNativeStatus::Ok
@@ -101,14 +101,20 @@ pub extern "C" fn vault_work_fault(kind: u32) -> VaultNativeStatus {
 /// private work for the rest of the process.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_faults() -> u32 {
-    REGISTRY.lock().map_or(u32::MAX, |registry| registry.faults)
+    if crate::ensure_custody_healthy().is_err() {
+        return u32::MAX;
+    }
+    owner()
+        .lock()
+        .map_or(u32::MAX, |viewing| viewing.private_work.faults)
 }
 
 /// Kinds with registered work, `1 << kind`.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_pending() -> u32 {
-    REGISTRY.lock().map_or(u32::MAX, |registry| {
-        registry
+    owner().lock().map_or(u32::MAX, |viewing| {
+        viewing
+            .private_work
             .pending
             .iter()
             .fold(0, |mask, &(_, bit)| mask | bit)
@@ -117,16 +123,12 @@ pub extern "C" fn vault_work_pending() -> u32 {
 
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
-    let mut registry = REGISTRY
+    let mut viewing = owner()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *registry = Registry {
-        last_ticket: 0,
-        pending: Vec::new(),
-        faults: 0,
-    };
-    drop(registry);
-    REGISTRY.clear_poison();
+    viewing.private_work = Registry::default();
+    drop(viewing);
+    owner().clear_poison();
 }
 
 #[cfg(test)]
@@ -174,12 +176,40 @@ mod tests {
     #[test]
     fn lock_and_viewing_invalidation_do_not_clear_the_latch() {
         let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin();
         assert_eq!(
             vault_work_fault(VAULT_WORK_ADDRESS_SCAN),
             VaultNativeStatus::Ok
         );
         let _ = crate::vault_viewing_invalidate();
+        assert_eq!(vault_work_pending(), ADDRESS);
         assert_eq!(vault_work_faults(), ADDRESS);
+        assert_eq!(vault_work_begin(VAULT_WORK_ADDRESS_SCAN), 0);
+        assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+        assert_eq!(vault_work_pending(), 0);
+        assert_eq!(vault_work_faults(), ADDRESS);
+    }
+
+    #[test]
+    fn poisoned_secret_cleanup_preserves_registered_work_and_fault_receipts() {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin();
+        assert_eq!(
+            vault_work_fault(VAULT_WORK_ADDRESS_SCAN),
+            VaultNativeStatus::Ok
+        );
+        let _ = std::thread::spawn(|| {
+            let _held = owner().lock();
+            panic!("poison the viewing owner for this test");
+        })
+        .join();
+        assert!(super::super::cleanup_if_poisoned());
+        assert!(super::super::cleanup_if_poisoned());
+        let viewing = super::super::cleanup_lock();
+        assert_eq!(viewing.private_work.pending, vec![(ticket, ADDRESS)]);
+        assert_eq!(viewing.private_work.faults, ADDRESS);
+        drop(viewing);
+        assert_eq!(vault_work_faults(), u32::MAX);
         assert_eq!(vault_work_begin(VAULT_WORK_ADDRESS_SCAN), 0);
     }
 
@@ -224,11 +254,11 @@ mod tests {
     fn poisoned_registry_reads_as_faulted_and_refuses_work() {
         let _guard = crate::lock_process_owner_for_test();
         let _ = std::thread::spawn(|| {
-            let _held = REGISTRY.lock();
+            let _held = owner().lock();
             panic!("poison the registry for this test");
         })
         .join();
-        assert!(REGISTRY.is_poisoned());
+        assert!(owner().is_poisoned());
         assert_eq!(vault_work_faults(), u32::MAX);
         assert_eq!(vault_work_pending(), u32::MAX);
         assert_eq!(vault_work_begin(VAULT_WORK_ADDRESS_SCAN), 0);

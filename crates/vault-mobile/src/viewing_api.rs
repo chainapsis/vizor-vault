@@ -12,6 +12,7 @@ mod auto_lock;
 mod installation;
 pub(super) mod network;
 mod passphrase_context;
+pub(super) mod private_work;
 
 pub use auto_lock::{VaultAutoLockResult, vault_auto_lock_event};
 #[cfg(test)]
@@ -176,6 +177,7 @@ pub(super) struct ViewingOwner {
     export_worker_claims: usize,
     pub(super) round: round_api::RoundRuntime,
     auto_lock: auto_lock::AutoLock,
+    private_work: private_work::Registry,
 }
 
 #[derive(Clone)]
@@ -408,6 +410,8 @@ pub(super) fn cleanup_if_poisoned() -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let retired_session = std::mem::take(&mut session.state);
     let mut retired_viewing = std::mem::take(&mut *viewing);
+    // Cleanup may retire secrets, but cannot erase exact work receipts or faults.
+    viewing.private_work = std::mem::take(&mut retired_viewing.private_work);
     viewing.generation = retired_viewing.generation.wrapping_add(1);
     // Worker drops release payloads before these counts. Keep them to avoid
     // underflow or a false drain claim while poisoned workers are unwinding.

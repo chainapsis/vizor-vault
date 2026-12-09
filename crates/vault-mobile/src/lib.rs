@@ -7,7 +7,6 @@ mod export_api;
 mod native_api;
 mod one_time_policy;
 mod phrase_api;
-mod private_work;
 mod qr_lifetime;
 mod round_abi;
 pub mod round_api;
@@ -38,10 +37,6 @@ pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
-pub use private_work::{
-    VAULT_WORK_ADDRESS_SCAN, vault_work_begin, vault_work_end, vault_work_fault, vault_work_faults,
-    vault_work_pending,
-};
 pub use qr_lifetime::VaultQrLifetimeLeaseResult;
 pub use round_abi::{
     VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
@@ -61,6 +56,10 @@ pub use vault_api::{
     vault_custody_quiz_begin, vault_custody_quiz_choose, vault_custody_quiz_return,
     vault_custody_render_account, vault_custody_restore, vault_custody_validate,
     vault_custody_words,
+};
+pub use viewing_api::private_work::{
+    VAULT_WORK_ADDRESS_SCAN, vault_work_begin, vault_work_end, vault_work_fault, vault_work_faults,
+    vault_work_pending,
 };
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
@@ -204,7 +203,6 @@ pub(crate) struct ProcessOwnerTestGuard {
 fn reset_process_owner_for_test() {
     qr_lifetime::finite_captures_for_test(false);
     one_time_policy::reset_for_test();
-    private_work::reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()

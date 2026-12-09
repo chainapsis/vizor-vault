@@ -326,12 +326,12 @@ internal class AndroidVaultAddressScan(
             if (cleanup.isFailure) work.fault()
             current.handle?.fill(0); current.handle = null; current.hex = null
             current.candidate?.fill(0); current.candidate = null
+            current.ticket?.let(work::end)
             val callback = current.completion; current.completion = null
             val failure = VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else reason)
             runCatching { callback?.invoke(Result.failure(failure)) }
             if (hasCleanupFault) protect()
             current.cleanup = if (hasCleanupFault) Result.failure(failure) else Result.success(true)
-            current.ticket?.let(work::end)
             current.cleanupWaiters.toList().also { current.cleanupWaiters.clear() }.forEach { waiter -> runCatching { waiter(checkNotNull(current.cleanup).map { Unit }) } }
             finishAcknowledged(current)
         }

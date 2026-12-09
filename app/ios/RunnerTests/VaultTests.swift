@@ -869,12 +869,13 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
 final class IOSTestPrivateWork: IOSPrivateWork {
   private var last: UInt64 = 0
   private(set) var pending: Set<UInt64> = []
+  var failEnd = false
   private(set) var faulted = false
   func begin() -> UInt64? {
     guard !faulted else { return nil }
     last += 1; pending.insert(last); return last
   }
-  func end(_ ticket: UInt64) { if pending.remove(ticket) == nil { faulted = true } }
+  func end(_ ticket: UInt64) { if pending.remove(ticket) == nil || failEnd { faulted = true } }
   func fault() { faulted = true }
 }
 
@@ -5479,6 +5480,23 @@ final class VaultTests: XCTestCase {
     acknowledgeAddress(current)
     XCTAssertFalse(work.faulted)
     XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testAddressRegistrationEndFailureReachesExactHiddenCleanupReceipt() {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    onMain { coordinator.didBecomeActive() }
+    let registry = IOSCameraAdmissionRegistry(), work = IOSTestPrivateWork(), clock = VaultTestClock()
+    let current = addressOwner(coordinator, registry: registry, clock: clock, work: work)
+    onMain {
+      current.start(id: "address") { XCTAssertNil($0.failure) }
+      XCTAssertEqual(work.pending.count, 1)
+      work.failEnd = true
+      current.cancel(id: "address")
+    }
+    acknowledgeAddress(current, expected: .storage)
+    XCTAssertTrue(work.pending.isEmpty)
+    XCTAssertTrue(current.hasCleanupFault)
+    XCTAssertTrue(coordinator.storageGate.hasCleanupFault)
   }
 
   func testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication() {

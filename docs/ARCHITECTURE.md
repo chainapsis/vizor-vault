@@ -633,3 +633,18 @@ Unreadable/corrupt preferences or failed writes force immediate lock and return
 `auto_lock_unavailable`; Dart must not substitute a grace default. The nonsecret
 preference uses the existing protected, backup-excluded app directory. A new
 setting applies to the next background epoch, never extends an existing one.
+
+## Private work cleanup registry
+
+Receive-address verification registers a nonsecret, exact operation ticket in
+`ViewingOwner`. Both native address owners end that ticket after camera/native
+work and owned buffers have drained, before reporting cleanup or releasing the
+presentation root through the hidden acknowledgement. Registration is bounded
+to 16 concurrent tickets. A failed registration refuses the operation and
+retires any already-acquired lease.
+
+Unknown end tickets and uncertain cleanup latch a process-sticky Rust fault;
+new registrations are refused even after the old native owner is replaced.
+Lock, viewing invalidation and terminal poisoned-secret cleanup preserve these
+receipts and faults. Other feature owners retain their existing cleanup and
+lifecycle admission until their registration moves into this owner.
