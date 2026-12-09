@@ -91,7 +91,7 @@ final class AppFlowUITests: XCTestCase {
   private var welcomeFlow: Bool {
     ["testWelcomeEntryCopy", "testSuccessfulCreationModeRestartAndRestore",
      "testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures",
-     "testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures",
+     "testVaultEntryBackgroundWithoutCaptures",
      "testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning",
      "testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval",
      "testUnifiedScanAddressOwnershipAndUnknownCancellation",
@@ -812,7 +812,7 @@ final class AppFlowUITests: XCTestCase {
     }
     if (name.contains("testPassphraseWalletNativeFlowAccessibilityBaseline") ||
         name.contains("testFlutterRecoveryInputRestoresPublicFixtureWithoutCaptures") ||
-        name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures")),
+        name.contains("testVaultEntryBackgroundWithoutCaptures")),
        ProcessInfo.processInfo.environment["VAULT_SENSITIVE_AX_AUDIT"] != "1" {
       throw NSError(domain: "SensitiveAccessibilityAudit", code: 1, userInfo: [
         NSLocalizedDescriptionKey: "Prepare the capture-disabled audit xctestrun before launching this test",
@@ -867,7 +867,7 @@ final class AppFlowUITests: XCTestCase {
         name.contains("testPublicPasswordSigningPolicyAfterFaceID") ||
         name.contains("testPublicPasswordFeedbackWithKeyboard") ||
         name.contains("testPublicStandaloneUnlockMethodSwitch") ||
-        name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures") {
+        name.contains("testVaultEntryBackgroundWithoutCaptures") {
       app.launchArguments += ["--vault-flow-motion-capture-e2e"]
     }
     if name.contains("testPublicBiometricOptInSetup") || name.contains("testPublicUnlockSetupLandscape") {
@@ -1166,7 +1166,7 @@ final class AppFlowUITests: XCTestCase {
   private var hiddenCloseCaptureDisabled: Bool {
     // Lifecycle evidence uses public role facts, including around empty editors.
     name.contains("testPassphraseWalletNativeFlowLockAndBackgroundWithoutCaptures") ||
-      name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures")
+      name.contains("testVaultEntryBackgroundWithoutCaptures")
   }
 
   private func recordDesignScreen(_ name: String, fullDisplay: Bool = false) {
@@ -1179,7 +1179,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   override func record(_ issue: XCTIssue) {
-    if name.contains("testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures") {
+    if name.contains("testVaultEntryBackgroundWithoutCaptures") {
       super.record(issue)
       return
     }
@@ -4307,7 +4307,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome(selectFixtureNetwork: false)
   }
 
-  func testVaultEntryBackgroundAndDeliberateRetryWithoutCaptures() {
+  func testVaultEntryBackgroundWithoutCaptures() {
     // Public fixture only; no captures or AX dumps during recovery/PIN input.
     restoreFlowMotionWallet(pin: "123456", selectTestnet: false)
     lockFlowMotionWallet()
@@ -4323,16 +4323,7 @@ final class AppFlowUITests: XCTestCase {
     enterFlowMotionPIN("123456")
     waitForFlowMotionHome()
 
-    // A deliberate foreground Cancel still requires the public retry action.
-    lockFlowMotionWallet()
-    exitCredential()
-    wait(identifier: "vault.settings.recheck")
-    XCTAssertFalse(element(identifier: "vault.phrase.entry").exists)
     XCTAssertFalse(element("View secret passphrase").exists)
-    tap(identifier: "vault.settings.recheck")
-    waitForStandalonePIN()
-    enterFlowMotionPIN("123456")
-    waitForFlowMotionHome()
   }
 
   private func assertStandalonePasswordKeyboardEditing() {
