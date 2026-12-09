@@ -851,7 +851,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsOneWidget);
     expect(find.text('Vault'), findsOneWidget);
-    expect(find.text('Name and picture'), findsOneWidget);
+    // The shell fixture does not supply an avatar read.
+    expect(find.text(ShellCopy.imageUnavailableTapToRetry), findsOneWidget);
     expect(find.text('Secret passphrase'), findsNothing);
     expect(find.text('Connection'), findsNothing);
     expect(find.text('Privacy'), findsNothing);
@@ -2003,7 +2004,10 @@ void main() {
       );
       expect(profile.hitTestable(), findsOneWidget);
       expect(
-        find.descendant(of: profile, matching: find.text('Name and picture')),
+        find.descendant(
+          of: profile,
+          matching: find.text(ShellCopy.imageUnavailableTapToRetry),
+        ),
         findsOneWidget,
       );
       expect(find.text('Network'), findsNothing);
