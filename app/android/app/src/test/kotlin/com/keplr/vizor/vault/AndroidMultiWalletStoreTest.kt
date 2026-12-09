@@ -750,7 +750,7 @@ class AndroidMultiWalletStoreTest {
             assertEquals(null, fixture.files.rootRecord())
 
             assertEquals(VaultInventoryState.UNAVAILABLE, fixture.ordinaryInventory().state)
-            assertEquals(VaultInventoryState.UNAVAILABLE, fixture.ownedInventory().state)
+            assertEquals(VaultInventoryState.EMPTY, fixture.ownedInventory().state)
 
             assertTrue(fixture.keys.contains())
             assertEquals(0, fixture.keys.deleteCalls)
@@ -819,6 +819,8 @@ class AndroidMultiWalletStoreTest {
                 val idleInventory = fixture.cleanupInventory()
                 assertEquals(if (journal) VaultInventoryState.EMPTY else VaultInventoryState.UNAVAILABLE,
                     idleInventory.state)
+                assertEquals("Create and Import must admit the same interrupted first setup as Welcome",
+                    idleInventory.state, fixture.ownedInventory().state)
                 assertEquals(0, fixture.keys.deleteCalls)
                 if (journal) {
                     fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
@@ -832,6 +834,29 @@ class AndroidMultiWalletStoreTest {
                     assertTrue(fixture.keys.contains())
                     assertEquals(0, fixture.keys.deleteCalls)
                 }
+            }
+        }
+    }
+
+    @Test
+    fun invalidPreparationEvidenceNeverAdmitsOrDeletesAnUnclaimedKey() {
+        for (evidence in listOf("committed", "malformed", "counter")) {
+            fixture().use { fixture ->
+                val storeID = ByteArray(16) { 0x22 }
+                fixture.files.prepareRoot(storeID)
+                fixture.keys.install()
+                when (evidence) {
+                    "committed" -> fixture.files.finishRoot(storeID)
+                    "malformed" -> Files.write(fixture.files.directory.resolve("root.prepare"), ByteArray(25))
+                    "counter" -> Files.write(fixture.files.directory.resolve("attempts.bin"), ByteArray(128))
+                }
+                val preparation = Files.readAllBytes(fixture.files.directory.resolve("root.prepare"))
+                assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
+                assertEquals(VaultInventoryState.UNAVAILABLE, fixture.ownedInventory().state)
+                expectAnyFailure { fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close() }
+                assertTrue(fixture.keys.contains())
+                assertEquals(0, fixture.keys.deleteCalls)
+                assertArrayEquals(preparation, Files.readAllBytes(fixture.files.directory.resolve("root.prepare")))
             }
         }
     }
