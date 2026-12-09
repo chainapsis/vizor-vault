@@ -222,6 +222,8 @@ void main() {
           await t.ensureVisible(find.text('Try again'));
           await t.pumpAndSettle();
           await t.tap(find.text('Try again'));
+          if (_capture)
+            await t.runAsync(() => Future<void>.delayed(Duration.zero));
           await t.pump();
           await t.pumpAndSettle();
           expect(app.accountAvatars.available, isTrue);
