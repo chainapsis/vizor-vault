@@ -51,7 +51,13 @@ Widget reviewTitleWithExperimental(
       spacing: 8,
       runSpacing: 4,
       children: [
-        Text(title, textAlign: TextAlign.center, style: heading),
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          softWrap: true,
+          overflow: TextOverflow.visible,
+          style: heading,
+        ),
         DecoratedBox(
           decoration: ShapeDecoration(
             shape: const StadiumBorder(),
@@ -59,7 +65,12 @@ Widget reviewTitleWithExperimental(
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            child: Text('Experimental', style: tagStyle),
+            child: Text(
+              'Experimental',
+              softWrap: true,
+              overflow: TextOverflow.visible,
+              style: tagStyle,
+            ),
           ),
         ),
       ],

@@ -40,6 +40,7 @@ import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
@@ -2452,6 +2453,24 @@ void main() {
             ? ScreenCopy.reviewOneTimePayment
             : ScreenCopy.reviewPayment;
         expect(find.text(title), findsOneWidget);
+        final titleParagraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(title),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(titleParagraph.didExceedMaxLines, isFalse);
+        final titleBoxes = titleParagraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: title.length),
+        );
+        expect(titleBoxes, isNotEmpty);
+        for (final box in titleBoxes) {
+          expect(box.right, lessThanOrEqualTo(titleParagraph.size.width + .01));
+          expect(
+            box.bottom,
+            lessThanOrEqualTo(titleParagraph.size.height + .01),
+          );
+        }
         final oneTimeType = find.byWidgetPredicate(
           (widget) =>
               widget is KindRow &&
@@ -2461,6 +2480,22 @@ void main() {
         expect(oneTimeType, findsNothing);
         expect(find.byType(KindChip), findsNothing);
         if (oneTime) {
+          final caption = find.text(
+            '${value.accountName.signingLabel} · ${ScreenCopy.zcashTestnet}',
+          );
+          expect(caption, findsOneWidget);
+          await tester.ensureVisible(caption);
+          await tester.pumpAndSettle();
+          final captionBounds = tester.getRect(caption);
+          expect(
+            captionBounds.bottom,
+            lessThanOrEqualTo(
+              tester.getTopLeft(find.byType(SlideToApprove)).dy,
+            ),
+          );
+          final captionScroll = Scrollable.of(tester.element(caption));
+          captionScroll.position.jumpTo(0);
+          await tester.pumpAndSettle();
           expect(find.text('One-time address'), findsNothing);
           final caveat = find.text('Experimental');
           expect(caveat, findsOneWidget);

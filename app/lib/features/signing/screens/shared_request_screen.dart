@@ -898,7 +898,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 title: currentPresentation && (showingResponse || familyReview)
                     ? const SizedBox.shrink()
                     : showingReview && isOneTimePayment
-                    ? reviewTitleWithExperimental(context, pageTitle)
+                    ? reviewTitleWithExperimental(
+                        context,
+                        pageTitle,
+                        availableWidth:
+                            MediaQuery.sizeOf(context).width -
+                            2 * (currentPresentation ? 68 : 58),
+                      )
                     : Text(
                         showingResponse ? ScreenCopy.scanResponse : pageTitle,
                       ),

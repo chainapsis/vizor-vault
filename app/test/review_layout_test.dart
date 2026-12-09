@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
@@ -141,9 +142,11 @@ void main() {
             builder: (context) => Scaffold(
               appBar: vaultAppBar(
                 context,
+                leadingWidth: 68,
                 title: reviewTitleWithExperimental(
                   context,
                   'Review one-time payment',
+                  availableWidth: MediaQuery.sizeOf(context).width - 136,
                 ),
               ),
               body: const Text('Native decision facts'),
@@ -154,6 +157,21 @@ void main() {
       await tester.pumpAndSettle();
       final header = tester.getRect(find.byType(AppBar));
       final tag = tester.getRect(find.text('Experimental'));
+      for (final label in ['Review one-time payment', 'Experimental']) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(label),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        for (final box in paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: label.length),
+        )) {
+          expect(box.right, lessThanOrEqualTo(paragraph.size.width + .01));
+          expect(box.bottom, lessThanOrEqualTo(paragraph.size.height + .01));
+        }
+      }
       expect(header.contains(tag.topLeft), isTrue);
       expect(header.contains(tag.bottomRight), isTrue);
       expect(
