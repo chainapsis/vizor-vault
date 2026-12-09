@@ -1634,8 +1634,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         credentialAttemptStarted?()
         return try store.perform(
           kind: kind, pin: pin,
-          willPromptBiometrics: { _ in
-            try self.beginCredentialBiometrics(current: { use.isCurrent && current() })
+          willPromptBiometrics: { presentation in
+            try self.beginCredentialBiometrics(presentation, current: { use.isCurrent && current() })
           },
           current: { use.isCurrent && current() })
       },
@@ -1716,11 +1716,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func beginCredentialBiometrics(current: @escaping () -> Bool) throws {
+    try beginCredentialBiometrics(nil, current: current)
+  }
+
+  func beginCredentialBiometrics(_ presentation: IOSVaultBiometrics.Presentation?,
+                                current: @escaping () -> Bool) throws {
     precondition(!Thread.isMainThread)
     guard current() else { throw IOSVaultFailure.cancelled }
     try DispatchQueue.main.sync {
       guard let prompt = credentialPrompt else { throw IOSVaultFailure.cancelled }
-      try prompt.beginBiometrics()
+      try prompt.beginBiometrics(presentation)
     }
     guard current() else { throw IOSVaultFailure.cancelled }
   }

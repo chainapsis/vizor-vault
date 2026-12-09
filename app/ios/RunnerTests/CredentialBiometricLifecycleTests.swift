@@ -200,12 +200,17 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     try checkCancelledAuthorizationWorkerOutcome(.storage, expected: .storage)
   }
 
+  func testCancelledUnlockDoesNotRetryUnavailableBiometricsAfterWorkerDrain() throws {
+    try checkCancelledAuthorizationWorkerOutcome(.unavailable, purpose: .unlock, expected: .cancelled)
+  }
+
   func testCancelledPINFlowCleanupFailureOverridesSuccessfulWorkerWithoutPublishingGrant() throws {
     try checkCancelledAuthorizationWorkerOutcome(nil, cleanupFails: true, expected: .storage)
   }
 
   private func checkCancelledAuthorizationWorkerOutcome(
     _ workerFailure: IOSVaultFailure?, cleanupFails: Bool = false,
+    purpose: IOSWalletPINPurpose = .authorize,
     expected: IOSVaultFailure
   ) throws {
     let workerStarted = expectation(description: "authorization worker held before terminal outcome")
@@ -227,7 +232,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     try onMain {
       host = try CredentialBiometricWindowHost()
       flow = IOSWalletPINAttemptFlow(
-        purpose: .authorize,
+        purpose: purpose,
         worker: DispatchQueue(label: "credential-biometric.cancelled-terminal"),
         presenter: {
           controller = $0
@@ -257,7 +262,8 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
 
     waitUntilReadyAndEnterPIN(controller, in: host)
     wait(for: [workerStarted], timeout: 1)
-    onMain {
+    try onMain {
+      if purpose == .unlock { try controller.beginBiometrics() }
       flow.cancelReporting { result in
         if case .success = result { XCTFail("Cancellation acknowledgement must not return authorization") }
         cancellationOutcome.update { $0 = result }

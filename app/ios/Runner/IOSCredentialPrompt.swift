@@ -15,6 +15,7 @@ final class IOSCredentialPrompt {
   private var interrupted: (() -> Void)?
   private var closed = false
   private(set) var isAwaitingUnlockBiometrics = false
+  private(set) var biometricRetryFeedback: IOSWalletPINFeedback = .biometricCancelled
   private(set) var biometricEnrollmentRetired = false
   var isCurrent: Bool { !closed && current() }
   #if DEBUG
@@ -73,10 +74,20 @@ final class IOSCredentialPrompt {
     challenge?()
   }
 
-  func beginBiometrics() throws {
+  func beginBiometrics(_ presentation: IOSVaultBiometrics.Presentation? = nil) throws {
     precondition(Thread.isMainThread)
     guard isCurrent else { throw IOSVaultFailure.cancelled }
     isAwaitingUnlockBiometrics = purpose == .unlock
+    switch presentation?.availability {
+    case .lockedOut: biometricRetryFeedback = .biometricsLockedOut
+    case .unavailable:
+      switch presentation?.displayName {
+      case "Face ID": biometricRetryFeedback = .faceIDUnavailable
+      case "Touch ID": biometricRetryFeedback = .touchIDUnavailable
+      default: biometricRetryFeedback = .biometricsUnavailable
+      }
+    default: biometricRetryFeedback = .biometricCancelled
+    }
   }
 
   func interrupt(_ failure: IOSVaultFailure = .cancelled) {
