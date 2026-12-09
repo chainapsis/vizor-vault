@@ -3742,6 +3742,7 @@ enum IOSAppE2E {
   private static var retirementReceipts: [[String: Any]] = []
   private static var retirementEmptyObservations: [[String: Any]] = []
   private static var activityObserver: NSObjectProtocol?
+  private static var hiddenCloseBackgroundObserver: NSObjectProtocol?
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("vault-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
@@ -3955,6 +3956,15 @@ enum IOSAppE2E {
     }
     if passphraseE2E || IOSSigningRoundE2E.usesHiddenContext {
       installPassphraseObservers()
+    }
+    if passphraseE2E {
+      if let hiddenCloseBackgroundObserver { NotificationCenter.default.removeObserver(hiddenCloseBackgroundObserver) }
+      hiddenCloseBackgroundObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+          CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.keplr.vizor.vault.hidden-close-screen-off.background" as CFString),
+            nil, nil, true)
+        }
     }
     if welcomeFlow { installWelcomeKeyboardActor() }
     if let twoApp {

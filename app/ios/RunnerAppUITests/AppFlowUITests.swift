@@ -5062,11 +5062,13 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     openHidden()
     if ProcessInfo.processInfo.environment["VAULT_HIDDEN_CLOSE_SCREEN_OFF"] == "1" {
+      let background = DarwinSignal(test: self,
+        name: "com.keplr.vizor.vault.hidden-close-screen-off.background", oneShot: true)
       let resumed = DarwinSignal(test: self,
         name: "com.keplr.vizor.vault.hidden-close-screen-off.resume", oneShot: true)
       print("VAULT_HIDDEN_CLOSE_SCREEN_OFF_READY")
       fflush(stdout)
-      XCTAssertTrue(app.wait(for: .runningBackground, timeout: 45) || app.state == .runningBackgroundSuspended)
+      wait(for: [background.expectation], timeout: 45)
       print("VAULT_HIDDEN_CLOSE_SCREEN_OFF_BACKGROUND")
       fflush(stdout)
       wait(for: [resumed.expectation], timeout: 120)
