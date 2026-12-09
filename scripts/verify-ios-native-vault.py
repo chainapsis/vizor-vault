@@ -207,7 +207,7 @@ SCAN_TESTS = [
     "UnifiedScanTests/testCanonicalAdoptionResourceLimitRetiresNeutralBeforeSelectedPreparation()",
     "UnifiedScanTests/testCaptureLifecyclePauseAndResumeDoNotCloseTheSession()",
     "UnifiedScanTests/testClassifierCategoryMustMatchCandidateLength()",
-    "UnifiedScanTests/testExpiryDuringTransferKeepsExpiredTerminalReason()",
+    "UnifiedScanTests/testUntimedTransferWaitsForNativeCompletionWithoutDisplayExpiry()",
     "UnifiedScanTests/testFailedUnpublishedStartDoesNotLeaveAnOwner()",
     "UnifiedScanTests/testGuidanceReplacesOnlyDifferentConsecutiveKeysAndKeepsNetworkCause()",
     "UnifiedScanTests/testLostSelectionReplyCanStillBeInterruptedAndJoined()",
