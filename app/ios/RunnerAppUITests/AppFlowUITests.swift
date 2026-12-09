@@ -612,8 +612,14 @@ final class AppFlowUITests: XCTestCase {
 
   private var isWalkthroughFlowMotionCapture: Bool {
     let value = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"]
-    precondition(value == nil || value == "walkthrough" || value == "group1" || value == "group1-after")
-    return value == "walkthrough"
+    precondition(value == nil || value == "walkthrough" || value == "walkthrough-password" ||
+                 value == "group1" || value == "group1-after")
+    return value == "walkthrough" || value == "walkthrough-password"
+  }
+
+  private var isPasswordPhraseMotionCapture: Bool {
+    flowMotionCaptureFlow == "7" &&
+      ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_VARIANT"] == "walkthrough-password"
   }
 
   private var isGroup1FlowMotionCapture: Bool {
@@ -5425,7 +5431,11 @@ final class AppFlowUITests: XCTestCase {
 
   func testFlowMotionReview() throws {
     let flow = flowMotionCaptureFlow
-    if flow != "1" { restoreFlowMotionWallet(pin: "123456", selectTestnet: flow == "6") }
+    if isPasswordPhraseMotionCapture {
+      restoreFixture(deferFixtureNetworkSelection: true, setupPassword: "Password1!")
+    } else if flow != "1" {
+      restoreFlowMotionWallet(pin: "123456", selectTestnet: flow == "6")
+    }
     switch flow {
     case "1": try runFlowMotionCreation(flow: flow)
     case "2": runFlowMotionCorrectUnlock(flow: flow)
@@ -5708,14 +5718,17 @@ final class AppFlowUITests: XCTestCase {
       reveal(identifier: "vault.phrase.entry")
       let phraseEntry = element(identifier: "vault.phrase.entry")
       walkthroughReturn = (name, avatar, phraseEntry.frame)
+      flowMotionCaptureCheckpoint("settings-before-credential")
       phraseEntry.tap()
     } else {
       tap(identifier: "vault.phrase.entry")
     }
-    XCTAssertTrue(element(identifier: "native.wallet.pin.back").waitForExistence(timeout: 120))
+    waitForScreen(identifier: "vault.screen.credential",
+                  expectedText: isPasswordPhraseMotionCapture ? "Enter your password" : "Enter your PIN")
     flowMotionEvent("phrase-pin-action-start")
     if isWalkthroughFlowMotionCapture {
-      prepareSelectedWalletPIN(expectedPrompt: 1)
+      if !isPasswordPhraseMotionCapture { prepareSelectedWalletPIN(expectedPrompt: 1) }
+      flowMotionCaptureCheckpoint("phrase-credential-ready")
       flowMotionEvent("phrase-pin-back-action-start")
       exitCredential()
       waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
