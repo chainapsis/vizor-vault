@@ -974,7 +974,7 @@ final class AppFlowUITests: XCTestCase {
        name.contains("testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
        name.contains("testColdLaunchViewingLifetime") ||
-       name.contains("testSlideApprovalTouchTolerance") {
+       name.contains("testProtectedViewingRestartsAfterDeniedAuthentication") {
       app.launchArguments += ["--vault-presentation-preferences-e2e", "--vault-presentation-fresh"]
     }
     if isNativeProducerTest {
@@ -1056,7 +1056,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func launchOnFixtureNetwork() {
     app.launch()
-    fixtureNetworkActivationPending = !name.contains("testSlideApprovalTouchTolerance")
+    fixtureNetworkActivationPending = !name.contains("testProtectedViewingRestartsAfterDeniedAuthentication")
   }
 
   private func identifiedSettingsSwitch(identifier: String) -> XCUIElement? {
@@ -2243,7 +2243,6 @@ final class AppFlowUITests: XCTestCase {
     } else {
       switch identifier {
       case "vault.review.approve": copy = currentSharedSigningAction()
-      case "vault.phrase.approve": copy = "Slide to view secret passphrase"
       case "vault.retirement.approve": copy = "Slide to remove"
       default:
         XCTFail("Unknown approval identifier: \(identifier)")
@@ -3972,11 +3971,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Restore from secret passphrase").exists)
   }
 
-  func testSlideApprovalTouchTolerance() throws {
+  func testProtectedViewingRestartsAfterDeniedAuthentication() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
     restoreFixture()
-    verifyRevealSlideOvershoot()
+    verifyProtectedViewingRestartAfterDenial()
 
     // Reopen the same current-format public record, without restoring again.
     app.terminate()
@@ -3987,10 +3986,10 @@ final class AppFlowUITests: XCTestCase {
     launchOnFixtureNetwork()
     authenticate("Allow")
     waitForLockedHome()
-    verifyRevealSlideOvershoot()
+    verifyProtectedViewingRestartAfterDenial()
   }
 
-  private func verifyRevealSlideOvershoot() {
+  private func verifyProtectedViewingRestartAfterDenial() {
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton(credential: .pin("123456"))
     tap(identifier: "vault.account_export.hide")
@@ -4000,12 +3999,9 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.phrase.entry")
     authenticate("Deny")
     assertPhraseViewingStopped("Secret passphrase viewing did not complete. Try again while this app is active.")
-    // The initial Settings entry launches authentication directly. Exercise
-    // track overshoot on the explicit retry that remains after a failure.
-    dragRevealSlidePastTrack(
-      identifier: "vault.phrase.approve",
-      expectedLabel: "Slide to view secret passphrase"
-    )
+    tap(identifier: "vault.phrase.close")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    tap(identifier: "vault.phrase.entry")
     authenticate("Deny")
     assertPhraseViewingStopped("Secret passphrase viewing did not complete. Try again while this app is active.")
     XCTAssertFalse(element("Secret passphrase").exists)
@@ -4028,17 +4024,6 @@ final class AppFlowUITests: XCTestCase {
                                ownerScreen: "vault.screen.phrase", requireButton: true)
     XCTAssertNotNil(close)
     XCTAssertEqual(close?.label, "Close")
-  }
-
-  private func dragRevealSlidePastTrack(identifier: String, expectedLabel: String) {
-    let slide = element(identifier: identifier)
-    XCTAssertTrue(slide.label.contains(expectedLabel))
-    XCTAssertTrue(slide.isEnabled && waitForStableAction(identifier: identifier))
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    // Start near the knob, then release beyond both visual track edges.
-    slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4))
-      .press(forDuration: 0.15, thenDragTo:
-        slide.coordinate(withNormalizedOffset: CGVector(dx: 1.05, dy: -0.25)))
   }
 
   private func restorePublicFixtureForDesign() throws -> String {
@@ -5416,7 +5401,10 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Deny")
     assertPhraseViewingStopped("Secret passphrase viewing did not complete. Try again while this app is active.")
     var pageCounts: [Int] = []
-    slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
+    tap(identifier: "vault.phrase.close")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    tap(identifier: "vault.phrase.entry")
+    authenticate("Allow")
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your Secret Passphrase")
     let words = readNativeWordGrid(
       identifierNamespace: "vault.native.phrase.word",
