@@ -1106,6 +1106,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testGenericReset: (() -> Bool)? = nil,
        testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
        testSigningRounds: IOSSigningRoundCoordinator? = nil,
+       testWalletDataContext: (id: String, context: IOSWalletContext)? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
     multiWallet = testMultiWallet
@@ -1122,6 +1123,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testGenericReset = testGenericReset
     self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
     if let testSigningRounds { signingRounds = testSigningRounds }
+    walletDataContext = testWalletDataContext
     installAutoLockProtection()
   }
   #endif
@@ -3012,6 +3014,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           reply(Self.flutterError(code: "vault_cancelled", message: "Wallet context changed.")); return
         }
         if Self.walletContextStarts.contains(call.method), let contextID { self.walletDataContext = (contextID, context) }
+        else if call.method == "acknowledgeSigningScanHidden", let contextID,
+                self.walletDataContext?.id == contextID,
+                let owner = IOSWalletContext.successorOwner(id: contextID, value: value) {
+          self.walletDataContext = (owner, context)
+        }
         if var payload = value as? [String: Any] { payload["context"] = context.fields; reply(payload) }
         else { reply(value) }
       }

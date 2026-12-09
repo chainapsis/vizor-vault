@@ -866,12 +866,15 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
 }
 
 final class VaultTests: XCTestCase {
-  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator) -> NativeBridge {
+  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator, ownerID: String) -> NativeBridge {
     let admission = IOSRustAdmission()
+    let sessions = FaultVaultSessions()
+    sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 9) }
     let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
     return NativeBridge(testVault: vault, admission: admission,
-      testPresentationSafe: { true }, testSigningRounds: rounds)
+      testPresentationSafe: { true }, testSigningRounds: rounds,
+      testWalletDataContext: (ownerID, IOSWalletContext(kind: .base, generation: 9)))
   }
 
   func testWalletDataContextMismatchRejectsBeforeCredentialOrPrivateOwnerAdmission() throws {
@@ -911,6 +914,22 @@ final class VaultTests: XCTestCase {
       ["kind": "passphrase", "generation": "18446744073709551615", "extra": true]]
     for value in malformed {
       XCTAssertFalse(hidden.matches(value))
+    }
+  }
+
+  func testNativeSigningOutcomesTransferOnlyTheirValidatedOwnerContext() {
+    let id = String(repeating: "ab", count: 32), replacement = String(repeating: "cd", count: 32)
+    let context = IOSWalletContext(kind: .passphrase, generation: 2)
+    for (outcome, phase, owner) in [("reviewed", "reviewing", id), ("replaced", "reviewing", replacement), ("replay", "response", id)] {
+      let reply: [String: Any] = ["version": 1, "id": id, "ownerId": owner, "outcome": outcome, "phase": phase]
+      var binding = (id: id, context: context)
+      if let next = IOSWalletContext.successorOwner(id: binding.id, value: reply) { binding = (next, context) }
+      XCTAssertEqual(binding.id, owner)
+      XCTAssertEqual(binding.context, context)
+      for changed in [["id": replacement], ["ownerId": String(repeating: "0", count: 64)],
+                      ["phase": "scanning"], ["outcome": "unknown"]] {
+        XCTAssertNil(IOSWalletContext.successorOwner(id: id, value: reply.merging(changed) { _, next in next }))
+      }
     }
   }
 

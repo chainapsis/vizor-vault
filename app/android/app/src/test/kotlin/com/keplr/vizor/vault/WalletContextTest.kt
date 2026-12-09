@@ -8,6 +8,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WalletContextTest {
+    @Test fun nativeSigningOutcomesTransferTheSameContextToTheirValidatedOwner() {
+        val id = "ab".repeat(32); val replacement = "cd".repeat(32)
+        val context = WalletContext(AndroidPassphraseContextKind.PASSPHRASE, 2uL)
+        for ((outcome, phase, owner) in listOf(Triple("reviewed", "reviewing", id),
+            Triple("replaced", "reviewing", replacement), Triple("replay", "response", id))) {
+            var binding = id to context
+            val result = object : MethodChannel.Result {
+                override fun success(value: Any?) {}
+                override fun error(code: String, message: String?, details: Any?) { fail(code) }
+                override fun notImplemented() { fail() }
+            }
+            val reply = mapOf("version" to 1, "id" to id, "ownerId" to owner, "outcome" to outcome, "phase" to phase)
+            WalletContextRead(context) { context }.wrap(result) { value ->
+                WalletContextRead.successorOwner(binding.first, value)?.let { binding = it to context }
+            }.success(reply)
+            assertEquals(owner to context, binding)
+            for (invalid in listOf(reply + ("id" to replacement), reply + ("ownerId" to "0".repeat(64)),
+                reply + ("phase" to "scanning"), reply + ("outcome" to "unknown"))) {
+                assertNull(WalletContextRead.successorOwner(id, invalid))
+            }
+        }
+    }
+
     @Test fun signingContextFitsTheExistingFlatCredentialWireBound() {
         val id = "ab".repeat(32)
         val fields = mapOf("version" to 1, "id" to id, "reviewId" to id, "binding" to id,

@@ -2152,8 +2152,11 @@ open class MainActivity : FlutterActivity() {
                 }
                 val observed = context?.let { WalletContextRead(it) { rustAdmission.withPolicyBarrier { nativeVault.walletContext() } } }
                 val incoming = if (contextual) MethodCall(incoming.method, contextArguments!! - setOf("contextKind", "contextGeneration")) else incoming
-                fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = observed?.wrap(reply) {
+                fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = observed?.wrap(reply) { value ->
                     if (incoming.method in WalletContextRead.starts && contextId != null) walletDataContext = contextId to context!!
+                    else if (incoming.method == "acknowledgeSigningScanHidden" && contextId != null && walletDataContext?.first == contextId) {
+                        WalletContextRead.successorOwner(contextId, value)?.let { walletDataContext = it to context!! }
+                    }
                 } ?: reply
                 val operation = (incoming.arguments as? Map<*, *>)?.get("operation")
                 val converted = incoming.method in CredentialWorkMessenger.starts
