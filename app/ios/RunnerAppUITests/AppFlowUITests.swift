@@ -6419,10 +6419,10 @@ final class AppFlowUITests: XCTestCase {
   // Use actual OS keys without requiring XCTest text-field focus or reading input.
   private func tapPublicFixtureKeyboardText(_ text: String) {
     let keyboard = app.keyboards.firstMatch
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 10),
+    XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10),
       "Protected fixture input must use the actual system keyboard")
     func press(_ key: XCUIElement) {
-      XCTAssertTrue(key.waitForExistence(timeout: 10) && key.isEnabled && key.isHittable,
+      XCTAssertTrue((key.exists || key.waitForExistence(timeout: 10)) && key.isEnabled && key.isHittable,
         "The actual system keyboard key must be ready")
       key.tap()
     }
@@ -6454,10 +6454,10 @@ final class AppFlowUITests: XCTestCase {
 
   private func enterRecoveryWord(_ word: String) {
     let input = element(identifier: "vault.recovery.input.word")
-    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
     let position = app.descendants(matching: .any).matching(NSPredicate(
       format: "label MATCHES %@", "Word [0-9]+ of 24")).firstMatch
-    XCTAssertTrue(position.waitForExistence(timeout: 10))
+    XCTAssertTrue(position.exists || position.waitForExistence(timeout: 10))
     guard let ordinal = position.label.split(separator: " ").dropFirst().first.flatMap({ Int($0) }),
           (1...24).contains(ordinal) else {
       XCTFail("Recovery entry must expose only its current public word position")
