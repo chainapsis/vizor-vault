@@ -292,6 +292,8 @@ radius and a 3-point stroke.
   between rows. Settings rows are at least 60 points tall. Separate the
   label, value and trailing navigation or status control. Use an ink check
   for the selected network and a filled check for a ticked confirmation.
+  Prepare status rows reserve the pending value width after a reading resolves,
+  so a shorter result does not rewrap its label or shift the following rows.
   Expose selection and disabled state to assistive technology. Keep a
   visible focus ring for enabled keyboard-operated controls. Press over the
   shared 120 ms ease-out. On a pressed Settings removal row use the existing

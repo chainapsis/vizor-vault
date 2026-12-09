@@ -154,12 +154,14 @@ class StatusRow extends StatelessWidget {
     required this.state,
     this.value,
     this.currentUi = false,
+    this.reservePendingValue = false,
   });
 
   final String label;
   final CheckState state;
   final String? value;
   final bool currentUi;
+  final bool reservePendingValue;
 
   String? get _value => state == CheckState.pending ? 'Checking…' : value;
 
@@ -210,12 +212,21 @@ class StatusRow extends StatelessWidget {
             return widest;
           }
 
-          final valueWidth = _value == null
+          final pendingWidth = reservePendingValue
+              ? textWidth(
+                  'Checking…',
+                  valueStyle,
+                ).clamp(0.0, constraints.maxWidth * .46)
+              : 0.0;
+          final actualWidth = _value == null
               ? 0.0
               : textWidth(
                   _value!,
                   valueStyle,
                 ).clamp(0.0, constraints.maxWidth * .46);
+          final valueWidth = actualWidth < pendingWidth
+              ? pendingWidth
+              : actualWidth;
           final stacked =
               _value != null &&
               (widestWord(_value!, valueStyle) > valueWidth ||
@@ -258,6 +269,7 @@ class StatusRow extends StatelessWidget {
                 const SizedBox(width: 12),
                 ConstrainedBox(
                   constraints: BoxConstraints(
+                    minWidth: pendingWidth,
                     maxWidth: constraints.maxWidth * .46,
                   ),
                   child: valueText,

@@ -129,6 +129,9 @@ void main() {
             expect(vault.authenticatedInspections, 1);
             expect(vault.walletAdditions, 1);
             expect(native.revokes, 0);
+            // Prepare now reads optional phone-lock advice on this route.
+            // Let the missing platform reply reach its public manual fallback.
+            await tester.pump(const Duration(milliseconds: 1500));
             return;
           }
           final frame = credentials.frame;

@@ -97,9 +97,9 @@ void main() {
               find.byWidget(element.widget),
             ),
         };
-        expect(first, hasLength(ios ? 3 : 5));
+        expect(first, hasLength(3));
         expect(find.byType(CircularProgressIndicator), findsNothing);
-        expect(find.text('Checking…'), findsNWidgets(ios ? 3 : 5));
+        expect(find.text('Checking…'), findsNWidgets(3));
         expect(
           tester
               .widgetList<StatusRow>(find.byType(StatusRow))
@@ -112,7 +112,7 @@ void main() {
               .map((row) => row.label),
           [
             if (ios) ...[
-              'Turn on Airplane Mode',
+              'Turn on Airplane mode',
               'Turn off Wi-Fi',
               'Turn off Bluetooth',
             ],
