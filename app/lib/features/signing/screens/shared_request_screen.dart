@@ -71,7 +71,6 @@ class SharedRequestScreen extends StatefulWidget {
     this.cameraBuilder,
     this.presentationService,
     this.onOpenVaultSettings,
-    this.onLockWallet,
     this.connectionWarning,
     this.connectionOnline = false,
     this.onOpenApplicationSettings,
@@ -90,7 +89,6 @@ class SharedRequestScreen extends StatefulWidget {
   final CameraBuilder? cameraBuilder;
   final QrPresentationClient? presentationService;
   final Future<void> Function()? onOpenVaultSettings;
-  final Future<void> Function()? onLockWallet;
   final Future<void> Function()? onOpenApplicationSettings;
 
   @override
@@ -473,7 +471,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         : null;
     if (refusalPresentation != null) {
       final action = switch (refusalPresentation.action) {
-        RefusalAction.lock => widget.onLockWallet,
         RefusalAction.settings => widget.onOpenVaultSettings,
         RefusalAction.scanAgain
             when controller.canStart && !_needsNewPreparation(controller) =>

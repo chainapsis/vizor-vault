@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart'
+    show VaultInlineDetails;
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -42,8 +44,56 @@ void main() {
     await tester.tap(vaultControl('test.home'));
     expect(exits, 2);
   });
+  for (final inline in [false, true]) {
+    for (final ios in [false, true]) {
+      testWidgets('account mismatch stays neutral inline=$inline ios=$ios', (
+        tester,
+      ) async {
+        var exits = 0;
+        var corrections = 0;
+        final presentation = requestRefusalPresentation(
+          const ControllerMessage(ControllerMessageCode.requestAccountMismatch),
+          ios: ios,
+        )!;
+        final page = RequestRefusalPage(
+          presentation: presentation,
+          detail: presentation.detail,
+          close: () => exits++,
+          closeIdentifier: 'test.close',
+          homeIdentifier: 'test.home',
+          onPrimary: () => corrections++,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: inline ? VaultInlineDetails(child: page) : page,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text("This vault can't sign this request."),
+          findsOneWidget,
+        );
+        expect(find.text('Nothing was signed.'), findsOneWidget);
+        expect(
+          find.text('Check the account in your wallet app.'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(RegExp('another vault|PIN|password')),
+          findsNothing,
+        );
+        expect(find.text(ScreenCopy.lockVault), findsNothing);
+        expect(find.byType(ResultAction), findsNothing);
+        await tester.tap(vaultControl('test.home'));
+        expect(exits, 1);
+        await tester.tap(vaultControl('test.close'));
+        expect(exits, 2);
+        expect(corrections, 0);
+      });
+    }
+  }
   for (final code in [
-    ControllerMessageCode.requestAccountMismatch,
     ControllerMessageCode.unifiedScanNetworkMismatch,
     ControllerMessageCode.unsupportedRequestVersion,
     ControllerMessageCode.oneTimeAddressVerificationDisabled,

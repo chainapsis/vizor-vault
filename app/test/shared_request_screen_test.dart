@@ -1141,7 +1141,6 @@ void main() {
         final boundary = GlobalKey();
         var exits = 0;
         var settingsOpened = 0;
-        var walletLocked = 0;
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
@@ -1152,7 +1151,6 @@ void main() {
                 controller: controller,
                 onExit: () async => exits++,
                 onOpenVaultSettings: () async => settingsOpened++,
-                onLockWallet: () async => walletLocked++,
                 presentationService: _PresentationService(),
               ),
             ),
@@ -1202,7 +1200,6 @@ void main() {
           primaryControls: [
             if (!verifiedRefusal) ScreenCopy.detailsForSupport,
             if (settings) ScreenCopy.refusalOpenSettings,
-            if (scenario == 'other-wallet') ScreenCopy.lockVault,
             if (scenario == 'unsupported-version') ScreenCopy.howToUpdate,
             ScreenCopy.close,
           ],
@@ -1224,10 +1221,7 @@ void main() {
           expect(controller.review, isNull);
         }
         if (settings) await tester.tap(settingsButton);
-        if (scenario == 'other-wallet') {
-          await tester.tap(find.text(ScreenCopy.lockVault));
-        }
-        expect(walletLocked, scenario == 'other-wallet' ? 1 : 0);
+        expect(find.text(ScreenCopy.lockVault), findsNothing);
         if (scenario == 'unsupported-version') {
           await tester.tap(find.text(ScreenCopy.howToUpdate));
           await tester.pumpAndSettle();
