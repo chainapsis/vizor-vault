@@ -6,8 +6,6 @@ import 'package:vizor_vault/features/connectivity/native/connection_state_client
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
-import 'package:vizor_vault/core/design/widgets/vault_sheet.dart'
-    show VaultFloatingSheet;
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -67,11 +65,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.shell);
-    if (find.byType(BottomSheet).evaluate().isNotEmpty) {
-      // Home raises the connection sheet after its arrival, before its strip.
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
-      await tester.pumpAndSettle();
-    }
+    expect(find.byType(BottomSheet), findsNothing);
     return rig;
   }
 
@@ -121,20 +115,14 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(
-            find.text(ScreenCopy.setPhoneOffline),
-            ios ? findsNothing : findsOneWidget,
-          );
+          expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
           expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
           expect(
             find.text('This phone is connected to a network'),
-            ios ? findsOneWidget : findsNothing,
+            findsOneWidget,
           );
-          expect(find.byType(VaultFloatingSheet), findsOneWidget);
-          expect(
-            find.byType(ConnectionSignalPanel),
-            ios ? findsOneWidget : findsNothing,
-          );
+          expect(find.byType(BottomSheet), findsOneWidget);
+          expect(find.byType(ConnectionSignalPanel), findsOneWidget);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
@@ -149,7 +137,9 @@ void main() {
             expect(find.text(ShellCopy.checkManually), findsNWidgets(3));
             expect(find.text(ScreenCopy.openLocationSettings), findsNothing);
           } else {
-            final location = find.text(ScreenCopy.openLocationSettings);
+            final location = find.byKey(
+              const ValueKey('vault.connection.setting.location'),
+            );
             await tester.ensureVisible(location);
             await tester.tap(location);
             await tester.pumpAndSettle();
@@ -255,8 +245,9 @@ void main() {
     await tester.pumpAndSettle();
     final modalOwner = tester.element(find.byType(BottomSheet));
     Color airplaneMarkColor() {
-      final label = find.text(ScreenCopy.homeTurnOnAirplaneMode);
-      final row = find.ancestor(of: label, matching: find.byType(Row)).first;
+      final row = find.byKey(
+        const ValueKey('vault.connection.setting.airplane'),
+      );
       return tester
           .widget<VaultIcon>(
             find.descendant(of: row, matching: find.byType(VaultIcon)),
@@ -264,10 +255,10 @@ void main() {
           .color!;
     }
 
-    final rowContext = tester.element(
-      find.text(ScreenCopy.homeTurnOnAirplaneMode),
-    );
-    expect(airplaneMarkColor(), rowContext.colors.warnInk);
+    final rowColors = tester
+        .element(find.text(ScreenCopy.homeTurnOnAirplaneMode))
+        .colors;
+    expect(airplaneMarkColor(), rowColors.warnInk);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,
       airplaneMode: ConnectionSetting.on,
@@ -279,12 +270,12 @@ void main() {
     await rig.app.connections!.refresh();
     await tester.pumpAndSettle();
     expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
-    expect(airplaneMarkColor(), rowContext.colors.ok);
+    expect(airplaneMarkColor(), rowColors.ok);
     await tester.ensureVisible(find.text(ScreenCopy.checkAgain));
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
     expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
-    expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
+    expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
     expect(rig.app.homeConnectionBlocked, isTrue);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,
@@ -295,7 +286,7 @@ void main() {
     );
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
-    expect(find.text('This phone is connected to a network'), findsNothing);
+    expect(find.text('This phone is connected to a network'), findsOneWidget);
     expect(rig.app.homeConnectionBlocked, isFalse);
     expect(rig.app.ignoredOfflineRisk, isFalse);
   });

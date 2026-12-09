@@ -23,12 +23,10 @@ import '../../../core/design/widgets/review_parts.dart'
     show AddressBlock, DetailRow;
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/widgets/vault_icon.dart';
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -362,21 +360,6 @@ class _AddressCheckingCard extends StatelessWidget {
     child: Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        SizedBox.square(
-          dimension: 28,
-          child: const VaultDelayedIndicator(
-            reducedChild: VaultIcon(
-              VaultGlyph.hourglass,
-              color: AppColors.lightGround,
-            ),
-            child: CircularProgressIndicator(
-              strokeWidth: 3,
-              color: AppColors.lightGround,
-              backgroundColor: AppColors.cameraTrack,
-            ),
-          ),
-        ),
-        const SizedBox(height: VaultSpacing.md),
         Text(
           ScreenCopy.verifyingReceiveAddress,
           textAlign: TextAlign.center,

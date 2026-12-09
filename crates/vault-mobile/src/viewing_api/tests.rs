@@ -121,7 +121,6 @@ fn poisoned_export_drop_releases_identity_before_accounting() {
     let identity = Arc::downgrade(&snapshot.identity);
     let claim = SelectedExportClaim {
         viewing: Some(SelectedDisclosureClaim {
-            wallet_start_height: None,
             snapshot,
             network: selected_network(),
             activation_epoch: network::activation_epoch(),

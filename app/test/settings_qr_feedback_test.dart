@@ -366,11 +366,7 @@ void main() {
           expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
           if (hidden) {
             expect(find.text(AppCopy.passphraseWallet), findsOneWidget);
-            expect(find.text(ScreenCopy.walletStarted), findsNothing);
-            expect(
-              find.text(ScreenCopy.pickWalletStartOnVizor),
-              findsOneWidget,
-            );
+            expect(find.textContaining('start date'), findsNothing);
           }
           expect(find.textContaining('Account 0'), findsNothing);
           final deadline = rig.app.accountDisplayRemaining;

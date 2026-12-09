@@ -304,14 +304,8 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
         actions: [
           VaultButton(
             identifier: 'vault.extraWord.submit',
-            label: 'Open',
+            label: checking ? 'Opening…' : 'Open',
             onPressed: submit,
-            icon: checking
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : null,
           ),
         ],
       ),

@@ -106,13 +106,16 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     Map<String, CheckState> states() => {
       for (final row in t.widgetList<StatusRow>(find.byType(StatusRow)))
-        row.label: row.state,
+        if ([
+          'Phone passcode',
+          'Network & Bluetooth',
+          'Location Services',
+        ].contains(row.label))
+          row.label: row.state,
     };
     expect(states(), {
       'Phone passcode': CheckState.pending,
-      'Airplane Mode': CheckState.pending,
-      'Wi-Fi': CheckState.pending,
-      'Bluetooth': CheckState.pending,
+      'Network & Bluetooth': CheckState.pending,
       'Location Services': CheckState.pending,
     });
     expect(t.widget<VaultButton>(find.byType(VaultButton)).onPressed, isNull);
@@ -122,23 +125,17 @@ void main() {
     const stages = [
       {
         'Phone passcode': CheckState.ok,
-        'Airplane Mode': CheckState.pending,
-        'Wi-Fi': CheckState.pending,
-        'Bluetooth': CheckState.pending,
+        'Network & Bluetooth': CheckState.pending,
         'Location Services': CheckState.pending,
       },
       {
         'Phone passcode': CheckState.ok,
-        'Airplane Mode': CheckState.ok,
-        'Wi-Fi': CheckState.ok,
-        'Bluetooth': CheckState.ok,
+        'Network & Bluetooth': CheckState.ok,
         'Location Services': CheckState.pending,
       },
       {
         'Phone passcode': CheckState.ok,
-        'Airplane Mode': CheckState.ok,
-        'Wi-Fi': CheckState.ok,
-        'Bluetooth': CheckState.ok,
+        'Network & Bluetooth': CheckState.ok,
         'Location Services': CheckState.ok,
       },
     ];
@@ -214,14 +211,17 @@ void main() {
         await t.pump(const Duration(milliseconds: 420));
         Map<String, CheckState> states() => {
           for (final row in t.widgetList<StatusRow>(find.byType(StatusRow)))
-            row.label: row.state,
+            if ([
+              'Phone passcode',
+              'Network & Bluetooth',
+              'Location Services',
+            ].contains(row.label))
+              row.label: row.state,
         };
         final first = states();
         expect(first, {
           'Phone passcode': CheckState.ok,
-          'Airplane Mode': CheckState.pending,
-          'Wi-Fi': CheckState.pending,
-          'Bluetooth': CheckState.pending,
+          'Network & Bluetooth': CheckState.pending,
           'Location Services': CheckState.pending,
         });
         if (background) {
@@ -241,17 +241,13 @@ void main() {
         await t.pump(const Duration(milliseconds: 420));
         expect(states(), {
           'Phone passcode': CheckState.ok,
-          'Airplane Mode': CheckState.ok,
-          'Wi-Fi': CheckState.ok,
-          'Bluetooth': CheckState.ok,
+          'Network & Bluetooth': CheckState.ok,
           'Location Services': CheckState.pending,
         });
         await t.pump(const Duration(milliseconds: 420));
         expect(states(), {
           'Phone passcode': CheckState.ok,
-          'Airplane Mode': CheckState.ok,
-          'Wi-Fi': CheckState.ok,
-          'Bluetooth': CheckState.ok,
+          'Network & Bluetooth': CheckState.ok,
           'Location Services': CheckState.ok,
         });
         await t.pump(const Duration(milliseconds: 280));

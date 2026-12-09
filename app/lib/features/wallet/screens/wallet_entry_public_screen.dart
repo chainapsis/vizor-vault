@@ -70,15 +70,6 @@ class WalletEntryPublicScreen extends StatelessWidget {
                                 : ScreenCopy.tryAgain,
                             identifier: VaultSemanticIds.walletFailureRetry,
                             onPressed: retrying ? null : onRetry,
-                            icon: retrying
-                                ? SizedBox.square(
-                                    dimension: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: colors.inkSecondary,
-                                    ),
-                                  )
-                                : null,
                           ),
                       ],
                     )

@@ -234,6 +234,14 @@ radius and a 3-point stroke.
 
 ## Components
 
+- **Pending work.** Use a brief action caption in a disabled control, including
+  **Unlocking…**, **Opening…** and **Saving…**. Keep its resting dimensions.
+  Indeterminate waits have no spinner or replacement animated loader. Existing
+  status text may carry the feedback; toggles keep their committed value and
+  input fence. Pending checklist rows use a still clock and **Checking…** on
+  the right; the preparation hero uses the same still clock. Keep intentional
+  status surfaces visibly complete. Scan bars represent measured progress and
+  remain unchanged.
 - **Public entry surface.** Waiting and lock-failure guidance use a full opaque
   themed canvas, public status semantics and blocked input/Back. The waiting
   mark is56pt with28pt to the brand heading. Guidance uses16/24 body with32pt
@@ -512,6 +520,28 @@ Failure guidance and the app-wide protection handshake keep their precedence.
 Closing a hidden vault retains its confirmed public identity with actions
 disabled until the base context and presentation have been checked. Bound
 post-close adoption to 15 seconds and reject late results after expiry.
+Settings remains fully painted at its current scroll offset through hidden
+context opening and closure. Closing keeps its public hidden labels until base
+adoption, then changes once: the profile detail and Open/Close label use a
+200 ms public-label Swap, disabled rows return to full opacity over the same
+duration, and the Remove footer fades in within reserved space. Private profile
+or setting values are replaced immediately under their current bindings;
+never crossfade retained hidden data. Credential page entry fades
+the complete opaque canvas and header over the still-painted current page in
+280 ms with ease-in-out and a 24-point rise. The emptied outgoing page sinks
+24 points while fading out on the same gentle curve. Do not fade the destination underneath on entry
+or return. After input retirement, fade an empty public CredentialMethodShape
+page out over the fully painted destination: no live form, input, count, focus,
+semantics or pointer action survives. Dispose live inputs at their existing
+retirement boundary before any exit paint. Suppress destination entrance reveals
+during this transition without replaying them when it ends. A changed mounted
+destination, privacy cover or inactive lifecycle ends the cosmetic fade
+immediately; never retain a replaced destination, including hidden contexts and
+Lock. Reduce Motion settles immediately. Unlock entry and return use the same
+page motion. Explicit Lock immediately retires private paint behind an opaque
+public canvas; its empty PIN entrance shares one presentation clock with the
+admitted form, without delaying native Lock or its bounded frame observation.
+Unlock method switching and ordinary checking covers retain their existing motion.
 
 Account QR and My address release cleared authorization only when their checked
 display is adopted, or their existing close/failure completes. Recovery-word
@@ -623,29 +653,28 @@ on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
 body scrolling, spacing and vertical dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
-Keep the password card at its 76-point ordinary minimum. On single-field forms,
-with that same keyboard progress, retain the 56-point unlock mark and 28-point
-gaps when the full form and reserved feedback fit the final keyboard viewport.
-Spend only missing height on the existing compression range: mark down to 36
-points and gaps down to 12 points. Derive that amount from the endpoint body
-constraints, including the action dock, rather than a phone-size threshold.
-Keep the mark, title, description, full card, feedback and
-actions visible on an ordinary 375×812 unlock screen including the Passwords row.
-Scroll only the remaining overflow on smaller windows or enlarged text; fade
-the mark before it reaches the viewport clip. Reserve full feedback space in
-both normal and failed single-field states. Paired password-setting forms omit
-empty feedback; a failure retains the full guidance and scrolls as needed.
-Paired forms retain their resting layout and their existing compact keyboard
-layout, including the heading position, card spacing and rule spacing. Calculate
-those two budgets for the window and text scale, using the OS-announced inset;
-interpolate between them from the engine's current inset. Reanchor a changed
+Keep the password card at its 76-point ordinary minimum. Budget every password
+form (unlock, current, new and confirmation, setup and signing) against the final
+OS-announced keyboard inset with the actual dock and text scale. If the complete
+resting group fits, its mark, heading, cards, reserved feedback and rules stay at
+identical positions throughout keyboard travel; only the dock follows the IME.
+Spend empty trailing space first, then compress the 28-point title gaps toward
+12 points. Reuse at most 52 points of empty top-bar space before shrinking the
+56-point logo toward 36 points; setup progress keeps its occupied bar. Scroll only the remaining
+overflow to keep the focused full card and action visible on constrained windows
+or enlarged text. Fade the mark before it reaches the viewport clip.
+Single-field forms reserve feedback space. Paired forms omit empty feedback,
+keeping confirmation close to the rules and spending blank trailing padding
+before compressing visible content. The dock keeps its 4-point action gap.
+An error inserts the existing full
+guidance and scrolls as needed. Clearing it retains the chosen reveal offset
+until focus or viewport geometry changes. Derive both endpoint layouts before
+motion, and interpolate from the engine's current inset. Reanchor a changed
 endpoint or reversal from the layout already painted, without a second clock,
-overshoot or a late correction. Choose the heading's pinned policy from both
-endpoint budgets, rather than changing it at an intermediate fit threshold.
-The title, cards and rules shrink together in one direction and expand together
-on closing. Keep the whole title, both cards and all rules visible on an ordinary
-375×812 screen with its Passwords row. Reveal focused input on constrained
-layouts; switching between two fully visible fields does not move the form.
+overshoot or a late correction. Keep a setup heading pinned only when both
+endpoints leave room for a complete card. Switching between two fully visible
+fields does not move the form. When a setup title cannot remain pinned, scroll
+it entirely past the header rather than leaving a clipped line above the card.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
@@ -675,7 +704,10 @@ outgoing shape finishes in the first 70ms. Retarget both from their current
 opacity on reversal so neither disappears before the other is visible.
 Keep the outgoing description out of the shape so it cannot cross the moving title.
 Reduce Motion replaces them immediately. During a closing IME the PIN heading follows the same progress,
-while its keypad keeps the full resting viewport geometry.
+while its keypad keeps the full resting viewport geometry. Preserve the painted
+mark width and top at method handoff, including a reversal while the IME closes.
+An emptied outgoing page follows the same reported IME back to its public resting
+rectangles, with its page-exit displacement applied separately.
 During submission, keep the filled PIN-dot shape and disabled keypad geometry.
 Password submission keeps an obscured mask of the submitted length, including
 after Show, and shows the existing Unlock loader. This is value-free paint after
@@ -885,8 +917,7 @@ fresh authorization for the selected vault.
 Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
 After backup confirmation, keep that page visible while Save publishes the
-vault. Keep the Save vault caption in its disabled 54 pt minimum capsule,
-with an 18 pt leading spinner and 8 pt gap; grow with large text. Announce
+vault. Show **Saving…** in its disabled 54 pt minimum capsule; grow with large text. Announce
 **Protecting your vault** as its busy value and disable page navigation from
 the Save tap until settlement. Presentation ACKs grant no persistence or Home
 authority; native accepted work and exact cleanup determine the result. Keep
@@ -927,8 +958,7 @@ checksum and commit. Submission immediately removes the live card along with
 the erased draft, preserving only inert public layout. If
 the checksum fails, show the invalid-phrase message in the reserved review row and
 replace Continue with **Start over**, which returns to word 1 under a fresh
-input capability after both drafts have been erased. Restoring does not collect
-a wallet start.
+input capability after both drafts have been erased.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its Flutter entry has two obscured fields and a leading Back
@@ -936,7 +966,7 @@ action. Fold the typo warning into the introduction instead of a separate
 dashed notice. Open becomes available after both fields contain input. Keep
 the exact-match, composition, required-input, invalid-input, resource-limit
 and extra-space feedback. After accepted input, retain the entry page with
-an indeterminate spinner inside the disabled Open button and disabled fields.
+**Opening…** inside the disabled Open button and disabled fields.
 Back keeps the existing native cancellation and drain owner; it is fenced while
 checking. Retire entered values immediately and retain empty disabled field
 shapes until the selected hidden context is adopted. Use the ordinary
@@ -975,7 +1005,7 @@ design and keep their recovery presentation.
   that transition, including filled public PIN dots; do not insert waiting or
   logo pages. Preserve the existing entry-presentation timeout and failure UI.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
-  put **Vault checks** above **You confirm** and enable **Check this phone**
+  put **Vizor Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
   above the observations and completed checklist. Offer **Check again**
   after a result that needs attention. Observed connections and the phone
@@ -983,14 +1013,28 @@ design and keep their recovery presentation.
   native setup.
 - Prepare and its readiness result separate actual observations from personal
   acknowledgments. Supported first readings keep their final status-row group
-  and glyph space while pending; hide the initial preparation spinner for
-  300ms. Bound public advice reads to 1500ms, then treat an unanswered reading
-  as unknown and require its manual confirmation. Put known observations in
-  **Vault checks**, with their actual **On/Off** value. On iOS, a known **Network connection** uses
-  **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
-  switch value. Android reports its individual known switches and location,
-  not an all-network-path observation. Split each fact so an active setting
-  cannot hide an unknown sibling. Known phone-passcode advice is observed;
+  with a still clock and **Checking…** while pending. Prepare and its result
+  retain this spinner-free treatment, including the hero, when restoring
+  the rest of the design composition. Bound public advice reads
+  to 1500ms, then treat an unanswered reading
+  as unknown and require its manual confirmation. Keep the design's three
+  grouped categories: **Set a phone passcode**, **Disconnect from all networks**
+  and **Turn off Location Services & Bluetooth** on Prepare; **Phone passcode**,
+  **Network & Bluetooth** and **Location Services** on the result. Resolve result
+  categories 420 ms apart after the capability probe, retaining the badge,
+  heading and warning note. Completed personal checks become plain green-check
+  rows under **You confirmed**; new unconfirmed checks retain the existing
+  personal-confirmation return path. Android alone shows the screenshot note.
+  A category includes only facts actually read on that platform. On iOS the
+  network row is **Network connection**, with **Detected/Not detected**, never
+  inferred Wi-Fi, Bluetooth or Airplane values. A partial category names only
+  its observed members; unknown siblings remain personal checkboxes. Android
+  reads Airplane, Wi-Fi, Bluetooth and Location individually, not all network
+  paths. An unsafe Android category has a chevron and opens its first unsafe
+  system target: Airplane before Wi-Fi (then Bluetooth on the result), or
+  Location before Bluetooth in Prepare's combined row. Safe rows and all iOS
+  rows are inert. Explicit Settings visits preserve the stage and confirmations
+  and reread observations on return. Known phone-passcode advice is observed;
   unavailable advice, missing replies and failed reads stay personal checks.
   Omit an empty observations group rather than inventing Off values.
 - Put every unobserved item below in **You confirm** as an actual checkbox.
@@ -1070,6 +1114,21 @@ design and keep their recovery presentation.
 - Connection gating and its explicit ignore choice follow the
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.
+  It opens only from a blocked action or an explicit Home/Settings status tap,
+  never automatically on Home arrival. Both platforms use the floating sheet,
+  its amber signal panel and **This phone is connected to a network** heading.
+  When only Bluetooth or Location remains and no network is indicated, use
+  **This phone isn't fully offline** in the same layout. Keep the panel, heading,
+  controls and sheet geometry stable during recheck. On Android, each amber or
+  unreadable fact is a 44-point-or-larger pressed row that opens that exact
+  system setting, with a chevron and an accessible button label ending in
+  “opens settings”. Safe rows have no action or chevron; reserve its column so
+  values align. All four rows share one height, growing together for large
+  text; stack labels and values only when both columns cannot fit. At large
+  Android text, reduce the decorative signal panel to 64 points so a complete
+  row fits above the unchanged action dock. Rows become
+  inert during recheck. Keep Check again, Ignore and settings-open errors.
+  iOS retains its existing facts and system instructions.
 - Share the signal panel between the Home warning and Settings offline check.
   Use an amber Wi-Fi alert for an observed cause, green with the ASCII field
   when Android confirms the checked settings are off, and neutral ink when
@@ -1085,7 +1144,7 @@ design and keep their recovery presentation.
   body and 24-point body sides. Center this group in the available body using
   the shared short-status layout; long content scrolls while the header and
   single action Dock stay fixed. Permission waiting has no duplicate action.
-  Offer the labelled flashlight toggle when available and show a spinner with
+  Offer the labelled flashlight toggle when available and show
   **Checking request…** during verification. Keep native camera content out
   of the accessibility tree and expose the task controls and status.
 - Build review from verified facts and keep the selected wallet name in

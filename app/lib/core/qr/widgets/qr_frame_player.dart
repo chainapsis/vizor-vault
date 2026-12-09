@@ -9,6 +9,7 @@ import '../../design/theme/theme.dart';
 import '../../copy/screen_copy.dart';
 import '../../design/theme/design_tokens.dart';
 import '../../design/widgets/task_components.dart';
+import '../../design/widgets/pressable.dart';
 import '../../design/accessibility/vault_identified_semantics.dart';
 import '../../design/accessibility/vault_semantic_ids.dart';
 import '../../design/widgets/vault_icon.dart';
@@ -293,21 +294,29 @@ class QrHelpPlayback extends StatelessWidget {
                       )
                     : const SizedBox.shrink()
               : Center(
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      textStyle: _helpStyle(context),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      minimumSize: const Size(0, 48),
-                    ),
+                  child: Pressable(
+                    scale: 1,
                     onPressed: onHelp,
-                    child: Transform.translate(
-                      offset: Offset(0, _labelOffset(context)),
-                      child: const Text(
-                        ScreenCopy.scanNotWorking,
-                        textAlign: TextAlign.center,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Center(
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: Transform.translate(
+                            offset: Offset(0, _labelOffset(context)),
+                            child: Text(
+                              ScreenCopy.scanNotWorking,
+                              style: _helpStyle(context)
+                                  .copyWith(color: context.colors.ink),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -572,10 +581,27 @@ class QrPlaybackControls extends StatelessWidget {
               children: playback,
             ),
           if (onCoarserDensity case final changeDensity?)
-            TextButton(
-              style: style,
+            Pressable(
+              scale: 1,
               onPressed: changeDensity,
-              child: const Text(ScreenCopy.scanNotWorking),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: VaultSpacing.xs,
+                  ),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Text(
+                      ScreenCopy.scanNotWorking,
+                      style: Theme.of(context).textButtonTheme.style?.textStyle
+                          ?.resolve({})
+                          ?.copyWith(color: context.colors.ink),
+                    ),
+                  ),
+                ),
+              ),
             ),
         ],
       ),

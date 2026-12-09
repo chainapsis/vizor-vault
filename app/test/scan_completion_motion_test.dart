@@ -263,10 +263,12 @@ void main() {
       );
       if (checking) {
         expect(
-          tester.getSize(
-            find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-          ),
-          const Size.square(32),
+          find.byKey(const ValueKey('shared-scan-verifying-indicator')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('scan-progress-follower')),
+          findsOneWidget,
         );
       }
       expect(

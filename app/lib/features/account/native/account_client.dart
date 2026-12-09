@@ -20,11 +20,9 @@ class AccountDisplay {
   AccountDisplay._(
     this.frames,
     this.coarserFrames,
-    this.lifetime,
-    this.walletStartHeight, {
+    this.lifetime, {
     this.receiveAddress,
   });
-  final int? walletStartHeight;
   final String? receiveAddress;
   final List<QrFrame> frames;
   final List<List<QrFrame>> coarserFrames;
@@ -94,7 +92,6 @@ class AccountDisplay {
       List.unmodifiable([QrFrame.fromNative(source['frame'])]),
       const [],
       lifetime,
-      null,
       receiveAddress: address,
     );
   }
@@ -113,10 +110,8 @@ class AccountDisplay {
         'network',
         'accountIndex',
         'frames',
-        'walletStartHeight',
       };
       final rawFrames = source['frames'];
-      final height = source['walletStartHeight'];
       final rawCoarser = source['coarserFrames'];
       if (!keys.every(source.containsKey) ||
           source.keys.any(
@@ -129,11 +124,6 @@ class AccountDisplay {
           source['network'] != kSignerNetwork ||
           source['accountIndex'] is! int ||
           source['accountIndex'] != 0 ||
-          (height != null &&
-              (height is! int ||
-                  height < 419200 ||
-                  height > 0xffffffff ||
-                  kSignerNetwork != 'mainnet')) ||
           rawFrames is! List ||
           rawFrames.length != 2 ||
           rawCoarser is! List ||
@@ -160,7 +150,6 @@ class AccountDisplay {
           coarser.map((value) => List<QrFrame>.unmodifiable(value)),
         ),
         lifetime,
-        height as int?,
       );
     } catch (_) {
       for (final level in [frames, ...coarser]) {

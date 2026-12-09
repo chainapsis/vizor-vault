@@ -149,8 +149,10 @@ void main() {
     (tester) async {
       final source = _FakeSource(40);
       var helpTaps = 0;
+      final boundary = GlobalKey();
       Widget host(bool open) => _host(
         source,
+        boundaryKey: boundary,
         onUnavailable: (_) => fail('source unavailable'),
         maxWidth: 327,
         maximumFrameCount: 128,
@@ -169,7 +171,22 @@ void main() {
       );
       expect(find.textContaining('Part '), findsNothing);
       expect(_playPause, findsNothing);
-      await tester.tap(find.text('Scan not working?'));
+      Future<List<int>> pixels() async => (await tester.runAsync(() async {
+        final render =
+            boundary.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        final image = await render.toImage();
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        image.dispose();
+        return data!.buffer.asUint8List().toList();
+      }))!;
+      final idle = await pixels();
+      final press = await tester.startGesture(
+        tester.getCenter(find.text('Scan not working?')),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(await pixels(), idle, reason: 'help has no pointer-down effect');
+      await press.up();
       expect(helpTaps, 1);
       await tester.pumpWidget(host(true));
       expect(

@@ -149,6 +149,12 @@ internal object VaultSetupMonth {
     fun local(clock: Clock = Clock.systemDefaultZone()): String = YearMonth.now(clock).toString()
     fun isCanonical(value: String): Boolean =
         value.matches(Regex("^[0-9]{4}-(0[1-9]|1[0-2])$")) && value.substring(0, 4).toInt() in 1..9999
+
+    /** Command 14 setup metadata: origin (1 created or 2 restored) + YYYY-MM. */
+    fun setupCommand(origin: Int, month: String): ByteArray {
+        if (origin !in 1..2 || !isCanonical(month)) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        return byteArrayOf(origin.toByte()) + month.toByteArray(Charsets.US_ASCII)
+    }
 }
 
 /** App-wide QR and address-verification policies, independent of wallet metadata. */

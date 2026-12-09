@@ -33,7 +33,6 @@ struct AccountDisplay {
     protocol_version: u8,
     network: &'static str,
     account_index: u32,
-    wallet_start_height: Option<u32>,
     frames: Vec<QrFrame>,
     coarser_frames: [Vec<QrFrame>; 2],
 }
@@ -173,7 +172,6 @@ fn account_message_display(
             NetworkId::Testnet => "testnet",
         },
         account_index: account.account_index,
-        wallet_start_height: account.wallet_start_height,
         frames,
         coarser_frames: [medium_frames, coarse_frames],
     };
@@ -447,20 +445,14 @@ mod tests {
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 
-    fn public_account_message(network: NetworkId, height: Option<u32>) -> Message {
+    fn public_account_message(network: NetworkId) -> Message {
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
         let material = VaultDraft::restore_for_network(&words, network)
             .unwrap()
             .complete_restore()
             .unwrap();
-        Message::AccountExport(
-            material
-                .account_export()
-                .unwrap()
-                .with_wallet_start_height(height)
-                .unwrap(),
-        )
+        Message::AccountExport(material.account_export().unwrap())
     }
 
     #[test]
@@ -595,9 +587,7 @@ mod tests {
     #[test]
     fn selected_network_display_accepts_and_labels_derived_export() {
         let _process_owner = crate::global_c_abi_test_guard();
-        let encoded = public_account_message(selected_network(), None)
-            .encode()
-            .unwrap();
+        let encoded = public_account_message(selected_network()).encode().unwrap();
         let display = account_display(&hex::encode(encoded)).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(
@@ -619,16 +609,11 @@ mod tests {
         std::fs::create_dir(&output).expect("artifact destination must be fresh");
         let mut measurements = Vec::new();
 
-        for (name, network, wallet_start_height) in [
-            ("mainnet", NetworkId::Mainnet, None),
-            (
-                "mainnet-wallet-start-419200",
-                NetworkId::Mainnet,
-                Some(419200),
-            ),
-            ("testnet", NetworkId::Testnet, None),
+        for (name, network) in [
+            ("mainnet", NetworkId::Mainnet),
+            ("testnet", NetworkId::Testnet),
         ] {
-            let message = public_account_message(network, wallet_start_height);
+            let message = public_account_message(network);
             let bytes = message.encode().unwrap();
             let Message::AccountExport(account) = &message else {
                 unreachable!()
@@ -650,7 +635,6 @@ mod tests {
                     NetworkId::Testnet => "testnet",
                 },
                 account_index: account.account_index,
-                wallet_start_height: account.wallet_start_height,
                 frames,
                 coarser_frames: [medium_frames, coarse_frames],
             })
@@ -668,7 +652,6 @@ mod tests {
                     NetworkId::Mainnet => "mainnet",
                     NetworkId::Testnet => "testnet",
                 },
-                "walletStartHeight": wallet_start_height,
                 "canonicalUfvk": account.canonical_ufvk.as_str(),
                 "canonicalCborHex": hex::encode(&bytes),
                 "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
@@ -691,15 +674,14 @@ mod tests {
     #[test]
     fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
         let _process_owner = crate::global_c_abi_test_guard();
-        let message = public_account_message(selected_network(), None);
+        let message = public_account_message(selected_network());
         let encoded = message.encode().unwrap();
         let display = account_display(&hex::encode(&encoded)).unwrap();
         assert!(display.len() <= MAX_DISPLAY_BYTES);
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(value["kind"], "account");
         assert_eq!(value["protocolVersion"], 2);
-        assert!(value.get("walletStartHeight").is_some());
-        assert!(value["walletStartHeight"].is_null());
+        assert!(value.get("walletStartHeight").is_none());
         assert_eq!(
             value["network"],
             match selected_network() {
@@ -751,7 +733,7 @@ mod tests {
         assert_eq!(MAX_ACCOUNT_FRAMES, 8);
 
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let message = public_account_message(network, None);
+            let message = public_account_message(network);
             let bytes = message.encode().unwrap();
             assert_eq!(
                 hex::encode(Sha256::digest(&bytes)),
@@ -780,56 +762,32 @@ mod tests {
         }
     }
 
+    /// Earlier versions sent a wallet-start height as key 22.
     #[test]
-    fn wallet_start_hints_fit_all_account_density_cycles() {
-        let _guard = crate::global_c_abi_test_guard();
-        let mut words = [0u16; WORD_COUNT];
-        words[23] = 102;
-        let material = VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
-            .unwrap()
-            .complete_restore()
-            .unwrap();
-        for height in [
-            None,
-            Some(419200),
-            Some(1643200),
-            Some(3493200),
-            Some(u32::MAX),
-        ] {
-            let account = material
-                .account_export()
-                .unwrap()
-                .with_wallet_start_height(height)
-                .unwrap();
-            let message = Message::AccountExport(account);
-            let bytes = message.encode().unwrap();
-            if height == Some(419200) {
-                assert_eq!(
-                    hex::encode(Sha256::digest(&bytes)),
-                    "6fe6329c989a48db282fdd7403ac4ae5b0246af3e650e9ff9449a32eece3f16b",
-                    "public wallet-start account vector changed",
-                );
-            }
-            let levels = account_density_frames(&message, bytes.len()).unwrap();
-            for (frames, expected_count) in levels.iter().zip(ACCOUNT_DENSITY_FRAME_COUNTS) {
-                assert_eq!(frames.len(), expected_count);
-                assert!(frames.iter().all(|frame| frame.size <= MAX_SIDE));
-            }
-            if let Some(output) = std::env::var_os("VAULT_WALLET_START_DISPLAY_DIRECTORY") {
-                let stem = height.map_or_else(|| "none".to_owned(), |v| v.to_string());
-                let output = std::path::PathBuf::from(output);
-                std::fs::create_dir_all(&output).unwrap();
-                std::fs::write(output.join(format!("{stem}.cbor")), bytes).unwrap();
-            }
-        }
+    fn the_account_has_the_id_it_had_with_a_start_height() {
+        let former = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            include_bytes!(
+                "../../../fixtures/sapling-viewing-account/mainnet-wallet-start-419200-account.cbor"
+            ),
+        )
+        .unwrap();
+        let current = public_account_message(NetworkId::Mainnet);
+        assert_eq!(former.encode().unwrap(), current.encode().unwrap());
+        let (Message::AccountExport(former), Message::AccountExport(current)) = (former, current)
+        else {
+            unreachable!()
+        };
+        assert_eq!(former.account_commitment, current.account_commitment);
+    }
 
-        let account = material
-            .account_export()
-            .unwrap()
-            .with_wallet_start_height(Some(419200))
-            .unwrap()
-            .with_display_name(Some("n".repeat(64)))
-            .unwrap();
+    #[test]
+    fn the_longest_account_fits_all_density_cycles() {
+        let _guard = crate::global_c_abi_test_guard();
+        let Message::AccountExport(account) = public_account_message(NetworkId::Mainnet) else {
+            unreachable!()
+        };
+        let account = account.with_display_name(Some("n".repeat(64))).unwrap();
         let message = Message::AccountExport(account.clone());
         let bytes = message.encode().unwrap();
         let [frames, medium_frames, coarse_frames] =
@@ -845,17 +803,19 @@ mod tests {
                 })
             })
             .collect::<Vec<_>>();
-        assert_eq!(
-            [frames.len(), medium_frames.len(), coarse_frames.len()],
-            ACCOUNT_DENSITY_FRAME_COUNTS,
-        );
+        for (level, frame_count) in [&frames, &medium_frames, &coarse_frames]
+            .into_iter()
+            .zip(ACCOUNT_DENSITY_FRAME_COUNTS)
+        {
+            assert_eq!(level.len(), frame_count);
+            assert!(level.iter().all(|frame| frame.size <= MAX_SIDE));
+        }
         let display = bounded_output(&AccountDisplay {
             ok: true,
             kind: "account",
             protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
             network: "mainnet",
             account_index: account.account_index,
-            wallet_start_height: account.wallet_start_height,
             frames,
             coarser_frames: [medium_frames, coarse_frames],
         })
@@ -865,7 +825,6 @@ mod tests {
             let artifact = serde_json::json!({
                 "network": "mainnet",
                 "displayNameBytes": 64,
-                "walletStartHeight": 419200,
                 "canonicalCborHex": hex::encode(&bytes),
                 "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
                 "canonicalBytes": bytes.len(),

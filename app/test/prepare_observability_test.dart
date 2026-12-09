@@ -344,7 +344,7 @@ void main() {
             .widgetList<StatusRow>(find.byType(StatusRow))
             .map((row) => (row.label, row.value)),
         [
-          ('Check network connection', 'Detected'),
+          ('Network connection', 'Detected'),
           ('Turn off Location Services', 'Off'),
         ],
       );
@@ -354,7 +354,7 @@ void main() {
             .map((row) => row.label),
         [
           'Set a phone passcode',
-          'Turn on Airplane Mode',
+          'Turn on Airplane mode',
           'Turn off Wi-Fi',
           'Turn off Bluetooth',
           'Update the system',
@@ -378,7 +378,7 @@ void main() {
             .widgetList<StatusRow>(find.byType(StatusRow))
             .map((row) => (row.label, row.value)),
         [
-          ('Check network connection', 'Not detected'),
+          ('Network connection', 'Not detected'),
           ('Turn off Location Services', 'Off'),
         ],
       );
@@ -467,7 +467,7 @@ void main() {
               ? isEmpty
               : equals([
                   ('Set a phone passcode', 'On'),
-                  ('Turn off Wi-Fi', 'Off'),
+                  ('Wi-Fi', 'Off'),
                   ('Turn off Location Services', 'Off'),
                 ]),
         );
@@ -479,7 +479,7 @@ void main() {
               ? [
                   'Set a phone passcode',
                   'Check network connection',
-                  'Turn on Airplane Mode',
+                  'Turn on Airplane mode',
                   'Turn off Wi-Fi',
                   'Turn off Bluetooth',
                   'Turn off Location Services',
@@ -487,7 +487,7 @@ void main() {
                   'Have pen and paper',
                 ]
               : [
-                  'Turn on Airplane Mode',
+                  'Turn on Airplane mode',
                   'Turn off Bluetooth',
                   'Update the system',
                   'Have pen and paper',
@@ -825,7 +825,7 @@ void main() {
         tester
             .widgetList<ConfirmRow>(find.byType(ConfirmRow))
             .map((row) => row.label),
-        ['Turn on Airplane Mode', 'Turn off Bluetooth'],
+        ['Turn on Airplane mode', 'Turn off Bluetooth'],
       );
       expect(find.text('Update the system'), findsNothing);
       expect(find.text('Have pen and paper'), findsNothing);

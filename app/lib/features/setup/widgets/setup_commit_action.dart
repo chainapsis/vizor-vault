@@ -55,17 +55,9 @@ class SetupCommitAction extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox.square(
-              dimension: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: c.onPrimary,
-              ),
-            ),
-            const SizedBox(width: 8),
             Flexible(
               child: Text(
-                _label,
+                _label == 'Save vault' ? 'Saving…' : 'Restoring…',
                 textAlign: TextAlign.center,
                 style: context.type.headline.copyWith(color: c.onPrimary),
               ),

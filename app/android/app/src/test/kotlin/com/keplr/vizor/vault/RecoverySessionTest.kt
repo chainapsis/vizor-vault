@@ -519,6 +519,30 @@ class RecoverySessionTest {
         assertEquals(1, f.native.resets)
     }
 
+    @Test fun flutterSubmissionErasesIndicesOnEveryNonChecksumFailure() {
+        val submitted = ByteArray(48) { if (it % 2 == 1) (it / 2).toByte() else 0 }
+        for ((status, code) in listOf(
+            4 to VaultFailureCode.BUSY,
+            5 to VaultFailureCode.EXPIRED,
+            9 to VaultFailureCode.NATIVE,
+        )) {
+            val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+            f.native.restoreStatus = status
+            assertCode(code) { f.session.adoptRestoreIndices(submitted) }
+            assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
+            assertEquals(0, f.session.selectedCount)
+            assertFalse(f.session.readyForConfirmation)
+            f.session.close()
+        }
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.native.restoreStatus = 1
+        assertCode(VaultFailureCode.CORRUPT) { f.session.adoptRestoreIndices(submitted) }
+        assertTrue(f.session.readyForConfirmation)
+        f.session.restartRestore()
+        assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
+        f.session.close()
+    }
+
     @Test fun failedBeginCannotResetAnExistingNativeOwner() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
         f.enterPhrase()

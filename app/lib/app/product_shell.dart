@@ -29,7 +29,6 @@ import '../features/account/screens/receive_address_screen.dart';
 import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
-import '../features/wallet/screens/pending_unlock_screen.dart';
 import '../features/wallet/screens/extra_word_screen.dart';
 import '../features/wallet/state/extra_word_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
@@ -828,6 +827,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return SettingsScreen(
         controller: controller,
         connectionState: widget.connectionState,
+        revealFirstEntry: false,
         onBack: () => unawaited(controller.closePhraseView()),
         backIdentifier: VaultSemanticIds.phraseClose,
       );
@@ -1130,7 +1130,12 @@ class StorageScreen extends StatelessWidget {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
     if (loading) {
-      if (controller.preparingExplicitLock) return const PendingUnlockScreen();
+      if (controller.preparingExplicitLock) {
+        // AppPrivacyHost owns the one animated, opaque empty PIN surface.
+        return Scaffold(
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        );
+      }
       // Cover native biometric admission and preparation without an input form.
       // The platform launch screen keeps its existing native release rules.
       return const WalletEntryPublicScreen(
@@ -1643,13 +1648,13 @@ class _HomeScreenState extends State<HomeScreen> {
         final attention = controller.pendingHomeAttention;
         _scheduleAttention(attention);
         final connectionBlocked = controller.homeConnectionBlocked;
-        final enabled =
-            !connectionBlocked &&
+        final controlsAvailable =
             attention == null &&
             !_attentionShowing &&
             !controller.busy &&
             !controller.homeAccessUnavailable &&
             controller.hasViewingContext;
+        final enabled = !connectionBlocked && controlsAvailable;
         final observation = controller.connections?.observation;
         final showsWarning =
             (observation?.homeBlockingCauses.isNotEmpty ?? false) &&
@@ -1675,14 +1680,18 @@ class _HomeScreenState extends State<HomeScreen> {
             controller.busy || _attentionShowing || attention != null
             ? null
             : () => unawaited(controller.openSettings());
-        final VoidCallback? onConnect = enabled
-            ? controller.openAccountReveal
-            : null;
-        final VoidCallback? onAddress = enabled
-            ? controller.openReceiveAddress
-            : null;
         final VoidCallback? warning = showsWarning
             ? () => unawaited(_showConnectionWarning())
+            : null;
+        final VoidCallback? onConnect = controlsAvailable
+            ? connectionBlocked
+                  ? warning
+                  : controller.openAccountReveal
+            : null;
+        final VoidCallback? onAddress = controlsAvailable
+            ? connectionBlocked
+                  ? warning
+                  : controller.openReceiveAddress
             : null;
         final currentUi = controller.homeAccessUnavailable;
         if (!currentUi) _hasDesignHome = true;
@@ -1709,9 +1718,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       onAddress: onAddress,
                       onScan: enabled ? controller.openUnifiedScan : null,
                       warning: warning,
-                      autoShowWarning:
-                          observation != null &&
-                          !homeConnectionWarningNeedsCurrentUi(observation),
                       admittedWithRisk: showsWarning && !connectionBlocked,
                       scanBusy: controller.busy && !scannerOwnsForeground,
                     ),

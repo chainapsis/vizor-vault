@@ -307,11 +307,11 @@ void main() {
           onBack: () => backs++,
         ),
       );
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.text('Save vault'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Saving…'), findsOneWidget);
       expect(find.text('Protecting your vault'), findsNothing);
       expect(find.byType(BackChevron), findsNothing);
-      await tester.tap(find.text('Save vault'));
+      await tester.tap(find.text('Saving…'));
       expect(saves, 1);
       expect(backs, 1);
     },
@@ -343,7 +343,7 @@ void main() {
       expect(data.flagsCollection.isEnabled, Tristate.isFalse);
       expect(data.flagsCollection.isLiveRegion, isTrue);
       expect(data.hasAction(SemanticsAction.tap), isFalse);
-      await tester.tap(find.text(label));
+      await tester.tap(find.text('Saving…'));
       expect(accepted, 0);
       expect(find.byType(VaultButton), findsNothing);
 
@@ -384,7 +384,7 @@ void main() {
     (
       'saving',
       SetupBackupConfirmedScreen(saving: true, onSave: () {}, onBack: () {}),
-      'Save vault',
+      'Saving…',
     ),
   ]) {
     for (final (size, brightness) in [

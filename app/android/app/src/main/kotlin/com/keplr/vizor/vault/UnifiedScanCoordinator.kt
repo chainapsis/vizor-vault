@@ -19,7 +19,7 @@ internal interface UnifiedScanTarget {
     fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
     fun cameraStopped(id: String, handle: String): Boolean
     fun current(id: String, selection: String, handle: String): Boolean
-    fun cancel(id: String, selection: String, handle: String?, completion: (Result<Unit>) -> Unit)
+    fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit)
     fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit)
 }
 
@@ -34,7 +34,8 @@ internal class AndroidUnifiedScanCoordinator(
     private val retireCamera: (UnifiedCaptureStop) -> Boolean,
     private val selected: (String, String) -> Unit,
     private val event: (Map<String, Any?>) -> Unit,
-    private val revoke: (String) -> Unit,
+    private val revoke: (String, Boolean) -> Unit,
+    private val protect: () -> Unit,
     private val releaseRoot: (String, Boolean) -> Unit,
     private val captureForSource: (String, String, Long) -> ScanCaptureRecord?,
     private val installConsumer: (ScanCaptureRecord, SelectedScanBinding) -> Boolean,
@@ -69,6 +70,7 @@ internal class AndroidUnifiedScanCoordinator(
         var cleanup: Result<Unit>? = null
         var hidden = false
         var unpublished = false
+        var userCancellation = false
         var hiddenRunning = false
         var timer: AutoCloseable? = null
         val cancels = mutableListOf<(Result<Map<String, Any?>>) -> Unit>()
@@ -319,7 +321,7 @@ internal class AndroidUnifiedScanCoordinator(
         val current = matching(command)
         if (current == null) { completion(Result.success(base(command) + mapOf("status" to "absent"))); return }
         if (current.cancels.size >= 16) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        current.cancels.add(completion); retire(current, VaultFailureCode.CANCELLED); finish(current)
+        current.cancels.add(completion); retire(current, VaultFailureCode.CANCELLED, userCancelled = true); finish(current)
     }
     fun cancelledHidden(command: UnifiedScanCommand, completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
@@ -338,16 +340,18 @@ internal class AndroidUnifiedScanCoordinator(
     fun unsupported(handle: String) { operation?.takeIf { it.key.handle == handle && it.phase == Phase.SCANNING }?.let { guidance(it, "unsupported_qr" to null) } }
     fun unpublished(id: String) { operation?.takeIf { it.key.id == id }?.let { it.unpublished = true; retire(it, VaultFailureCode.CANCELLED) } }
 
-    private fun retire(current: Operation, reason: VaultFailureCode, terminalCode: String? = null) {
+    private fun retire(current: Operation, reason: VaultFailureCode, terminalCode: String? = null, userCancelled: Boolean = false) {
         if (operation !== current) return
         if (reason == VaultFailureCode.STORAGE) fault = true
-        if (current.phase == Phase.CLOSING) return
+        val userCancellation = userCancelled && !fault && current.lifetime.failure(scheduler.now()) == null
+        if (current.phase == Phase.CLOSING) { if (!userCancellation) { current.userCancellation = false; protect() }; return }
+        current.userCancellation = userCancellation
         current.phase = Phase.CLOSING; current.timer?.close()
         scheduler.main {
             if (operation !== current) return@main
             endKeepAwake(current.key.id); current.wakeReleased = true
             if (!current.transferRunning) { current.frame?.fill(0); current.frame = null }
-            runCatching { revoke(current.key.id) }.onFailure { fault = true }
+            runCatching { revoke(current.key.id, userCancellation) }.onFailure { fault = true; protect() }
             if (reason != VaultFailureCode.CANCELLED) runCatching { emit(current, "error", mapOf("code" to (terminalCode ?: reason.name.lowercase(Locale.ROOT)))) }
             current.capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
             current.capture?.let { capture ->
@@ -362,7 +366,7 @@ internal class AndroidUnifiedScanCoordinator(
         current.cleanupRunning = true
         fun done(result: Result<Unit>) {
             if (operation !== current || current.cleanup != null) return
-            if (result.isFailure || current.stopped?.isFailure == true) fault = true
+            if (result.isFailure || current.stopped?.isFailure == true) { fault = true; protect() }
             current.cleanup = if (fault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
             current.token.fill(0)
             if (current.unpublished && current.capture == null && current.stopped?.getOrNull()?.admission == null) current.hidden = true
@@ -370,7 +374,7 @@ internal class AndroidUnifiedScanCoordinator(
         }
         try {
             val kind = current.selection
-            if (kind != null) target.cancel(current.key.id, kind, current.selectedHandle, ::done)
+            if (kind != null) target.cancel(current.key.id, kind, current.selectedHandle, current.userCancellation && !fault, ::done)
             else done(runCatching { if (native.cancel(current.token) !in setOf(0, 2, 5)) fail(VaultFailureCode.STORAGE) })
         } catch (_: Exception) { done(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
     }
@@ -390,7 +394,7 @@ internal class AndroidUnifiedScanCoordinator(
     }
     private fun completeRootClosure(current: Operation, result: Result<Unit>) = scheduler.main {
         if (operation !== current) return@main
-        if (result.isFailure || current.capture?.presentationReleased == false) fault = true
+        if (result.isFailure || current.capture?.presentationReleased == false) { fault = true; protect() }
         if (fault) {
             current.hiddenWaiters.toList().also { current.hiddenWaiters.clear() }.forEach { it(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
             releaseRoot(current.key.id, false)

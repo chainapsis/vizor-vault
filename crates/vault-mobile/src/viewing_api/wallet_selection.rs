@@ -646,7 +646,7 @@ pub(crate) fn binding(token: Option<VaultNativeToken>) -> Result<[u8; 32], Multi
     bytes[16..].copy_from_slice(&selected.wallet_id());
     Ok(bytes)
 }
-pub(crate) fn presentation() -> Result<Zeroizing<[u8; 154]>, MultiWalletError> {
+pub(crate) fn presentation() -> Result<Zeroizing<[u8; 149]>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     if selection_mutation_pending(&owner) || owner.active_hidden.is_some() {
         return Err(MultiWalletError::StaleSelection);
@@ -655,9 +655,9 @@ pub(crate) fn presentation() -> Result<Zeroizing<[u8; 154]>, MultiWalletError> {
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
-    let mut bytes = Zeroizing::new([0; 154]);
-    bytes[..146].copy_from_slice(wallet.presentation());
-    bytes[146..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
+    let mut bytes = Zeroizing::new([0; 149]);
+    bytes[..141].copy_from_slice(wallet.presentation());
+    bytes[141..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
     Ok(bytes)
 }
 /// Check base selection under OWNER without consulting a platform UI coordinator.
@@ -718,20 +718,6 @@ pub(crate) fn credential_identity() -> Result<[u8; 17], MultiWalletError> {
     identity[0] = wallet.credential_method() as u8;
     identity[1..].copy_from_slice(&wallet.selection().wallet_id());
     Ok(identity)
-}
-
-/// A read-only preview, fenced to the same base selection as presentation().
-/// It cannot open a record, reserve a PIN attempt, or change custody.
-pub(crate) fn wallet_start_preview(expected: &[u8]) -> Result<Option<u32>, MultiWalletError> {
-    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if expected != owner.wallet_epoch.to_le_bytes()
-        || selection_mutation_pending(&owner)
-        || owner.active_hidden.is_some()
-        || owner.wallet.is_none()
-    {
-        return Err(MultiWalletError::StaleSelection);
-    }
-    Ok(selected_wallet_start_height(&owner))
 }
 
 /// A process-local selection session, not a wallet identifier. Hidden viewing contexts

@@ -128,6 +128,13 @@ void main() {
         devicePixelRatio: 3,
       );
       Future<void> tap(String id) async {
+        if (id == VaultSemanticIds.setupCreate &&
+            controller.stage == AppStage.protection) {
+          for (var category = 0; category < 3; category++) {
+            await tester.pump(const Duration(milliseconds: 420));
+          }
+          await tester.pumpAndSettle();
+        }
         final control = vaultControl(id);
         if (!control.hitTestable().evaluate().any((_) => true)) {
           await Scrollable.ensureVisible(
@@ -160,7 +167,7 @@ void main() {
       await confirmPreparationChecks(tester);
       await tap(VaultSemanticIds.setupCheckProtection);
       expect(find.text('Vizor Vault checks'), findsOneWidget);
-      expect(find.text('You confirm'), findsOneWidget);
+      expect(find.text('You confirmed'), findsOneWidget);
       expect(find.text('Readiness check result'), findsNothing);
       await shot('readiness');
       await tap(VaultSemanticIds.setupCreate);

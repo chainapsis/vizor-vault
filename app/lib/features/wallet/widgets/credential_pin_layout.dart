@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/design/widgets/keyboard_inset_motion.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 
 /// Shared geometry for the admitted keypad and its empty, inert preparation.
@@ -18,12 +17,14 @@ class CredentialPinLayout extends StatelessWidget {
     required this.switchExtent,
     required this.statusExtent,
     required this.unlock,
+    this.headingReserve = 0,
   });
   final Widget Function(BuildContext, double) heading;
   final Widget dots, status, keypad;
   final List<Widget> switches;
   final double Function(BuildContext, double) switchExtent, statusExtent;
   final bool unlock;
+  final double headingReserve;
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -43,13 +44,7 @@ class CredentialPinLayout extends StatelessWidget {
                 // Keep the keypad's resting geometry while the public heading
                 // follows the closing IME. Heading shrink (36pt) and top overlap
                 // (52pt on unlock) never resize or move the keypad.
-                padding: EdgeInsets.fromLTRB(
-                  24,
-                  16,
-                  24,
-                  (36 + (unlock ? 52 : 0)) *
-                      KeyboardInsetScope.progressOf(context),
-                ),
+                padding: EdgeInsets.fromLTRB(24, 16, 24, headingReserve),
                 child: Center(
                   child: SizedBox(width: width, child: heading(context, width)),
                 ),

@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../native/native_client.dart';
 import '../../native/presentation_preferences_client.dart';
-import '../../design/motion/vault_motion.dart';
 
 /// Shows private QR content only while its exact native presentation lease is
 /// confirmed and this route is eligible to present it.
@@ -262,12 +261,9 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
     if (desired != null && !_failedIntents.contains(desired.serial)) {
       return widget.preparing ??
           const Center(
-            child: SizedBox.square(
+            child: Text(
+              'Preparing QR…',
               key: ValueKey('qr-presentation-loading'),
-              dimension: 24,
-              child: VaultDelayedIndicator(
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
             ),
           );
     }
