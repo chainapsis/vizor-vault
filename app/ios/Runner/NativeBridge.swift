@@ -369,7 +369,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       self?.credentialChannel?.invoke("operationRevoked",
         fields: ["version": 1, "operation": operation, "reason": reason]) { _ in }
     })
-  private lazy var privacyCover = IOSAppPrivacyCover(
+  private lazy var privacyCover: IOSAppPrivacyCover = IOSAppPrivacyCover(
     safe: { [weak self] in
       guard let self, let window = self.privacyWindow else { return false }
       return self.wordDisplayBorrow?.isOpen != true && self.setupFlow?.quizScopeActive != true && !self.wordDisplayCleanupFault &&
