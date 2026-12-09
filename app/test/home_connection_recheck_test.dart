@@ -279,10 +279,7 @@ void main() {
             findsOneWidget,
           );
           expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
-          expect(
-            find.text('Open connection settings'),
-            detected ? findsNothing : findsOneWidget,
-          );
+          expect(find.text('Open connection settings'), findsNothing);
           expect(find.text('Open location settings'), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.homeIgnoreConnectionWarning)
@@ -408,8 +405,16 @@ void main() {
         await tester.pump();
         expect(find.text('Checking…'), findsOneWidget);
         expect(find.text('This phone is still not offline.'), findsOneWidget);
-        expect(find.text('Open connection settings'), findsOneWidget);
-        expect(find.text('Open location settings'), findsOneWidget);
+        expect(find.text('Open connection settings'), findsNothing);
+        expect(find.text('Open location settings'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('vault.connection.setting.wifi')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('vault.connection.setting.location')),
+          findsOneWidget,
+        );
         expect(ignore.hitTestable(), findsOneWidget);
         expect(orb, findsOneWidget);
         pending.complete(service.result);
@@ -555,10 +560,12 @@ void main() {
               );
               scroll.position.jumpTo(scroll.position.maxScrollExtent);
               await tester.pumpAndSettle();
-              final settingsCard = find.ancestor(
-                of: find.text('Open connection settings'),
-                matching: find.byType(foundation.VaultButton),
-              );
+              final settingsCard = find
+                  .descendant(
+                    of: find.byType(BottomSheet),
+                    matching: find.byType(GroupCard),
+                  )
+                  .first;
               final checkButton = find.ancestor(
                 of: find.text('Check again'),
                 matching: find.byType(foundation.VaultButton),

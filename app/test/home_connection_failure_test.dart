@@ -74,7 +74,7 @@ void main() {
             .getSemanticsData();
         expect(wifi.label, contains(ScreenCopy.turnOffWifi));
         expect(wifi.label, contains('On'));
-        expect(wifi.hasAction(SemanticsAction.tap), isFalse);
+        expect(wifi.hasAction(SemanticsAction.tap), isTrue);
         final pending = Completer<ConnectionObservation>();
         addTearDown(() {
           if (!pending.isCompleted) pending.complete(service.result);
@@ -202,7 +202,9 @@ void main() {
             await t.tap(warning);
             await t.pumpAndSettle();
             expect(find.byType(BottomSheet), findsOneWidget);
-            final open = find.text('Open connection settings');
+            final open = find.byKey(
+              const ValueKey('vault.connection.setting.wifi'),
+            );
             final recheck = find.text('Check again');
             for (final action in [open, recheck]) {
               expect(action, findsOneWidget);

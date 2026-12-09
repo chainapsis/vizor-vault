@@ -281,9 +281,16 @@ Future<void> _exercise(
       reason: 'The confirmations now live on Prepare.',
     );
     expect(preparation.app.stage, AppStage.protection);
+    // Check rows resolve in three public 420 ms stages after the native probe.
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+    }
     _expectLocation(tester, observation.locationServices);
     final risk = observation.homeBlockingCauses.isNotEmpty;
     final primary = risk ? 'Continue anyway' : 'Continue';
+    await tester.ensureVisible(find.text(primary));
+    await tester.pumpAndSettle();
     expect(find.text(primary).hitTestable(), findsOneWidget);
     expect(
       vaultControl(VaultSemanticIds.actionRetry),
@@ -322,6 +329,10 @@ Future<void> _exercise(
       await tester.pumpAndSettle();
       expect(service.observations, greaterThan(probesBefore));
       expect(preparation.app.stage, AppStage.protection);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pumpAndSettle();
+      }
       _expectLocation(tester, observation.locationServices);
     }
     expect(service.opens, 0);

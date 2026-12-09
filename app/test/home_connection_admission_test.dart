@@ -137,7 +137,9 @@ void main() {
             expect(find.text(ShellCopy.checkManually), findsNWidgets(3));
             expect(find.text(ScreenCopy.openLocationSettings), findsNothing);
           } else {
-            final location = find.text(ScreenCopy.openLocationSettings);
+            final location = find.byKey(
+              const ValueKey('vault.connection.setting.location'),
+            );
             await tester.ensureVisible(location);
             await tester.tap(location);
             await tester.pumpAndSettle();
@@ -243,8 +245,9 @@ void main() {
     await tester.pumpAndSettle();
     final modalOwner = tester.element(find.byType(BottomSheet));
     Color airplaneMarkColor() {
-      final label = find.text(ScreenCopy.homeTurnOnAirplaneMode);
-      final row = find.ancestor(of: label, matching: find.byType(Row)).first;
+      final row = find.byKey(
+        const ValueKey('vault.connection.setting.airplane'),
+      );
       return tester
           .widget<VaultIcon>(
             find.descendant(of: row, matching: find.byType(VaultIcon)),
@@ -252,10 +255,10 @@ void main() {
           .color!;
     }
 
-    final rowContext = tester.element(
-      find.text(ScreenCopy.homeTurnOnAirplaneMode),
-    );
-    expect(airplaneMarkColor(), rowContext.colors.warnInk);
+    final rowColors = tester
+        .element(find.text(ScreenCopy.homeTurnOnAirplaneMode))
+        .colors;
+    expect(airplaneMarkColor(), rowColors.warnInk);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,
       airplaneMode: ConnectionSetting.on,
@@ -267,7 +270,7 @@ void main() {
     await rig.app.connections!.refresh();
     await tester.pumpAndSettle();
     expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
-    expect(airplaneMarkColor(), rowContext.colors.ok);
+    expect(airplaneMarkColor(), rowColors.ok);
     await tester.ensureVisible(find.text(ScreenCopy.checkAgain));
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();

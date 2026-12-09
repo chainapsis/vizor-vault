@@ -183,7 +183,7 @@ void main() {
             final opacity = find.descendant(
               of: row,
               matching: find.byWidgetPredicate(
-                (widget) => widget is Opacity && widget.opacity == .4,
+                (widget) => widget is AnimatedOpacity && widget.opacity == .4,
               ),
             );
             expect(opacity, findsOneWidget);
