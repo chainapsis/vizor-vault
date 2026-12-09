@@ -71,10 +71,11 @@ internal class RoundNativeFake : SigningRoundNative {
     override fun begin() = packet(
         scan, number(0), number(0), number(lifetimeKind), number(remaining), number(beginState),
     ).also { begins++; beginDelay() }
+    var frameDelay: () -> Unit = {}
     override fun frame(scan: ByteArray, fragment: ByteArray) = (framePacketOverride?.copyOf() ?: packet(this.scan, number(uniqueOverride ?: 1),
         number(expectedOverride ?: if (frameState == 3) 1 else 2), number(lifetimeKind), number(remaining), number(frameState)).also {
         ByteBuffer.wrap(it).putInt(frameStatusOverride ?: if (frameState == 3) 0 else 4)
-    }).also { intakeFrames++; returnedScanPacket = it }
+    }).also { intakeFrames++; returnedScanPacket = it; frameDelay() }
     override fun stopped(scan: ByteArray) = packet(this.scan, number(lifetimeKind), number(remaining)).also { physicalStops++ }
     override fun hidden(hidden: ByteArray): ByteArray {
         if (hiddenStatus != 0) return ByteBuffer.allocate(176).putInt(hiddenStatus).array()
@@ -156,6 +157,61 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
 class SigningRoundAdapterTest {
+    @Test fun transientInactivityClosesFrameIntakeWithoutRetiringTheScanningStage() {
+        val f = Fixture()
+        f.native.frameState = 1
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
+        f.foreground = false
+        val refused = f.coordinator.scanFrame(alias, byteArrayOf(1))
+        assertEquals(VaultFailureCode.INACTIVE, (refused.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.intakeFrames)
+        assertTrue(f.events.none { it["phase"] == "error" })
+        assertTrue(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.allowsCamera(alias))
+        f.foreground = true
+        assertTrue(f.coordinator.allowsCamera(alias))
+        val progress = f.coordinator.scanFrame(alias, byteArrayOf(2)).getOrThrow()
+        assertFalse(progress.complete)
+        assertEquals(1, f.native.intakeFrames)
+        assertEquals(0, f.native.cancellations)
+    }
+
+    @Test fun aFinalFrameConsumedAsInactivityBeginsStillStopsTheCameraBehindTheCover() {
+        val f = Fixture()
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
+        f.native.frameDelay = { f.foreground = false }
+        assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        assertTrue(f.events.none { it["phase"] == "error" })
+        assertTrue(f.coordinator.allowsStopped(alias))
+        assertTrue(f.coordinator.cameraStopped(alias))
+        assertTrue(f.coordinator.hasOwner)
+        // Expiry still applies to the retained stage.
+        val expired = Fixture()
+        val late = expired.coordinator.start(expired.id).getOrThrow().handle
+        expired.native.frameDelay = { expired.foreground = false; expired.scheduler.clock += 120_000 }
+        assertTrue(expired.coordinator.scanFrame(late, byteArrayOf(1)).isFailure)
+        assertFalse(expired.coordinator.allowsStopped(late))
+    }
+
+    @Test fun keepAwakeIsRestoredOnlyForALiveScanningStageAfterRevocation() {
+        val f = Fixture()
+        f.native.frameState = 1
+        f.coordinator.start(f.id).getOrThrow()
+        assertTrue(f.awake)
+        f.keepAwake.revokeAll(); assertFalse(f.awake)
+        f.foreground = false
+        f.coordinator.restoreKeepAwake(); assertFalse(f.awake)
+        f.foreground = true
+        f.coordinator.restoreKeepAwake(); assertTrue(f.awake)
+        f.keepAwake.revokeAll()
+        f.scheduler.clock += 120_000
+        f.coordinator.restoreKeepAwake(); assertFalse(f.awake)
+        val review = Fixture()
+        review.reviewed()
+        review.keepAwake.revokeAll()
+        review.coordinator.restoreKeepAwake(); assertFalse(review.awake)
+    }
+
     @Test fun workerCancellationReleasesWakeOnMainBeforeCleanupAndPreservesSameIdReplacement() {
         for (terminal in listOf(false, true)) {
             val f = Fixture()

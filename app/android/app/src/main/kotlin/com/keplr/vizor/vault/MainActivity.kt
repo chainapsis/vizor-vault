@@ -2876,9 +2876,20 @@ open class MainActivity : FlutterActivity() {
         recoveryOwner?.resume()
         retryWalletLockOnForeground()
         nativeVault.resume()
+        // Transient inactivity revoked keep-awake. Reacquire it only for a
+        // retained scan that is still live; its original deadline is unchanged.
+        unifiedScans.restoreKeepAwake()
+        sharedSpends.restoreKeepAwake()
         val cameraPermissionReturn = cameraPermission.resumeFromSystemPrompt()
-        // Inactivity discards every review, camera and key-access intent.
+        // A retained review, scan or input owner keeps custody busy; otherwise
+        // reset the idle generic session.
         if (!cameraPermissionReturn && !custodyBusy) resetNativeSession()
+    }
+
+    /** Transient inactivity: unified scans, their selected owner and signing rounds stay behind the cover. */
+    private fun interruptTransientScanOwners() {
+        requestKeepAwake.revokeAll()
+        if (!unifiedScans.hasOwner) addressScans.interrupt()
     }
 
     private fun interruptScanOwners(preserveShared: Boolean = false) {
@@ -2909,12 +2920,16 @@ open class MainActivity : FlutterActivity() {
 
     private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
         appPrivacyCover.protectForOsTransition()
+        // Transient inactivity: covered but not stopped, and the screen is on and unlocked.
+        // See docs/SECURITY.md#transient-inactivity.
+        val transient = !stopped && !custodyFault && screenIsInteractive()
         val retainedParent = walletFlow?.hasRetainedCredentialCheckpoint == true ||
             setupFlow?.isTerminal == false && nativeScope === setupScope && setupScope?.owner?.isCurrent == true
-        if (!stopped && !custodyFault && (credentialOperations?.hasPrivateWork == true || retainedParent) && screenIsInteractive() &&
+        if (transient && (credentialOperations?.hasPrivateWork == true || retainedParent) &&
             recoveryOwner?.restoreInputActive != true && wordDisplay?.borrowed != true && setupFlow?.quizProtected != true && extraWordInput?.hasWork != true) {
             isForeground = false
             frozenPreview.clearAll()
+            requestKeepAwake.revokeAll()
             qrPresentation.revokeAll()
             cameraAdmissions.invalidate()?.invoke()
             return
@@ -2930,7 +2945,7 @@ open class MainActivity : FlutterActivity() {
         }
         qrPresentation.revokeAll()
         val ownedReview = sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
-        interruptScanOwners()
+        if (transient) interruptTransientScanOwners() else interruptScanOwners()
         accountDisplayId?.let { id ->
             coverAccountDisplay()
             if (!stopped) accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
@@ -2938,11 +2953,14 @@ open class MainActivity : FlutterActivity() {
         interruptSetupFlow()
         recoveryOwner?.interrupt()
         wordDisplay?.interrupt()
-        extraWordInput?.close()
+        // Flutter discards typed extra words; transient inactivity keeps the entry capability.
+        if (!transient) extraWordInput?.close()
         if (!preserveNativeVault) {
             if (stopped) nativeVault.stop() else nativeVault.pause()
         }
-        if (!unifiedScans.hasOwner) cameraAdmissions.invalidate()?.invoke()
+        // A retained scan keeps its camera admission; frame intake stays closed until foreground.
+        val retainedCamera = unifiedScans.hasOwner || transient && sharedSpends.hasOwner
+        if (!retainedCamera) cameraAdmissions.invalidate()?.invoke()
         if (!ownedReview && !preserveNativeVault) resetNativeSession()
     }
 
@@ -3740,7 +3758,8 @@ open class MainActivity : FlutterActivity() {
                     .put("uniqueFragments", value.uniqueFragments)
                     .put("expectedFragments", value.expectedFragments)
                     .toString().encodeToByteArray() },
-                { error -> JSONObject()
+                { error -> if ((error as? VaultFailure)?.code == VaultFailureCode.INACTIVE) return null
+                    JSONObject()
                     .put("ok", false)
                     .put("handle", admission.handle)
                     .put("error", ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT))
@@ -3762,7 +3781,9 @@ open class MainActivity : FlutterActivity() {
         // CAPTURE_STOPPING deliberately closes isCameraActive/new-frame
         // admission. Only the exact still-owned camera may deliver the
         // terminal response that starts physical-stop observation.
-        admission.purpose == CameraPurpose.SHARED_SPEND && isForeground && !custodyUnavailable &&
+        // A final frame that lands during transient inactivity still stops the
+        // camera; the stage then waits behind the cover for hidden acknowledgement.
+        admission.purpose == CameraPurpose.SHARED_SPEND && screenIsInteractive() && !custodyUnavailable &&
             !sharedSpends.hasCleanupFault && cameraAdmissions.isActive(admission) &&
             sharedSpends.allowsTerminalResponse(admission.handle)
 

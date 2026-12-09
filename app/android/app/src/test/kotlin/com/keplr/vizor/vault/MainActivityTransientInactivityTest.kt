@@ -1,0 +1,190 @@
+package com.keplr.vizor.vault
+
+import android.content.Intent
+import android.widget.FrameLayout
+import java.lang.reflect.Proxy
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+/**
+ * Transient inactivity (onPause with the screen on and unlocked) keeps the signing
+ * round, its scan and the extra-word entry behind the cover. onStop, screen-off and
+ * device lock still retire them. Real Activity callbacks, without JNI or a device.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class MainActivityTransientInactivityTest {
+    private class Fixture {
+        val id = "ab".repeat(32)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val scheduler = RoundScheduler()
+        val native = RoundNativeFake().apply { frameState = 1 }
+        val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner()
+        val cameras = get("cameraAdmissions") as CameraAdmissionRegistry
+        val power = shadowOf(activity.getSystemService(android.os.PowerManager::class.java))
+        val keyguard = shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java))
+        var awake = false
+        val keepAwake = AndroidRequestKeepAwakeController(AndroidIdlePreferenceController({ awake }, { awake = it }, scheduler))
+        val events = mutableListOf<Map<String, Any?>>()
+        val rounds = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native),
+            { get("isForeground") as Boolean }, { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) },
+            { cameras.clearHandle(it)?.invoke() }, events::add, native::decode,
+            beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) })
+        val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
+            Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+                // No hidden passphrase context is open in this fixture.
+                if (method.name == "beginPassphraseClose") java.nio.ByteBuffer.allocate(36).putInt(15).array()
+                else error("No native session")
+            } as VaultNativeSessions, { owner }, {})
+
+        init {
+            activity.setContentView(FrameLayout(activity))
+            power.setIsInteractive(true); keyguard.setIsDeviceLocked(false)
+            assertTrue(AndroidAutoLock.deviceSafe(activity))
+            activity.lifecycleWalletLock = { true }
+            val shared = AndroidSharedSpendCoordinator(scheduler, RoundProtectedFake(native), { true }, { true }, {}, {})
+            AndroidSharedSpendCoordinator::class.java.getDeclaredField("rounds").apply { isAccessible = true }.set(shared, rounds)
+            set("sharedSpends\$delegate", lazyOf(shared))
+            set("nativeVault\$delegate", lazyOf(vault))
+            set("addressScans\$delegate", lazyOf(AndroidVaultAddressScan(vault, scheduler, { false }, { false },
+                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 })))
+            set("requestKeepAwake\$delegate", lazyOf(keepAwake))
+            val scopeKind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+            val kind = scopeKind.enumConstants!!.single { (it as Enum<*>).name == "SHARED_SPEND" }
+            val scopeType = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
+            set("nativeScope", scopeType.declaredConstructors.single().apply { isAccessible = true }.newInstance(kind, id, owner, 1L))
+            set("isForeground", true)
+        }
+        fun get(name: String): Any? = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)
+        fun set(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
+        fun lifecycle(name: String) { ReflectionHelpers.callInstanceMethod<Void>(activity, name); scheduler.drain() }
+        fun scanning(): String = rounds.start(id).getOrThrow().handle
+        fun reviewed(): Map<String, Any?> {
+            native.frameState = 3
+            val alias = scanning()
+            assertTrue(rounds.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+            assertTrue(rounds.cameraStopped(alias))
+            var result: Result<Map<String, Any?>>? = null
+            rounds.acknowledgeHidden(id, alias) { result = it }
+            scheduler.drain()
+            return result!!.getOrThrow()
+        }
+    }
+
+    @Test fun transientPauseKeepsAMultiFrameScanAndResumeContinuesItsProgress() {
+        val f = Fixture()
+        val alias = f.scanning()
+        assertTrue(f.awake)
+        f.lifecycle("onPause")
+        assertTrue(f.rounds.hasOwner)
+        assertFalse("Keep-awake is revoked on any inactivity", f.awake)
+        assertTrue("The retained scan keeps its camera admission", f.cameras.hasOwner)
+        assertEquals(VaultFailureCode.INACTIVE,
+            (f.rounds.scanFrame(alias, byteArrayOf(1)).exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.intakeFrames)
+        f.lifecycle("onResume")
+        assertTrue(f.rounds.hasOwner)
+        assertTrue("Keep-awake returns for the live scan", f.awake)
+        assertNotNull("Resume does not reset a retained signing scope", f.get("nativeScope"))
+        assertTrue(f.owner.isCurrent)
+        assertFalse(f.rounds.scanFrame(alias, byteArrayOf(2)).getOrThrow().complete)
+        assertEquals(0, f.native.cancellations); assertEquals(0, f.native.terminals)
+        assertTrue(f.events.none { it["phase"] == "error" || it["phase"] == "revoked" })
+    }
+
+    @Test fun transientPauseKeepsTheImmutableReviewAndApprovalStillNeedsAFreshRequest() {
+        val f = Fixture()
+        val review = f.reviewed()
+        f.lifecycle("onPause")
+        assertTrue(f.rounds.hasOwner)
+        f.lifecycle("onResume")
+        assertEquals(0, f.native.approvals)
+        var response: Result<Map<String, Any?>>? = null
+        f.rounds.finish(f.id, review["reviewId"] as String, review["binding"] as String) { response = it }
+        f.scheduler.drain()
+        assertTrue(response!!.isSuccess)
+        assertEquals(1, f.native.approvals)
+        // A published response survives a second transient interval too.
+        f.lifecycle("onPause")
+        assertTrue(f.rounds.hasOwner); assertEquals(0, f.native.terminals)
+        f.lifecycle("onResume")
+        assertTrue(f.rounds.hasOwner)
+        assertTrue(f.rounds.redisplay(f.id).isSuccess)
+    }
+
+    @Test fun pauseThenStopRetiresTheRetainedRound() {
+        val f = Fixture()
+        f.reviewed()
+        f.lifecycle("onPause")
+        assertTrue(f.rounds.hasOwner)
+        f.lifecycle("onStop")
+        assertFalse(f.rounds.hasOwner)
+        assertEquals(1, f.native.terminals)
+    }
+
+    @Test fun pauseWithTheScreenOffOrDeviceLockedTakesTheRetirePath() {
+        for (locked in listOf(false, true)) {
+            val f = Fixture()
+            f.scanning()
+            if (locked) f.keyguard.setIsDeviceLocked(true) else f.power.setIsInteractive(false)
+            assertFalse(AndroidAutoLock.deviceSafe(f.activity))
+            f.lifecycle("onPause")
+            assertFalse(f.rounds.hasOwner)
+            assertFalse(f.awake)
+        }
+    }
+
+    @Test fun screenOffDuringATransientIntervalRetiresTheRetainedRound() {
+        val f = Fixture()
+        f.scanning()
+        f.lifecycle("onPause")
+        assertTrue(f.rounds.hasOwner)
+        f.power.setIsInteractive(false)
+        val receiver = f.get("screenOffReceiver") as android.content.BroadcastReceiver
+        receiver.onReceive(f.activity, Intent(Intent.ACTION_SCREEN_OFF))
+        f.scheduler.drain()
+        assertFalse(f.rounds.hasOwner)
+    }
+
+    @Test fun transientPauseRevokesAnAccountQrDisclosure() {
+        val f = Fixture()
+        val sent = mutableListOf<io.flutter.plugin.common.MethodCall>()
+        val messenger = object : io.flutter.plugin.common.BinaryMessenger {
+            override fun send(channel: String, message: java.nio.ByteBuffer?) = send(channel, message, null)
+            override fun send(channel: String, message: java.nio.ByteBuffer?, callback: io.flutter.plugin.common.BinaryMessenger.BinaryReply?) {
+                sent += io.flutter.plugin.common.StandardMethodCodec.INSTANCE.decodeMethodCall(message!!.also { it.rewind() })
+            }
+            override fun setMessageHandler(channel: String, handler: io.flutter.plugin.common.BinaryMessenger.BinaryMessageHandler?) {}
+        }
+        f.set("accountChannel", io.flutter.plugin.common.MethodChannel(messenger, "test/account"))
+        f.set("accountDisplayId", "ef".repeat(32))
+        f.lifecycle("onPause")
+        val revoked = sent.single { it.method == "privacyRevoked" }
+        assertEquals("account", revoked.argument<String>("kind"))
+        assertEquals("ef".repeat(32), revoked.argument<String>("id"))
+    }
+
+    @Test fun transientPauseKeepsTheExtraWordEntryAndStopClosesIt() {
+        val f = Fixture()
+        f.set("nativeScope", null)
+        f.set("phraseStarting", true) // No unrelated generic Rust session exists in this fixture.
+        val entry = ExtraWordInputOwner("cd".repeat(32), f.vault, { true }) {}
+        f.set("extraWordInput", entry)
+        var token: Any? = null
+        entry.begin { token = it["token"] }
+        assertNotNull(token)
+        f.lifecycle("onPause")
+        assertTrue("Typed values are Flutter-owned; the entry capability survives", entry.hasWork)
+        f.lifecycle("onResume")
+        assertTrue(entry.hasWork)
+        f.lifecycle("onPause")
+        f.lifecycle("onStop")
+        assertFalse(entry.hasWork)
+    }
+}
