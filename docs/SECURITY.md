@@ -618,7 +618,9 @@ new vault. A holder of one credential can fill available slots and infer prior
 occupancy from successful additions; this is an accepted limitation.
 
 Credential changes verify the current credential and any biometric, then probe
-the replacement against every other slot under the shared budget. Adding a
+the replacement against every other slot under the shared budget. The verified
+current credential opens one 120-second change window; when it ends, native
+closes the change as expired whatever phase is shown. Adding a
 vault likewise refuses a credential that opens another slot.
 
 Removal requires a distinct native final intent, the exact selected vault's

@@ -2865,6 +2865,63 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(released, authorization)
   }
 
+  func testPasscodeChangeDeadlineTimerExpiresIdleNewCredentialPhase() {
+    for purpose in [IOSWalletPINPurpose.set, .confirm] {
+      var now: TimeInterval = 10
+      var scheduled: [(TimeInterval, () -> Void)] = []
+      var cancelledTimers = 0
+      var prompt: IOSCredentialPrompt!
+      var released: [Data] = []
+      let grant = Data(repeating: 0x3c, count: 32)
+      let reached = expectation(description: "\(purpose) phase")
+      let finished = expectation(description: "\(purpose) expiry")
+      let flow = IOSWalletPasscodeChangeFlow(
+        worker: DispatchQueue(label: "credential.change.deadline-timer"),
+        monotonicNow: { now },
+        schedule: { delay, fire in
+          scheduled.append((delay, fire))
+          return { cancelledTimers += 1 }
+        },
+        presenter: { value in
+          prompt = value
+          value.testPhaseChanged = { phase, _ in if phase == purpose { reached.fulfill() } }
+        },
+        oldAttempt: { _, _, _ in
+          IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: grant)
+        },
+        newAttempt: { _, _, _ in
+          XCTFail("An expired grant must not submit the new credential")
+          throw IOSVaultFailure.storage
+        },
+        release: { released.append($0) })
+      var outcome: Result<Void, IOSVaultFailure>?
+      flow.start { outcome = $0; finished.fulfill() }
+      enter([1, 2, 3, 4, 5, 6], in: prompt)
+      if purpose == .confirm {
+        wait(for: [expectation(for: NSPredicate { _, _ in prompt.testPurpose == .set }, evaluatedWith: nil)],
+             timeout: 2)
+        enter([6, 5, 4, 3, 2, 1], in: prompt)
+      }
+      wait(for: [reached], timeout: 2)
+      XCTAssertEqual(scheduled.count, 1, "The grant arms exactly one parent timer")
+      XCTAssertEqual(scheduled.first?.0, 120)
+      now = 129
+      scheduled[0].1()
+      XCTAssertEqual(scheduled.count, 2, "An early fire re-arms for the remaining time")
+      XCTAssertEqual(scheduled.last?.0, 1)
+      XCTAssertNil(outcome)
+      now = 130
+      scheduled[1].1()
+      wait(for: [finished], timeout: 2)
+      guard case .failure(.expired)? = outcome else {
+        XCTFail("\(purpose) expiry must report expired, got \(String(describing: outcome))")
+        continue
+      }
+      XCTAssertEqual(released, [grant])
+      XCTAssertFalse(prompt.isCurrent)
+    }
+  }
+
   func testPasscodeConfirmBackKeepsOriginalAuthorizationDeadlineAndErasesOldCandidate() throws {
     var now: TimeInterval = 10
     let grant = Data(repeating: 0x4a, count: 32)
@@ -2895,7 +2952,7 @@ final class MultiWalletTests: XCTestCase {
         throw IOSVaultFailure.cancelled
       }, release: { released.append($0) })
     flow.start {
-      if case .failure(.cancelled) = $0 {} else { XCTFail("Expected expiry cleanup") }
+      if case .failure(.expired) = $0 {} else { XCTFail("Expected expiry cleanup") }
       finished.fulfill()
     }
     wait(for: [current], timeout: 1)
@@ -2963,8 +3020,8 @@ final class MultiWalletTests: XCTestCase {
         }
       })
     flow.start { result in
-      guard case .failure(.cancelled) = result else {
-        XCTFail("Expiry must release the retained authorization and cancel cleanly")
+      guard case .failure(.expired) = result else {
+        XCTFail("Expiry must release the retained authorization and report expiry")
         terminal.fulfill()
         return
       }
