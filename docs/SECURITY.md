@@ -491,9 +491,11 @@ intent-bound one-use signing read grant remain mandatory.
 
 Biometrics are optional and OFF by default. Outside their Settings toggle they verify a separate per-vault
 challenge after the vault credential succeeds whenever that operation requires
-the second factor, on the same native operation and deadline. Cancellation,
-temporary lockout or provider error ends the operation without removing
-enrollment. Confirmed invalidation retires the second factor,
+the second factor, on the same native operation and deadline. During unlock,
+cancellation, temporary lockout and unavailable hardware return explicit retry
+guidance without automatic resubmission or retiring enrollment. Other protected
+actions end without removing enrollment or renewing their deadline. Confirmed
+invalidation retires the second factor and successful unlock reports that fact,
 allowing the already verified first factor to continue. Re-enrollment requires
 a successful OS prompt after the required vault credential in setup. Settings
 enrollment while that exact vault is open follows the exception below.
@@ -1074,9 +1076,10 @@ allowed. No forensic-erasure claim follows deletion.
 
 Observed offline risks block new Scan, Connect/account QR, My address,
 address-verification and recovery-phrase entry until the person explicitly chooses **Ignore until
-Vizor Vault locks**. Blocking causes are enabled Wi-Fi, Bluetooth or Location
-Services on Android, and a detected network path or enabled Location Services
-on iOS. Airplane Mode and USB-debugging advice are not Home blocking causes.
+Vizor Vault locks**. Blocking causes are Airplane Mode off and enabled Wi-Fi,
+Bluetooth or Location Services on Android, and a detected network path or
+enabled Location Services on iOS. iOS cannot read Airplane Mode; its detected
+path covers cellular. USB-debugging advice is not a Home blocking cause.
 The ignore choice is memory-only and bound to the opened
 wallet presentation epoch; an offline observation, Lock or wallet retirement
 invalidates it. Keep connection status visible on Home and scans after that choice;

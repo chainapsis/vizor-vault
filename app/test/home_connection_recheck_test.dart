@@ -201,6 +201,66 @@ void main() {
     });
   }
 
+  testWidgets('Android recheck keeps the sheet while Airplane Mode is off', (
+    tester,
+  ) async {
+    final service = _RecheckService()
+      ..support = ConnectionSupport.observed
+      ..result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.off,
+        wifi: ConnectionSetting.off,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      );
+    final connections = ConnectionStateController(service)
+      ..onLifecycle(AppLifecycleState.resumed);
+    final rig = RetirementRig(
+      native: CustodyObservationNative(),
+      connections: connections,
+    );
+    addTearDown(() async {
+      await rig.dispose();
+      connections.dispose();
+    });
+    await rig.app.refreshInventory();
+    await connections.refresh();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app, connectionState: connections),
+      ),
+    );
+    await tester.pumpAndSettle();
+    if (find.byType(BottomSheet).evaluate().isEmpty) {
+      await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.ensureVisible(find.text(ScreenCopy.checkAgain));
+    await tester.tap(find.text(ScreenCopy.checkAgain));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(rig.app.homeConnectionBlocked, isTrue);
+    expect(rig.app.ignoredOfflineRisk, isFalse);
+
+    service.result = const ConnectionObservation(
+      support: ConnectionSupport.observed,
+      airplaneMode: ConnectionSetting.on,
+      wifi: ConnectionSetting.off,
+      bluetooth: ConnectionSetting.off,
+      locationServices: ConnectionSetting.off,
+      usbDebugging: UsbDebuggingSetting.unknown,
+    );
+    await tester.ensureVisible(find.text(ScreenCopy.checkAgain));
+    await tester.tap(find.text(ScreenCopy.checkAgain));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(rig.app.homeConnectionBlocked, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final detected in [false, true]) {
     for (final viewport in captureViewports.where((v) => v.textScale == 1)) {
       testWidgets(

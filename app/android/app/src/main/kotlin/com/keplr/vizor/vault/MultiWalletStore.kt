@@ -1666,8 +1666,12 @@ internal class AndroidMultiWalletStore(
                         document.fill(0)
                     }
                 }
-            } catch (_: Exception) {
-                AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
+            } catch (failure: Exception) {
+                AndroidVaultInventory(when ((failure as? VaultFailure)?.code) {
+                    VaultFailureCode.CORRUPT, VaultFailureCode.CUSTODY_CORRUPT -> VaultInventoryState.CORRUPT
+                    VaultFailureCode.MISSING, VaultFailureCode.CUSTODY_MISSING -> VaultInventoryState.MISSING
+                    else -> VaultInventoryState.UNAVAILABLE
+                })
             }
         }
     }
