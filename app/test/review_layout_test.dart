@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/review_details_sheet.dart';
 import 'package:vizor_vault/features/signing/review/review_layout.dart';
 
 import 'support/design_capture.dart';
@@ -182,51 +181,4 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-
-  testWidgets('full-height Details returns to its underlying review', (
-    tester,
-  ) async {
-    configureCaptureViewport(tester, (
-      name: 'details-sheet',
-      size: const Size(390, 844),
-      textScale: 1,
-      brightness: Brightness.light,
-    ), safeArea: true);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => Navigator.of(context).push(
-                reviewDetailsSheetRoute(
-                  context,
-                  (sheetContext) => Scaffold(
-                    appBar: AppBar(title: const Text('Transaction details')),
-                    body: const Text('Immutable public facts'),
-                    bottomNavigationBar: TextButton(
-                      onPressed: () => Navigator.of(sheetContext).pop(),
-                      child: const Text('Back to review'),
-                    ),
-                  ),
-                ),
-              ),
-              child: const Text('Open review Details'),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('Open review Details'));
-    await tester.pumpAndSettle();
-    final bounds = tester.getRect(find.byType(BottomSheet));
-    expect(bounds.top, 47);
-    expect(bounds.bottom, 844);
-    expect(find.text('Immutable public facts'), findsOneWidget);
-    await tester.tap(find.text('Back to review'));
-    await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsNothing);
-    expect(find.text('Open review Details'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
 }

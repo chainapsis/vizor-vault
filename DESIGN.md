@@ -378,7 +378,7 @@ radius and a 3-point stroke.
   outputs, internal and pool moves instead use one card below the figure:
   Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
   show any owned transparent destination. Type, mainnet Network, full addresses
-  and per-transaction amounts move into the one-tap Transaction details sheet;
+  and per-transaction amounts move into the one-tap Transaction details page;
   testnet Network remains on the review. Omit empty Memo rows. Preserve
   non-empty memos, linked-request context, connection
   status, public/cross-pool warnings, high-fee, no-expiry and unusual-change
@@ -415,10 +415,11 @@ radius and a 3-point stroke.
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
   provenance. Its caller owns the immutable review, child lifetime and Back;
   return wording names the actual review or batch-summary parent. Review
-  Details opens as a full-height safe-area sheet with the shared 32-point top
-  radius. Back returns to the same frozen review; the exact child route and
-  its facts retire when that review loses ownership. Recipient and member
-  drill-downs retain their own page navigation. This content
+  Details opens as a separate pushed page with the existing zero-duration
+  route transition and Back controls. Back returns to the same frozen review;
+  the exact child route and its facts retire when that review loses ownership.
+  The small pool-amount sheet retains its existing presentation and lifetime.
+  Recipient and member drill-downs retain their own page navigation. This content
   grants no approval and owns no native request or transaction policy.
   For the compact all-owned move presentation, keep aggregate totals on the
   review, not repeated above the member facts in Details. Show signing

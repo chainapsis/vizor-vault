@@ -2053,7 +2053,9 @@ void main() {
             await tester.tap(collectionDetails);
             await tester.pumpAndSettle();
             final wallet = find.descendant(
-              of: find.byType(BottomSheet).last,
+              of: find.byWidgetPredicate(
+                (w) => w is PaymentDetailsScreen || w is RoundDetailsScreen,
+              ),
               matching: find.text('Vault 1'),
             );
             expect(wallet, findsOneWidget);
@@ -2176,7 +2178,9 @@ void main() {
               primaryControls: const ['Back to review'],
             );
             final wallet = find.descendant(
-              of: find.byType(BottomSheet).last,
+              of: find.byWidgetPredicate(
+                (w) => w is PaymentDetailsScreen || w is RoundDetailsScreen,
+              ),
               matching: find.text('Vault 1'),
             );
             expect(wallet, findsOneWidget);
@@ -2253,7 +2257,7 @@ void main() {
             expect(find.text('Stays shielded'), findsOneWidget);
             expect(
               find.descendant(
-                of: find.byType(BottomSheet).last,
+                of: find.byType(PaymentDetailsScreen),
                 matching: find.text('Vault 1'),
               ),
               findsOneWidget,
@@ -5093,6 +5097,46 @@ void main() {
     semantics.dispose();
   });
 
+  for (final back in ['header', 'footer', 'system']) {
+    testWidgets('Details page returns to its frozen review through $back', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final value = rig();
+      await _reachReview(tester, value);
+      final frozen = value.controller.review;
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+      await tester.ensureVisible(details);
+      await tester.pumpAndSettle();
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      final page = find.byType(PaymentDetailsScreen);
+      expect(page, findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      final route = ModalRoute.of(tester.element(page))!;
+      expect(route, isA<PageRoute<void>>());
+      expect(route.transitionDuration, Duration.zero);
+      expect(route.reverseTransitionDuration, Duration.zero);
+      // Both controls are the unchanged base page controls.
+      expect(vaultControl(VaultSemanticIds.actionBack), findsOneWidget);
+      expect(find.text('Back to review'), findsOneWidget);
+      if (back == 'system') {
+        await tester.binding.handlePopRoute();
+      } else if (back == 'header') {
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+      } else {
+        await tester.tap(find.text('Back to review'));
+      }
+      await tester.pumpAndSettle();
+      expect(page, findsNothing);
+      expect(value.controller.review, same(frozen));
+      expect(value.finishCalls, 0);
+      expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+      await _closeController(tester, value.controller);
+      semantics.dispose();
+    });
+  }
+
   for (final exit in ['expired', 'inactive', 'paused']) {
     testWidgets('bound Details and nested pools retire on $exit', (
       tester,
@@ -5112,10 +5156,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(details);
       await tester.pumpAndSettle();
-      final sheet = find.byType(PaymentDetailsScreen);
-      expect(sheet, findsOneWidget);
+      final detailsPage = find.byType(PaymentDetailsScreen);
+      expect(detailsPage, findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
       final pools = find.descendant(
-        of: sheet,
+        of: detailsPage,
         matching: find.bySemanticsLabel(
           RegExp('From pools, .*Show pool amounts'),
         ),
@@ -5124,7 +5169,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(pools);
       await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsNWidgets(2));
+      expect(find.byType(BottomSheet), findsOneWidget);
       expect(value.controller.review, same(frozen));
       expect(value.finishCalls, 0);
       if (exit == 'expired') {
@@ -5139,7 +5184,7 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      expect(sheet, findsNothing);
+      expect(detailsPage, findsNothing);
       expect(find.byType(BottomSheet), findsNothing);
       expect(value.finishCalls, 0);
       if (exit == 'inactive') {
@@ -5173,7 +5218,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(PaymentDetailsScreen), findsOneWidget);
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
     expect(
       vaultControl(VaultSemanticIds.reviewApprove).hitTestable(),
       findsNothing,

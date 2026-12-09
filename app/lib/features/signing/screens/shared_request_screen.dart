@@ -51,7 +51,6 @@ import '../review/special_request_review.dart';
 import '../review/spend_review_details.dart';
 import '../review/signing_intent_review.dart';
 import '../review/owned_move_presentation.dart';
-import '../review/review_details_sheet.dart';
 import '../review/review_layout.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -171,7 +170,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     int? moveZat,
     String? kindLabel,
   }) async {
-    await _openBoundReviewDetails(
+    await _openBoundReviewPage(
       frozen,
       (onBack) => PaymentDetailsScreen(
         review: review,
@@ -207,7 +206,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             : 'Migration',
       );
     }
-    return _openBoundReviewDetails(
+    return _openBoundReviewPage(
       frozen,
       (back) => RoundDetailsScreen(
         round: round,
@@ -221,29 +220,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
   Future<void> _openBoundReviewPage(
     SharedReviewReady frozen,
     Widget Function(VoidCallback onBack) page,
-  ) => _openBoundReviewChild(
-    frozen,
-    page,
-    (builder) => PageRouteBuilder<void>(
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      pageBuilder: (context, _, _) => builder(context),
-    ),
-  );
-
-  Future<void> _openBoundReviewDetails(
-    SharedReviewReady frozen,
-    Widget Function(VoidCallback onBack) page,
-  ) => _openBoundReviewChild(
-    frozen,
-    page,
-    (builder) => reviewDetailsSheetRoute(context, builder),
-  );
-
-  Future<void> _openBoundReviewChild(
-    SharedReviewReady frozen,
-    Widget Function(VoidCallback onBack) page,
-    Route<void> Function(WidgetBuilder builder) makeRoute,
   ) async {
     final owner = widget.controller;
     bool current() =>
@@ -255,8 +231,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (!current()) return;
 
     final navigator = Navigator.of(context);
-    final route = makeRoute(
-      (context) => ListenableBuilder(
+    final route = PageRouteBuilder<void>(
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (context, _, _) => ListenableBuilder(
         listenable: owner,
         builder: (context, _) => current()
             ? page(() => Navigator.of(context).pop())
@@ -1044,7 +1022,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                       );
                                     } else {
                                       unawaited(
-                                        _openBoundReviewDetails(
+                                        _openBoundReviewPage(
                                           frozen,
                                           (back) => RoundDetailsScreen(
                                             round: roundReview,
@@ -1108,7 +1086,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ? ScreenCopy.move
                                                   : null,
                                             )
-                                          : _openBoundReviewDetails(
+                                          : _openBoundReviewPage(
                                               frozen,
                                               (back) => RoundDetailsScreen(
                                                 round: roundReview,
