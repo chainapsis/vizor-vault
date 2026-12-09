@@ -180,6 +180,7 @@ abstract final class ScreenCopy {
   static const close = 'Close';
   static const continueAction = 'Continue';
   static const details = 'Details';
+  static const fullRecoverySteps = 'Full recovery steps';
   static const detailsForSupport = 'Details for support';
   static const settings = 'Settings';
   static const experimentalFeatureIsOff = 'Experimental feature is off';
@@ -320,7 +321,7 @@ abstract final class ScreenCopy {
       'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.';
   static const restoreOfflineStep = 'Restore on another offline phone';
   static const restoreOfflineStepDetail =
-      'Prepare another offline phone, then enter your existing secret passphrase directly in its native recovery screen.';
+      'Prepare another offline phone, then enter your existing secret passphrase directly in its recovery screen.';
   static const verifyRecoveryStep = 'Verify before using it';
   static const verifyRecoveryStepDetail =
       'Check that the restored account and receiving address match your existing account. Retire the old signer only after verifying recovery.';

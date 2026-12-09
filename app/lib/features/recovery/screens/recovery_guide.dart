@@ -130,7 +130,7 @@ class RecoveryGuide extends StatelessWidget {
                     child: Column(
                       children: [
                         VaultDetailsRow(
-                          label: ScreenCopy.details,
+                          label: ScreenCopy.fullRecoverySteps,
                           semanticsIdentifier: VaultSemanticIds.recoveryDetails,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
