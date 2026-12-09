@@ -24,9 +24,9 @@ class HomeColumn extends MultiChildRenderObjectWidget {
   @override
   void updateRenderObject(
     BuildContext context,
-    covariant _RenderHomeColumn renderObject,
+    covariant RenderBox renderObject,
   ) {
-    renderObject.viewportHeight = viewportHeight;
+    (renderObject as _RenderHomeColumn).viewportHeight = viewportHeight;
   }
 }
 
@@ -46,8 +46,9 @@ class _RenderHomeColumn extends RenderBox
 
   @override
   void setupParentData(RenderBox child) {
-    if (child.parentData is! _HomeParentData)
+    if (child.parentData is! _HomeParentData) {
       child.parentData = _HomeParentData();
+    }
   }
 
   @override
