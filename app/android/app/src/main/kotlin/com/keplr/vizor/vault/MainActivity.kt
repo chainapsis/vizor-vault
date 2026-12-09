@@ -341,11 +341,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun shutdownLifecycleLockOwner() {
-        walletLockTicket?.let { ticket ->
-            if (AndroidWalletLockAdmission.process.abandon(ticket)) {
-                AndroidViewingBootstrapState.invalidated()
-            }
-        }
+        walletLockTicket?.let(AndroidWalletLockAdmission.process::abandon)
         walletLockTicket = null
         probeExecutor.shutdownNow()
     }
@@ -365,13 +361,11 @@ open class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             admission.complete(ticket, false)
             walletLockDraining.set(true)
-            AndroidViewingBootstrapState.invalidated()
             runOnUiThread(::showWalletLockFailureGuidance)
             return
         }
         if (locked) {
             admission.complete(ticket, true)
-            AndroidViewingBootstrapState.removed()
             walletLockDraining.set(false)
             runOnUiThread {
                 appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
@@ -395,11 +389,9 @@ open class MainActivity : FlutterActivity() {
                 if (walletLockTicket === ticket) walletLockTicket = null
                 if (!accepted) return@runOnUiThread
                 if (clean) {
-                    AndroidViewingBootstrapState.removed()
                     appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                 }
                 else {
-                    AndroidViewingBootstrapState.invalidated()
                     showWalletLockFailureGuidance()
                 }
                 walletLockDraining.set(!clean)
@@ -408,7 +400,6 @@ open class MainActivity : FlutterActivity() {
             admission.complete(ticket, false)
             if (walletLockTicket === ticket) walletLockTicket = null
             walletLockDraining.set(true)
-            AndroidViewingBootstrapState.invalidated()
             runOnUiThread(::showWalletLockFailureGuidance)
         }
     }
@@ -432,13 +423,11 @@ open class MainActivity : FlutterActivity() {
                     result.error("vault_inactive", "Wallet lock was interrupted.", null)
                 } else if (clean) {
                     walletLockDraining.set(false)
-                    AndroidViewingBootstrapState.removed()
                     if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(AppPrivacyState.LOCKED)
                     else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                     result.success(mapOf("version" to 1, "status" to "locked"))
                 } else {
                     walletLockDraining.set(true)
-                    AndroidViewingBootstrapState.invalidated()
                     showWalletLockFailureGuidance()
                     result.error("vault_storage", "Wallet lock did not complete.", null)
                 }
@@ -508,7 +497,7 @@ open class MainActivity : FlutterActivity() {
         { handle -> rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
         { id, userCancelled -> addressPrivacyId = id; revokeScan("addressScan", id, userCancelled) },
         { coverReviewDisplay() },
-        NativeBridge::signerNetwork,
+        NativeBridge::signerNetwork, RustPrivateWork(RustPrivateWork.ADDRESS_SCAN),
     ) }
     private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
         SystemVaultScheduler(), nativeVault, { isForeground },
@@ -835,7 +824,6 @@ open class MainActivity : FlutterActivity() {
                 val status = rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
                 if (status != 0) throw VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
                 token?.fill(0); token = null
-                AndroidViewingBootstrapState.ready()
             } catch (error: Exception) { terminal = error }
             var released = true
             token?.let { owned ->
@@ -851,7 +839,6 @@ open class MainActivity : FlutterActivity() {
                 if (code in setOf(VaultFailureCode.CUSTODY_CORRUPT, VaultFailureCode.CUSTODY_MISSING,
                         VaultFailureCode.STORAGE, VaultFailureCode.NETWORK_MISMATCH)) {
                     if (NativeBridge.viewingInvalidate() != 0) { scope.owner.block(); released = false }
-                    AndroidViewingBootstrapState.invalidated()
                 }
             }
             finishScope(scope, released) {
@@ -1403,12 +1390,10 @@ open class MainActivity : FlutterActivity() {
                             runOnUiThread {
                                 val deliveredCurrent = current()
                                 if (lockConfirmed) {
-                                    AndroidViewingBootstrapState.removed()
                                     if (painted && transfer.isSuccess && deliveredCurrent && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(AppPrivacyState.LOCKED)
                                     else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
                                 } else {
                                     if (owner.isCurrent) owner.block()
-                                    AndroidViewingBootstrapState.invalidated()
                                     showWalletLockFailureGuidance()
                                 }
                                 // Release the storage owner before publishing a

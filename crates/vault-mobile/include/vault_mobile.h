@@ -94,6 +94,20 @@ typedef struct VaultNativeLeaseResult {
 // enabled must be 0 or 1; returns the existing native status code.
 uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
 
+/* Process registry of admitted private work and its sticky cleanup-fault
+ * latch. Kind 1 is receive-address verification. Begin returns a nonzero
+ * ticket below 2^63, or 0 while any fault is latched, for an unknown kind or
+ * when full. End with an unknown ticket and fault with an unknown kind latch
+ * an unattributed fault. Faults and pending are bit masks of 1 << kind (fault
+ * bit 0 unattributed); a nonzero fault mask refuses private work and no entry
+ * point clears it. */
+#define VAULT_WORK_ADDRESS_SCAN 1u
+uint64_t vault_work_begin(uint32_t kind);
+uint32_t vault_work_end(uint64_t ticket);
+uint32_t vault_work_fault(uint32_t kind);
+uint32_t vault_work_faults(void);
+uint32_t vault_work_pending(void);
+
 
 typedef struct VaultQrLifetimeLeaseResult {
   uint32_t status;
