@@ -82,7 +82,7 @@ class QrCameraViewHandoffTest {
             activityField("currentCapture", record)
             installScope(1)
             val addresses = AndroidVaultAddressScan(activity.nativeVault, RoundScheduler(), { true }, { false },
-                { error("No native scan") }, { error("No native address classification") }, { false }, {}, { 0 }, {}, { 2 })
+                { error("No native scan") }, { error("No native address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 })
             activityField("addressScans\$delegate", lazyOf(addresses))
             endpoint = CaptureCallbackEndpoint(physical.token, 1, record, view, manager.acquire()!!)
             viewField("endpoint", endpoint)

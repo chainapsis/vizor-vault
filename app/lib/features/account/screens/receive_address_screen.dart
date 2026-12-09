@@ -235,7 +235,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                       availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
                     )
                   else if (controller.accountBusy && !showRetry)
-                    const Center(child: CircularProgressIndicator()),
+                    const Center(child: Text('Preparing address…')),
                   if (display != null || _concealedSize != null) ...[
                     const SizedBox(height: 8),
                     Visibility(

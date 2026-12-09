@@ -680,17 +680,11 @@ class MultiWalletInstrumentation : Instrumentation() {
                     input.enterWord(if (position == 23) "art" else "abandon")
                 }
                 input.continueRestore()
-                val expectedWalletStart = WalletStartChoice.None
                 awaitCondition("actual-keystore-create-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
                         recoveryOwner(activity) == null
                 }
                 checkNotNull(activity.recoveryResult).getOrThrow()
-                val storedWalletStartAfterCreate = WalletPresentation.read().walletStart
-                check(storedWalletStartAfterCreate == expectedWalletStart) {
-                    "Stored wallet start after create ${storedWalletStartAfterCreate.kind}:" +
-                        "${storedWalletStartAfterCreate.value} != ${expectedWalletStart.kind}:${expectedWalletStart.value}"
-                }
 
                 step = "actual-keystore-keyinfo-and-root-files"
                 val observation = activity.actualSystemKeyObservation()
@@ -737,11 +731,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                 check(unlock!!.getOrThrow() == Unit)
                 val viewingStatus = NativeBridge.viewingStatus()
                 check(viewingStatus == 0) { "viewing status after unlock=$viewingStatus" }
-                val storedWalletStartAfterUnlock = WalletPresentation.read().walletStart
-                check(storedWalletStartAfterUnlock == expectedWalletStart) {
-                    "Stored wallet start after unlock ${storedWalletStartAfterUnlock.kind}:" +
-                        "${storedWalletStartAfterUnlock.value} != ${expectedWalletStart.kind}:${expectedWalletStart.value}"
-                }
 
                 step = "actual-keystore-product-network-entry"
                 var activated: Boolean? = null
@@ -766,10 +755,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .put("testOnlySoftwareAdmission", true)
                         .put("coldNetwork", "mainnet")
                         .put("signingNetwork", "testnet")
-                        .put("walletStartStoredKind", storedWalletStartAfterUnlock.kind)
-                        .put("walletStartStoredValue", storedWalletStartAfterUnlock.value)
-                        .put("walletStartVerifiedAfterCreate", storedWalletStartAfterCreate == expectedWalletStart)
-                        .put("walletStartVerifiedAfterLockUnlock", storedWalletStartAfterUnlock == expectedWalletStart)
                         .put("requestInput", "public QR frames through Dart Scan Request")
                         .put("signing", signing)
                         .put("nativeRoundFinishObserved", true)

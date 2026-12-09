@@ -167,40 +167,6 @@ enum IOSAccountNameChannelValue {
   }
 }
 
-enum IOSSetupMetadataChannelValue {
-  static func encode(
-    network: IOSVaultNetwork,
-    presentation: IOSWalletPresentation?,
-    effectiveHeight: UInt32?
-  ) -> [String: Any] {
-    guard let presentation else {
-      return [
-        "version": 2, "network": network == .mainnet ? 0 : 1,
-        "origin": NSNull(), "month": NSNull(), "startKind": NSNull(),
-        "startValue": NSNull(), "effectiveHeight": NSNull(), "session": NSNull(),
-      ]
-    }
-    let origin: Any
-    switch presentation.origin {
-    case 1: origin = "created"
-    case 2: origin = "restored"
-    default: origin = NSNull()
-    }
-    let startValue: Any
-    switch presentation.walletStart {
-    case .none: startValue = NSNull()
-    case .month(let value), .height(let value): startValue = Int64(value)
-    }
-    return [
-      "version": 2, "network": network == .mainnet ? 0 : 1,
-      "origin": origin, "month": presentation.month.map { $0 as Any } ?? NSNull(),
-      "startKind": Int(presentation.walletStart.wire.kind), "startValue": startValue,
-      "effectiveHeight": effectiveHeight.map { Int64($0) as Any } ?? NSNull(),
-      "session": presentation.session.wire,
-    ]
-  }
-}
-
 /// Non-secret Flutter entry point into the process-wide Rust mobile session owner.
 ///
 /// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
@@ -4276,22 +4242,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "vault_unavailable", message: "Account name is unavailable now."))
       }
       catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be read.")) }
-    case "vaultSetupMetadataRead":
-      guard IOSPresentationRequest.selectedRead(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid setup metadata read.")); return
-      }
-      do {
-        let (context, metadata) = try selectedWalletPresentationForRead()
-        let effectiveHeight = try metadata.map {
-          try multiWallet.selectedEffectiveHeight(session: $0.session)
-        } ?? nil
-        result(IOSSetupMetadataChannelValue.encode(
-          network: context.network,
-          presentation: metadata,
-          effectiveHeight: effectiveHeight))
-      } catch IOSVaultFailure.unavailable {
-        result(Self.flutterError(code: "vault_unavailable", message: "Setup metadata is unavailable now."))
-      } catch { result(Self.flutterError(code: "vault_storage", message: "Setup metadata could not be read.")) }
     case "vaultPresentationWrite":
       guard let request = IOSPresentationRequest.selectedWrite(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account name.")); return

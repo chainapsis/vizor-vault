@@ -57,12 +57,10 @@ internal class AppPrivacyCover(
     }
     fun nativeState(state: AppPrivacyState, selectionRetired: Boolean = false) {
         if (state == AppPrivacyState.UNAVAILABLE) showGuidance()
-        val previous = gate.current.state
-        val unlock = previous == AppPrivacyState.LOCKED && state == AppPrivacyState.OPEN
-        gate.nativeState(state, selectionRetired || state != previous && !unlock)
+        gate.nativeState(state, selectionRetired)
     }
 
-    fun observeLockSettlement() = gate.observeLockSettlement()
+    fun observeOperationSettlement(state: AppPrivacyState) = gate.observeOperationSettlement(state, osSafe())
 
     /** Reinstall after Activity.setContentView; this runs before the first app frame. */
     fun ensureProtected() {

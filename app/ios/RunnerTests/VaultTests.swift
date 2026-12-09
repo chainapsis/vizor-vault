@@ -1029,8 +1029,7 @@ final class VaultTests: XCTestCase {
   }
 
   private func walletAdditionMetadata(origin: UInt8) throws -> Data {
-    try IOSWalletAdditionMetadata(
-      origin: origin, setupMonth: "2026-11", walletStart: .none).bytes
+    try IOSWalletAdditionMetadata(origin: origin, setupMonth: "2026-11").bytes
   }
 
   private func actualMultiWalletStore(
@@ -1432,22 +1431,6 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(IOSNativeOwner.reset())
     _ = nativeJSON(["op": "reset"])
     super.tearDown()
-  }
-
-  func testSetupMetadataChannelAdmitsOnlyStrictVersionTwoBeforeSelectedRead() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations())
-    let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission())
-    let messenger = NativeBridgeTestMessenger()
-    onMain { messenger.configure(bridge, presenter: nil) }
-    let admitted = bridgeCall(messenger, "vaultSetupMetadataRead", ["version": 2])
-    XCTAssertEqual((admitted as? FlutterError)?.code, "vault_unavailable",
-      "A valid v2 request reaches the selected-context read; this fixture has no selected vault")
-    for invalid in [["version": 1], ["version": true], ["version": 2.0],
-                    ["version": 2, "extra": 1]] as [[String: Any]] {
-      XCTAssertEqual((bridgeCall(messenger, "vaultSetupMetadataRead", invalid) as? FlutterError)?.code,
-        "invalid_argument")
-    }
   }
 
   func testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt() {
@@ -6100,15 +6083,13 @@ final class VaultTests: XCTestCase {
     )
     XCTAssertEqual(Set(display.keys), [
       "ok", "kind", "protocolVersion", "network", "accountIndex", "frames",
-      "walletStartHeight", "coarserFrames",
+      "coarserFrames",
     ])
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "account")
     XCTAssertEqual(display["protocolVersion"] as? Int, 2)
     XCTAssertEqual(display["network"] as? String, IOSVaultNetwork.selected.label)
     XCTAssertEqual(display["accountIndex"] as? Int, 0)
-    XCTAssertTrue(display.keys.contains("walletStartHeight"))
-    XCTAssertTrue(display["walletStartHeight"] is NSNull)
     XCTAssertNil(display["accountCommitment"])
     XCTAssertNil(display["seedFingerprint"])
     let frames = try XCTUnwrap(display["frames"] as? [[String: Any]])

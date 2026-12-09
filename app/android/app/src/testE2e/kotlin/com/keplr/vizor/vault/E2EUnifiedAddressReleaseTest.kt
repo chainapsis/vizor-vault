@@ -53,7 +53,7 @@ class E2EUnifiedAddressReleaseTest {
             override fun cameraStopped(id: String, handle: String) = error("No request capture")
             override fun current(id: String, selection: String, handle: String) =
                 logicalAddressOwned && id == this@Fixture.id && selection == "address" && handle == selectedHandle
-            override fun cancel(id: String, selection: String, handle: String?, completion: (Result<Unit>) -> Unit) =
+            override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit) =
                 error("No logical cancellation")
             override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) =
                 error("No logical address hidden ACK")
@@ -73,7 +73,7 @@ class E2EUnifiedAddressReleaseTest {
             })
             observer.captureCreated(activity, record); observer.started(record); true
         }, { handle, reply -> record.close { result -> reply(result.map { UnifiedCaptureStop(handle, admission) }) } },
-            { false }, { _, _ -> }, {}, {}, { _, _ -> error("No logical root release") },
+            { false }, { _, _ -> }, {}, { _, _ -> }, {}, { _, _ -> error("No logical root release") },
             { requestedId, handle, generation -> record.takeIf {
                 requestedId == id && handle == sourceHandle && generation == 1L
             } }, { _, _ -> false }, { true }, { sourceHandle })

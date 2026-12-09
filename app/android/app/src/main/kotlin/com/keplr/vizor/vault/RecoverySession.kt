@@ -198,7 +198,17 @@ internal class AndroidRecoverySession(
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         ownedByChannel.copyInto(indices)
         selectedCount = 24
-        beginConfirmation()
+        try {
+            beginConfirmation()
+        } catch (failure: Exception) {
+            // Only a checksum rejection stays ready for the owner's restart;
+            // every other failure ends this one-shot submission.
+            if ((failure as? VaultFailure)?.code != VaultFailureCode.CORRUPT) {
+                indices.fill(0)
+                selectedCount = 0
+            }
+            throw failure
+        }
     }
 
     fun startQuiz() {

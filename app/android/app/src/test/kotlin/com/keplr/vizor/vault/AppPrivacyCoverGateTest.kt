@@ -4,11 +4,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppPrivacyCoverGateTest {
+    @Test fun completedSetupPublishesNoNewCoverOrSelectionRetirement() {
+        val f = Fixture(AppPrivacyState.EMPTY); f.ready()
+        val before = f.gate.current; val protected = f.protected
+        f.gate.observeOperationSettlement(AppPrivacyState.OPEN, true)
+        assertFalse(f.gate.held)
+        assertEquals(before.copy(state = AppPrivacyState.OPEN), f.gate.current)
+        assertEquals(protected, f.protected)
+        assertTrue(f.events.isEmpty())
+    }
+    @Test fun setupSettlementPreservesHeldBackgroundAndFailureProtection() {
+        for (state in listOf(AppPrivacyState.OPEN, AppPrivacyState.UNAVAILABLE, AppPrivacyState.LOCK_UNCONFIRMED)) {
+            val f = Fixture(AppPrivacyState.EMPTY); f.ready()
+            val old = f.gate.current
+            f.gate.observeOperationSettlement(state, state != AppPrivacyState.OPEN)
+            assertTrue(f.gate.held)
+            if (state != AppPrivacyState.OPEN) assertTrue(f.gate.current.selectionEpoch > old.selectionEpoch)
+            assertEquals("stale", f.ready(old))
+            assertEquals("unsafe", f.ready(safe = false))
+        }
+        val held = Fixture(AppPrivacyState.EMPTY)
+        val old = held.gate.current
+        held.gate.observeOperationSettlement(AppPrivacyState.OPEN, true)
+        assertTrue(held.gate.held)
+        assertEquals(old.selectionEpoch, held.gate.current.selectionEpoch)
+        assertEquals("stale", held.ready(old))
+    }
+
     @Test fun lockBehindPublicPinUpdatesFactWithoutInstallingAnotherPlate() {
         val f = Fixture(AppPrivacyState.OPEN)
         f.ready()
         val protections = f.protected
-        f.gate.observeLockSettlement()
+        f.gate.observeOperationSettlement(AppPrivacyState.LOCKED, true)
         assertEquals(AppPrivacyState.LOCKED, f.gate.current.state)
         assertFalse(f.gate.held)
         assertEquals(protections, f.protected)
@@ -19,7 +46,7 @@ class AppPrivacyCoverGateTest {
         f.ready()
         val previous = f.gate.current
         f.gate.requireProtection()
-        f.gate.observeLockSettlement()
+        f.gate.observeOperationSettlement(AppPrivacyState.LOCKED, true)
         assertTrue(f.gate.held)
         assertEquals(AppPrivacyState.LOCKED, f.gate.current.state)
         assertEquals("stale", f.ready(previous))

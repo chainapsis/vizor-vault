@@ -42,9 +42,6 @@ import '../features/wallet/native/retirement_client.dart';
 import '../core/native/retirement_diagnostic.dart';
 import '../features/signing/native/signing_round_client.dart';
 import '../features/scanning/native/unified_scan_client.dart';
-import '../core/wallet/setup_metadata_client.dart';
-import '../core/native/presentation_preferences_client.dart'
-    show PresentationNetwork;
 import '../features/wallet/native/vault_client.dart';
 import '../core/native/custody_fault.dart';
 import 'storage/vault_problem.dart';
@@ -396,7 +393,6 @@ class AppController extends ChangeNotifier {
     AccountClient? accountService,
     AccountDisplayNameClient? accountDisplayNameStore,
     AccountAvatarClient? accountAvatarStore,
-    SetupMetadataClient? setupMetadataService,
     SigningRoundClient? sharedSpendService,
     CameraPermissionClient? requestCameraService,
     AddressCheckClient? addressService,
@@ -437,7 +433,6 @@ class AppController extends ChangeNotifier {
        _retirement =
            retirementService ??
            PlatformRetirementClient(credentialOperations: credentialOperations),
-       _setupMetadata = setupMetadataService,
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _canWaitForHiddenFrame = waitForHiddenFrame != null,
        _accountNow = accountNow ?? _newAccountClock(),
@@ -696,7 +691,7 @@ class AppController extends ChangeNotifier {
   _PreparationSettingsVisit? _preparationSettingsVisit;
   bool get _preservesPreparationSettings =>
       _preparationSettingsVisit?.route == _state.stamp &&
-      stage == AppStage.checklist &&
+      const {AppStage.checklist, AppStage.protection}.contains(stage) &&
       !_setupIntroductionPending &&
       inventory?.state == VaultState.empty &&
       _privateOwner.isIdle &&
@@ -711,7 +706,12 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> openPreparationSettings(Future<bool> Function() open) async {
-    if (_disposed || !_active || busy || stage != AppStage.checklist) return;
+    if (_disposed ||
+        !_active ||
+        busy ||
+        !const {AppStage.checklist, AppStage.protection}.contains(stage)) {
+      return;
+    }
     final visit =
         !busy &&
             inventory?.state == VaultState.empty &&
@@ -814,7 +814,6 @@ class AppController extends ChangeNotifier {
   int _walletContextEpoch = 0;
   final RetirementClient _retirement;
   late final AccountClient _account;
-  final SetupMetadataClient? _setupMetadata;
   final Future<void> Function() _waitForHiddenFrame;
   final bool _canWaitForHiddenFrame;
   final Future<bool> Function()? prepareExplicitLock;
@@ -851,6 +850,7 @@ class AppController extends ChangeNotifier {
         : const CredentialSigningHeader.request();
     return CredentialContext(
       flow,
+      hiddenVault: hasPassphraseWallet,
       vault: number == null || !hasViewingContext
           ? null
           : CredentialVaultLabel(
@@ -1406,9 +1406,6 @@ class AppController extends ChangeNotifier {
   bool accountAcknowledged = false;
   AccountDisplay? accountDisplay;
   AccountDisplay? _pendingAccountDisplay;
-  VaultSetupMetadata? _accountStartMetadata;
-  VaultSetupMetadata? get accountStartMetadata =>
-      hasPassphraseWallet ? null : _accountStartMetadata;
   AppMessage? accountMessage;
   bool get accountBiometricPolicyChanged =>
       isBiometricPolicyChangeAppMessage(accountMessage);
@@ -1430,10 +1427,6 @@ class AppController extends ChangeNotifier {
   ({String name, AccountAvatar? avatar})? _hiddenBaseProfile;
   var _homePresentationSettled = false;
   ({AccountDisplayName name, int networkEpoch})? _settingsNamePresentation;
-  VaultSetupMetadata? setupMetadata;
-  bool setupMetadataKnown = false;
-  int _setupMetadataReadEpoch = 0;
-  bool _setupMetadataLoading = false;
   bool connectionIntroductionPending = false;
   var _disposed = false;
   var _active = true;
@@ -3026,9 +3019,6 @@ class AppController extends ChangeNotifier {
     _settingsNamePresentation = null;
     final epoch = ++_accountNameEpoch;
     _presentationRefreshEpoch = epoch;
-    // Keep the confirmed presentation during a same-selection reread.
-    // Selection retirement invalidates it before a different wallet can load.
-    _invalidateSetupMetadata();
     notifyListeners();
     unawaited(accountAvatars.load());
     var loaded = false;
@@ -3038,7 +3028,6 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       // The native store remains authoritative. Retry requires a fresh read.
     }
-    await _refreshSetupMetadata();
     if (_presentationRefreshEpoch == epoch) _presentationRefreshEpoch = null;
     if (_disposed ||
         !_active ||
@@ -3051,44 +3040,6 @@ class AppController extends ChangeNotifier {
     _homePresentationSettled = true;
     notifyListeners();
     return loaded && !accountNames.busy;
-  }
-
-  void _invalidateSetupMetadata() {
-    ++_setupMetadataReadEpoch;
-    _setupMetadataLoading = false;
-    setupMetadata = null;
-    setupMetadataKnown = false;
-  }
-
-  Future<void> _refreshSetupMetadata() async {
-    final service = _setupMetadata;
-    if (service == null || _setupMetadataLoading || !hasViewingContext) return;
-    final readEpoch = ++_setupMetadataReadEpoch;
-    final contextEpoch = _walletContextEpoch;
-    final presentationEpoch = _accountNameEpoch;
-    _setupMetadataLoading = true;
-    VaultSetupMetadata? metadata;
-    var known = false;
-    try {
-      metadata = await service.load();
-      known = true;
-    } catch (_) {
-      // A failed read remains distinct from a successfully read unknown value.
-      // Connect retries it next time; neither state invents a QR height.
-    }
-    if (readEpoch != _setupMetadataReadEpoch) return;
-    _setupMetadataLoading = false;
-    if (_disposed ||
-        !_active ||
-        contextEpoch != _walletContextEpoch ||
-        presentationEpoch != _accountNameEpoch ||
-        !hasViewingContext ||
-        !const {AppStage.shell, AppStage.accountReveal}.contains(stage)) {
-      return;
-    }
-    setupMetadata = metadata;
-    setupMetadataKnown = known;
-    notifyListeners();
   }
 
   void _invalidateAccountName({
@@ -3113,7 +3064,6 @@ class AppController extends ChangeNotifier {
     }
     ++_accountNameEpoch;
     _accountNameAvailable = false;
-    _invalidateSetupMetadata();
     if (notify && !_disposed) notifyListeners();
   }
 
@@ -3263,7 +3213,6 @@ class AppController extends ChangeNotifier {
     final epoch = ++_passphraseEpoch;
     ++_walletContextEpoch;
     ++_accountNameEpoch;
-    _invalidateSetupMetadata();
     final id = newPrivateOperationId();
     _passphraseId = id;
     var readReturn = ProtectedReadReturn.notAttempted;
@@ -3912,9 +3861,6 @@ class AppController extends ChangeNotifier {
     accountAcknowledged = false;
     accountMessage = null;
     _dispatch(AppEvent.openAccount);
-    if (!receiveAddress && !setupMetadataKnown) {
-      unawaited(_refreshSetupMetadata());
-    }
     notifyListeners();
     if (receiveAddress) unawaited(revealAccount());
   }
@@ -4452,8 +4398,6 @@ class AppController extends ChangeNotifier {
     final id = newPrivateOperationId();
     final admittedAt = _accountNow();
     final entryRoute = _state.stamp;
-    final metadata = hasPassphraseWallet ? null : setupMetadata;
-    final metadataSession = WalletSelectionController.latest;
     final read = _PrivateRead(id, lease);
     _accountRead = read;
     _accountId = id;
@@ -4526,20 +4470,6 @@ class AppController extends ChangeNotifier {
         );
         return;
       }
-      // Reuse a month label only for the same selected native receipt. A failed
-      // preview never claims that its value was actually shared in the QR.
-      final actualHeight = display.walletStartHeight;
-      final expectedNetwork = kSignerNetwork == 'mainnet'
-          ? PresentationNetwork.mainnet
-          : PresentationNetwork.testnet;
-      final matchingPreview =
-          metadata != null &&
-          metadata.session != null &&
-          metadata.session == metadataSession &&
-          metadataSession == WalletSelectionController.latest &&
-          metadata.network == expectedNetwork &&
-          metadata.effectiveHeight == actualHeight;
-      _accountStartMetadata = matchingPreview ? metadata : null;
       accountDisplay = display;
       if (_showReceiveAddress) _receiveAddressOpening = false;
       _accountDisplayDeadline = deadline;
@@ -4626,7 +4556,6 @@ class AppController extends ChangeNotifier {
     _accountDisplayDeadline = null;
     accountDisplay?.close();
     accountDisplay = null;
-    _accountStartMetadata = null;
     _pendingAccountDisplay?.close();
     _pendingAccountDisplay = null;
     _resume?.complete();
@@ -5508,7 +5437,6 @@ class AppController extends ChangeNotifier {
     _accountDisplayDeadline = null;
     accountDisplay?.close();
     accountDisplay = null;
-    _accountStartMetadata = null;
     _pendingAccountDisplay?.close();
     _pendingAccountDisplay = null;
     final id = _accountId;

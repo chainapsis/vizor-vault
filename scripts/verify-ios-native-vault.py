@@ -26,7 +26,7 @@ MINIMUM_SUITE_PASSES = {
     "CredentialBiometricLifecycleTests": 7,
     "CredentialChannelTests": 20,
     "HomePresentationEffectsTests": 3,
-    "MultiWalletTests": 119,
+    "MultiWalletTests": 116,
     "NativeWorkTests": 13,
     "OneTimeAddressVerificationPreferenceTests": 14,
     "PassphraseTests": 5,
@@ -46,7 +46,7 @@ MINIMUM_SUITE_PASSES = {
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
-    "VaultTests": 262,
+    "VaultTests": 261,
     "WordDisplayTests": 8,
 }
 
@@ -85,7 +85,7 @@ SELECTED_PIN_TESTS = [
     "AppPrivacyCoverTests/testDuplicateProtectionCoalescesAndDetachedReadyCannotRelease()",
     "MultiWalletTests/testCurrentAttributesWithShortRootPreserveEmptyDocumentDuringObservation()",
     "MultiWalletTests/testOrphanObservationsAllowOnlySafeSetupConvergence()",
-    "MultiWalletTests/testRestoredCredentialBackResumesAdmissionWithoutAWalletStart()",
+    "MultiWalletTests/testRestoredCredentialBackResumesAdmission()",
     "CredentialChannelTests/testOneTokenCannotCompareTwiceAndOldTokenCannotSubmitToSuccessor()",
     "CredentialChannelTests/testWrongOperationAndTokenDoNotCancelOrCompareTheCurrentOwner()",
     "VaultTests/testSetupCreateCredentialsReturnDetachedPublicIntroductionBeforeWordReveal()",

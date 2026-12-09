@@ -37,13 +37,15 @@ internal class AppPrivacyCoverGate(
             // Successful unlock updates a fact without installing a cover or a ready dependency.
             current = current.copy(state = state)
             publish(current)
-        } else transition(state, selectionRetired)
+        } else transition(state, selectionRetired || state != current.state)
     }
 
-    /** Explicit Lock already has opaque public Flutter paint; OS plates stay authoritative. */
-    fun observeLockSettlement() {
-        if (!held && !exhausted) current = current.copy(state = AppPrivacyState.LOCKED)
-        else nativeState(AppPrivacyState.LOCKED)
+    /** Settled foreground operations add no plate, selection retirement or frame dependency. */
+    fun observeOperationSettlement(state: AppPrivacyState, safe: Boolean) {
+        if (exhausted) return
+        val failure = state == AppPrivacyState.UNAVAILABLE || state == AppPrivacyState.LOCK_UNCONFIRMED
+        if (held || !safe || failure) transition(state, failure && state != current.state)
+        else current = current.copy(state = state)
     }
 
     private fun transition(state: AppPrivacyState, selectionRetired: Boolean) {

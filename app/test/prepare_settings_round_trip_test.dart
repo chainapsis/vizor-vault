@@ -14,7 +14,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 import 'package:vizor_vault/app/product_shell.dart';
-import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
@@ -24,112 +23,184 @@ import 'support/vault_semantic_finders.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  for (final restore in [false, true]) {
-    for (final beforeResume in [false, true]) {
-      testWidgets(
-        'Prepare keeps checks after connection Settings, restore=$restore retirementBeforeResume=$beforeResume',
-        (tester) async {
-          tester.view.physicalSize = const Size(393, 852);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
-          final rig = RetirementRig()..empty();
-          addTearDown(rig.dispose);
-          await rig.app.refreshInventory();
-          if (restore) {
-            await rig.app.beginRestore();
-          } else {
-            await rig.app.begin();
-          }
-          rig.app.continueSetupIntroduction();
-          final service = ConnectionFake();
-          final connections = ConnectionStateController(service)
-            ..onLifecycle(AppLifecycleState.resumed);
-          addTearDown(connections.dispose);
-          WalletSelectionRetirement? retired;
-          service.onOpen = () async {
-            if (beforeResume) {
-              retired = rig.walletSelections.retire(1);
-            }
-            for (final state in [
-              AppLifecycleState.inactive,
-              AppLifecycleState.hidden,
-              AppLifecycleState.paused,
-            ]) {
-              connections.onLifecycle(state);
-              rig.app.onLifecycle(state);
-            }
-          };
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(
-                Brightness.light,
-                platform: TargetPlatform.android,
-              ),
-              home: ProductShell(
-                controller: rig.app,
-                connectionState: connections,
-              ),
-            ),
+  for (final result in [false, true]) {
+    for (final target in [
+      ConnectionSettingsTarget.airplane,
+      ConnectionSettingsTarget.wifi,
+      ConnectionSettingsTarget.bluetooth,
+      ConnectionSettingsTarget.location,
+    ]) {
+      for (final restore in [false, true]) {
+        for (final beforeResume in [false, true]) {
+          testWidgets(
+            'Prepare keeps checks after $target Settings, result=$result restore=$restore retirementBeforeResume=$beforeResume',
+            (tester) async {
+              tester.view.physicalSize = const Size(393, 852);
+              tester.view.devicePixelRatio = 1;
+              addTearDown(tester.view.reset);
+              final rig = RetirementRig()..empty();
+              addTearDown(rig.dispose);
+              await rig.app.refreshInventory();
+              if (restore) {
+                await rig.app.beginRestore();
+              } else {
+                await rig.app.begin();
+              }
+              rig.app.continueSetupIntroduction();
+              final service = ConnectionFake()
+                ..result = ConnectionObservation(
+                  support: ConnectionSupport.observed,
+                  airplaneMode: target == ConnectionSettingsTarget.airplane
+                      ? ConnectionSetting.off
+                      : ConnectionSetting.on,
+                  wifi: target == ConnectionSettingsTarget.wifi
+                      ? ConnectionSetting.on
+                      : ConnectionSetting.off,
+                  bluetooth: target == ConnectionSettingsTarget.bluetooth
+                      ? ConnectionSetting.on
+                      : ConnectionSetting.off,
+                  locationServices: target == ConnectionSettingsTarget.location
+                      ? ConnectionSetting.on
+                      : ConnectionSetting.off,
+                  usbDebugging: UsbDebuggingSetting.unknown,
+                );
+              final connections = ConnectionStateController(service)
+                ..onLifecycle(AppLifecycleState.resumed);
+              addTearDown(connections.dispose);
+              WalletSelectionRetirement? retired;
+              service.onOpen = () async {
+                if (beforeResume) {
+                  retired = rig.walletSelections.retire(1);
+                }
+                for (final state in [
+                  AppLifecycleState.inactive,
+                  AppLifecycleState.hidden,
+                  AppLifecycleState.paused,
+                ]) {
+                  connections.onLifecycle(state);
+                  rig.app.onLifecycle(state);
+                }
+              };
+              final boundary = GlobalKey();
+              await tester.pumpWidget(
+                RepaintBoundary(
+                  key: boundary,
+                  child: MaterialApp(
+                    debugShowCheckedModeBanner: false,
+                    theme: buildAppTheme(
+                      Brightness.light,
+                      platform: TargetPlatform.android,
+                    ),
+                    home: ProductShell(
+                      controller: rig.app,
+                      connectionState: connections,
+                    ),
+                  ),
+                ),
+              );
+              await tester.pumpAndSettle();
+              for (final text in ['Update the system', 'Have pen and paper']) {
+                await tester.tap(find.text(text));
+              }
+              await tester.pump();
+              if (result) {
+                await rig.app.inspectProtection();
+                await tester.pumpAndSettle();
+                for (var i = 0; i < 4; i++) {
+                  await tester.pump(const Duration(milliseconds: 420));
+                }
+                expect(rig.app.stage, AppStage.protection);
+              }
+              final expectedStage = rig.app.stage;
+              final mode = rig.app.setupMode;
+              final setting = vaultControl(
+                'vault.connection.setting.${target.name}',
+              );
+              if (target == ConnectionSettingsTarget.wifi &&
+                  !restore &&
+                  !beforeResume) {
+                await tester.pumpAndSettle();
+                await captureDesignSurface(
+                  tester,
+                  boundaryKey: boundary,
+                  scenario: result
+                      ? 'android-prepare-result-settings'
+                      : 'android-prepare-settings',
+                  viewport: (
+                    name: '393x852',
+                    size: const Size(393, 852),
+                    textScale: 1,
+                    brightness: Brightness.light,
+                  ),
+                  primaryControls: [
+                    'Turn on Airplane Mode',
+                    'Turn off Wi-Fi',
+                    'Turn off Bluetooth',
+                    'Turn off Location Services',
+                  ],
+                  evidence: {
+                    'stage': rig.app.stage.name,
+                    'emptyPublicSetup': true,
+                  },
+                );
+              }
+              await tester.ensureVisible(setting);
+              await tester.tap(setting);
+              await tester.pumpAndSettle();
+              expect(service.targets, [target]);
+              final reads = service.reads;
+              service.result = const ConnectionObservation(
+                support: ConnectionSupport.observed,
+                airplaneMode: ConnectionSetting.off,
+                wifi: ConnectionSetting.on,
+                bluetooth: ConnectionSetting.off,
+                usbDebugging: UsbDebuggingSetting.unknown,
+              );
+              connections.onLifecycle(AppLifecycleState.resumed);
+              rig.app.onLifecycle(AppLifecycleState.resumed);
+              if (!beforeResume) {
+                retired = rig.walletSelections.retire(1);
+              }
+              await tester.pumpAndSettle();
+              expect(retired!.epoch, 1);
+              expect(rig.app.stage, expectedStage);
+              expect(rig.app.setupIntroductionPending, isFalse);
+              expect(rig.app.setupMode, mode);
+              expect(find.byType(SetupPreparationScreen), findsOneWidget);
+              for (final text in ['Update the system', 'Have pen and paper']) {
+                final step = find.ancestor(
+                  of: find.text(text),
+                  matching: find.byWidgetPredicate(
+                    (widget) =>
+                        widget is Semantics &&
+                        widget.properties.checked != null,
+                    description: 'checked setup step semantics',
+                  ),
+                );
+                expect(step, findsOneWidget);
+                expect(
+                  tester
+                      .getSemantics(step)
+                      .getSemanticsData()
+                      .flagsCollection
+                      .isChecked,
+                  CheckedState.isTrue,
+                );
+              }
+              expect(service.reads, reads + 1);
+              expect(connections.observation.wifi, ConnectionSetting.on);
+              expect(rig.recovery.calls, isEmpty);
+              expect(tester.takeException(), isNull);
+              // The visit is over: a later ordinary background is not exempted.
+              rig.app.onLifecycle(AppLifecycleState.hidden);
+              rig.app.onLifecycle(AppLifecycleState.paused);
+              rig.app.onLifecycle(AppLifecycleState.resumed);
+              await tester.pumpAndSettle();
+              expect(rig.app.stage, AppStage.welcome);
+            },
           );
-          await tester.pumpAndSettle();
-          for (final text in ['Update the system', 'Have pen and paper']) {
-            await tester.tap(find.text(text));
-          }
-          await tester.pump();
-          final mode = rig.app.setupMode;
-          await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
-          await tester.pumpAndSettle();
-          expect(service.targets, [ConnectionSettingsTarget.connections]);
-          final reads = service.reads;
-          service.result = const ConnectionObservation(
-            support: ConnectionSupport.observed,
-            airplaneMode: ConnectionSetting.off,
-            wifi: ConnectionSetting.on,
-            bluetooth: ConnectionSetting.off,
-            usbDebugging: UsbDebuggingSetting.unknown,
-          );
-          connections.onLifecycle(AppLifecycleState.resumed);
-          rig.app.onLifecycle(AppLifecycleState.resumed);
-          if (!beforeResume) {
-            retired = rig.walletSelections.retire(1);
-          }
-          await tester.pumpAndSettle();
-          expect(retired!.epoch, 1);
-          expect(rig.app.stage, AppStage.checklist);
-          expect(rig.app.setupIntroductionPending, isFalse);
-          expect(rig.app.setupMode, mode);
-          expect(find.byType(SetupPreparationScreen), findsOneWidget);
-          for (final text in ['Update the system', 'Have pen and paper']) {
-            final step = find.ancestor(
-              of: find.text(text),
-              matching: find.byWidgetPredicate(
-                (widget) =>
-                    widget is Semantics && widget.properties.checked != null,
-                description: 'checked setup step semantics',
-              ),
-            );
-            expect(step, findsOneWidget);
-            expect(
-              tester
-                  .getSemantics(step)
-                  .getSemanticsData()
-                  .flagsCollection
-                  .isChecked,
-              CheckedState.isTrue,
-            );
-          }
-          expect(service.reads, reads + 1);
-          expect(connections.observation.wifi, ConnectionSetting.on);
-          expect(rig.recovery.calls, isEmpty);
-          expect(tester.takeException(), isNull);
-          // The visit is over: a later ordinary background is not exempted.
-          rig.app.onLifecycle(AppLifecycleState.hidden);
-          rig.app.onLifecycle(AppLifecycleState.paused);
-          rig.app.onLifecycle(AppLifecycleState.resumed);
-          await tester.pumpAndSettle();
-          expect(rig.app.stage, AppStage.welcome);
-        },
-      );
+        }
+      }
     }
   }
   testWidgets(

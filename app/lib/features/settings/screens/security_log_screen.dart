@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_controller.dart';
-import '../../../core/copy/shell_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
@@ -97,16 +96,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
             const Note('Local events only. No amounts or addresses stored.'),
             const SizedBox(height: 28),
             if (_events == null)
-              Row(
-                children: [
-                  const SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(ShellCopy.loading, style: context.type.body),
-                ],
-              )
+              Text('Loading events…', style: context.type.body)
             else if (_events!.isEmpty)
               Center(
                 child: Text(

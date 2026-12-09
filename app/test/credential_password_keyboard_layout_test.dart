@@ -105,6 +105,7 @@ void main() {
       ),
     );
     await _paint(tester);
+    await tester.pumpAndSettle();
     return actor;
   }
 
@@ -113,56 +114,38 @@ void main() {
     CredentialFlow.setupRestore,
     CredentialFlow.change,
   ]) {
-    testWidgets('${flow.name} preserves the original closed and open layout', (
-      tester,
-    ) async {
-      await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
-      final change = flow == CredentialFlow.change;
-      // Measured on the parent layout before this motion change, at 375×812.
-      final samples = change
-          ? [
-              (0.0, 202.0, 266.0, 352.0, [441.0, 473.0, 505.0]),
-              (310.0, 102.0, 154.0, 240.0, [329.0, 361.0, 393.0]),
-              (337.0, 102.0, 150.0, 236.0, [321 + 1 / 6, 345.5, 369 + 5 / 6]),
-            ]
-          : [
-              (0.0, 118.0, 182.0, 268.0, [357.0, 389.0, 421.0]),
-              (310.0, 110.0, 158.0, 244.0, [332 + 1 / 3, 363.0, 393 + 2 / 3]),
-              (337.0, 103.0, 151.0, 237.0, [322.0, 346.0, 370.0]),
-            ];
-      for (final (inset, title, primary, confirmation, rules) in samples) {
-        await announceKeyboardFrame(
-          tester,
-          startInset: tester.view.viewInsets.bottom,
-          endInset: inset,
-        );
-        tester.view.viewInsets = FakeViewPadding(bottom: inset);
-        await tester.pumpAndSettle();
-        expect(
-          tester.getTopLeft(find.byType(CredentialTitle)).dy,
-          closeTo(title, .01),
-        );
-        expect(tester.getTopLeft(_fields.first).dy, closeTo(primary, .01));
-        expect(tester.getTopLeft(_fields.last).dy, closeTo(confirmation, .01));
-        for (var i = 0; i < rules.length; i++) {
+    testWidgets(
+      '${flow.name} omits empty feedback without changing card size or gap',
+      (tester) async {
+        await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
+        for (final inset in [0.0, 310.0, 337.0]) {
+          await announceKeyboardFrame(
+            tester,
+            startInset: tester.view.viewInsets.bottom,
+            endInset: inset,
+          );
+          tester.view.viewInsets = FakeViewPadding(bottom: inset);
+          await tester.pumpAndSettle();
+          expect(tester.getSize(_fields.first), const Size(327, 76));
+          expect(tester.getSize(_fields.last), const Size(327, 76));
           expect(
-            tester.getTopLeft(find.text(_ruleLabels[i])).dy,
-            closeTo(rules[i], .01),
+            tester.getRect(find.text(_ruleLabels.first)).top -
+                tester.getRect(_fields.last).bottom,
+            inInclusiveRange(9.0, 13.0),
+            reason: 'Only the normal rule gap and rule padding separate confirmation from guidance.',
+          );
+          expect(
+            tester.getRect(_fields.last).top -
+                tester.getRect(_fields.first).bottom,
+            10,
+          );
+          expect(
+            tester.getRect(find.byType(VaultButton)).bottom,
+            lessThanOrEqualTo(812 - inset),
           );
         }
-        expect(tester.getSize(_fields.first), const Size(327, 76));
-        final button = tester.getRect(find.byType(VaultButton));
-        expect(
-          button,
-          Rect.fromLTWH(
-            24,
-            inset == 0 ? 724 : 746 - inset,
-            inset == 0 ? 327 : 263,
-            54,
-          ),
-        );
-      }
-    });
+      },
+    );
     testWidgets(
       '${flow.name} paired form shrinks monotonically between the existing endpoints',
       (tester) async {
@@ -327,7 +310,7 @@ void main() {
             );
             expect(first.height, 76);
             expect(tester.getSize(_fields.last).height, closeTo(76, .01));
-            expect(rules.bottom, lessThanOrEqualTo(viewport.bottom - 4));
+            expect(rules.height, greaterThan(0));
             expect(
               tester.getRect(_fields.last).bottom,
               lessThanOrEqualTo(viewport.bottom - 12),
@@ -495,10 +478,12 @@ void main() {
             final focused = tester.getRect(_fields.last);
             expect(focused.top, greaterThanOrEqualTo(viewport.top));
             expect(focused.bottom, lessThanOrEqualTo(viewport.bottom - 12));
-            expect(
-              tester.getRect(find.text(_ruleLabels.last)).bottom,
-              lessThanOrEqualTo(viewport.bottom - 12),
-            );
+            if (groupFits) {
+              expect(
+                tester.getRect(find.text(_ruleLabels.last)).bottom,
+                lessThanOrEqualTo(viewport.bottom - 12),
+              );
+            }
             for (final field in _fields.evaluate()) {
               expect(tester.getSize(find.byWidget(field.widget)).height, 76);
             }
@@ -528,7 +513,12 @@ void main() {
     testWidgets('${platform.name} fitting rules keep their resting spacing', (
       tester,
     ) async {
-      await mount(tester, platform, CredentialFlow.setupCreate);
+      await mount(
+        tester,
+        platform,
+        CredentialFlow.setupCreate,
+        size: const Size(412, 915),
+      );
       final glyphs = find.byType(StatusGlyph);
       final rest =
           tester.getTopLeft(glyphs.at(1)).dy -

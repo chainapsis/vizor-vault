@@ -29,6 +29,42 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
+    testWidgets(
+      'tall Home keeps its full lock with the ignored status $brightness',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'tall-${brightness.name}',
+          size: const Size(390, 1000),
+          textScale: 1.0,
+          brightness: brightness,
+        ), safeArea: true);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: HomeContent(
+              name: 'Patient Guardian',
+              avatar: const SizedBox.square(dimension: 40),
+              onSettings: () {},
+              onScan: () {},
+              onConnect: () {},
+              onAddress: () {},
+              warning: () {},
+              admittedWithRisk: true,
+              animateEntrance: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getSize(_artwork).height, 286);
+        final notice = vaultControl(VaultSemanticIds.homeConnectionNotice);
+        final card = vaultControl(VaultSemanticIds.homeConnectWallet);
+        expect(
+          tester.getRect(card).top - tester.getRect(notice).bottom,
+          greaterThanOrEqualTo(24),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
     for (final ignored in [false, true]) {
       testWidgets(
         'status Home keeps connection state after choice $ignored $brightness',
@@ -127,7 +163,6 @@ void main() {
                     onConnect: () {},
                     onAddress: () {},
                     warning: () {},
-                    autoShowWarning: false,
                     admittedWithRisk: ignored,
                     isHidden: hidden,
                   ),

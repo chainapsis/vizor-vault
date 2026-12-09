@@ -44,7 +44,9 @@ class VaultButton extends StatefulWidget {
         VaultIcon(icon!, size: 18),
         const SizedBox(width: VaultSpacing.xs),
       ],
-      Flexible(child: Text(label, textAlign: TextAlign.center)),
+      Flexible(
+        child: Text(loading ? '$label…' : label, textAlign: TextAlign.center),
+      ),
       if (iconAlignment == IconAlignment.end && icon != null) ...[
         const SizedBox(width: VaultSpacing.xs),
         VaultIcon(icon!, size: 18),
@@ -105,29 +107,7 @@ class _VaultButtonState extends State<VaultButton> {
       color: Colors.white.withValues(alpha: .10),
       width: 1.5,
     );
-    final content = widget.loading
-        ? Builder(
-            builder: (buttonContext) => Stack(
-              alignment: Alignment.center,
-              children: [
-                Opacity(
-                  opacity: 0,
-                  alwaysIncludeSemantics: true,
-                  child: widget._content(),
-                ),
-                ExcludeSemantics(
-                  child: SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: DefaultTextStyle.of(buttonContext).style.color,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          )
-        : widget._content();
+    final content = widget._content();
     final action = widget.loading ? null : widget.onPressed;
     final primaryStyle =
         FilledButton.styleFrom(

@@ -8,11 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import '../native/account_client.dart';
 import '../../../core/native/presentation_preferences_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
-import '../../../core/wallet/setup_metadata_client.dart';
 
 import '../../../app/app_controller.dart';
 import 'connect_wallet_screen.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/model_copy.dart';
@@ -27,11 +25,9 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
-import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/badge_note.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/warn_mark.dart';
-import '../../../core/design/widgets/vault_icon.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({
@@ -98,9 +94,9 @@ class _AccountScreenState extends State<AccountScreen> {
     final walletName = hidden
         ? AppCopy.passphraseWallet
         : controller.homeWalletName;
-    final birthdate = controller.hasPassphraseWallet
-        ? null
-        : _birthdateMonth(context, controller.accountStartMetadata);
+    final timed = controller.hasTimedAccountDisplay;
+    // The shortest viewport where these details leave the QR its full size.
+    final roomyHeight = 591 + (timed ? 40 : 0);
     final qr = displayId == null
         ? null
         : QrPresentationSurface(
@@ -163,84 +159,60 @@ class _AccountScreenState extends State<AccountScreen> {
           navigationTitle: ScreenCopy.vaultQrCode,
           animateContent: false,
           body: LayoutBuilder(
-            builder: (context, room) => SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
-              child: _AccountQrContent(
-                viewportHeight: math.max(0, room.maxHeight - 12),
-                controlsHeight: QrHelpPlayback.extentFor(
-                  context,
-                  math.max(1, room.maxWidth - 48),
-                ),
-                qr: qr ?? const SizedBox.shrink(),
-                details: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (controller.hasTimedAccountDisplay) ...[
-                      const SizedBox(height: 8),
-                      Center(child: _AccountQrTimeLeft(controller: controller)),
-                    ],
-                    const SizedBox(height: 8),
-                    GroupCard(
-                      key: const ValueKey('account-share-metadata'),
-                      dividerIndent: 18,
-                      children: [
-                        DetailRow(
-                          label: ScreenCopy.walletLabel,
-                          value: walletName,
-                          verticalPadding: 8,
+            builder: (context, room) {
+              // Below it, the details tighten instead of the QR shrinking.
+              final roomy = room.maxHeight >= roomyHeight;
+              final rowPadding = roomy ? 8.0 : 4.0;
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+                child: _AccountQrContent(
+                  viewportHeight: math.max(0, room.maxHeight - 12),
+                  controlsHeight: QrHelpPlayback.extentFor(
+                    context,
+                    math.max(1, room.maxWidth - 48),
+                  ),
+                  qr: qr ?? const SizedBox.shrink(),
+                  details: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (timed && roomy) const SizedBox(height: 8),
+                      if (timed)
+                        Center(
+                          child: _AccountQrTimeLeft(controller: controller),
                         ),
-                        if (kSignerNetwork != 'mainnet')
+                      SizedBox(height: timed && !roomy ? 4 : 8),
+                      GroupCard(
+                        key: const ValueKey('account-share-metadata'),
+                        dividerIndent: 18,
+                        children: [
+                          DetailRow(
+                            label: ScreenCopy.walletLabel,
+                            value: walletName,
+                            verticalPadding: rowPadding,
+                          ),
                           DetailRow(
                             label: ScreenCopy.networkLabel,
                             value: signerNetworkState.signerNetworkLabel,
-                            verticalPadding: 8,
+                            verticalPadding: rowPadding,
                             valueColor: kSignerNetwork == 'testnet'
                                 ? context.colors.warnInk
                                 : null,
                           ),
-                        if (birthdate != null)
-                          DetailRow(
-                            key: const ValueKey('account-birthdate'),
-                            label: 'Start date to pick',
-                            value: birthdate,
-                            verticalPadding: 8,
-                          )
-                        else if (!hidden)
-                          Padding(
-                            key: const ValueKey('account-wallet-start'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                            child: _WalletStartLine(
-                              metadata: controller.accountStartMetadata,
-                              height: display.walletStartHeight,
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (hidden) ...[
-                      const SizedBox(height: 14),
-                      BalancedText(
-                        ScreenCopy.pickWalletStartOnVizor,
-                        textAlign: TextAlign.center,
-                        style: context.type.callout.copyWith(
-                          color: context.secondaryText,
+                        ],
+                      ),
+                      SizedBox(height: roomy ? 12 : 6),
+                      Semantics(
+                        liveRegion: true,
+                        child: const BadgeNote(
+                          mark: WarnMark(),
+                          text: ScreenCopy.accountQrAccessCaution,
                         ),
                       ),
                     ],
-                    const SizedBox(height: 12),
-                    Semantics(
-                      liveRegion: true,
-                      child: const BadgeNote(
-                        mark: WarnMark(),
-                        text: ScreenCopy.accountQrAccessCaution,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
           actions: [
             foundation.VaultButton(
@@ -254,20 +226,6 @@ class _AccountScreenState extends State<AccountScreen> {
       ),
     );
   }
-}
-
-String? _birthdateMonth(BuildContext context, VaultSetupMetadata? metadata) {
-  if (kSignerNetwork != 'mainnet' ||
-      metadata == null ||
-      metadata.origin == VaultSetupOrigin.restored) {
-    return null;
-  }
-  if (metadata.startKind == VaultWalletStartKind.month) {
-    return _setupMonth(context, metadata, chosen: true);
-  }
-  return metadata.origin == VaultSetupOrigin.created
-      ? _setupMonth(context, metadata)
-      : null;
 }
 
 /// Measures the real metadata/note first so density changes cannot move the
@@ -413,97 +371,4 @@ class _AccountQrTimeLeftState extends State<_AccountQrTimeLeft>
   @override
   Widget build(BuildContext context) =>
       QrTimeLeftPill(remaining: widget.controller.accountDisplayRemaining);
-}
-
-String? _setupMonth(
-  BuildContext context,
-  VaultSetupMetadata? metadata, {
-  bool chosen = false,
-}) {
-  final month = chosen ? metadata?.chosenMonth : metadata?.month;
-  return month == null
-      ? null
-      : MaterialLocalizations.of(context)
-            .formatMonthYear(DateTime.parse('$month-01'));
-}
-
-class _WalletStartLine extends StatelessWidget {
-  const _WalletStartLine({required this.metadata, required this.height});
-  final VaultSetupMetadata? metadata;
-  final int? height;
-
-  @override
-  Widget build(BuildContext context) {
-    final selectedMonth = _setupMonth(
-      context,
-      metadata,
-      chosen: metadata?.startKind == VaultWalletStartKind.month,
-    );
-    final month = height != null
-        ? selectedMonth
-        : _setupMonth(context, metadata);
-    final importedDate =
-        metadata?.origin == VaultSetupOrigin.restored &&
-        metadata?.startKind != VaultWalletStartKind.height;
-    final summary = importedDate
-        ? 'Pick when you first created this vault.'
-        : height != null
-        ? month != null &&
-                  (metadata?.origin == VaultSetupOrigin.created ||
-                      metadata?.startKind == VaultWalletStartKind.month)
-              ? ScreenCopy.createdWalletStartSummary(month)
-              : ScreenCopy.walletStartHeightSummary(height!)
-        : switch (metadata?.origin) {
-            VaultSetupOrigin.created when month != null =>
-              ScreenCopy.createdWalletStartSummary(month),
-            VaultSetupOrigin.restored when month != null =>
-              ScreenCopy.restoredWalletStartSummary(month),
-            _ => ScreenCopy.unknownWalletStartSummary,
-          };
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (!importedDate) ...[
-              VaultIcon(
-                VaultGlyph.clock,
-                size: 16,
-                color: context.secondaryText,
-              ),
-              const SizedBox(width: 6),
-            ],
-            Flexible(
-              child: Text(
-                summary,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontSize: 16,
-                  height: 22 / 16,
-                  color: context.secondaryText,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (height != null &&
-            month != null &&
-            (metadata?.origin == VaultSetupOrigin.created ||
-                metadata?.startKind == VaultWalletStartKind.month)) ...[
-          const SizedBox(height: 4),
-          Text(
-            ScreenCopy.sharedWalletStartHeight(height!),
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              fontSize: 16,
-              height: 22 / 16,
-              color: context.secondaryText,
-            ),
-          ),
-        ],
-      ],
-    );
-  }
 }

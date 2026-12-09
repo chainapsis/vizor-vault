@@ -80,6 +80,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var unlockCaptureCreating = false
     private var unlockCapturePIN = false
     private var credentialChangeRed = false
+    private var phoneFeedbackMethod: String? = null
+    private var phoneFeedbackRun = ""
     private var entryWaitingCapture = false
     private var randomPersonaCapture = false
     private var malformedPasswordExpectedEnabled: Boolean? = null
@@ -150,6 +152,11 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(lane != "native-setup-design") { "Native recovery input catalog is retired; use restore-entry" }
         if (lane == "vault-unlock-capture") {
+            phoneFeedbackMethod = arguments.getString("phoneFeedbackMethod")?.also {
+                check(it in setOf("pin", "password"))
+                phoneFeedbackRun = checkNotNull(arguments.getString("phoneFeedbackRun"))
+                check(phoneFeedbackRun.matches(Regex("[a-f0-9]{64}")))
+            }
             unlockCaptureAppearance = checkNotNull(SystemAppearance.parse(arguments.getString("appearance")))
             unlockCaptureCreating = arguments.getString("setup") == "create"
             unlockCapturePIN = arguments.getString("credential") == "pin"
@@ -158,7 +165,9 @@ class RecoveryInstrumentation : Instrumentation() {
             entryWaitingCapture = item3 == "true"
             credentialChangeRed = arguments.getString("credentialChangeRed") == "true"
             check(!credentialChangeRed || (entryWaitingCapture && unlockCapturePIN))
-            check(!unlockCapturePIN || unlockCaptureCreating || entryWaitingCapture)
+            check(!unlockCapturePIN || unlockCaptureCreating || entryWaitingCapture || phoneFeedbackMethod == "pin")
+            check(phoneFeedbackMethod == null || (!unlockCaptureCreating && !entryWaitingCapture &&
+                unlockCapturePIN == (phoneFeedbackMethod == "pin")))
             check(!entryWaitingCapture || !unlockCaptureCreating)
             randomPersonaCapture = arguments.getString("randomPersona") == "true"
             check(!randomPersonaCapture || (!unlockCaptureCreating && !unlockCapturePIN))
@@ -384,7 +393,11 @@ class RecoveryInstrumentation : Instrumentation() {
             unlockCaptureAppearance?.let { appearance ->
                 runVaultUnlockCapture(appearance, unlockCaptureCreating, unlockCapturePIN,
                     malformedPasswordExpectedEnabled, report,
-                    afterPublicRestore = if (credentialChangeRed) { owned -> runCredentialChangeRed(owned) } else null)
+                    afterPublicRestore = when {
+                        phoneFeedbackMethod != null -> { owned -> runPhoneFeedbackCredential(owned, report) }
+                        credentialChangeRed -> { owned -> runCredentialChangeRed(owned) }
+                        else -> null
+                    })
                 finish(Activity.RESULT_OK, report)
                 return
             }
@@ -7957,7 +7970,6 @@ class RecoveryInstrumentation : Instrumentation() {
                     "restore-entry", "restore-checksum-error", "restore-all-entered", "privacy-cover")) return
             if (polishNativeFollowup && !polishReleased2075 && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-confirm-done", "create-save", "create-protecting", "passphrase-space",
                     "restore-entry", "restore-checksum-error", "restore-all-entered", "restore-protecting",
-                    "restore-wallet-start-none", "restore-wallet-start-month", "restore-wallet-start-back-review", "restore-wallet-start-height",
                     "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
                     "remove-native-pending", "passphrase-empty-error", "privacy-cover")) return
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "recovery-words")) return
@@ -8400,6 +8412,67 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     /** The moved Flutter pages use the real restored selection, without editing or account disclosure. */
+    /** Capture only a newly restored, exclusively public fixture. This callback
+     * never submits credential input or requests phrase/account disclosure. */
+    private fun runPhoneFeedbackCredential(activity: E2EMainActivity, report: Bundle) {
+        check(activity.packageName == "com.keplr.vizor.vault.e2e" && activity.multiWalletStoreMode &&
+            !activity.actualSystemStoreMode &&
+            activity.intent.getStringExtra("vaultE2ERootNamespace")?.startsWith("public-presentation-") == true)
+        val method = checkNotNull(phoneFeedbackMethod)
+        val directory = java.io.File(activity.filesDir, "phone-feedback/$phoneFeedbackRun").apply { mkdirs() }
+        val window = activity.window
+        val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        fun signal(phase: String) {
+            val value = JSONObject().put("phase", phase).put("method", method)
+                .put("uptimeMs", SystemClock.uptimeMillis()).put("publicFixtureOnly", true)
+            val temporary = java.io.File(directory, "$phase.tmp")
+            temporary.writeText(value.toString())
+            check(temporary.renameTo(java.io.File(directory, "$phase.json")))
+        }
+        fun waitFor(name: String) {
+            val end = SystemClock.uptimeMillis() + 60_000
+            while (!java.io.File(directory, "$name.json").isFile && SystemClock.uptimeMillis() < end) {
+                SystemClock.sleep(25)
+            }
+            check(java.io.File(directory, "$name.json").isFile)
+        }
+        openFlutterSettings()
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        scrollFlutterToTop()
+        val session = mainNowResult { WalletPresentation.read().session }
+        check(!CredentialUi(this).isVisible() && !WordDisplayUi(this).isVisible())
+        // Unlike the general gallery, this test owns a fresh namespace whose
+        // wallet and credential were both created from checked-in public data.
+        // No input action is admitted between arming and restoring protection.
+        mainNow {
+            check(window.attributes.flags and secure != 0)
+            window.clearFlags(secure)
+        }
+        try {
+            signal("ready")
+            waitFor("go")
+            check(mainNowResult { WalletPresentation.read().session == session })
+            signal("credential-entry-start")
+            clickFlutter(FlutterControlId.PHRASE_ENTRY)
+            CredentialUi(this).awaitPrompt(if (method == "pin") "Enter your PIN" else "Enter your password")
+            check(if (method == "pin") CredentialUi(this).isPin() else CredentialUi(this).isPassword())
+            signal("credential-ready")
+            waitFor("captured-credential")
+            signal("credential-cancel-start")
+            CredentialUi(this).cancel()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            check(!CredentialUi(this).isVisible() && !WordDisplayUi(this).isVisible())
+            check(mainNowResult { WalletPresentation.read().session == session })
+            signal("settings-returned")
+            waitFor("stopped")
+        } finally {
+            mainNow { window.addFlags(secure); check(window.attributes.flags and secure != 0) }
+        }
+        report.putBoolean("publicFixtureOnly", true)
+        report.putBoolean("credentialInputSubmitted", false)
+        report.putBoolean("flagSecureRestored", true)
+    }
+
     private fun capturePublicPresentationCatalog(
         activity: E2EMainActivity, profile: String, ids: Set<String>, report: Bundle,
     ) {

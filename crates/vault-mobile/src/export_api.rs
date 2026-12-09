@@ -219,8 +219,6 @@ fn prepare_disclosure(
             let message = ZeroizingExportMessage(Message::AccountExport(
                 identity
                     .account_export()
-                    .map_err(|_| VaultNativeStatus::BindingMismatch)?
-                    .with_wallet_start_height(viewing.wallet_start_height())
                     .map_err(|_| VaultNativeStatus::BindingMismatch)?,
             ));
             message
@@ -412,11 +410,10 @@ mod tests {
             .unwrap()
     }
 
-    fn select_wallet_start_with_material(
+    fn select_vault(
         material: VaultMaterial,
         origin: vault_store::multi_wallet::SetupOrigin,
         month: Option<&str>,
-        start: vault_store::multi_wallet::WalletStart,
     ) {
         use crate::viewing_api::wallet_selection as selection;
         use vault_store::multi_wallet::*;
@@ -429,7 +426,6 @@ mod tests {
         let mut budget = AttemptBudget::fresh(root.store_id(), clock);
         let mut plain = WalletPlaintext::from_material(material, "Public fixture", 0).unwrap();
         plain.set_setup(origin, month).unwrap();
-        plain.set_wallet_start(start).unwrap();
         let pin = Passcode::from_digits(b"123456").unwrap();
         let reserved = budget.begin(AttemptKind::Duplicate, clock, &root).unwrap();
         let persisted = reserved.checkpoint().to_vec();
@@ -451,58 +447,28 @@ mod tests {
         );
     }
 
-    fn select_wallet_start(
-        origin: vault_store::multi_wallet::SetupOrigin,
-        month: Option<&str>,
-        start: vault_store::multi_wallet::WalletStart,
-    ) {
-        select_wallet_start_with_material(material(102), origin, month, start);
+    fn select_restored(material: VaultMaterial) {
+        use vault_store::multi_wallet::SetupOrigin;
+        select_vault(material, SetupOrigin::Restored, Some("2026-11"));
     }
 
     #[test]
-    fn selected_wallet_start_is_bound_to_the_actual_account_receipt() {
-        use vault_store::multi_wallet::{SetupOrigin::*, WalletStart};
+    fn the_account_says_nothing_about_when_the_vault_was_set_up() {
+        use vault_store::multi_wallet::SetupOrigin::*;
         let _guard = crate::global_c_abi_test_guard();
-        for (origin, month, start, expected) in [
-            (Created, Some("2026-11"), WalletStart::None, Some(3493200)),
-            (
-                Restored,
-                Some("2026-11"),
-                WalletStart::Month(202205),
-                Some(1643200),
-            ),
-            (
-                Restored,
-                Some("2026-11"),
-                WalletStart::Height(419200),
-                Some(419200),
-            ),
-            (Restored, Some("2026-11"), WalletStart::None, None),
-            (Unknown, None, WalletStart::None, None),
+        let expected = Message::AccountExport(material(102).account_export().unwrap())
+            .encode()
+            .unwrap();
+        for (origin, month) in [
+            (Created, Some("2026-11")),
+            (Restored, Some("2026-11")),
+            (Unknown, None),
         ] {
-            select_wallet_start(origin, month, start);
-            let Message::AccountExport(base) = decode(ACCOUNT_EXPORT_KIND) else {
-                panic!("account")
-            };
-            assert_eq!(base.wallet_start_height, expected);
-            let bytes = Message::AccountExport(base).encode().unwrap();
-            let display = crate::display::account_display(&hex::encode(&bytes)).unwrap();
-            let receipt: serde_json::Value = serde_json::from_slice(&display).unwrap();
-            assert_eq!(receipt["walletStartHeight"], serde_json::json!(expected));
-            assert_eq!(receipt["protocolVersion"], 2);
-            assert_eq!(receipt["frames"].as_array().unwrap().len(), 2);
-            assert_eq!(receipt["coarserFrames"][0].as_array().unwrap().len(), 4);
-            assert_eq!(receipt["coarserFrames"][1].as_array().unwrap().len(), 8);
-            let payload = material(102).protected_payload().unwrap();
-            open_hidden(
-                payload.as_slice(),
-                b"public hidden fixture",
-                b"public hidden fixture",
+            select_vault(material(102), origin, month);
+            assert_eq!(
+                copied(export_for_test(ACCOUNT_EXPORT_KIND)).as_slice(),
+                expected
             );
-            let Message::AccountExport(hidden) = decode(ACCOUNT_EXPORT_KIND) else {
-                panic!("account")
-            };
-            assert_eq!(hidden.wallet_start_height, None);
             assert_eq!(
                 crate::viewing_api::wallet_selection::lock(),
                 VaultNativeStatus::Ok
@@ -511,18 +477,16 @@ mod tests {
     }
 
     #[test]
-    fn wallet_start_never_leaks_to_testnet_hidden_or_a_retired_selection() {
+    fn account_exports_omit_start_height_on_testnet_and_hidden_vaults() {
         use crate::viewing_api::wallet_selection as selection;
-        use vault_store::multi_wallet::{SetupOrigin::*, WalletStart};
+        use vault_store::multi_wallet::SetupOrigin::*;
         let _guard = crate::global_c_abi_test_guard();
-        for (origin, month, start) in [
-            (Created, Some("2026-11"), WalletStart::None),
-            (Restored, Some("2026-11"), WalletStart::Month(202205)),
-            (Restored, Some("2026-11"), WalletStart::Height(u32::MAX)),
-            (Restored, Some("2026-11"), WalletStart::None),
-            (Unknown, None, WalletStart::None),
+        for (origin, month) in [
+            (Created, Some("2026-11")),
+            (Restored, Some("2026-11")),
+            (Unknown, None),
         ] {
-            select_wallet_start(origin, month, start);
+            select_vault(material(102), origin, month);
             let payload = material(102).protected_payload().unwrap();
             if selected_network() != NetworkId::Testnet {
                 let generation = [1u8; 32];
@@ -552,9 +516,12 @@ mod tests {
             let Message::AccountExport(account) = decode(1) else {
                 panic!("account")
             };
-            assert_eq!(account.wallet_start_height, None);
-            let session = selection::session().unwrap();
-            assert_eq!(selection::wallet_start_preview(&session).unwrap(), None);
+            let display = crate::display::account_display(&hex::encode(
+                Message::AccountExport(account).encode().unwrap(),
+            ))
+            .unwrap();
+            let receipt: serde_json::Value = serde_json::from_slice(&display).unwrap();
+            assert!(receipt.get("walletStartHeight").is_none());
             // Product custody remains a Mainnet record after selecting Testnet.
             let mut words = [0u16; vault_store::native_vault::WORD_COUNT];
             words[23] = 102;
@@ -572,21 +539,20 @@ mod tests {
             let Message::AccountExport(account) = decode(1) else {
                 panic!("hidden")
             };
-            assert_eq!(account.wallet_start_height, None);
-            assert!(selection::wallet_start_preview(&session).is_err());
+            let display = crate::display::account_display(&hex::encode(
+                Message::AccountExport(account).encode().unwrap(),
+            ))
+            .unwrap();
+            let receipt: serde_json::Value = serde_json::from_slice(&display).unwrap();
+            assert!(receipt.get("walletStartHeight").is_none());
             assert_eq!(selection::lock(), VaultNativeStatus::Ok);
         }
     }
 
     #[test]
-    fn captured_wallet_start_does_not_survive_selection_retirement() {
-        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
+    fn an_export_lease_does_not_survive_lock() {
         let _guard = crate::global_c_abi_test_guard();
-        select_wallet_start(
-            SetupOrigin::Restored,
-            Some("2026-11"),
-            WalletStart::Height(419200),
-        );
+        select_restored(material(102));
         let intent = [0x71; 32];
         // SAFETY: This immutable public intent remains readable for the call.
         let started = unsafe { vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
@@ -601,41 +567,23 @@ mod tests {
     }
 
     #[test]
-    fn wallet_switch_without_lock_uses_only_the_new_wallet_start() {
-        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
+    fn wallet_switch_without_lock_exports_only_the_new_wallet() {
         let _guard = crate::global_c_abi_test_guard();
-        select_wallet_start(
-            SetupOrigin::Restored,
-            Some("2026-11"),
-            WalletStart::Height(419200),
-        );
+        select_restored(material(102));
         let Message::AccountExport(first) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("first account")
         };
-        assert_eq!(first.wallet_start_height, Some(419200));
-
-        select_wallet_start_with_material(
-            generated_material(),
-            SetupOrigin::Restored,
-            Some("2026-11"),
-            WalletStart::Month(202205),
-        );
+        select_restored(generated_material());
         let Message::AccountExport(second) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("second account")
         };
         assert_ne!(second.account_commitment, first.account_commitment);
-        assert_eq!(second.wallet_start_height, Some(1643200));
     }
 
     #[test]
     fn export_lease_blocks_hidden_open_and_restores_the_same_base_after_close() {
-        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
-        select_wallet_start(
-            SetupOrigin::Restored,
-            Some("2026-11"),
-            WalletStart::Height(419200),
-        );
+        select_restored(material(102));
         let intent = [0x72; EXPORT_INTENT_BYTES];
         // SAFETY: This immutable public intent remains readable for the call.
         let started = unsafe {
@@ -652,7 +600,6 @@ mod tests {
         else {
             panic!("base account")
         };
-        assert_eq!(base.wallet_start_height, Some(419200));
 
         // The pending open was not admitted while export owned the base. Once
         // it drains, exercise a real hidden open/close and reject lease reuse.
@@ -661,7 +608,7 @@ mod tests {
         let Message::AccountExport(hidden) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("hidden account")
         };
-        assert_eq!(hidden.wallet_start_height, None);
+        assert_ne!(hidden.account_commitment, base.account_commitment);
         let late = vault_custody_export_finish(started.lease);
         assert_ne!(late.status, VaultNativeStatus::Ok);
         assert!(late.response.data.is_null());
@@ -674,40 +621,13 @@ mod tests {
         let Message::AccountExport(restored_base) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("restored base account")
         };
-        assert_eq!(restored_base.wallet_start_height, Some(419200));
-    }
-
-    #[test]
-    fn wallet_start_height_is_omitted_for_an_injected_identity_mismatch() {
-        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
-        let _guard = crate::global_c_abi_test_guard();
-        select_wallet_start(
-            SetupOrigin::Restored,
-            Some("2026-11"),
-            WalletStart::Height(419200),
-        );
-        let foreign_identity = std::sync::Arc::new(
-            generated_material()
-                .into_process_viewing_identity()
-                .unwrap(),
-        );
-        crate::viewing_api::inject_wallet_identity_for_test(foreign_identity);
-
-        let Message::AccountExport(account) = decode(ACCOUNT_EXPORT_KIND) else {
-            panic!("account")
-        };
-        assert_eq!(account.wallet_start_height, None);
+        assert_eq!(restored_base, base);
     }
 
     #[test]
     fn selected_wallet_rejects_a_foreign_legacy_viewing_install() {
-        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
-        select_wallet_start(
-            SetupOrigin::Restored,
-            Some("2026-11"),
-            WalletStart::Height(419200),
-        );
+        select_restored(material(102));
         let foreign = generated_material().protected_payload().unwrap();
         let install = vault_viewing_install_begin();
         assert_eq!(install.status, VaultNativeStatus::Ok);
@@ -796,13 +716,12 @@ mod tests {
     #[test]
     fn receive_disclosure_uses_the_selected_viewing_context_and_plain_qr() {
         let _guard = crate::global_c_abi_test_guard();
-        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let network = selected_network();
         assert_ne!(
             export_for_test(RECEIVE_ADDRESS_EXPORT_KIND).status,
             VaultNativeStatus::Ok
         );
-        select_wallet_start(SetupOrigin::Restored, None, WalletStart::None);
+        select_restored(material(102));
         let selected = viewing_api::snapshot().unwrap();
         let account = selected.identity.signing_account().account_context();
         let mut addresses = Vec::new();

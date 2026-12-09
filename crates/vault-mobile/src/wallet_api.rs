@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, AttemptReservation, Clock, CommittedDocument, MultiWalletError,
     Passcode, PasscodeChange, PendingWrite, PreparedAddition, RootRecord, SelectedWallet,
-    SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, WalletStart,
+    SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, is_setup_month,
 };
 use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletAction};
 
@@ -1138,9 +1138,8 @@ fn finish_addition(
         let (name, avatar) = random_vault_presentation()?;
         let mut plaintext = WalletPlaintext::from_material(material, &name, avatar)?;
         if !f[7].is_empty() {
-            let (origin, month, start) = setup_metadata(f[7])?;
+            let (origin, month) = setup_metadata(f[7])?;
             plaintext.set_setup(origin, Some(month))?;
-            plaintext.set_wallet_start(start)?;
         }
         if let Some(token) = draft {
             crate::vault_api::wallet_storage_is_current(token)
@@ -1332,8 +1331,8 @@ fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     result
 }
 
-fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str, WalletStart), MultiWalletError> {
-    if bytes.len() != 13 {
+fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str), MultiWalletError> {
+    if bytes.len() != 8 {
         return Err(MultiWalletError::InvalidDocument);
     }
     let origin = match bytes[0] {
@@ -1341,13 +1340,11 @@ fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str, WalletStart), Mult
         2 => SetupOrigin::Restored,
         _ => return Err(MultiWalletError::InvalidDocument),
     };
-    let month = std::str::from_utf8(&bytes[1..8]).map_err(|_| MultiWalletError::InvalidDocument)?;
-    let start = WalletStart::from_parts(
-        bytes[8],
-        u32::from_be_bytes(bytes[9..13].try_into().expect("fixed setup value")),
-    )?;
-    start.validate_for(origin, Some(month))?;
-    Ok((origin, month, start))
+    let month = std::str::from_utf8(&bytes[1..])
+        .ok()
+        .filter(|month| is_setup_month(month))
+        .ok_or(MultiWalletError::InvalidDocument)?;
+    Ok((origin, month))
 }
 
 fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
@@ -1384,24 +1381,6 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             let summary = selection::selected_wallet_summary(f[6])?;
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &summary))
-        }
-        19 => {
-            if f[6].len() != 8
-                || f.iter()
-                    .enumerate()
-                    .any(|(index, field)| index != 6 && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let height = selection::wallet_start_preview(f[6])?.map(u32::to_be_bytes);
-            Ok(response(
-                OK,
-                0,
-                EMPTY_TOKEN,
-                &[],
-                &[],
-                height.as_ref().map_or(&[], |bytes| bytes.as_slice()),
-            ))
         }
         0 => {
             let root = RootRecord::generate()?;
@@ -1493,7 +1472,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 .try_into()
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             let token = crate::VaultNativeToken { bytes };
-            let (origin, _, _) = setup_metadata(f[7])?;
+            let (origin, _) = setup_metadata(f[7])?;
             let restored = origin == SetupOrigin::Restored;
             let payload = crate::vault_api::prepare_wallet_storage(token, restored, f[3])
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
@@ -1712,7 +1691,7 @@ mod tests {
             .unwrap()
     }
     fn presentation_name_avatar(bytes: &[u8]) -> (String, u8) {
-        assert_eq!(bytes.len(), 154);
+        assert_eq!(bytes.len(), 149);
         let name_len = usize::from(u16::from_be_bytes(bytes[..2].try_into().unwrap()));
         let name = std::str::from_utf8(&bytes[2..2 + name_len])
             .unwrap()
@@ -1757,26 +1736,27 @@ mod tests {
     }
 
     #[test]
-    fn wallet_start_addition_metadata_has_no_old_length_fallback() {
+    fn addition_metadata_is_an_origin_and_a_month() {
         for bytes in [
             &[][..],
             &[2],
-            b"\x022026-11",
-            b"\x022026-11\x00\x00\x00\x00",
-            b"\x022026-11\x00\x00\x00\x00\x00\x00",
-            b"\x022026-11\x01\x00\x03\x17\x74", // Month202612 exceeds setup202611.
-            b"\x012026-11\x02\x00\x06\x65\x80", // Created cannot set an explicit start.
+            b"\x022026-1",
+            b"\x022026-11\x00",
+            b"\x022026-11\x00\x00\x00\x00\x00",
+            b"\x002026-11",
+            b"\x032026-11",
+            b"\x022026-13",
+            b"\x020000-11",
         ] {
             assert!(setup_metadata(bytes).is_err());
         }
-        let (origin, month, start) = setup_metadata(b"\x022026-11\x02\xff\xff\xff\xff").unwrap();
+        let (origin, month) = setup_metadata(b"\x022026-11").unwrap();
         assert!(origin == SetupOrigin::Restored);
         assert_eq!(month, "2026-11");
-        assert!(start == WalletStart::Height(u32::MAX));
     }
 
     #[test]
-    fn created_draft_command_14_accepts_exact_13_byte_metadata() {
+    fn created_draft_command_14_accepts_exact_8_byte_metadata() {
         let _serial = crate::global_c_abi_test_guard();
         call(6, [&[]; 8]);
         crate::vault_api::reset_draft();
@@ -1839,8 +1819,8 @@ mod tests {
             ],
         );
         assert_eq!(authorized.code, OK);
-        let metadata = b"\x012026-11\x00\x00\x00\x00\x00";
-        assert_eq!(metadata.len(), 13);
+        let metadata = b"\x012026-11";
+        assert_eq!(metadata.len(), 8);
         let staged = call(
             14,
             [
@@ -1870,17 +1850,17 @@ mod tests {
         );
         assert_eq!(done.code, OK);
         let presentation = call(11, [&[]; 8]).extra;
-        assert_eq!(presentation.len(), 154);
+        assert_eq!(presentation.len(), 149);
         assert_generated_presentation(&presentation);
         assert_eq!(presentation[132], SetupOrigin::Created as u8);
         assert_eq!(&presentation[133..141], b"\x012026-11");
-        assert_eq!(&presentation[141..146], &[0; 5]);
-        let preview = call(
-            19,
-            [&[], &[], &[], &[], &[], &[], &presentation[146..154], &[]],
+        let session = &presentation[141..];
+        assert_eq!(session, call(15, [&[]; 8]).extra.as_slice());
+        // Formerly the wallet-start height.
+        assert_eq!(
+            call(19, [&[], &[], &[], &[], &[], &[], session, &[]]).code,
+            INVALID
         );
-        assert_eq!(preview.code, OK);
-        assert_eq!(preview.extra.as_slice(), 3493200u32.to_be_bytes());
         call(6, [&[]; 8]);
     }
 
@@ -3770,7 +3750,7 @@ mod tests {
                     &draft.lease.bytes,
                     &[],
                     &authorized.token,
-                    b"\x022026-11\x02\x00\x06\x65\x80",
+                    b"\x022026-11",
                 ],
             );
             assert_eq!(staged.code, PENDING);
@@ -3829,26 +3809,11 @@ mod tests {
                 assert_eq!(done.code, OK);
                 let presentation = call(11, [&[]; 8]);
                 assert_eq!(presentation.code, OK);
-                assert_eq!(presentation.extra.len(), 154);
-                assert_eq!(&presentation.extra[141..146], b"\x02\x00\x06\x65\x80");
+                assert_eq!(presentation.extra.len(), 149);
+                assert_eq!(&presentation.extra[132..141], b"\x02\x012026-11");
                 assert_eq!(
-                    &presentation.extra[146..154],
+                    &presentation.extra[141..],
                     call(15, [&[]; 8]).extra.as_slice()
-                );
-                let session = call(15, [&[]; 8]).extra;
-                let preview = call(19, [&[], &[], &[], &[], &[], &[], &session, &[]]);
-                assert_eq!(preview.code, OK);
-                assert_eq!(preview.extra.as_slice(), 419200u32.to_be_bytes());
-                assert!(preview.doc.is_empty() && preview.counter.is_empty());
-                let mut stale = session.clone();
-                stale[0] ^= 1;
-                assert_eq!(
-                    call(19, [&[], &[], &[], &[], &[], &[], &stale, &[]]).code,
-                    STALE
-                );
-                assert_eq!(
-                    call(19, [&[1], &[], &[], &[], &[], &[], &session, &[]]).code,
-                    INVALID
                 );
                 let words = crate::vault_custody_words(draft.lease);
                 assert_ne!(
@@ -5328,7 +5293,7 @@ mod tests {
                 bytes,
                 &[],
                 &checked.token,
-                b"\x022026-11\x00\x00\x00\x00\x00",
+                b"\x022026-11",
             ],
         );
         unsafe {
@@ -5485,7 +5450,7 @@ mod tests {
         assert_eq!(done.code, OK);
         let old = call(15, [&[]; 8]).extra;
         assert_eq!(old.len(), 8);
-        assert_eq!(&call(11, [&[]; 8]).extra[146..], old.as_slice());
+        assert_eq!(&call(11, [&[]; 8]).extra[141..], old.as_slice());
         call(6, [&[]; 8]);
         let (_, done) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
         assert_eq!(done.code, OK);

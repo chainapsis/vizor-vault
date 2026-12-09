@@ -596,29 +596,6 @@ class SharedScanViewport extends StatelessWidget {
                 ),
               ),
             ),
-            if (!fullScreen &&
-                (completionVisual?.verifyingOverlay == true ||
-                    (completionVisual == null && verifying)))
-              Positioned.fromRect(
-                rect: window,
-                child: Center(
-                  child: SizedBox.square(
-                    key: const ValueKey('shared-scan-verifying-indicator'),
-                    dimension: completionVisual == null ? 36 : 32,
-                    child: VaultMotion.reduced(context)
-                        ? const VaultIcon(
-                            VaultGlyph.hourglass,
-                            size: 32,
-                            color: Colors.white,
-                          )
-                        : const CircularProgressIndicator(
-                            color: Colors.white,
-                            backgroundColor: Color(0x66FFFFFF),
-                            strokeWidth: 2,
-                          ),
-                  ),
-                ),
-              ),
             Positioned(
               top: statusTop,
               left: 24,
@@ -661,23 +638,6 @@ class SharedScanViewport extends StatelessWidget {
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  SizedBox.square(
-                                    key: const ValueKey(
-                                      'shared-scan-verifying-indicator',
-                                    ),
-                                    dimension: 16,
-                                    child: VaultMotion.reduced(context)
-                                        ? const VaultIcon(
-                                            VaultGlyph.hourglass,
-                                            size: 16,
-                                            color: Colors.white70,
-                                          )
-                                        : const CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white70,
-                                          ),
-                                  ),
-                                  const SizedBox(width: 10),
                                   Flexible(
                                     child: Text(
                                       addressViewfinder

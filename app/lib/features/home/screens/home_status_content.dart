@@ -235,26 +235,13 @@ class HomeStatusContent extends StatelessWidget {
                                     alignment: Alignment.centerRight,
                                     children: [
                                       VaultButton(
-                                        label: 'Scan request',
+                                        label: scanBusy
+                                            ? 'Preparing scanner…'
+                                            : 'Scan request',
                                         identifier:
                                             VaultSemanticIds.actionScanRequest,
                                         onPressed: onScan,
                                       ),
-                                      if (scanBusy)
-                                        const PositionedDirectional(
-                                          end: 12,
-                                          child: IgnorePointer(
-                                            child: SizedBox.square(
-                                              dimension: 16,
-                                              child: CircularProgressIndicator(
-                                                key: ValueKey(
-                                                  'home-scan-progress',
-                                                ),
-                                                strokeWidth: 2,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
                                     ],
                                   ),
                                 ),

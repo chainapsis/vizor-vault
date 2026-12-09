@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
@@ -13,6 +14,7 @@ import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
@@ -70,7 +72,7 @@ void main() {
     });
     controller = CredentialRouteController(native, contextFor: (_) => context);
   });
-  Future<void> mount(WidgetTester tester) async {
+  Future<void> mount(WidgetTester tester, {TargetPlatform? platform}) async {
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
@@ -79,7 +81,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(Brightness.light),
+        theme: buildAppTheme(Brightness.light, platform: platform),
         builder: (context, child) => VaultKeyboardToolbar(
           child: CredentialRoutePresenter(
             credentials: controller,
@@ -96,11 +98,15 @@ void main() {
     WidgetTester tester,
     Map<String, Object?> frame, {
     CredentialSigningHeader? signingHeader,
+    bool hiddenVault = false,
+    CredentialVaultLabel? vault,
   }) async {
     final flow = CredentialFlow.values.byName(frame['flow'] as String);
     final signing = frame['signing'] as Map?;
     context = CredentialContext(
       flow,
+      hiddenVault: hiddenVault,
+      vault: vault,
       signing:
           signingHeader ??
           (signing == null
@@ -126,6 +132,123 @@ void main() {
   }
 
   Future<void> activate(WidgetTester tester) => _paint(tester);
+
+  for (final (flow, purpose, copy) in [
+    ('account', 'authorize', "To show the hidden vault's account QR."),
+    (
+      'phrase',
+      'authorize',
+      'To show the secret passphrase for the hidden vault.',
+    ),
+    ('removal', 'delete', 'This removes the hidden vault from this phone.'),
+  ]) {
+    testWidgets('hidden $flow credential detail never names the base vault', (
+      tester,
+    ) async {
+      await mount(tester);
+      await present(
+        tester,
+        _frame(flow: flow, purpose: purpose),
+        hiddenVault: true,
+        vault: CredentialVaultLabel('Public base vault', 1),
+      );
+      expect(find.text(copy), findsOneWidget);
+      expect(find.textContaining('Public base vault'), findsNothing);
+      expect(find.textContaining('Vault 1'), findsNothing);
+    });
+  }
+
+  testWidgets('hidden account credential detail fits one iOS line at 375pt', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await mount(tester, platform: TargetPlatform.iOS);
+    await present(
+      tester,
+      _frame(flow: 'account', purpose: 'authorize'),
+      hiddenVault: true,
+      vault: CredentialVaultLabel('Public base vault', 1),
+    );
+    const detail = "To show the hidden vault's account QR.";
+    final paragraph = tester.renderObject<RenderParagraph>(find.text(detail));
+    final boxes = paragraph.getBoxesForSelection(
+      const TextSelection(baseOffset: 0, extentOffset: detail.length),
+    );
+    expect(boxes.map((box) => box.top).toSet(), hasLength(1));
+    expect(
+      tester.getRect(find.byType(VaultPinDots)).top,
+      greaterThan(tester.getRect(find.text(detail)).bottom),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'credential entry and return animate paint only, reduced $reduced',
+      (tester) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: reduced);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await mount(tester);
+        final navigator = tester.state(find.byType(Navigator));
+        await present(
+          tester,
+          _frame(flow: 'account', purpose: 'authorize', method: 'password'),
+        );
+        final entry = find
+            .ancestor(
+              of: find.byType(CredentialRouteForm),
+              matching: find.byType(FadeTransition),
+            )
+            .first;
+        expect(
+          tester.widget<FadeTransition>(entry).opacity.value,
+          reduced ? 1 : lessThan(1),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          tester.widget<FadeTransition>(entry).opacity.value,
+          greaterThan(0),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        final field = tester.widget<VaultSecretTextField>(
+          find.byType(VaultSecretTextField),
+        );
+        await tester.tap(find.byType(VaultSecretTextField));
+        await tester.pump();
+        tester.testTextInput.enterText('PublicFixture1!');
+        await tester.pump();
+        final cancellation = controller.perform(CredentialAction.cancel);
+        // Erasure precedes both the native cancellation and the return paint.
+        expect(field.controller.isEmpty, isTrue);
+        await cancellation;
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(find.byType(VaultSecretTextField), findsNothing);
+        expect(find.byType(CredentialRouteForm), findsNothing);
+        expect(tester.state(find.byType(Navigator)), same(navigator));
+        final exit = tester.widget<FadeTransition>(
+          find
+              .descendant(
+                of: find.byType(VaultBodyReveal),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        );
+        expect(exit.opacity.value, 1);
+        expect(
+          find.byType(CredentialMethodShape),
+          reduced ? findsNothing : findsOneWidget,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Underlying private route'), findsOneWidget);
+      },
+    );
+  }
 
   for (final signingCase in [
     (
@@ -563,9 +686,9 @@ void main() {
             } else {
               expect(
                 tester.getRect(title).top,
-                inInclusiveRange(restingTitleTop - 16, restingTitleTop - 8 * t),
+                inInclusiveRange(restingTitleTop - 16, restingTitleTop),
                 reason:
-                    'Paired forms can spend the remaining heading inset '
+                    'Paired forms spend only the missing heading inset '
                     'to preserve the field and rule spacing above the IME.',
               );
             }
@@ -582,7 +705,7 @@ void main() {
                 matching: find.byType(VaultButton),
               ),
             );
-            expect(rule.bottom, lessThanOrEqualTo(action.top - 12));
+            expect(rule.bottom, lessThanOrEqualTo(action.top - 4));
           }
           await announceKeyboardFrame(tester, startInset: 340, endInset: 0);
           for (final t in [.875, .5, .25, 0.0]) {
@@ -706,7 +829,8 @@ void main() {
               expect(rule.top, greaterThan(field.bottom));
               expect(
                 rule.bottom,
-                lessThanOrEqualTo(viewport.bottom - lowerClearance),
+                lessThanOrEqualTo(dock.top),
+                reason: 'Consume empty space down to the dock, whose action has 4pt top padding.',
               );
             }
             if (scenario == 'rising keyboard' ||
@@ -836,10 +960,9 @@ void main() {
             if (scale == 1 && target == 'confirmation') {
               expect(
                 tester.getRect(find.text('Both entries match')).bottom,
-                lessThanOrEqualTo(viewport.bottom - 4),
+                lessThanOrEqualTo(viewport.bottom),
                 reason:
-                    'The rule/footer clearance has a 4pt minimum; other '
-                    'fitting-group tests retain 12pt when room permits.',
+                    'Rules remain fully above the dock and its 4pt action gap.',
               );
             }
             expect(tester.testTextInput.hasAnyClients, isTrue);
@@ -852,7 +975,7 @@ void main() {
     }
 
     testWidgets(
-      '${platform.name} current password keeps its compact mark visible while IME is visible',
+      '${platform.name} current password keeps its full mark when gaps and top-bar room suffice',
       (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         tester.view
@@ -885,7 +1008,7 @@ void main() {
         await tester.pumpAndSettle();
         final logo = tester.getRect(mark);
         final title = tester.getRect(find.text('Enter your current password'));
-        expect(logo.height, 36);
+        expect(logo.height, 56);
         expect(title.top - logo.bottom, closeTo(12, .01));
         expect(actions, isEmpty);
         expect(submissions, isEmpty);
@@ -1000,6 +1123,7 @@ void main() {
           _frame(method: 'password', actions: const ['switchToPin']),
         );
         await activate(tester);
+        await tester.pump(const Duration(milliseconds: 320));
         final submit = find.descendant(
           of: find.byType(CredentialRouteForm),
           matching: find.byType(VaultButton),
