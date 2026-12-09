@@ -491,9 +491,11 @@ intent-bound one-use signing read grant remain mandatory.
 
 Biometrics are optional and OFF by default. Outside their Settings toggle they verify a separate per-vault
 challenge after the vault credential succeeds whenever that operation requires
-the second factor, on the same native operation and deadline. Cancellation,
-temporary lockout or provider error ends the operation without removing
-enrollment. Confirmed invalidation retires the second factor,
+the second factor, on the same native operation and deadline. During unlock,
+cancellation, temporary lockout and unavailable hardware return explicit retry
+guidance without automatic resubmission or retiring enrollment. Other protected
+actions end without removing enrollment or renewing their deadline. Confirmed
+invalidation retires the second factor and successful unlock reports that fact,
 allowing the already verified first factor to continue. Re-enrollment requires
 a successful OS prompt after the required vault credential in setup. Settings
 enrollment while that exact vault is open follows the exception below.
