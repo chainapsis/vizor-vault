@@ -127,13 +127,14 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-Roots, seeds, slot keys, entropy, derived keys, dictionary indices,
-passphrases/extra words, read grants and native setup tokens never cross Dart.
-Recovery words cross Dart only as individual display words under the
-recovery-word display and backup quiz exception below, and Dart never assembles
-a phrase string. Kotlin/Swift passes their secret bytes or opaque native
-sessions directly across the JNI/C ABI to Rust. PIN/app-password input and the
-recovery-word display/backup quiz have the limited Flutter exceptions below;
+Roots, seeds, slot keys, entropy, derived keys, read grants and native setup
+tokens never cross Dart. Recovery input has the bounded one-way dictionary-index
+exception below; extra-word input has its separate transient exception and is
+never returned from native. Recovery words cross Dart only as individual
+display words under the display/quiz exception; Dart never assembles a phrase
+string. Kotlin/Swift passes secret bytes or opaque native sessions directly
+across JNI/C ABI to Rust. PIN/app-password input, recovery-word input,
+recovery-word display/backup quiz and extra-word entry have the limited Flutter exceptions below;
 other Dart traffic remains opaque public handles, fixed statuses, non-secret
 review data and selected-vault display metadata.
 Entry and inventory responses expose no slot count, vault names, IDs or
@@ -271,6 +272,19 @@ on restart, independently of Dart progress. Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
 Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
 
+Back from revealed words, the quiz, confirmed backup, or a nonempty restore
+draft first asks whether to discard setup. Keeping it preserves the same owner
+and content; OS/capture/lifecycle retirement bypasses this prompt. Confirmed
+Back retires the local word/quiz surface before requesting exact native cleanup.
+Repeated cancellation joins one native receipt and does not republish the retired
+surface during widget disposal. Setup shows public Welcome immediately with
+its actions disabled through cleanup and any required inventory observation.
+After three seconds it offers public restart instructions; this timer does not close
+an owner, release the OS privacy cover, or grant another private action. A late
+authoritative receipt resumes the normal return. A failed or malformed cleanup
+receipt keeps custody blocked and opens recovery guidance without another read
+against the unconfirmed native storage owner.
+
 After implementation, cutover requires paired native/Flutter accessibility,
 capture and keyboard comparisons on the same public fixture, device/OS,
 viewport/scale/locale, IME/provider and tool/non-tool observer configuration:
@@ -283,12 +297,97 @@ autofill, learning and clipboard paths. Use the assigned physical iOS VoiceOver
 procedure and sanitized RAM-only observations, retaining no word image/audio/
 tree. Host tests do not establish this gate. No heap/owner-zero study is required.
 
-Recovery-word entry and passphrase/extra-word screens remain native. A
-same-condition accessibility comparison showed visible Flutter entry
-fields publishing typed text to accessibility-tool services where the native
-screens published none, and hiding the field from semantics removed its edit
-role. Moving an entry screen needs a Flutter input that exposes no typed value
-while staying editable.
+### Flutter recovery-word entry
+
+Recovery entry, its suggestions and indexed View entered editing sheet use Flutter.
+This input exception is separate from native-to-Dart word display. The public
+English BIP39 dictionary is fixed to the existing Rust dependency's ordered
+2,048 words. The transient owner holds at most 24 mutable dictionary indices and
+one lowercase ASCII prefix of at most eight characters. Never assemble a phrase
+string, serialize the owner, restore it, or add clipboard/undo/edit-history paths.
+
+Use the existing value-free `VaultSecretTextField` purpose button with a visibly
+clear prefix and excluded accessibility value. Block paste, selection and text
+actions; keep correction, suggestions and personalized learning disabled. The
+recovery field explicitly hides iOS keyboard accessories. Keep Flutter autofill
+disabled while applying the native recovery editor's `oneTimeCode` content type
+after the secure input is attached and before it becomes first responder. A
+retired, unfocused or replaced client must not show after that asynchronous OS
+setup. Do not enable an autofill configuration or group
+to obtain that native trait. This per-field policy excludes the app-password
+entry's existing keyboard accessory behavior. The suggestion buttons expose
+only their ordinal to accessibility, and entered-word
+cells expose only their position. Closing the sheet preserves an unfinished
+prefix; selecting a position erases that prefix and the selected word and tail,
+without prefilling an old word. The same-condition historical
+visible-Flutter-field experiment exposed typed text
+to Android accessibility-tool services. The purpose-button approach loses the
+native edit role; host semantics tests do not prove device/service behavior.
+The Android keyboard's microphone visibility must be checked with the actual
+provider because Flutter exposes no private IME option for the former native
+no-microphone hints. Do not claim dictation recording prevention on either OS.
+
+After the setup credential check, native publishes `restoreInput`. A fresh
+random input operation and 32-byte one-use capability bind the exact setup ID,
+generation and revision. `recoveryInput.submit` sends only 48 bytes of big-endian
+indices (each 0–2,047), once, through the existing 4 KiB secret channel. Native
+adopts synchronously before packet erasure and Rust checks the checksum and
+stores under the existing setup authorization, attempt budget and worker drain.
+Replies contain only fixed statuses and correlation metadata; no input returns
+from native. A checksum rejection consumes the capability and erases native
+indices; Start over creates an empty Dart owner and a fresh capability.
+
+Word 24 closes the keyboard on the same input page. Continue erases the Dart
+draft before awaiting native and keeps constant, inert page paint until the
+existing setup termination exchange settles. The existing app-wide privacy
+cover gates admission. New cover, inactivity, lock, cancellation, expiry or
+owner replacement retires input immediately and joins exact native cleanup.
+An iOS screenshot interrupts with generic wording: native cannot distinguish
+empty from partial Flutter input before submission. Do not add an input-progress
+RPC or per-route rendering acknowledgment to make that distinction.
+
+This approach leaves Dart/framework/IME memory residue that cannot be
+reliably zeroized. Erase every owned mutable index, token, submission and packet
+buffer on success, rejection and cancellation; reference retirement is not heap
+erasure. The extra-word entry exception is owned by its separate migration.
+
+### Flutter extra-word entry
+
+Flutter owns the hidden-vault entry page and its two transient, obscured fields.
+Use the value-excluded `VaultSecretTextField` input client. Its static purpose
+button activates editing; it deliberately exposes no native editable-text proxy
+or entered value. This changes the screen-reader field role and requires actual
+usability verification. It has no `EditableText`, undo history, restoration, autofill, clipboard actions,
+suggestions, personalized learning or handwriting. Input stays raw: do not trim,
+case-fold or normalize in Dart. Bound each field to 1024 well-formed UTF-16 units
+before retaining a platform edit and 256 raw UTF-8 bytes for submission. Active
+composition blocks submission. Rust retains NFKD comparison, its 1024-byte
+normalized bound, hidden-context selection, authentication and the shared
+attempt policy. Flutter cannot establish that an extra word is correct.
+
+Begin only after the existing global privacy cover is released. Bind each
+submission to the current native-issued 32-byte one-use capability and existing
+operation ID. Encode the pair once through the bounded secret channel. Clear
+and seal both editors synchronously before async work; wipe owned source,
+packet and native direct buffers on every exit. Keep the same page frame and
+disabled field shapes while checking, retaining only the two bounded UTF-16
+mask counts in the UI, never submitted text or counts in the route controller.
+Keep the counts behind the existing opaque cover during temporary inactivity
+(such as system authentication), so checking resumes with the same masks.
+Clear them on result, retry, cancellation, real background (`hidden`/`paused`)
+or exit. Typed values still retire immediately on inactivity or cover. A retry
+replaces only the field slots with fresh editors and a fresh
+capability. Privacy interruption, cancellation, Lock
+and disposal retire the editors/capability and request existing verified native
+cleanup. Ambiguous cleanup blocks further input and wallet actions.
+
+Typed text can remain in Dart memory until reused and cannot be reliably wiped.
+Engine/IME copies and codec internals cannot be reliably erased either.
+Zeroization claims apply only to explicitly owned mutable buffers. Accessibility value exclusion,
+keyboard configuration and global capture protection require actual platform
+verification. Host widget tests alone do not establish OS/IME/service behavior,
+screen-reader usability or physical-device custody acceptance. Public-fixture
+input is kept outside recordings and retained accessibility observations.
 
 ## Authorization and shared attempt budget
 
@@ -449,22 +548,43 @@ inventory alone grants no setup authority. Empty storage retains ordinary
 Create/Restore. No setup token crosses Dart.
 
 Before recovery claims that ticket, Back from preparation returns to Welcome
-within the same locked addition session. After a claimed recovery is explicitly
-cancelled and exact cleanup succeeds, show a public Welcome while the source
-vault stays locked. This page retains no native claim or retry authority; Back,
-Create or Import requires ordinary fresh credential entry. Failed or uncertain
-cleanup cannot publish this page and remains blocked.
-An explicit Create or Import may retain only that public mode and the local
-wallet epoch through fresh entry. After native `opened` proof, check capacity
-and perform a new native addition transfer before entering the chosen setup
-flow. Do not publish Home or reuse the cancelled claim. Failed/cancelled entry,
-unavailable context, actual background, selection retirement or the existing
-entry-presentation expiry discards the mode. A transferred result arriving after
-expiry or interruption must drain and revoke under its current owner.
-Only this successor reuses explicit Lock's `publicFramePainted` hint to retain
-the already-cleared, callback-free credential paint. The hint grants no native
-authority and cannot release an existing OS, capture, background or fault cover;
-native transfer admission, retirement, capacity and stale-result checks remain
+within the same locked addition session. Deliberate cancellation from credential
+setup, revealed words, the quiz, confirmed backup or restore input first drains
+the exact admitted native/Rust attempt. While cleanup is pending, public Welcome
+has no actionable setup authority. Only confirmed cancellation with no durable
+publication, unchanged selection/network activation and healthy storage/capacity
+may issue one fresh pending setup ticket for that same addition session. The
+consumed ticket is never revived; duplicate or stale completion cannot issue
+another ticket. Keep going retains the current attempt and issues no ticket.
+Errors, malformed receipts or uncertain cleanup issue no successor.
+
+The retry permission lives only in native/Rust and holds no key or permission
+to open, read, sign with or modify the existing vault. No ticket or retry
+capability crosses Dart. After exact cleanup, an explicit Create or Import
+from the same Welcome may consume the new ticket without asking for the
+existing vault's credential. Recheck capacity at admission and final add. The
+source vault remains locked throughout all retries; cancellation never opens
+Home or reuses a consumed claim.
+
+Exiting the addition through Welcome Back or another route, actual background,
+device lock or the existing auto-lock retirement, selection or network
+replacement, storage/capacity failure, uncertain cleanup or process death
+revokes all remaining retry permission. Forward navigation from Welcome into
+its setup flow is not an exit from this addition session. A completion arriving
+after retirement must drain without issuing a successor. Return to the existing
+vault uses ordinary fresh credential entry and its normal Home proof. After
+revocation, another addition requires fresh authorization; public inventory or
+a remembered Dart mode never restores permission. Temporary OS credential
+prompt inactivity follows the existing lifecycle classification and cannot
+extend or revive a retired session.
+
+An addition transfer may reuse explicit Lock's `publicFramePainted` hint only
+after Flutter has painted its opaque, callback-free public Welcome.
+The initial Welcome drops any outgoing private page before that frame and waits
+at most 100ms; absent current paint proof, the transfer uses the required cover.
+The hint omits only the transfer's transient logo plate, grants no native
+authority and cannot release an existing OS, capture, background or fault cover.
+Native transfer admission, retirement, capacity and stale-result checks remain
 mandatory. Transfer failure restores the required cover.
 
 Setup confirms and checks the new credential before word display or optional
@@ -720,6 +840,10 @@ Protected reads, authentication and signing keep a 120-second action cap.
 Recovery/passphrase input, authentication-retry-ready state and successful
 phrase display have no app timer, but their protected actions and cleanup
 budgets remain finite. Follow [QR presentation lifetime](QR_TRANSPORT.md#qr-presentation-lifetime).
+Extra-word input reserves only its platform capability and scope; start the
+Rust passphrase context on submission. Retire an unsuccessful input attempt
+before admitting a fresh capability, so correction time does not consume the
+120-second protected-action budget.
 
 ### Experimental one-time address verification
 
@@ -853,6 +977,15 @@ Lock begins retirement of the hidden session. Cancellation and close retain the
 exact native token until all pending workers and claims drain; an expired open
 status alone is not cleanup proof. The same hidden identity spans authorized
 network switches.
+
+Wallet-data channel reads bind the displayed base/hidden kind to the native
+process-local viewing generation. Native checks that identity before admission
+and again before returning data, and retains it across an operation's follow-up
+reads. Flutter accepts the reply only for the same currently displayed identity.
+This observation is not an authorization token and is never persisted or added
+to QR wire data. A temporary Android pause retires pending work and private
+presentation while retaining the selected hidden identity until actual stop or
+Lock, matching the iOS inactive/background distinction.
 
 Recovery is paper backup only. Exclude seed QR, clipboard, share sheet, cloud
 backup, device transfer and automatic digital backup. Recover invalid or missing

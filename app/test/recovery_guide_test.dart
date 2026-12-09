@@ -264,7 +264,7 @@ void main() {
                   ? (surface == 'security-guide'
                         ? VaultSemanticIds.actionBack
                         : VaultSemanticIds.setupBackToCheck)
-                  : VaultSemanticIds.settingsRecheck,
+                  : VaultSemanticIds.recoverySteps,
             );
             if (surface == 'security-guide') {
               final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));

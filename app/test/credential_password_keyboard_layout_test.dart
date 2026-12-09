@@ -108,6 +108,137 @@ void main() {
     return actor;
   }
 
+  for (final flow in [
+    CredentialFlow.setupCreate,
+    CredentialFlow.setupRestore,
+    CredentialFlow.change,
+  ]) {
+    testWidgets('${flow.name} preserves the original closed and open layout', (
+      tester,
+    ) async {
+      await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
+      final change = flow == CredentialFlow.change;
+      // Measured on the parent layout before this motion change, at 375×812.
+      final samples = change
+          ? [
+              (0.0, 202.0, 266.0, 352.0, [441.0, 473.0, 505.0]),
+              (310.0, 102.0, 154.0, 240.0, [329.0, 361.0, 393.0]),
+              (337.0, 102.0, 150.0, 236.0, [321 + 1 / 6, 345.5, 369 + 5 / 6]),
+            ]
+          : [
+              (0.0, 118.0, 182.0, 268.0, [357.0, 389.0, 421.0]),
+              (310.0, 110.0, 158.0, 244.0, [332 + 1 / 3, 363.0, 393 + 2 / 3]),
+              (337.0, 103.0, 151.0, 237.0, [322.0, 346.0, 370.0]),
+            ];
+      for (final (inset, title, primary, confirmation, rules) in samples) {
+        await announceKeyboardFrame(
+          tester,
+          startInset: tester.view.viewInsets.bottom,
+          endInset: inset,
+        );
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getTopLeft(find.byType(CredentialTitle)).dy,
+          closeTo(title, .01),
+        );
+        expect(tester.getTopLeft(_fields.first).dy, closeTo(primary, .01));
+        expect(tester.getTopLeft(_fields.last).dy, closeTo(confirmation, .01));
+        for (var i = 0; i < rules.length; i++) {
+          expect(
+            tester.getTopLeft(find.text(_ruleLabels[i])).dy,
+            closeTo(rules[i], .01),
+          );
+        }
+        expect(tester.getSize(_fields.first), const Size(327, 76));
+        final button = tester.getRect(find.byType(VaultButton));
+        expect(
+          button,
+          Rect.fromLTWH(
+            24,
+            inset == 0 ? 724 : 746 - inset,
+            inset == 0 ? 327 : 263,
+            54,
+          ),
+        );
+      }
+    });
+    testWidgets(
+      '${flow.name} paired form shrinks monotonically between the existing endpoints',
+      (tester) async {
+        await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
+        await tester.pumpAndSettle();
+        final resting = tester.getRect(_fields.first);
+        Future<void> move(double inset, {required bool rising}) async {
+          final tracked = [
+            find.byType(CredentialTitle),
+            _fields.first,
+            _fields.last,
+            for (final label in _ruleLabels) find.text(label),
+          ];
+          final before = [
+            for (final finder in tracked) tester.getTopLeft(finder).dy,
+          ];
+          tester.view.viewInsets = FakeViewPadding(bottom: inset);
+          await tester.pump(const Duration(milliseconds: 16));
+          final after = tester.getRect(_fields.first);
+          expect(after.height, closeTo(76, .01));
+          expect(tester.getSize(_fields.last).height, closeTo(76, .01));
+          for (var i = 0; i < tracked.length; i++) {
+            expect(
+              tester.getTopLeft(tracked[i]).dy,
+              rising
+                  ? lessThanOrEqualTo(before[i] + .01)
+                  : greaterThanOrEqualTo(before[i] - .01),
+            );
+          }
+          expect(tester.takeException(), isNull);
+        }
+
+        await announceKeyboardFrame(tester, startInset: 0, endInset: 334);
+        for (final inset in [40.0, 80.0, 140.0, 200.0, 240.0]) {
+          await move(inset, rising: true);
+        }
+        final beforeRetarget = tester.getRect(_fields.first);
+        await announceKeyboardFrame(tester, startInset: 240, endInset: 378);
+        await tester.pump();
+        expect(
+          tester.getRect(_fields.first),
+          beforeRetarget,
+          reason: 'An announced Passwords row cannot move the current layout',
+        );
+        for (final inset in [260.0, 300.0, 340.0, 378.0]) {
+          await move(inset, rising: true);
+        }
+        final settled = tester.getRect(_fields.first);
+        await tester.tap(_fields.last);
+        await _paint(tester);
+        expect(
+          tester.getRect(_fields.first),
+          settled,
+          reason: 'Switching between two visible fields needs no correction',
+        );
+        await announceKeyboardFrame(tester, startInset: 378, endInset: 0);
+        for (final inset in [340.0, 300.0]) {
+          await move(inset, rising: false);
+        }
+        final beforeReversal = tester.getRect(_fields.first);
+        await announceKeyboardFrame(tester, startInset: 300, endInset: 378);
+        await tester.pump();
+        expect(tester.getRect(_fields.first), beforeReversal);
+        for (final inset in [330.0, 360.0, 378.0]) {
+          await move(inset, rising: true);
+        }
+        expect(tester.getRect(_fields.first), settled);
+        await announceKeyboardFrame(tester, startInset: 378, endInset: 0);
+        for (final inset in [340.0, 280.0, 200.0, 100.0, 0.0]) {
+          await move(inset, rising: false);
+        }
+        expect(tester.getRect(_fields.first), resting);
+      },
+    );
+  }
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     if (platform == TargetPlatform.iOS) {
       for (final flow in [
@@ -115,6 +246,61 @@ void main() {
         CredentialFlow.setupRestore,
         CredentialFlow.change,
       ]) {
+        testWidgets(
+          'iOS ${flow.name} field transfer keeps the whole page and dismiss control steady during accessory resizing',
+          (tester) async {
+            await mount(tester, platform, flow, safeTop: 50);
+            final tracked = [
+              find.byType(CredentialTitle),
+              _fields.first,
+              _fields.last,
+              for (final label in _ruleLabels) find.text(label),
+              find.byType(VaultButton),
+            ];
+            final closed = tracked.map(tester.getRect).toList();
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 337);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 337);
+            await tester.pumpAndSettle();
+            final opened = tracked.map(tester.getRect).toList();
+            final check = find.bySemanticsIdentifier('vault.keyboard.dismiss');
+            final checkBefore = tester.getRect(check);
+            tester
+                .widget<VaultSecretTextField>(_fields.last)
+                .focusNode!
+                .requestFocus();
+            await _paint(tester);
+            expect(tracked.map(tester.getRect).toList(), opened);
+            var previous = 337.0;
+            for (final inset in [310.0, 337.0, 344.0, 337.0]) {
+              await announceKeyboardFrame(
+                tester,
+                startInset: previous,
+                endInset: inset,
+              );
+              tester.view.viewInsets = FakeViewPadding(bottom: inset);
+              await tester.pump(const Duration(milliseconds: 16));
+              expect(tracked.map(tester.getRect).toList(), opened);
+              expect(tester.getRect(check), checkBefore);
+              await tester.pumpAndSettle();
+              expect(tracked.map(tester.getRect).toList(), opened);
+              expect(tester.getRect(check), checkBefore);
+              previous = inset;
+            }
+            await announceKeyboardFrame(tester, startInset: 337, endInset: 0);
+            tester.view.viewInsets = FakeViewPadding.zero;
+            await tester.pumpAndSettle();
+            expect(tracked.map(tester.getRect).toList(), closed);
+            expect(check, findsNothing);
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 310);
+            tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+            await tester.pumpAndSettle();
+            expect(
+              tester.getRect(find.byType(VaultButton)).top,
+              closeTo(opened.last.top + 27, .01),
+              reason: 'A new keyboard session uses its own endpoint',
+            );
+          },
+        );
         testWidgets(
           'iOS ${flow.name} Passwords accessory keeps both whole cards after confirmation keyboard resize',
           (tester) async {
@@ -140,7 +326,7 @@ void main() {
                   'Both cards and all rules fit after reducing the empty footer gap: $first / $viewport / $rules',
             );
             expect(first.height, 76);
-            expect(tester.getSize(_fields.last).height, 76);
+            expect(tester.getSize(_fields.last).height, closeTo(76, .01));
             expect(rules.bottom, lessThanOrEqualTo(viewport.bottom - 4));
             expect(
               tester.getRect(_fields.last).bottom,
@@ -268,7 +454,7 @@ void main() {
                 .hasFocus,
             isTrue,
           );
-          expect(tester.getSize(_fields.last).height, 76);
+          expect(tester.getSize(_fields.last).height, closeTo(76, .01));
           expect(tester.takeException(), isNull);
         },
       );
@@ -404,6 +590,38 @@ void main() {
                 lessThanOrEqualTo(viewport.bottom - 12),
               );
             }
+            final confirmationFocus = tester
+                .widget<VaultSecretTextField>(_fields.last)
+                .focusNode!;
+            expect(confirmationFocus.hasFocus, isTrue);
+            final scroll = Scrollable.of(
+              tester.element(_fields.last),
+              axis: Axis.vertical,
+            );
+            // Keep confirmation focused while an ordinary scroll layout
+            // visits the earlier field, without an outside pointer dismiss.
+            scroll.position.jumpTo(0);
+            await _paint(tester);
+            expect(scroll.position.pixels, closeTo(0, .01));
+            expect(confirmationFocus.hasFocus, isTrue);
+            final viewport = tester.getRect(find.byWidget(scroll.widget));
+            final primary = tester.getRect(_fields.first);
+            scroll.position.jumpTo(
+              (primary.top - viewport.top).clamp(
+                0.0,
+                scroll.position.maxScrollExtent,
+              ),
+            );
+            await _paint(tester);
+            await tester.tap(_fields.first);
+            await _paint(tester);
+            expect(
+              tester
+                  .widget<VaultSecretTextField>(_fields.first)
+                  .focusNode!
+                  .hasFocus,
+              isTrue,
+            );
             expect(tester.takeException(), isNull);
           },
         );

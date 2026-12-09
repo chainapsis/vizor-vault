@@ -714,7 +714,8 @@ class SigningRoundAdapterTest {
             assertEquals(0x31.toByte(), modules[0])
             assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
         }
-        assertNull(f.frame(display, 32))
+        // Slots 32 to 63 are the repair frames.
+        assertNull(f.frame(display, 64))
         assertEquals(3, f.native.frameCalls)
         assertEquals(1, f.protected.reads)
     }
@@ -727,7 +728,7 @@ class SigningRoundAdapterTest {
             val display = response["displayId"] as String
             val coarseCount = (response["coarserFrameCounts"] as List<*>).sumOf { it as Int }
             assertNotNull(f.frame(display, count - 1))
-            assertNull(f.frame(display, count + coarseCount))
+            assertNull(f.frame(display, count + coarseCount + count))
             assertEquals(1, f.native.frameCalls)
             assertTrue(f.conceal(display))
             val redisplay = f.coordinator.redisplay(f.id).getOrThrow()["displayId"] as String

@@ -211,7 +211,7 @@ void main() {
       PaymentDetailsScreen(
         review: spendReviewFixture('ordinary'),
         account: 'Public test vault',
-        moreDetails: const SizedBox.shrink(),
+
         onBack: _action,
       ),
     );
@@ -234,7 +234,7 @@ void main() {
           round: round,
           walletName: 'Public test vault',
           fromBatchSummary: fromSummary,
-          technicalDetails: const SizedBox.shrink(),
+
           onBack: _action,
         ),
       );

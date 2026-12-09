@@ -160,6 +160,7 @@ void main() {
             await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
             tester.view.viewInsets = const FakeViewPadding(bottom: 340);
             await _paint(tester);
+            await tester.pumpAndSettle();
             for (final field in _fields.evaluate()) {
               expect(
                 tester.getSize(find.byWidget(field.widget)).height,
@@ -191,7 +192,7 @@ void main() {
                 ),
               );
               expect(mark.top, greaterThanOrEqualTo(viewport.top));
-              expect(mark.height, closeTo(36, .01));
+              expect(mark.height, inInclusiveRange(36, 56));
               expect(title.top, greaterThanOrEqualTo(viewport.top));
             } else {
               expect(

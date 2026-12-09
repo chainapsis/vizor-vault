@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -36,6 +37,7 @@ void main() {
     'binding': '77' * 32,
   });
   final service = PlatformSigningRoundClient(
+    selectedContext: fixtureWalletContext,
     credentialOperations: const TerminalCredentialRunner(),
   );
   Completer<Object?>? heldFrame;
@@ -49,7 +51,7 @@ void main() {
     'id': id,
     'displayId': displayId,
     'index': index,
-    'count': !coarse || index < 2
+    'count': !coarse || index < 2 || index >= 14
         ? 2
         : index < 6
         ? 4
@@ -112,25 +114,50 @@ void main() {
       expect(primary.isClosed, isTrue);
       expect(issued.isClosed, isTrue);
       expect(medium.frameCount, 4);
-      final superseded = expectLater(
-        medium.load(0),
-        throwsA(isA<NativeFailure>()),
-      );
-      final low = medium.advanceDensity()!;
-      final ready = low.load(0);
+      final ready = medium.load(0);
 
       expect(requestedSlots, [0, 1]);
-      expect(low.frameCount, 8);
-      expect(low.advanceDensity(), isNull);
+      expect(medium.canAdvanceDensity, isFalse);
+      expect(medium.advanceDensity(), isNull);
+      expect(medium.response.coarserFrameCounts, [4, 8]);
       heldFrame = null;
       hold.complete(frame(1));
       await retired;
-      await superseded;
       final finalFrame = await ready;
-      expect(requestedSlots, [0, 1, 6]);
-      expect(identical(low.response, primary.response), isTrue);
-      low.close();
+      expect(requestedSlots, [0, 1, 2]);
+      expect(identical(medium.response, primary.response), isTrue);
+      medium.close();
       expect(finalFrame.isClosed, isTrue);
+    },
+  );
+
+  test(
+    'repair frames follow every cycle and only the first has them',
+    () async {
+      for (final (hasCoarser, slots) in [
+        (false, [2, 3]),
+        (true, [14, 15]),
+      ]) {
+        coarse = hasCoarser;
+        requestedSlots.clear();
+        final primary = await source();
+        expect(primary.hasRepairFrames, isTrue);
+        for (final index in [0, 1]) {
+          (await primary.load(index, repair: true)).close();
+        }
+        expect(requestedSlots, slots);
+        if (!hasCoarser) {
+          primary.close();
+          continue;
+        }
+        final medium = primary.advanceDensity()!;
+        expect(medium.hasRepairFrames, isFalse);
+        await expectLater(
+          medium.load(0, repair: true),
+          throwsA(isA<NativeFailure>()),
+        );
+        expect(requestedSlots, slots);
+      }
     },
   );
 

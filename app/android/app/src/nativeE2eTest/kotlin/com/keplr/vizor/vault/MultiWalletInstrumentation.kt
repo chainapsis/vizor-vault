@@ -289,6 +289,10 @@ class MultiWalletInstrumentation : Instrumentation() {
         val path = java.io.File(location, "last-removal-$phase.json")
         fun onMain(body: () -> Unit) = runOnMainSync(body)
         fun primary() {
+            if (RecoveryInputUi(this, activity).isVisible()) {
+                RecoveryInputUi(this, activity).continueRestore()
+                return
+            }
             if (WordDisplayUi(this).isVisible()) {
                 WordDisplayUi(this).continueBackup()
                 return
@@ -429,14 +433,14 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
             onMain {
                 check(descendants(activity.window.decorView).none {
-                    it is NativeSecretWordCell || it.id == R.id.vault_native_recovery_show_words ||
+                    it.id == R.id.vault_native_recovery_show_words ||
                         it.id == R.id.vault_native_recovery_word_input
                 })
             }
             CredentialUi(this).back()
             // Cancellation revokes the claimed owner and leaves a public Welcome.
             awaitCondition("setup-duplicate-cancelled-returned-to-welcome") {
-                descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay && it.isShown } &&
+                recoveryOwner(activity) == null &&
                     flutterNode("vault.screen.welcome") != null
             }
             clickFlutter("vault.action.back")
@@ -447,32 +451,10 @@ class MultiWalletInstrumentation : Instrumentation() {
             openedHome()
         }
         fun fillPublicRestore() {
-            awaitCondition("setup-public-restore-ready") {
-                var ready = false
-                onMain {
-                    val input = descendants(activity.window.decorView).filterIsInstance<EditText>()
-                        .singleOrNull { it.isShown && it.id == R.id.vault_native_recovery_word_input }
-                    if (activity.hasWindowFocus() && input != null) {
-                        input.performClick()
-                        input.requestFocus()
-                        ready = input.hasFocus()
-                    }
-                }
-                ready
-            }
-            repeat(24) { index ->
-                onMain {
-                    val input = descendants(activity.window.decorView).filterIsInstance<EditText>()
-                        .single { it.isShown && it.id == R.id.vault_native_recovery_word_input }
-                    val word = if (index == 23) "art" else "abandon"
-                    input.setText(word)
-                    input.setSelection(word.length)
-                    input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-                }
-                waitForIdleSync()
-            }
-            awaitCondition("setup-public-restore-all-entered") { descendants(activity.window.decorView).filterIsInstance<TextView>()
-                .any { it.text.toString() == "All 24 words entered." } }
+            val input = RecoveryInputUi(this, activity)
+            input.awaitVisible()
+            repeat(24) { input.enterWord(if (it == 23) "art" else "abandon") }
+            awaitCondition("setup-public-restore-all-entered") { input.isComplete() }
         }
         fun testSetupRetirement(stage: String, background: Boolean) {
             val restoring = stage in setOf("restore-entry", "restore-all-entered")
@@ -500,7 +482,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     CredentialUi(this).enterPinPrefix(intArrayOf(1))
                     onMain {
                         check(descendants(activity.window.decorView).none {
-                            it is NativeSecretWordCell || it.id == R.id.vault_native_recovery_show_words
+                            it.id == R.id.vault_native_recovery_show_words
                         })
                     }
                 }
@@ -511,10 +493,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     if (restoring) {
                         awaitCondition(step) {
                             result?.exceptionOrNull()?.let { throw it }
-                            descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
-                                .singleOrNull { it.isShown }?.let {
-                                    recoverySession(it).phase == AndroidRecoverySession.Phase.ENTERING
-                                } == true
+                            RecoveryInputUi(this, activity).isVisible() && recoveryOwner(activity)?.restoreInputActive == true
                         }
                         if (stage != "restore-entry") {
                             step = "$case-restore-all-entered"
@@ -545,8 +524,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 val backup = SetupBackupUi(this)
                 if (backup.introductionVisible() || backup.confirmedVisible() || backup.exhaustedVisible()) backup.exit()
                 else onMain {
-                    descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
-                        .single { it.isShown }.close()
+                    checkNotNull(recoveryOwner(activity)).close()
                 }
             }
             step = "$case-drain-owner"
@@ -555,9 +533,8 @@ class MultiWalletInstrumentation : Instrumentation() {
             check((result!!.exceptionOrNull() as? VaultFailure)?.code == expected)
             check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY)
             onMain {
-                check(descendants(activity.window.decorView).none {
-                    it is NativeSecretWordCell || it is AndroidRecoveryOverlay
-                })
+                check(!RecoveryInputUi(this, activity).isVisible())
+                check(!ExtraWordUi(this, activity).isVisible())
                 activity.clearGeneratedWords()
             }
         }
@@ -584,7 +561,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 } else {
                     step = "h1-created-words-masked"
                     awaitCondition(step) { SetupBackupUi(this).introductionVisible() }
-                    onMain { check(descendants(activity.window.decorView).none { it is NativeSecretWordCell }) }
+                    onMain { check(descendants(activity.window.decorView).none { it.id == R.id.vault_native_recovery_word_input }) }
                     SetupBackupUi(this).revealWords()
                     waitForIdleSync()
                     step = "h1-created-words-revealed"
@@ -696,69 +673,17 @@ class MultiWalletInstrumentation : Instrumentation() {
                 java.io.File(location, "actual-keystore-launch-state.json").writeText(launchState.toString(2))
                 check(launchFailure == null) { "Restore launch rejected: $launchState" }
                 enterSetAndConfirmPasscode(activity)
-                val inputWaitStarted = android.os.SystemClock.elapsedRealtime()
-                try {
-                    awaitCondition("actual-keystore-first-restore-input") {
-                        var ready = false
-                        runOnMainSync {
-                            val inputs = descendants(activity.window.decorView).filterIsInstance<EditText>()
-                                .filter { it.id == R.id.vault_native_recovery_word_input }
-                            val input = inputs.singleOrNull()
-                            launchState.put("lastWindowFocus", activity.hasWindowFocus())
-                                .put("lastInputCount", inputs.size)
-                                .put("lastInputShown", input?.isShown == true)
-                                .put("lastInputFocused", input?.hasFocus() == true)
-                                .put("lastActivityDestroyed", activity.isDestroyed)
-                                .put("lastOverlayCount", descendants(activity.window.decorView)
-                                    .filterIsInstance<AndroidRecoveryOverlay>().size)
-                            // A real user activates this rendered field before typing.
-                            // Do not treat startActivitySync as a focused first frame.
-                            if (activity.hasWindowFocus() && input?.isShown == true) {
-                                input.performClick()
-                                input.requestFocus()
-                                ready = input.hasFocus()
-                            }
-                        }
-                        activity.recoveryResult?.exceptionOrNull()?.let { throw it }
-                        ready
-                    }
-                } finally {
-                    launchState.put("firstVisibleFocusedInputWaitMs", android.os.SystemClock.elapsedRealtime() - inputWaitStarted)
-                    java.io.File(location, "actual-keystore-launch-state.json").writeText(launchState.toString(2))
-                }
+                val input = RecoveryInputUi(this, activity)
+                input.awaitVisible()
                 repeat(24) { position ->
                     step = "actual-keystore-public-restore-word-$position"
-                    var editorFailure: Throwable? = null
-                    runOnMainSync {
-                        try {
-                            val input = descendants(activity.window.decorView)
-                                .filterIsInstance<EditText>()
-                                .single { it.id == R.id.vault_native_recovery_word_input }
-                            val word = if (position == 23) "art" else "abandon"
-                            input.setText(word)
-                            input.setSelection(word.length)
-                            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-                        } catch (failure: Throwable) { editorFailure = failure }
-                    }
-                    editorFailure?.let { throw it }
-                    waitForIdleSync()
+                    input.enterWord(if (position == 23) "art" else "abandon")
                 }
-                awaitCondition("actual-keystore-restore-all-entered") {
-                    descendants(activity.window.decorView).filterIsInstance<Button>().any {
-                        it.isShown && it.id == R.id.vault_native_recovery_primary
-                    }
-                }
-                runOnMainSync {
-                    check(descendants(activity.window.decorView).filterIsInstance<Button>()
-                        .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
-                        .performClick())
-                }
+                input.continueRestore()
                 val expectedWalletStart = WalletStartChoice.None
                 awaitCondition("actual-keystore-create-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
-                        descendants(activity.window.decorView).none {
-                            it is AndroidRecoveryOverlay
-                        }
+                        recoveryOwner(activity) == null
                 }
                 checkNotNull(activity.recoveryResult).getOrThrow()
                 val storedWalletStartAfterCreate = WalletPresentation.read().walletStart
@@ -1028,7 +953,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         if (lock.isVisible()) lock.select()
         runOnMainSync {
             check(descendants(activity.window.decorView).none {
-                it is NativeSecretWordCell || it.id == R.id.vault_native_recovery_word_input ||
+                it.id == R.id.vault_native_recovery_word_input ||
                     it.id == R.id.vault_native_recovery_show_words
             })
         }
@@ -1038,13 +963,9 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
     }
 
-    private fun visibleRecoveryOverlay(activity: E2EMainActivity): AndroidRecoveryOverlay =
-        descendants(activity.window.decorView)
-            .filterIsInstance<AndroidRecoveryOverlay>().single { it.isShown }
-
-    private fun recoverySession(overlay: AndroidRecoveryOverlay): AndroidRecoverySession =
-        AndroidRecoveryOverlay::class.java.getDeclaredField("recoverySession")
-            .apply { isAccessible = true }.get(overlay) as AndroidRecoverySession
+    private fun recoveryOwner(activity: E2EMainActivity): AndroidRecoveryOwner? =
+        MainActivity::class.java.getDeclaredField("recoveryOwner")
+            .apply { isAccessible = true }.get(activity) as? AndroidRecoveryOwner
 
     private fun <T> runOnMainValue(body: () -> T): T {
         var result: Result<T>? = null
@@ -1624,40 +1545,13 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
                 check(!launchCompleted) { "Coordinator restore entry unexpectedly completed: $launchFailure" }
                 enterSetAndConfirmPasscode(activity)
-                awaitCondition("coordinator-first-restore-input") {
-                    runOnMainValue {
-                        descendants(activity.window.decorView).filterIsInstance<EditText>()
-                            .singleOrNull { it.id == R.id.vault_native_recovery_word_input }
-                            ?.isShown == true
-                    }
-                }
-                repeat(24) { position ->
-                    runOnMainSync {
-                        val input = descendants(activity.window.decorView)
-                            .filterIsInstance<EditText>()
-                            .single { it.id == R.id.vault_native_recovery_word_input }
-                        val word = if (position == 23) "art" else "abandon"
-                        input.setText(word)
-                        input.setSelection(word.length)
-                        input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-                    }
-                    waitForIdleSync()
-                }
-                awaitCondition("coordinator-restore-all-entered") {
-                    descendants(activity.window.decorView).filterIsInstance<Button>().any {
-                        it.isShown && it.id == R.id.vault_native_recovery_primary
-                    }
-                }
-                runOnMainSync {
-                    val action = descendants(activity.window.decorView).filterIsInstance<Button>()
-                        .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
-                    check(action.performClick())
-                }
+                val input = RecoveryInputUi(this, activity)
+                input.awaitVisible()
+                repeat(24) { input.enterWord(if (it == 23) "art" else "abandon") }
+                input.continueRestore()
                 awaitCondition("coordinator-first-wallet-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
-                            descendants(activity.window.decorView).none {
-                                it is AndroidRecoveryOverlay
-                            }
+                            recoveryOwner(activity) == null
                 }
                 checkNotNull(activity.recoveryResult).getOrThrow()
                 step = "coordinator-setup-viewing-status"

@@ -3,6 +3,7 @@ package com.keplr.vizor.vault
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class SetupBackupPhase(val wire: String, val action: String?) {
+    RESTORE_INPUT("restoreInput", null),
     INTRODUCTION("backupIntroduction", "revealWords"),
     WORDS_READY("wordsReady", "beginQuiz"),
     QUIZ_READY("quizReady", null),
@@ -89,6 +90,9 @@ internal class SetupFlowOwner(
     private var revision = 1L
     private var phase = "lockChoice"
     private var retiring = false
+    private var cancellationReason: VaultFailureCode? = null
+    val cancellationAllowsAdditionRetry get() = cancellationReason == VaultFailureCode.CANCELLED &&
+        (quizEnd == null || quizEnd == "cancelled") && quizCleanupCertain
     private var terminalCode: String? = null
     private val waiters = mutableListOf<(Map<String, Any>) -> Unit>()
     private var continuation: ((Map<String, Any>) -> Unit)? = null
@@ -292,7 +296,7 @@ internal class SetupFlowOwner(
         if (phase != "nativeFlow" && !(phase == SetupBackupPhase.QUIZ_READY.wire && quizAdvancePending) &&
             !(phase == SetupBackupPhase.CONFIRMED.wire && actionInFlight && next == SetupBackupPhase.SAVING))
             throw VaultFailure(VaultFailureCode.CANCELLED)
-        if (mode != AndroidRecoverySession.Mode.CREATE)
+        if ((mode == AndroidRecoverySession.Mode.RESTORE) != (next == SetupBackupPhase.RESTORE_INPUT))
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         if (next == SetupBackupPhase.QUIZ_READY) {
             require(quizProtected && round != null && round in 1..24 && triesLeft != null && triesLeft in 1..3)
@@ -327,6 +331,7 @@ internal class SetupFlowOwner(
 
     fun cancel(reason: VaultFailureCode, completion: ((Map<String, Any>) -> Unit)? = null) {
         if (isTerminal) { completion?.invoke(snapshot()); return }
+        if (cancellationReason == null || reason != VaultFailureCode.CANCELLED) cancellationReason = reason
         recordQuizFailure(reason)
         completion?.let(waiters::add)
         if (retiring) return

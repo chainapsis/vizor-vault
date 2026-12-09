@@ -105,6 +105,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var nativeAccessibilityPath = false
     private var phrasePagesPath = false
     private var sensitiveAccessibilityBaseline = false
+    private var recoveryEmptyKeyboardOnly = false
     private var nativeAccessibilityTheme = "dark"
     private var nativeAccessibilityScale = 2f
     private var nativeHiddenCapture = false
@@ -134,7 +135,6 @@ class RecoveryInstrumentation : Instrumentation() {
     private var currentPairedProfile: String? = null
     private var currentPairedImmediateNoteCount: Int? = null
     private var accountQrFailureDiagnostic: String? = null
-    private var nativeSetupDesignArguments: Bundle? = null
     private var saveBusyArguments: Bundle? = null
 
     override fun onCreate(arguments: Bundle?) {
@@ -148,11 +148,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (lane == "security-log") {
             securityLogAppearance = checkNotNull(SystemAppearance.parse(arguments.getString("appearance")))
         }
-        if (lane == "native-setup-design") {
-            nativeSetupDesignArguments = Bundle(arguments)
-            start()
-            return
-        }
+        check(lane != "native-setup-design") { "Native recovery input catalog is retired; use restore-entry" }
         if (lane == "vault-unlock-capture") {
             unlockCaptureAppearance = checkNotNull(SystemAppearance.parse(arguments.getString("appearance")))
             unlockCaptureCreating = arguments.getString("setup") == "create"
@@ -233,6 +229,8 @@ class RecoveryInstrumentation : Instrumentation() {
         nativeAccessibilityPath = lane == "native-accessibility"
         phrasePagesPath = lane == "phrase-pages"
         sensitiveAccessibilityBaseline = lane == "sensitive-accessibility-baseline"
+        recoveryEmptyKeyboardOnly = arguments?.getString("recoveryEmptyKeyboardOnly") == "true"
+        check(!recoveryEmptyKeyboardOnly || sensitiveAccessibilityBaseline)
         nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
         check(nativeAccessibilityTheme in setOf("dark", "light", "system-dark", "system-light"))
         check(nativeAccessibilityPath || arguments?.getString("nativeAccessibilityTheme") == null)
@@ -351,9 +349,14 @@ class RecoveryInstrumentation : Instrumentation() {
         start()
     }
 
+    // Android reconnects UiAutomation when flags differ. Helper calls to the
+    // zero-argument API must not suppress the tool/non-tool services mid-audit.
+    override fun getUiAutomation(): android.app.UiAutomation = checkNotNull(
+        super.getUiAutomation(if (sensitiveAccessibilityBaseline)
+            android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES else 0))
+
     override fun onStart() {
         saveBusyArguments?.let { RecoverySaveBusyFixture(this).run(it); return }
-        nativeSetupDesignArguments?.let { NativeSetupDesignFixture(this).run(it); return }
         val report = Bundle()
         check(!byteBoundaryPath && !intakeBudgetPath && !sharedSpendPath && currentPairedNamespace == null) {
             "Retired flat intake actors cannot exercise the current product; select the canonical round lane."
@@ -524,55 +527,8 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyVaultRemovalFiles(activity, report)
             stage = "recovery draft ownership"
             verifyDraftOwnership()
-            if (appFlow || passphrasePath) {
-                verifyAppNavigation(activity)
-            } else {
-                var underlyingTouches = 0
-                val underlying = mainNowResult {
-                    val content = activity.findViewById<ViewGroup>(android.R.id.content)
-                    activity.nativeVault.cancel()
-                    Files.deleteIfExists(activity.testRoot.resolve("vault/vault.bin"))
-                    Files.deleteIfExists(activity.testRoot.resolve("vault/vault.expected"))
-                    Files.deleteIfExists(activity.testRoot.resolve("key-marker"))
-                    View(activity).apply {
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                        setOnTouchListener { _, _ -> underlyingTouches++; true }
-                        content.addView(this, ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
-                        ))
-                        accessibilitySibling = this
-                        activity.beginRestore()
-                    }
-                }
-                if (activity.multiWalletStoreMode) enterPublicTestWalletPasscode(activity)
-                await {
-                    descendants(activity.window.decorView).any {
-                        it.id == R.id.vault_native_recovery_word_input && it.isShown
-                    }
-                }
-                stage = "restore input isolation after setup PIN"
-                mainNow {
-                    val content = underlying.parent as ViewGroup
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-                    check(underlying.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
-                    check(overlay.isClickable)
-                    check(overlay.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
-                    check(overlay.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
-                    check(!overlay.isSaveEnabled && !overlay.isSaveFromParentEnabled)
-                    val input = recoveryWordInput(overlay)
-                    check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
-                    check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
-                    check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
-                    check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
-                    check(!input.isSaveEnabled)
-                    val now = SystemClock.uptimeMillis()
-                    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
-                        val event = MotionEvent.obtain(now, now + 10, action, 1f, 1f, 0)
-                        try { check(content.dispatchTouchEvent(event)) } finally { event.recycle() }
-                    }
-                    check(underlyingTouches == 0)
-                }
-            }
+            // Recovery now shares the actual Flutter setup and global input surface.
+            verifyAppNavigation(activity)
             capture(activity, report, "restorePng")
             enterAndRestore(activity, report = report)
             if (!nativeAccessibilityPath) capture(activity, report, "restoreSubmissionPng")
@@ -706,7 +662,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check((activity.recoveryResult!!.exceptionOrNull() as VaultFailure).code == VaultFailureCode.STORAGE)
                 activity.beginCreate()
                 check((activity.recoveryResult!!.exceptionOrNull() as VaultFailure).code == VaultFailureCode.STORAGE)
-                check(descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay })
+                check(recoveryOwner(activity) == null)
             }
             report.putString("stream", "Atomic no-replace publication, held-directory file retirement, native recovery, modal isolation, confirmed vault, export, retired flat-command refusal and cleanup-fault gating passed; canonical round signing runs in its separate lane. Synthetic custody only.\n")
             finish(Activity.RESULT_OK, report)
@@ -2263,24 +2219,16 @@ class RecoveryInstrumentation : Instrumentation() {
         openFlutterSettings()
         revealFlutter("Open hidden vault")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
-        mainNow {
-            val overlay = descendants(activity.window.decorView)
-                .filterIsInstance<AndroidPassphraseOverlay>()
-                .single()
-            val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Confirm extra word"))
-            checkPassphraseInputPrivacy(inputs)
-            inputs[0].setText("Café")
-            inputs[1].setText("Cafe\u0301")
-        }
+        val extraWord = ExtraWordUi(this, activity)
+        extraWord.fill("Café", "Cafe\u0301")
+        check(extraWord.assertValueFreePurposeNodes() == 2)
         check(flutterNode("Café") == null && flutterNode("Cafe\u0301") == null)
-        click(activity, R.id.vault_native_passphrase_open)
+        extraWord.submit()
         awaitFlutter("Close hidden vault")
         awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
         check(flutterNode("Hidden vault opened.") == null)
+        check(!extraWord.isVisible())
         mainNow {
-            check(descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay })
             check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
         }
         val events = activity.testAuth.snapshot()
@@ -3147,24 +3095,12 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun walkthroughRetireRecovery(activity: E2EMainActivity) {
         try {
-            val requiresRecoveryRelease = !walkthroughPublicFixture || mainValue {
-                descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay }
-            }
-            mainNow {
-                // Existing interrupt conceals words before native draft/prepared-key cleanup.
-                descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
-                    .toList().forEach { it.interrupt() }
-            }
-            await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } &&
-                !activity.nativeVault.isBusy && (!requiresRecoveryRelease ||
-                AndroidVaultStorageGate.process.observationTicket() != null) }
-            mainNow {
-                check(!activity.nativeVault.hasCleanupFault && !AndroidVaultStorageGate.process.hasCleanupFault)
-                check(descendants(activity.window.decorView).none { it is NativeSecretWordCell })
-            }
-        } finally {
-            mainNow { activity.clearGeneratedWords() }
-        }
+            val requiresRelease = !walkthroughPublicFixture || mainValue { recoveryOwner(activity) != null }
+            mainNow { recoveryOwner(activity)?.interrupt() }
+            await { recoveryOwner(activity) == null && !activity.nativeVault.isBusy &&
+                (!requiresRelease || AndroidVaultStorageGate.process.observationTicket() != null) }
+            mainNow { check(!activity.nativeVault.hasCleanupFault && !AndroidVaultStorageGate.process.hasCleanupFault) }
+        } finally { mainNow { activity.clearGeneratedWords() } }
     }
 
     private fun walkthroughResult(status: String) = JSONObject()
@@ -3366,7 +3302,7 @@ class RecoveryInstrumentation : Instrumentation() {
             repeat(3) { walkthroughAnswer(activity, wrong = true) }
             walkthroughChecks(activity, listOf(24 to 2, 24 to 1, 25 to 0))
             check(activity.hasGeneratedWords())
-            check(mainValue { descendants(activity.window.decorView).none { it is NativeSecretWordCell } })
+            check(mainValue { descendants(activity.window.decorView).none { it.id == R.id.vault_native_recovery_word_input } })
             if (scenario == "backup-exhaust-restart") {
                 click(activity, R.id.vault_native_recovery_primary)
                 check(activity.walkthroughGeneratedCreates() == 1 && activity.hasGeneratedWords())
@@ -3816,19 +3752,14 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "cancel clears actual system recovery input"
         awaitFlutter("Restore from secret passphrase")
         launchFlutterRestoration(activity)
-        lateinit var cancelledInput: EditText
-        mainNow {
-            cancelledInput = recoveryWordInput(activity.window.decorView)
-            cancelledInput.setText("aban")
-            check(cancelledInput.text.toString() == "aban")
-        }
-        click(activity, R.id.vault_native_recovery_close)
-        await { !recoveryOwnerActive(activity) }
-        mainNow { check(cancelledInput.text.isEmpty()) }
-        awaitFlutter("You confirm")
+        val cancelledInput = RecoveryInputUi(this, activity)
+        cancelledInput.awaitVisible()
+        cancelledInput.typePrefix("aban")
+        check(cancelledInput.valueIsHidden())
+        cancelledInput.back()
+        await { !recoveryOwnerActive(activity) && !cancelledInput.isVisible() }
+        awaitFlutterScreen(FlutterScreenId.WELCOME)
         awaitFlutterActions(FlutterControlId.SETUP_RESTORE)
-        check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
-        check(flutterNode("Vault setup cancelled.") == null)
         mainNow {
             check(activity.lastInventoryState == VaultInventoryState.EMPTY)
             check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault)
@@ -3840,20 +3771,16 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "background clears accepted and partially typed recovery input"
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         enterPublicTestWalletPasscode(activity)
-        await { descendants(activity.window.decorView).any {
-            it.id == R.id.vault_native_recovery_word_input && it.isShown
-        } }
-        enterWord(activity, "abandon")
-        lateinit var backgroundInput: EditText
-        mainNow {
-            backgroundInput = recoveryWordInput(activity.window.decorView)
-            backgroundInput.setText("ar")
-        }
+        val backgroundInput = RecoveryInputUi(this, activity)
+        backgroundInput.awaitVisible()
+        backgroundInput.enterWord("abandon")
+        backgroundInput.typePrefix("ar")
+        check(backgroundInput.valueIsHidden())
         check(uiAutomation.performGlobalAction(
             android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
         ))
         await { !recoveryOwnerActive(activity) }
-        mainNow { check(backgroundInput.text.isEmpty()) }
+        check(!backgroundInput.isVisible())
         targetContext.startActivity(fixtureIntent().addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
         ))
@@ -3975,7 +3902,7 @@ class RecoveryInstrumentation : Instrumentation() {
     /** Catalogs use actual public setup admission and the native credential check, never a prebuilt draft. */
     internal fun startCheckedRecoveryComponent(
         activity: E2EMainActivity, mode: AndroidRecoverySession.Mode,
-    ): AndroidRecoveryOverlay {
+    ): AndroidRecoveryOwner {
         check(activity.multiWalletStoreMode && activity.intent.getBooleanExtra("vaultPublicRecoveryFixture", false))
         currentActivity = activity
         try {
@@ -3988,20 +3915,11 @@ class RecoveryInstrumentation : Instrumentation() {
             if (mode == AndroidRecoverySession.Mode.CREATE) {
                 SetupBackupUi(this).revealWords()
                 WordDisplayUi(this).awaitVisible()
-                return mainNowResult { MainActivity::class.java.getDeclaredField("recoveryOverlay")
-                    .apply { isAccessible = true }.get(activity) as AndroidRecoveryOverlay }
-            }
-            await { descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
-                .any { it.isShown } }
-            return mainNowResult {
-                descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single { it.isShown }
-            }
+            } else RecoveryInputUi(this, activity).awaitVisible()
+            return mainNowResult { checkNotNull(recoveryOwner(activity)) }
         } catch (failure: Throwable) {
-            val cleanup = runCatching {
-                mainNow { activity.finish() }
-                awaitRecoveryComponentClosed(activity)
-            }
-            cleanup.exceptionOrNull()?.let(failure::addSuppressed)
+            runCatching { mainNow { activity.finish() }; awaitRecoveryComponentClosed(activity) }
+                .exceptionOrNull()?.let(failure::addSuppressed)
             throw failure
         }
     }
@@ -4142,15 +4060,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 return
             }
             await {
-                descendants(window).filterIsInstance<NativeSetupProgress>().any {
-                    it.isShown && it.contentDescription == label &&
-                        kotlin.math.abs(it.fraction - fraction) < 0.001f
-                }
+                RecoveryInputUi(this, activity).isVisible() || WordDisplayUi(this).isVisible() ||
+                    SetupBackupUi(this).introductionVisible() || SetupBackupUi(this).confirmedVisible() ||
+                    SetupBackupUi(this).quizVisible()
             }
         }
         fun capture(name: String) {
             if (entryWaitingCapture || publicPresentationOnly) return
-            if (CredentialUi(this).isVisible()) {
+            if (CredentialUi(this).isVisible() || ExtraWordUi(this, activity).isVisible()) {
                 check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
                 report.putString("${name}NotCaptured", "Protected Flutter credential; visual fidelity uses shared gallery")
                 return
@@ -5088,6 +5005,34 @@ class RecoveryInstrumentation : Instrumentation() {
                 else -> error("Unknown current paired output role")
             }
         }
+        if (profile == "self" || profile == "immediate") {
+            val owned = payments + internal
+            check(owned.isNotEmpty() && owned.all {
+                it.getString("role") in setOf("owned_external_payment", "owned_internal")
+            })
+            revealFlutter("Stays in")
+            revealFlutter("Account 0")
+            revealFlutter("Tx fee")
+            revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+            revealFlutter("Total leaving")
+            revealFlutter("${formatZat(review.getLong("external_debit_zat"))} ZEC")
+            clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
+            for (output in owned.filter { it.getLong("amount_zat") > 0 }) {
+                revealFlutter(fullAddressLabel(output.getString("address")))
+                addressEvidence.put(JSONObject().apply {
+                    put("presentation", "one-tap-details")
+                    put("nativeRole", output.getString("role"))
+                    put("amountZat", output.getLong("amount_zat"))
+                })
+            }
+            revealFlutter("Signing with")
+            revealFlutter("Account 0")
+            revealFlutter(if (review.getString("network") == "testnet") "Zcash testnet" else "Zcash mainnet")
+            clickFlutterLabel("Back to review")
+            revealFlutter("Stays in")
+            report.putString("currentPairedOwnedAddressChecks", addressEvidence.toString())
+            return
+        }
         if (profile == "immediate") {
             check(payments.isEmpty() && internal.size == 1)
             val output = internal.single()
@@ -6003,12 +5948,8 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter restoration launch"
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         enterPublicTestWalletPasscode(activity)
-        stage = "await native restoration input after credential handoff"
-        await {
-            descendants(activity.window.decorView).filterIsInstance<EditText>().singleOrNull {
-                it.id == R.id.vault_native_recovery_word_input
-            }?.let { it.isShown && it.isEnabled } == true
-        }
+        stage = "await Flutter restoration input after credential handoff"
+        RecoveryInputUi(this, activity).awaitVisible()
     }
 
     private fun continueFlutterPreparation(resultAction: FlutterControlId) {
@@ -6135,34 +6076,31 @@ class RecoveryInstrumentation : Instrumentation() {
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.testAuth.resetEvidence() }
 
-        stage = "Flutter hidden vault native entry"
+        stage = "Flutter hidden vault entry"
         openFlutterSettings()
         revealFlutter("Open hidden vault")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
-        capture(activity, report, "passphraseOverlayPng")
+        val extraWord = ExtraWordUi(this, activity)
+        extraWord.awaitReady()
+        report.putBoolean("passphraseFlutterEntryAdmitted", true)
         verifyPassphraseMasking(activity, report)
         if (passphraseUiOnly) {
             verifyPassphraseImeReachability(activity, report)
-            val pendingInputs = mainNowResult {
-                val overlay = descendants(activity.window.decorView)
-                    .filterIsInstance<AndroidPassphraseOverlay>().single()
-                passphraseInputs(overlay).also { inputs ->
-                    inputs.forEach { it.setText("public cancellation probe") }
-                }
-            }
-            click(activity, R.id.vault_native_passphrase_cancel)
-            await { descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
-            mainNow {
-                check(pendingInputs.all { it.editableText.isEmpty() && !it.isAttachedToWindow }) {
-                    "Cancelled passphrase fields must be empty and detached"
-                }
-            }
-            report.putBoolean("passphraseCancellationClearedBothFields", true)
+            extraWord.fill("public cancellation probe", "public cancellation probe")
+            extraWord.back()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            check(!extraWord.isVisible())
+            clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
+            extraWord.awaitReady()
+            check(!extraWord.submitEnabled())
+            check(extraWord.assertValueFreePurposeNodes() == 2)
+            extraWord.back()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            report.putBoolean("passphraseCancellationRetiredForm", true)
             report.putString(
                 "passphraseUiEvidence",
                 org.json.JSONObject()
-                    .put("schema", "vault.android-passphrase-native-ui.v1")
+                    .put("schema", "vault.android-extra-word-flutter-ui.v1")
                     .put("syntheticOnly", true)
                     .put("keyboardReachability", true)
                     .put("physicalKeyboardClaim", false)
@@ -6170,34 +6108,26 @@ class RecoveryInstrumentation : Instrumentation() {
             )
             return
         }
-        mainNow {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-            val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Confirm extra word"))
-            checkPassphraseInputPrivacy(inputs)
-            inputs[0].setText(publicPassphrase)
-            inputs[1].setText(mismatch)
-        }
+        extraWord.fill(publicPassphrase, mismatch)
+        check(extraWord.assertValueFreePurposeNodes() == 2)
         check(flutterNode(publicPassphrase) == null && flutterNode(mismatch) == null)
-        mainNow {
-            check(!activity.findViewById<View>(R.id.vault_native_passphrase_open).isEnabled)
-        }
+        check(extraWord.submitEnabled())
+        extraWord.submit()
+        awaitFlutter("The entries do not match. Enter the extra word again.")
+        extraWord.awaitReady()
+        check(!extraWord.submitEnabled())
         check(E2EVaultKeys.protectedReads.get() == 0)
         check(activity.testAuth.snapshot().length() == 0)
 
         stage = "Flutter hidden vault one protected read without credential prompt"
-        mainNow {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-            val inputs = passphraseInputs(overlay).asSequence()
-            inputs.forEach { it.setText(publicPassphrase) }
-        }
+        extraWord.fill(publicPassphrase, publicPassphrase)
         check(flutterNode(publicPassphrase) == null)
-        click(activity, R.id.vault_native_passphrase_open)
+        extraWord.submit()
         awaitFlutter("Close hidden vault")
         awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
         check(flutterNode("Hidden vault opened.") == null)
+        check(!extraWord.isVisible())
         mainNow {
-            check(descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay })
             check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
         }
         check(E2EVaultKeys.protectedReads.get() == 1)
@@ -6212,6 +6142,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(flutterNode("Close hidden vault now")?.let { it.isVisibleToUser && it.isEnabled && it.isClickable } == true)
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
+        val accountRootReads = E2EVaultKeys.protectedReads.get()
+        val accountPayloadReads = activity.selectedPayloadReads.get()
         startAccountDisclosure(activity)
         authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
@@ -6225,16 +6157,26 @@ class RecoveryInstrumentation : Instrumentation() {
         activity.pairingContextExport = null
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitLockedHome()
-        check(E2EVaultKeys.protectedReads.get() == 1)
+        // ACCOUNT prepares an OS-root cipher, then credential verification
+        // opens a fresh cipher. Neither reads the selected secret payload.
+        check(E2EVaultKeys.protectedReads.get() == accountRootReads + 2)
+        check(activity.selectedPayloadReads.get() == accountPayloadReads)
         val readsBeforeBackground = E2EVaultKeys.protectedReads.get()
         val authenticationBeforeBackground = activity.testAuth.snapshot()
 
         stage = "Flutter hidden vault closes on actual Home background"
+        val autoLockDelay = AndroidAutoLock.read(AndroidVaultPresentationStore(
+            VaultNamespace.directory(targetContext.noBackupFilesDir.toPath(), "vault-presentation-v1"),
+        ))
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
         await {
             !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&
                 activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.BASE
         }
+        // Hidden-context retirement is immediate; the app lock follows the
+        // configured background deadline. Wait for that actual policy before
+        // asserting a PIN on return.
+        SystemClock.sleep((autoLockDelay + 1) * 1_000L)
         targetContext.startActivity(fixtureIntent().addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
         ))
@@ -6250,18 +6192,19 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString("passphraseWalletEvidence", JSONObject()
             .put("schema", "vault.android-passphrase-wallet.v1")
             .put("syntheticOnly", true)
-            .put("publicPassphraseUtf8Hex", hex(publicPassphrase.encodeToByteArray()))
             .put("publicPassphraseUtf8Length", publicPassphrase.encodeToByteArray().size)
             .put("confirmationEquivalent", true)
             .put("mismatchRejectedBeforeAuthentication", true)
             .put("passphraseProtectedReads", 1)
             .put("passphraseAuthenticationEvents", passphraseAuthentication)
-            .put("accountQrProtectedReads", 0)
+            .put("accountAuthorizationRootReads", 2)
+            .put("accountQrPayloadReads", 0)
             .put("selectedPairingSha256", pairingHash)
             .put("selectedPairingContainsPublicPassphrase", false)
             .put("selectedAccountQr", accountQrEvidence)
             .put("backgroundProtectedReads", E2EVaultKeys.protectedReads.get() - readsBeforeBackground)
             .put("backgroundRestoredBase", true)
+            .put("backgroundAutoLockDelaySeconds", autoLockDelay)
             .put("physicalAuthenticationClaim", false)
             .toString())
     }
@@ -6888,215 +6831,207 @@ class RecoveryInstrumentation : Instrumentation() {
     // component capture helpers or retain node/event values in this lane.
     private fun runSensitiveAccessibilityBaseline(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
-        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        check(!Files.exists(root.resolve("vault/vault.bin"))) {
-            "Accessibility baseline requires a new disposable app sandbox"
-        }
-        val prefixEventCount = java.util.concurrent.atomic.AtomicInteger()
-        val inputEventCount = java.util.concurrent.atomic.AtomicInteger()
-        val exposedServiceCells = java.util.concurrent.atomic.AtomicInteger()
         val automation = getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val prefixEvents = java.util.concurrent.atomic.AtomicInteger()
+        val observedEvents = java.util.concurrent.atomic.AtomicInteger()
         fun configureServices(value: String) {
-            val command = "settings put secure enabled_accessibility_services " +
-                if (value.isEmpty()) "null" else value
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+            val enabled = if (value.isEmpty()) "null" else value
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(
+                "settings put secure enabled_accessibility_services $enabled")).use { it.readBytes() }
             android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(
                 "settings put secure accessibility_enabled " + if (value.isEmpty()) "0" else "1"
             )).use { it.readBytes() }
         }
-        val runNonce = java.util.UUID.randomUUID().toString().replace("-", "")
+        val nonce = java.util.UUID.randomUUID().toString().replace("-", "")
         configureServices("")
         for (name in listOf("SensitiveAxToolService", "SensitiveAxNonToolService")) {
             val file = java.io.File(targetContext.filesDir, "$name.json")
             check(!file.exists() || file.delete())
         }
-        java.io.File(targetContext.filesDir, "SensitiveAxRun.json").writeText(
-            JSONObject().put("nonce", runNonce).toString())
-        // Instrumentation startup may stop packages and clear enabled services.
-        // Enable these excluded services only after the audit owns its process.
+        java.io.File(targetContext.filesDir, "SensitiveAxRun.json").writeText(JSONObject().put("nonce", nonce).toString())
         configureServices(listOf("SensitiveAxToolService", "SensitiveAxNonToolService").joinToString(":") {
             "com.keplr.vizor.vault.e2e/com.keplr.vizor.vault.$it"
         })
         automation.setOnAccessibilityEventListener { event ->
-            if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
-                inputEventCount.incrementAndGet()
-                if (event.text.any { it?.toString()?.contains("aban") == true } ||
-                    event.beforeText?.toString()?.contains("aban") == true) {
-                    prefixEventCount.incrementAndGet()
-                }
+            if (event.packageName?.toString() == targetContext.packageName) {
+                observedEvents.incrementAndGet()
+                if (event.text.any { it?.toString()?.contains("zzzz") == true } ||
+                    event.beforeText?.toString()?.contains("zzzz") == true) prefixEvents.incrementAndGet()
             }
         }
         val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra("vaultCreationMode", true)) as E2EMainActivity
+            .putExtra("vaultCreationMode", false)
+            .putExtra("vaultMultiWalletStoreMode", true)
+            .putExtra("vaultPublicRecoveryFixture", true)
+            .putExtra("vaultE2ERootNamespace", "recovery-ax-$nonce")) as E2EMainActivity
         currentActivity = activity
-        val evidence = JSONObject().put("schema", "vault.sensitive-accessibility-baseline.v1")
+        val evidence = JSONObject().put("schema", "vault.sensitive-accessibility-baseline.v2")
             .put("syntheticOnly", true).put("sdk", android.os.Build.VERSION.SDK_INT)
-            .put("rawValuesRetained", false).put("screenshotsTaken", false)
-            .put("scope", "actual restore overlay; direct nodes and UiAutomation events/tree")
+            .put("rawValuesRetained", false).put("filledInputScreenshotsTaken", false)
+            .put("scope", "real Flutter recovery purpose and indexed review; tool/non-tool services plus UiAutomation")
+        var firstFailure: Throwable? = null
         try {
             waitForIdleSync()
-            mainNow { activity.beginRestore() }
-            enterPublicTestWalletPasscode(activity)
-            await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
-            mainNow {
-                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-                val input = recoveryWordInput(overlay)
-                input.requestFocus()
-                input.setText("aban")
-                val node = input.createAccessibilityNodeInfo()
-                val prefixExposed = node.text?.toString()?.contains("aban") == true
-                evidence.put("prefixExposedInDirectNode", prefixExposed)
-                check(!prefixExposed && node.contentDescription == "Word input")
-                check(node.extras.isEmpty && node.availableExtraData.isEmpty())
-                check(input.accessibilityNodeProvider == null)
-                val suggestions = descendants(overlay).filterIsInstance<Button>().count {
-                    it.text.toString() == "abandon"
-                }
-                evidence.put("visualContextualSuggestionPresent", suggestions > 0)
-                check(suggestions > 0) { "The public prefix must produce a contextual suggestion" }
-                val candidate = descendants(overlay).filterIsInstance<Button>().single {
-                    it.id == R.id.vault_native_recovery_suggestion_0
-                }
-                check(candidate.text == "abandon")
-                val candidateNode = candidate.createAccessibilityNodeInfo()
-                check(candidateNode.text == null && candidateNode.contentDescription == "Word suggestion 1")
-                check(candidateNode.extras.isEmpty && candidateNode.availableExtraData.isEmpty())
-            }
-            waitForIdleSync()
-            // The accepted words are the existing public BIP39 fixture only.
-            repeat(24) { position ->
-                mainNow {
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-                    recoveryWordInput(overlay)
-                        .setText(if (position == 23) "art" else "abandon")
-                }
-                mainNow {
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-                    val suggestion = descendants(overlay).filterIsInstance<Button>().single {
-                        it.id == R.id.vault_native_recovery_suggestion_0
-                    }
-                    check(suggestion.text.toString() == if (position == 23) "art" else "abandon")
-                    check(suggestion.isEnabled && suggestion.performClick())
-                }
-                waitForIdleSync()
-            }
-            mainNow {
-                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-                val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
-                val exposed = cells.withIndex().count { (position, cell) ->
-                    cell.createAccessibilityNodeInfo().text?.toString() == if (position == 23) "art" else "abandon"
-                }
-                evidence.put("directWordCellCount", cells.size).put("directExposedWordCount", exposed)
-                check(cells.size == 24 && exposed == 0) { "Recovery word values must stay out of AX" }
-                cells.forEachIndexed { position, cell ->
-                    val node = cell.createAccessibilityNodeInfo()
-                    check(node.contentDescription == "Word ${position + 1}")
-                    check(node.extras.isEmpty && node.availableExtraData.isEmpty())
-                    check(cell.accessibilityNodeProvider == null)
-                    check(cell.isClickable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
-                    if (android.os.Build.VERSION.SDK_INT >= 34) check(cell.isAccessibilityDataSensitive)
-                }
-            }
-            fun countPublishedWords(node: AccessibilityNodeInfo?) {
+            launchFlutterRestoration(activity)
+            val input = RecoveryInputUi(this, activity)
+            stage = "AX empty Flutter recovery input"
+            input.awaitVisible()
+            input.focus()
+            await { activity.window.decorView.rootWindowInsets
+                ?.isVisible(android.view.WindowInsets.Type.ime()) == true }
+            automation.waitForIdle(200, 5_000)
+            var microphoneVisible = false
+            var gboardVisible = false
+            fun inspectKeyboard(node: AccessibilityNodeInfo?) {
                 if (node == null) return
-                if (node.text?.toString() in setOf("abandon", "art")) exposedServiceCells.incrementAndGet()
-                for (index in 0 until node.childCount) countPublishedWords(node.getChild(index))
+                if (node.packageName?.toString() == "com.google.android.inputmethod.latin" && node.isVisibleToUser) {
+                    gboardVisible = true
+                    val purpose = listOf(node.text, node.contentDescription).joinToString(" ")
+                    if (Regex("microphone|voice input|voice typing|dictat", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(purpose)) microphoneVisible = true
+                }
+                repeat(node.childCount) { inspectKeyboard(node.getChild(it)) }
             }
-            waitForIdleSync()
-            countPublishedWords(automation.rootInActiveWindow)
-            evidence.put("uiautomationExposedWordNodeCount", exposedServiceCells.get())
-            check(exposedServiceCells.get() == 0)
-            evidence.put("textChangeEventsObserved", inputEventCount.get())
-            evidence.put("prefixBearingEventsObserved", prefixEventCount.get())
-            mainNow {
-                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-                val first = descendants(overlay).filterIsInstance<NativeSecretWordCell>().first()
-                check(first.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
-                val input = recoveryWordInput(overlay)
-                check(input.isEnabled && input.text.isEmpty())
-                check(input.createAccessibilityNodeInfo().contentDescription == "Word input")
+            automation.windows.forEach { inspectKeyboard(it.root) }
+            evidence.put("gboardWindowObserved", gboardVisible).put("gboardMicrophoneVisible", microphoneVisible)
+                .put("windowTypes", org.json.JSONArray(automation.windows.map { it.type }))
+                .put("windowRootPackages", org.json.JSONArray(automation.windows.mapNotNull { it.root?.packageName?.toString() }))
+            // Empty editor only. FLAG_SECURE is retained; this image checks the
+            // separate system keyboard window and contains no typed values.
+            automation.takeScreenshot()?.let { bitmap ->
+                try { activity.filesDir.resolve("recovery-empty-keyboard.png").outputStream().use {
+                    check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                }; evidence.put("emptyKeyboardScreenshots", 1) } finally { bitmap.recycle() }
             }
-            evidence.put("ordinalReplaceActionWorks", true)
-            // Delivery depends on the platform/service classification. A zero
-            // count is an observation, not proof that all services are blocked.
-            mainNow {
-                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-                val close = descendants(overlay).single { it.id == R.id.vault_native_recovery_close }
-                check(close.isClickable && close.contentDescription == "Cancel")
-                check(close.performClick())
+            activity.filesDir.resolve("recovery-ime-empty.json").writeText(JSONObject()
+                .put("gboardWindowObserved", gboardVisible).put("gboardMicrophoneVisible", microphoneVisible)
+                .put("windowTypes", org.json.JSONArray(automation.windows.map { it.type }))
+                .put("windowRootPackages", org.json.JSONArray(automation.windows.mapNotNull { it.root?.packageName?.toString() }))
+                .put("rawValuesRetained", false).toString(2))
+            if (recoveryEmptyKeyboardOnly) {
+                // The host may record the emulator display in this empty-only
+                // run. No typed input or later credential is ever exercised.
+                evidence.put("emptyKeyboardOnly", true)
+                SystemClock.sleep(10_000)
+            } else {
+            stage = "AX invalid recovery prefix"
+            input.typePrefix("zzzz")
+            check(input.valueIsHidden())
+            evidence.put("typedWordReadable", false).put("inputEditableRole", false)
+            input.submitWord()
+            check(input.atPosition(1))
+            stage = "AX replacement prefix and suggestion"
+            input.typePrefix("aban")
+            input.awaitSuggestion()
+            input.chooseSuggestion()
+            check(input.atPosition(2) && input.valueIsHidden())
+            stage = "AX indexed entered-word editing sheet"
+            input.viewEntered()
+            var exposedWords = 0
+            fun inspect(node: AccessibilityNodeInfo?) {
+                if (node == null || node.packageName?.toString() != targetContext.packageName) return
+                if (node.text?.toString()?.contains("abandon") == true ||
+                    node.contentDescription?.toString()?.contains("abandon") == true) exposedWords++
+                repeat(node.childCount) { inspect(node.getChild(it)) }
             }
-            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-            mainNow {
-                check((activity.recoveryResult!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
-                check(descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay })
+            inspect(automation.rootInActiveWindow)
+            check(exposedWords == 0)
+            evidence.put("uiautomationEnteredWordValues", exposedWords)
+            stage = "AX close indexed entered-word sheet"
+            input.viewEntered()
+            stage = "AX reopen indexed entered-word sheet"
+            input.viewEntered()
+            stage = "AX select entered word position 1"
+            input.editEntered(1)
+            check(input.atPosition(1) && input.valueIsHidden())
+            evidence.put("indexedEditReturnsToSelectedPosition", true)
+            stage = "AX input after indexed edit"
+            input.enterWord("abandon")
+            stage = "AX previous after indexed edit"
+            input.previous()
+            check(input.atPosition(1) && input.valueIsHidden())
+            stage = "AX cancel and drain Flutter recovery setup"
+            input.back()
+            awaitSetupTerminal(activity, "cancelled")
+            evidence.put("cancelledAndDrained", true)
+            verifyAdditionalSensitiveSurfaces(activity, evidence, nonce)
+            check(prefixEvents.get() == 0)
+            evidence.put("prefixBearingEventsObserved", prefixEvents.get())
+                .put("eventsObserved", observedEvents.get())
             }
-            check(!Files.exists(root.resolve("vault/vault.bin")))
-            evidence.put("cancelledAndDrained", true).put("protectedRecordCreated", false)
-            verifyAdditionalSensitiveSurfaces(activity, evidence, runNonce)
-            check(prefixEventCount.get() == 0) { "Private input text reached UiAutomation events" }
-            val serviceEvidence = JSONObject()
+            val services = JSONObject()
             for (name in listOf("SensitiveAxToolService", "SensitiveAxNonToolService")) {
                 val file = java.io.File(targetContext.filesDir, "$name.json")
-                await {
-                    runCatching {
-                        val value = JSONObject(file.readText())
-                        value.getString("runNonce") == runNonce && value.getInt("eventsExamined") > 0
-                    }.getOrDefault(false)
-                }
+                await { runCatching {
+                    val value = JSONObject(file.readText())
+                    value.getString("runNonce") == nonce && value.getInt("eventsExamined") > 0
+                }.getOrDefault(false) }
                 val value = JSONObject(file.readText())
-                check(value.getBoolean("connected") && value.getString("runNonce") == runNonce)
+                check(value.getBoolean("connected") && value.getString("runNonce") == nonce)
                 check(value.getBoolean("isAccessibilityTool") == (name == "SensitiveAxToolService"))
                 check(!value.getBoolean("rawNodeDetected") && !value.getBoolean("rawEventDetected") &&
-                    !value.getBoolean("rawExtraDetected")) { "App-owned private values reached an accessibility service" }
-                if (name == "SensitiveAxToolService" || android.os.Build.VERSION.SDK_INT < 34) {
+                    !value.getBoolean("rawExtraDetected"))
+                if (!recoveryEmptyKeyboardOnly && (name == "SensitiveAxToolService" || android.os.Build.VERSION.SDK_INT < 34)) {
                     check(value.getInt("ordinalNodes") > 0 && value.getInt("taggedProbeEvents") >= 2)
                 }
-                serviceEvidence.put(name, value)
+                services.put(name, value)
             }
-            evidence.put("serviceResults", serviceEvidence)
+            evidence.put("serviceResults", services)
             report.putString("sensitiveAccessibilityBaseline", evidence.toString())
+        } catch (error: Throwable) {
+            firstFailure = error
+            evidence.put("failedStage", stage).put("failureType", error.javaClass.simpleName)
+            throw error
         } finally {
-            automation.setOnAccessibilityEventListener(null)
-            mainNow {
-                descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().forEach { it.close() }
+            activity.filesDir.resolve("recovery-ax-progress.json").writeText(evidence.toString(2))
+            val cleanup = runCatching {
+                automation.setOnAccessibilityEventListener(null)
+                mainNow {
+                    recoveryOwner(activity)?.close()
+                    (EntryWaitingCapture.field(activity, "extraWordInput") as? ExtraWordInputOwner)?.close()
+                }
+                await { recoveryOwner(activity) == null && !activity.nativeVault.isBusy }
             }
             configureServices("")
+            if (firstFailure == null) cleanup.getOrThrow()
+            else cleanup.exceptionOrNull()?.let { firstFailure?.addSuppressed(it) }
         }
         finish(Activity.RESULT_OK, report)
     }
 
+    private fun awaitSetupTerminal(activity: E2EMainActivity, phase: String) {
+        await {
+            val receipt = EntryWaitingCapture.field(activity, "setupReceipt") as? Map<*, *>
+            receipt?.get("phase") == phase && recoveryOwner(activity) == null &&
+                EntryWaitingCapture.field(activity, "nativeScope") == null && !activity.nativeVault.isBusy
+        }
+        mainNow { check(!activity.nativeVault.hasCleanupFault) }
+    }
+
     private fun verifyAdditionalSensitiveSurfaces(activity: E2EMainActivity, evidence: JSONObject, runNonce: String) {
-        fun recovery() = MainActivity::class.java.getDeclaredField("recoveryOverlay").apply { isAccessible = true }
-            .get(activity) as AndroidRecoveryOverlay
-        fun recoveryButton(id: Int, expectedText: String) =
-            descendants(recovery()).filterIsInstance<Button>().single { it.id == id }.also {
-                check(it.text.toString() == expectedText)
-            }
+        fun recovery() = checkNotNull(recoveryOwner(activity))
+        fun returnToWelcome() {
+            awaitFlutter("You confirm")
+            clickFlutter(FlutterControlId.ACTION_BACK)
+            awaitFlutter("Prepare this phone")
+            clickFlutter(FlutterControlId.ACTION_BACK)
+            awaitFlutter("Two phones, one wallet")
+            clickFlutter(FlutterControlId.ACTION_BACK)
+            awaitFlutterScreen(FlutterScreenId.WELCOME)
+        }
         fun closeRecovery() {
             if (SetupBackupUi(this).quizVisible()) SetupBackupUi(this).exit()
             else mainNow { recovery().close() }
-            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-            mainNow {
-                check((activity.recoveryResult!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
-            }
+            awaitSetupTerminal(activity, "cancelled")
         }
         stage = "AX public creation presentation and synthetic confirmation"
-        mainNow {
-            val publicDraft = activity.createRecoveryNative { false }
-            val publicQuiz = E2EPublicBackupQuiz().apply { prepare(0, 102) }
-            activity.recoveryNativeOverride = object : RecoveryNative by publicDraft {
-                override fun beginQuiz(token: ByteArray) = publicQuiz.begin()
-                override fun chooseQuiz(token: ByteArray, generation: Long, option: Int) =
-                    publicQuiz.choose(generation, option)
-                override fun returnQuiz(token: ByteArray) = publicQuiz.returnToWords()
-            }
-            activity.beginCreate()
-        }
-        enterPublicTestWalletPasscode(activity)
+        returnToWelcome()
+        launchFlutterCreation(activity)
         SetupBackupUi(this).revealWords()
         WordDisplayUi(this).awaitVisible()
         mainNow {
-            check(activity.nativeProductionCreates.get() == 0 && activity.nativePublicDraftRestores.get() == 1)
+            check(activity.nativeProductionCreates.get() == 0 &&
+                EntryWaitingCapture.field(activity, "publicFixtureCreates") == 1)
         }
         check(WordDisplayUi(this).assertPositionsOnly() == 24)
         WordDisplayUi(this).continueBackup()
@@ -7108,26 +7043,21 @@ class RecoveryInstrumentation : Instrumentation() {
             check(node.extras.isEmpty && !node.isEditable)
         }
         closeRecovery()
-        mainNow { activity.recoveryNativeOverride = null }
         evidence.put("publicCreatePresentationAndConfirmationProtected", true)
             .put("backupChallengeSynthetic", true)
 
         // Persist only the fixed public fixture to exercise the real stored-word
         // and passphrase overlays. All authorization below is the existing mock.
         stage = "AX public persisted restore"
-        mainNow { activity.beginRestore() }
-        enterPublicTestWalletPasscode(activity)
-        repeat(24) { position ->
-            mainNow {
-                recoveryWordInput(checkNotNull(recovery()))
-                    .setText((if (position == 23) "art" else "abandon") + " ")
-            }
-        }
-        mainNow {
-            check(recoveryButton(R.id.vault_native_recovery_primary, "Continue").performClick())
-        }
-        await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-        mainNow { check(activity.recoveryResult!!.isSuccess) }
+        returnToWelcome()
+        launchFlutterRestoration(activity)
+        val restore = RecoveryInputUi(this, activity)
+        restore.awaitVisible()
+        repeat(24) { restore.enterWord(if (it == 23) "art" else "abandon") }
+        restore.continueRestore()
+        awaitSetupTerminal(activity, "completed")
+        awaitFlutterScreen(FlutterScreenId.HOME)
+        awaitGeneratedBaseWalletName()
         evidence.put("publicFixtureRecordCreated", true)
 
         stage = "AX stored phrase through the actual Flutter purpose"
@@ -7138,58 +7068,34 @@ class RecoveryInstrumentation : Instrumentation() {
         await { !activity.nativeVault.isBusy }
         evidence.put("storedPhraseProtectedAndClosed", true).put("wordFramesCaptured", 0)
 
-        stage = "AX passphrase nodes events records and extra data"
-        var passphraseClosed: Result<Unit>? = null
-        mainNow { activity.presentPassphrase("a8".repeat(32)) { passphraseClosed = it } }
-        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
-        val inputs = mainNowResult {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-            passphraseInputs(overlay).also { fields ->
-                check(fields.size == 2)
-                fields.forEach { field ->
-                    field.setText("public-ax-passphrase")
-                    check(field.text.toString() == "public-ax-passphrase")
-                    check(field.transformationMethod is android.text.method.PasswordTransformationMethod)
-                    val node = field.createAccessibilityNodeInfo()
-                    check(node.text == null && node.isPassword && node.isEditable)
-                    check(node.extras.isEmpty && node.availableExtraData.isEmpty())
-                    check(field.accessibilityNodeProvider == null)
-                    node.extras.putString("public-extra-probe", "public-ax-passphrase")
-                    checkNotNull(field.accessibilityDelegate).addExtraDataToAccessibilityNodeInfo(field, node,
-                        AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, Bundle())
-                    check(node.extras.isEmpty && node.text == null)
-                    val event = android.view.accessibility.AccessibilityEvent.obtain(
-                        android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
-                    event.action = AccessibilityNodeInfo.ACTION_SET_TEXT
-                    event.text.add("public-ax-passphrase"); event.beforeText = "public-ax-passphrase"
-                    val record = android.view.accessibility.AccessibilityRecord.obtain()
-                    record.text.add("public-ax-passphrase"); record.beforeText = "public-ax-passphrase"
-                    record.parcelableData = Bundle().apply { putString("probe", "public-ax-passphrase") }
-                    event.appendRecord(record)
-                    field.sendAccessibilityEventUnchecked(event)
-                }
-            }
-        }
-        waitForIdleSync()
+        stage = "AX Flutter extra-word controls and actual input events"
         val toolFile = java.io.File(targetContext.filesDir, "SensitiveAxToolService.json")
-        await { runCatching {
-            val value = JSONObject(toolFile.readText())
-            value.getString("runNonce") == runNonce && value.getInt("taggedProbeEvents") >= 2
-        }.getOrDefault(false) }
-        mainNow {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-            val cancel = descendants(overlay).filterIsInstance<Button>().single {
-                it.id == R.id.vault_native_passphrase_cancel
-            }
-            check(cancel.text.toString() == "Cancel")
-            check(cancel.performClick())
+        val beforeEvents = runCatching { JSONObject(toolFile.readText()).getInt("eventsExamined") }.getOrDefault(0)
+        openFlutterSettings()
+        revealFlutter("Open hidden vault")
+        clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
+        val extraWord = ExtraWordUi(this, activity)
+        extraWord.fill("public-ax-passphrase", "public-ax-passphrase")
+        check(extraWord.assertValueFreePurposeNodes() == 2)
+        await {
+            runCatching {
+                val value = JSONObject(toolFile.readText())
+                value.getString("runNonce") == runNonce && value.getBoolean("connected") &&
+                    value.getInt("eventsExamined") >= beforeEvents + 2
+            }.getOrDefault(false)
         }
-        await { passphraseClosed != null && !activity.nativeVault.isBusy }
-        mainNow {
-            check((passphraseClosed!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
-            check(inputs.all { it.text.isEmpty() && !it.isAttachedToWindow })
-        }
-        evidence.put("passphraseInputsAndRecordsProtected", true).put("passphraseCancelledAndCleared", true)
+        val observed = JSONObject(toolFile.readText())
+        check(!observed.getBoolean("rawNodeDetected") && !observed.getBoolean("rawEventDetected") &&
+            !observed.getBoolean("rawExtraDetected"))
+        extraWord.back()
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        check(!extraWord.isVisible() && !activity.nativeVault.isBusy)
+        evidence.put("passphraseInputsAndRecordsProtected", true)
+            .put("passphraseCancelledAndRetired", true)
+            .put("passphrasePurposeButtonRoles", true)
+            .put("passphraseActualInputEvents", observed.getInt("eventsExamined") - beforeEvents)
+            .put("nativePassphraseDelegateProbeRetired", true)
+
     }
 
     private fun assertMaskedRecoveryAccessibilityTree() {
@@ -7220,16 +7126,9 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
         val positions = words.assertPositionsOnly()
         words.continueBackup()
-        await {
-            descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().any { overlay ->
-                (EntryWaitingCapture.field(overlay, "recoverySession") as? AndroidRecoverySession)
-                    ?.phase == AndroidRecoverySession.Phase.CONFIRMING && overlay.isShown
-            }
-        }
+        await { SetupBackupUi(this).quizReady() }
         check(!words.isVisible())
-        mainNow {
-            descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single().close()
-        }
+        mainNow { checkNotNull(recoveryOwner(activity)).close() }
         await { !recoveryOwnerActive(activity) && !activity.nativeVault.isBusy }
         report.putBoolean("flutterWordPositionsOnly", positions == 24)
         report.putBoolean("nativeQuizOnlyAfterExplicitContinue", true)
@@ -7311,51 +7210,23 @@ class RecoveryInstrumentation : Instrumentation() {
         )
     }
 
-    /** Excluded renderer: public native field fixtures, no hidden-vault submission. */
+    /** Functional Flutter form probe. Raster evidence belongs to the actual
+     * emulator display actor, never a Canvas draw of FlutterView. */
     private fun verifyNativeHiddenDesign(activity: E2EMainActivity, report: Bundle) {
-        stage = "public native hidden-vault design"
-        var completed: Result<Unit>? = null
-        mainNow { activity.presentPassphrase("ab".repeat(32)) { completed = it } }
-        fun overlay() = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay && it.isShown } }
-        val fields = mainNowResult { passphraseInputs(overlay()).also(::checkPassphraseInputPrivacy) }
-        fun frames(prefix: String) {
-            mainNow {
-                activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                    ?.hideSoftInputFromWindow(overlay().windowToken, 0)
-                fields.forEach { it.clearFocus() }
-            }
-            waitForIdleSync()
-            await { activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true }
-            val scroll = mainNowResult { descendants(overlay()).filterIsInstance<android.widget.ScrollView>().single() }
-            val bottom = mainNowResult { maxOf(0, scroll.getChildAt(0).height - scroll.height) }
-            val step = mainNowResult { (scroll.height * .78f).toInt().coerceAtLeast(1) }
-            val pages = (1 + (bottom + step - 1) / step).coerceAtMost(24)
-            repeat(pages) { page ->
-                mainNow { scroll.scrollTo(0, minOf(bottom, page * step)) }
-                waitForIdleSync()
-                capture(activity, report, "${prefix}S${page + 1}Png")
-            }
-            report.putInt(prefix + "Segments", pages)
-        }
-        frames("hiddenEntry")
-        mainNow {
-            fields.last().onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
-        }
-        waitForIdleSync()
-        Thread.sleep(200)
-        frames("hiddenError")
-        mainNow {
-            fields.forEach { it.setText("public fixture"); it.clearFocus() }
-            checkPassphraseInputPrivacy(fields)
-            check(overlay().findViewById<View>(R.id.vault_native_passphrase_open).isEnabled)
-        }
-        frames("hiddenMasked")
-        mainNow { overlay().close() }
-        await { completed != null && !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
-        check((completed!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
-        mainNow { check(fields.all { it.text.isEmpty() && !it.isAttachedToWindow }) }
-        report.putBoolean("nativeHiddenPublicFixtureCancelledAndCleared", true)
+        stage = "public Flutter hidden-vault form"
+        openFlutterSettings()
+        revealFlutter("Open hidden vault")
+        clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
+        val extraWord = ExtraWordUi(this, activity)
+        extraWord.awaitReady()
+        check(!extraWord.submitEnabled())
+        extraWord.fill("public fixture", "public fixture")
+        check(extraWord.assertValueFreePurposeNodes() == 2 && extraWord.submitEnabled())
+        extraWord.back()
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        check(!extraWord.isVisible())
+        report.putBoolean("flutterHiddenPublicFixtureCancelledAndRetired", true)
+        report.putInt("hiddenNativeFramesCaptured", 0)
     }
 
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
@@ -7862,105 +7733,19 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyPassphraseImeReachability(activity: E2EMainActivity, report: Bundle) {
-        stage = "Native passphrase keyboard reachability"
-        mainNow {
-            val overlay = descendants(activity.window.decorView)
-                .filterIsInstance<AndroidPassphraseOverlay>()
-                .single()
-            val inputs = passphraseInputs(overlay)
-            checkPassphraseInputPrivacy(inputs)
-            val open = overlay.findViewById<View>(R.id.vault_native_passphrase_open)
-            check(!open.isEnabled)
-            inputs.forEach { it.setText("public keyboard probe") }
-            check(open.isEnabled)
-            val first = inputs.first()
-            check(first.requestFocus())
-            val input = activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-            check(input.showSoftInput(first, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT))
-        }
-        await {
-            androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
-                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
-        }
-
-        val configuration = activity.resources.configuration
-        val rootInsets = checkNotNull(
-            androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView),
-        )
-        val evidence = org.json.JSONObject()
-            .put("screenWidthDp", configuration.screenWidthDp)
-            .put("screenHeightDp", configuration.screenHeightDp)
-            .put("fontScale", configuration.fontScale.toDouble())
-            .put("imeVisible", rootInsets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()))
-            .put("imeBottomPx", rootInsets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom)
-            .put(
-                "defaultInputMethod",
-                android.provider.Settings.Secure.getString(
-                    activity.contentResolver,
-                    android.provider.Settings.Secure.DEFAULT_INPUT_METHOD,
-                ),
-            )
-            .put(
-                "nightMode",
-                configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK,
-            )
-        val controls = listOf(
-            R.id.vault_native_passphrase_cancel to "Cancel",
-            R.id.vault_native_passphrase_input to "Extra word",
-            R.id.vault_native_passphrase_confirmation to "Enter it again",
-            R.id.vault_native_passphrase_open to "Open",
-        )
-        var allReachable = true
-        controls.forEach { (id, expectedLabel) ->
-            val targetEvidence = mainNowResult {
-                val overlay = descendants(activity.window.decorView)
-                    .filterIsInstance<AndroidPassphraseOverlay>()
-                    .single()
-                val target = descendants(overlay).single { it.id == id }
-                when (target) {
-                    is android.widget.EditText -> check(
-                        target.contentDescription.toString() == expectedLabel,
-                    )
-                    is android.widget.Button -> check(target.text.toString() == expectedLabel)
-                    is android.widget.ImageButton -> check(target.contentDescription.toString() == expectedLabel)
-                    else -> error("Unexpected passphrase control type for $id")
-                }
-                if (target is android.widget.EditText) check(target.requestFocus())
-                target.requestRectangleOnScreen(android.graphics.Rect(0, 0, target.width, target.height), true)
-                activity.window.decorView.requestLayout()
-                target
-            }
-            waitForIdleSync()
-            Thread.sleep(150)
-            val item = mainNowResult {
-                val visibleFrame = android.graphics.Rect().also(activity.window.decorView::getWindowVisibleDisplayFrame)
-                val targetBounds = android.graphics.Rect()
-                val globallyVisible = targetEvidence.getGlobalVisibleRect(targetBounds)
-                val reachable = globallyVisible && targetEvidence.isShown && targetEvidence.isEnabled &&
-                    targetBounds.left >= visibleFrame.left && targetBounds.right <= visibleFrame.right &&
-                    targetBounds.top >= visibleFrame.top && targetBounds.bottom <= visibleFrame.bottom
-                org.json.JSONObject()
-                    .put("visibleFrame", "${visibleFrame.left},${visibleFrame.top},${visibleFrame.right},${visibleFrame.bottom}")
-                    .put("bounds", "${targetBounds.left},${targetBounds.top},${targetBounds.right},${targetBounds.bottom}")
-                    .put("shown", targetEvidence.isShown)
-                    .put("enabled", targetEvidence.isEnabled)
-                    .put("reachable", reachable)
-            }
-            evidence.put(expectedLabel, item)
-            if (!item.getBoolean("reachable")) allReachable = false
-        }
-        report.putString("passphraseImeGeometry", evidence.toString())
-        sendStatus(2, Bundle().apply { putString("passphraseImeGeometry", evidence.toString()) })
-        captureNativeFile(activity, report, "passphraseImePng")
-        check(allReachable) { "Passphrase controls are not all reachable above the IME: $evidence" }
-        mainNow {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-            passphraseInputs(overlay).forEach { it.editableText.clear() }
-            check(!overlay.findViewById<View>(R.id.vault_native_passphrase_open).isEnabled)
-            activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                .hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
-            activity.window.decorView.clearFocus()
-        }
+        stage = "Flutter extra-word keyboard reachability"
+        val extraWord = ExtraWordUi(this, activity)
+        extraWord.fill("public keyboard probe", "public keyboard probe")
+        check(extraWord.assertValueFreePurposeNodes() == 2)
+        val geometry = extraWord.keyboardGeometry()
+        report.putString("passphraseImeGeometry", geometry.toString())
+        sendStatus(2, Bundle().apply { putString("passphraseImeGeometry", geometry.toString()) })
+        // Flutter pixels and the IME are verified through actual emulator
+        // display recordings, never a native Canvas draw of FlutterView.
+        report.putBoolean("passphraseImePngNotCaptured", true)
+        extraWord.type(ExtraWordUi.PRIMARY, "")
+        extraWord.type(ExtraWordUi.CONFIRMATION, "")
+        check(!extraWord.submitEnabled())
     }
 
     private fun captureNativeFile(activity: Activity, report: Bundle, key: String) {
@@ -8158,7 +7943,7 @@ class RecoveryInstrumentation : Instrumentation() {
             } }
             val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
             val before = mainNowResult {
-                check(descendants(activity.window.decorView).none { it is NativeSecretWordCell })
+                check(descendants(activity.window.decorView).none { it.id == R.id.vault_native_recovery_word_input })
                 val ownership = Triple(activity.nativeVault.isBusy,
                     AndroidVaultStorageGate.process.hasForeignOwner(null),
                     AndroidVaultStorageGate.process.removalPending)
@@ -8205,6 +7990,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     "remove-native-pending", "passphrase-empty-error", "privacy-cover")) return
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "recovery-words")) return
             if (polishAppearance != null && id !in setOf("restore-entry", "restore-invalid", "passphrase-entry", "recovery-words", "remove-native-confirmation")) return
+            if (id.startsWith("passphrase-")) {
+                metrics.put(JSONObject().put("screen_id", id).put("profile", profile)
+                    .put("rendered", false).put("missing",
+                        "Flutter extra-word raster is verified by the owned emulator display actor"))
+                return
+            }
             stage = "native catalog $profile $id"
             if (id in setOf("create-introduction", "create-confirm-exhausted", "create-save",
                     "create-confirm-done", "create-protecting")) {
@@ -8219,11 +8010,6 @@ class RecoveryInstrumentation : Instrumentation() {
             focusObservation?.let { recordCatalogIme(id, it) }
             if (polishReleased2075) hideCatalogIme()
             waitForIdleSync()
-            await {
-                descendants(activity.window.decorView).filter {
-                    it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay
-                }.all { (it as ViewGroup).getChildAt(0)?.alpha == 1f }
-            }
             Thread.sleep(100)
             mainNow {
                 val view = activity.window.decorView
@@ -8233,36 +8019,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 val secureBefore = activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0
                 val appearance = polishAppearance
                 val appearanceMetrics = JSONObject()
-                if (appearance != null) {
-                    check(secureBefore)
-                    val overlays = descendants(view).filter {
-                        it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay }.toList()
-                    check(overlays.isNotEmpty())
-                    val osMode = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
-                    check(osMode == if (appearance.dark) android.content.res.Configuration.UI_MODE_NIGHT_YES else
-                        android.content.res.Configuration.UI_MODE_NIGHT_NO)
-                    val expectedDark = appearance.dark
-                    val contexts = JSONArray()
-                    overlays.forEach { overlay ->
-                        val dark = overlay.context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
-                            android.content.res.Configuration.UI_MODE_NIGHT_YES
-                        check(dark == expectedDark) { "Scoped native palette differs from acknowledged theme" }
-                        val background = overlay.background as android.graphics.drawable.ColorDrawable
-                        check(android.graphics.Color.alpha(background.color) == 255 && overlay.alpha == 1f)
-                        contexts.put(JSONObject().put("overlay", overlay.javaClass.simpleName).put("dark", dark)
-                            .put("background_alpha", android.graphics.Color.alpha(background.color)).put("view_alpha", overlay.alpha.toDouble()))
-                    }
-                    appearanceMetrics.put("theme", appearance.wire).put("os_night_mode",
-                        activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                        .put("contexts", contexts).put("activity_identity", activityIdentity)
-                        .put("flag_secure", true).put("owner_before", JSONArray(listOf(ownerBefore.first, ownerBefore.second, ownerBefore.third)))
-                }
-                if (id == "create-words" || id == "recovery-words") {
-                    assertPublicNativeWordGrid(descendants(view).filterIsInstance<NativeSecretWordCell>().toList())
-                }
-                val words = descendants(view).filterIsInstance<NativeSecretWordCell>().map {
-                    it.createAccessibilityNodeInfo().text?.toString()
-                }.toList()
+                check(id !in setOf("create-words", "recovery-words")) { "Native word capture is retired" }
+                val words = emptyList<String?>()
                 val publicPhrases = listOf(List(23) { "abandon" } + "art") +
                     (if (id == "restore-checksum-error") listOf(List(24) { "abandon" }) else emptyList())
                 check(words.isEmpty() || publicPhrases.any { phrase -> words.withIndex().all {
@@ -8327,11 +8085,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 descendants(view).filterIsInstance<TextView>().filter { it.isAccessibilityHeading }.forEach { title ->
                     check(title.autoSizeTextType == TextView.AUTO_SIZE_TEXT_TYPE_NONE)
                     val layout = title.layout
-                    if (title.parent is NativeRecoveryTitleBar) {
-                        check(title.contentDescription.toString() == title.text.toString())
-                        check(layout != null && layout.lineCount > 0 &&
-                            layout.getLineEnd(layout.lineCount - 1) == title.text.length)
-                    }
                     if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
                     val location = IntArray(2).also(title::getLocationInWindow)
                     headers.put(JSONObject().put("title", title.text.toString())
@@ -8364,8 +8117,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 recordCatalogIme(id)
             }
         }
-        fun recovery() = MainActivity::class.java.getDeclaredField("recoveryOverlay")
-            .apply { isAccessible = true }.get(activity) as? AndroidRecoveryOverlay
+        fun recovery() = MainActivity::class.java.getDeclaredField("recoveryOwner")
+            .apply { isAccessible = true }.get(activity) as? AndroidRecoveryOwner
         fun closeRecovery() {
             val backup = SetupBackupUi(this)
             if (backup.introductionVisible() || backup.confirmedVisible() || backup.exhaustedVisible()) backup.exit()
@@ -8408,7 +8161,7 @@ class RecoveryInstrumentation : Instrumentation() {
             WordDisplayUi(this).continueBackup()
             stage = "Flutter catalog $profile public backup quiz"
             fun quizSession(): AndroidRecoverySession =
-                AndroidRecoveryOverlay::class.java.getDeclaredField("recoverySession").apply { isAccessible = true }
+                AndroidRecoveryOwner::class.java.getDeclaredField("recoverySession").apply { isAccessible = true }
                     .get(checkNotNull(recovery())) as AndroidRecoverySession
             fun answer(option: Int) {
                 val previous = mainNowResult { quizSession().quizGeneration }
@@ -8447,7 +8200,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     if (polishNativeFollowup) record("create-confirm-partial")
                     repeat(23) { answer(1) }
                     check(quizSession().quizVerified)
-                    check(descendants(checkNotNull(recovery())).none { it is EditText })
+                    check(recovery()?.isPubliclyDetached == true && !CredentialUi(this).isVisible())
                     record("create-confirm-done")
                     if (polishCaptureIds?.contains("create-confirm-done") == true) {
                         metrics.getJSONObject(metrics.length() - 1).put("recovery_mode", "CREATE")
@@ -8468,54 +8221,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         return
                     }
                 }
-                if (authenticationLockedCapture) {
-                    mainNow {
-                        val overlay = checkNotNull(recovery())
-                        val session = AndroidRecoveryOverlay::class.java.getDeclaredField("recoverySession")
-                            .apply { isAccessible = true }.get(overlay) as AndroidRecoverySession
-                        check(!activity.nativeVault.isBusy && activity.testAuth.snapshot().length() == 0)
-                        check(session.quizVerified)
-                        // Reuse the view-only authenticationFailure fixture from
-                        // RecoveryInputPresentationTest. No coordinator admission:
-                        // erase the real ephemeral draft before clearing its local token.
-                        check(session.commit({ token, _ ->
-                            check(checkNotNull(activity.recoveryNativeOverride).abort(token) == 0)
-                            true
-                        }, { _ ->
-                            false
-                        }))
-                        val retry: () -> Boolean = { false }
-                        AndroidRecoveryOverlay::class.java.declaredMethods
-                            .single { it.name == "authenticationRetry" }.apply { isAccessible = true }
-                            .invoke(overlay, VaultFailureCode.PASSCODE_DELAYED, retry)
-                        check(session.phase == AndroidRecoverySession.Phase.COMMITTING)
-                        check(descendants(overlay).none { it is NativeSecretWordCell || it is android.widget.EditText })
-                        check(descendants(overlay).filterIsInstance<TextView>().any {
-                            it.text.toString() == activity.getString(R.string.native_wallet_lock_unconfirmed)
-                        })
-                        check(!activity.nativeVault.isBusy && activity.testAuth.snapshot().length() == 0)
-                        check(!CredentialUi(this).isVisible())
-                    }
-                    record("create-authentication-locked")
-                    check(metrics.length() == 1)
-                    metrics.getJSONObject(0)
-                        .put("authentication_result_source", "capture_only_public_fixture_mock")
-                        .put("authentication_failure", "AUTHENTICATION_LOCKED")
-                        .put("real_rust_confirmation_established", false)
-                        .put("os_lockout_established", false)
-                        .put("os_authentication_exercised", false)
-                        .put("protected_custody_exercised", false)
-                        .put("ephemeral_native_draft_aborted", true)
-                    closeRecovery()
-                    awaitFlutterActions(FlutterControlId.SETUP_CREATE)
-                    java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
-                    report.putString("polishCatalogDirectory", directory.absolutePath)
-                    report.putBoolean("publicFixtureOnly", true)
-                    report.putBoolean("osAuthenticationEstablished", false)
-                    report.putBoolean("osLockoutEstablished", false)
-                    finish(Activity.RESULT_OK, report)
-                    return
-                }
+                check(!authenticationLockedCapture) { "Native authentication-only image fixture is retired" }
                 if (backupFailureCapture != null) {
                     val attempts = if (backupFailureCapture == "create-confirm-mismatch") 1 else 3
                     repeat(attempts) { attempt ->
@@ -8614,25 +8320,21 @@ class RecoveryInstrumentation : Instrumentation() {
         else verifyAppNavigation(activity)
         await { recovery() != null }
         record("restore-entry")
-        mainNow {
-            recoveryWordInput(recovery()!!).apply {
-                setText("notaword"); onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
-            }
-        }
-        record("restore-invalid")
-        repeat(3) { enterWord(activity, "abandon") }; record("restore-partial")
-        if (polishNativeEntryOnly || polishReleased2075) {
-            mainNow { recoveryWordInput(recovery()!!).setText("cab") }
-            record("restore-prefix-multiple")
-            mainNow { recoveryWordInput(recovery()!!).setText("abando") }
-            record("restore-prefix-unique")
-            mainNow { recoveryWordInput(recovery()!!).setText("") }
-        }
-        repeat(21) { enterWord(activity, "abandon") }
-        click(activity, R.id.vault_native_recovery_primary); record("restore-checksum-error")
-        click(activity, R.id.vault_native_recovery_primary)
-        repeat(23) { enterWord(activity, "abandon") }
-        enterWord(activity, "art"); record("restore-all-entered")
+        val restore = RecoveryInputUi(this, activity)
+        restore.awaitVisible()
+        restore.typePrefix("zzzz")
+        restore.submitWord()
+        check(restore.atPosition(1) && restore.valueIsHidden())
+        restore.typePrefix("abandon")
+        restore.chooseSuggestion()
+        repeat(23) { restore.enterWord("abandon") }
+        restore.continueRestore()
+        await { restore.invalidWords() }
+        record("restore-checksum-error")
+        restore.restart()
+        repeat(23) { restore.enterWord("abandon") }
+        restore.enterWord("art")
+        record("restore-all-entered")
         if (polishFg14) {
             closeRecovery()
             java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
@@ -8677,72 +8379,40 @@ class RecoveryInstrumentation : Instrumentation() {
             catalogSettingsOpen = true
             revealFlutter("Open hidden vault")
             clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
-            await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
-            if (polishCaptureIds == setOf("passphrase-space")) {
-                mainNow {
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-                    passphraseInputs(overlay).forEach { it.setText("public fixture\u00a0\u3000") }
-                    check(overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning).isShown)
-                    overlay.findViewById<Button>(R.id.vault_native_passphrase_open).let { check(it.isEnabled) }
-                }
-                record("passphrase-space")
-                click(activity, R.id.vault_native_passphrase_open)
-                await { CredentialUi(this).isVisible() }
-                mainNow {
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-                    check(overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning).visibility == View.GONE)
-                    check(passphraseInputs(overlay).all { it.editableText.isEmpty() })
-                    overlay.close()
-                }
-                await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
-                awaitFlutterScreen(FlutterScreenId.SETTINGS)
-                metrics.getJSONObject(0).put("matching_space_input_reached_authentication", true)
-                    .put("cancelled_cleanup_passed", true)
-                java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
-                report.putString("polishCatalogDirectory", directory.absolutePath)
-                report.putBoolean("publicFixtureOnly", true)
-                report.putBoolean("osAuthenticationEstablished", false)
-                finish(Activity.RESULT_OK, report)
-                return
-            }
+            val extraWord = ExtraWordUi(this, activity)
+            extraWord.awaitReady()
             record("passphrase-entry")
             if (polishAppearance == null) {
-                var masked = false
-                mainNow {
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-                    val fields = passphraseInputs(overlay)
-                    masked = fields.size == 2 && fields.all { it.transformationMethod is android.text.method.PasswordTransformationMethod }
-                    if (masked) fields.forEach { it.setText("public capture fixture") }
-                    else metrics.put(JSONObject().put("screen_id", "passphrase-masked").put("profile", profile)
-                        .put("missing", "Capture refused: native passphrase fields did not expose the expected password transformation")
-                        .put("field_count", fields.size).put("transformation_classes", JSONArray(fields.map {
-                            it.transformationMethod?.javaClass?.simpleName ?: "none"
-                        })).put("fixed_public_probe_unchanged", JSONArray(fields.map { field ->
-                            val publicProbe = "public-capture-probe"
-                            field.transformationMethod?.getTransformation(publicProbe, field)?.toString() == publicProbe
-                        })))
-                }
-                if (masked) record("passphrase-masked")
+                extraWord.fill("public capture fixture", "public capture fixture")
+                check(extraWord.assertValueFreePurposeNodes() == 2)
+                record("passphrase-masked")
             }
             if (polishNativeEntryOnly || polishNativeFollowup) {
-                mainNow {
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-                    passphraseInputs(overlay).forEach { it.editableText.clear() }
-                    overlay.findViewById<Button>(R.id.vault_native_passphrase_open).performClick()
-                }
+                extraWord.type(ExtraWordUi.PRIMARY, "")
+                extraWord.type(ExtraWordUi.CONFIRMATION, "")
+                check(!extraWord.submitEnabled())
                 record("passphrase-empty-error")
             }
-            if (polishReleased2075) {
-                mainNow {
-                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-                    passphraseInputs(overlay).forEach { it.setText("public fixture\u00a0\u3000") }
-                    check(overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning).isShown)
-                }
+            if (polishReleased2075 || polishCaptureIds == setOf("passphrase-space")) {
+                extraWord.fill("public fixture\u00a0\u3000", "public fixture\u00a0\u3000")
+                awaitFlutter("The extra word has a space at the start or end, or two spaces in a row. Spaces are part of the extra word.")
                 record("passphrase-space")
             }
-            mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
-            await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
-            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            if (polishCaptureIds == setOf("passphrase-space")) {
+                val auth = activity.testAuth.snapshot().length()
+                extraWord.submit()
+                awaitFlutter("Close hidden vault")
+                check(!extraWord.isVisible() && activity.testAuth.snapshot().length() == auth)
+                clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
+                awaitFlutter("Open hidden vault")
+                metrics.put(JSONObject().put("screen_id", "passphrase-space")
+                    .put("matching_space_input_opened_hidden_context", true)
+                    .put("closed_context_returned_to_base", true))
+            } else {
+                extraWord.back()
+                awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            }
+            check(!extraWord.isVisible())
         }
         if (polishNativeEntryOnly || polishNativeFollowup) {
             mainNow {
@@ -9258,45 +8928,24 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun enterAndRestore(activity: E2EMainActivity, acceptedWords: Int = 0, report: Bundle? = null) {
-        repeat(23 - acceptedWords) { enterWord(activity, "abandon") }
+        val input = RecoveryInputUi(this, activity)
+        input.awaitVisible()
+        repeat(23 - acceptedWords) { input.enterWord("abandon") }
         if (restoreEntryPath) {
-            captureNativeFile(activity, checkNotNull(report), "restoreBeforeWord24Png")
-            enterWord(activity, "abandon")
-            mainNow {
-                check(descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 1)
-                check(descendants(activity.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "All 24 words entered." })
-            }
-            click(activity, R.id.vault_native_recovery_primary)
-            await { descendants(activity.window.decorView).filterIsInstance<Button>().any { it.text.toString() == "Start over" && it.isEnabled } }
+            input.enterWord("abandon")
+            check(input.isComplete() && input.valueIsHidden())
+            input.continueRestore()
+            await { input.invalidWords() }
             mainNow { check(activity.testAuth.presentation == null) }
-            captureNativeFile(activity, checkNotNull(report), "restoreChecksumErrorPng")
-            click(activity, R.id.vault_native_recovery_primary)
-            mainNow {
-                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-                assertRestoreProgress(overlay, "0 of 24 words entered · Word 1")
-            }
-            repeat(23) { enterWord(activity, "abandon") }
-            enterWord(activity, "art")
-            captureNativeFile(activity, checkNotNull(report), "restoreAllEnteredPng")
-        } else enterWord(activity, "art")
-        if (nativeAccessibilityPath) {
-            await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 1 }
-            capture(activity, checkNotNull(report), "confirmPng")
+            input.restart()
+            check(input.atPosition(1) && input.valueIsHidden())
+            repeat(23) { input.enterWord("abandon") }
         }
-        if (restoreEntryPath) {
-            await { activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true }
-            mainNow {
-                val action = descendants(activity.window.decorView).filterIsInstance<Button>()
-                    .single { it.id == R.id.vault_native_recovery_primary }
-                check(action.text.toString() == "Continue")
-                val visible = android.graphics.Rect()
-                activity.window.decorView.getWindowVisibleDisplayFrame(visible)
-                val actionRect = android.graphics.Rect()
-                check(action.getGlobalVisibleRect(actionRect))
-                check(actionRect.height() == action.height && actionRect.bottom <= visible.bottom)
-            }
-        }
-        click(activity, R.id.vault_native_recovery_primary)
+        input.enterWord("art")
+        await { input.isComplete() && activity.window.decorView.rootWindowInsets
+            ?.isVisible(android.view.WindowInsets.Type.ime()) != true }
+        check(input.valueIsHidden())
+        input.continueRestore()
     }
 
     private fun enterPublicTestWalletPasscode(
@@ -9322,58 +8971,25 @@ class RecoveryInstrumentation : Instrumentation() {
             if (unlock) ui.awaitPrompt("Vizor Vault")
             ui.enterPin(publicTestWalletPasscode.toIntArray())
         }
-        val restoreParent = mainNowResult {
-            val overlay = EntryWaitingCapture.field(activity, "recoveryOverlay") as? AndroidRecoveryOverlay
-            overlay != null && EntryWaitingCapture.field(overlay, "mode") == AndroidRecoverySession.Mode.RESTORE
+        await { !ui.isVisible() }
+        val restoring = mainNowResult { recoveryOwner(activity)?.restoreInputActive == true }
+        if (setPasscode && restoring) {
+            RecoveryInputUi(this, activity).awaitVisible()
+            val facts = mainNowResult {
+                val owner = checkNotNull(recoveryOwner(activity))
+                val scope = EntryWaitingCapture.field(activity, "nativeScope")
+                val setupScope = EntryWaitingCapture.field(activity, "setupScope")
+                val setup = EntryWaitingCapture.field(activity, "setupFlow") as? SetupFlowOwner
+                val authorization = EntryWaitingCapture.field(owner, "setupAuthorization") as? ByteArray
+                JSONObject().put("exactNativeParent", scope != null && scope === setupScope && setup?.isTerminal == false)
+                    .put("credentialAuthorizationRetained", authorization?.size == 32)
+                    .put("flutterRestoreReady", owner.restoreInputActive && owner.isPubliclyDetached)
+                    .put("credentialValuesRead", false).put("screenshots", false)
+            }
+            check(facts.getBoolean("exactNativeParent") && facts.getBoolean("credentialAuthorizationRetained") &&
+                facts.getBoolean("flutterRestoreReady") && RecoveryInputUi(this, activity).valueIsHidden())
+            activity.filesDir.resolve("credential-flutter-restore-ready.json").writeText(facts.toString(2))
         }
-        if (setPasscode && restoreParent) {
-            // Restore intentionally keeps its credential child pending until native input/save ends.
-            var isolation = JSONObject()
-            try { await { nativeRestoreReady(activity) } }
-            finally {
-                isolation = mainNowResult { nativeRestoreIsolation(activity) }.apply {
-                    put("flutterCredentialAxHidden", !ui.isVisible() && !ui.isPin() && !ui.isPassword())
-                    put("publicSyntheticOnly", true)
-                    put("credentialValuesRead", false)
-                    put("screenshots", false)
-                }
-                activity.filesDir.resolve("credential-native-restore-ready.json").writeText(isolation.toString(2))
-            }
-            check(isolation.getBoolean("nativeRestoreReady") &&
-                isolation.getBoolean("nativeFlutterAccessibilityHidden") &&
-                isolation.getBoolean("nativeCredentialAccepted") &&
-                isolation.getBoolean("childPending") &&
-                isolation.getBoolean("flutterCredentialAxHidden")) {
-                "Native restore handoff isolation was not confirmed"
-            }
-        } else await { !ui.isVisible() }
-    }
-
-    private fun nativeRestoreReady(activity: E2EMainActivity): Boolean =
-        nativeRestoreIsolation(activity).optBoolean("nativeRestoreReady", false)
-
-    /** Native facts/booleans only; no input values, tickets or render acknowledgements. */
-    private fun nativeRestoreIsolation(activity: E2EMainActivity): JSONObject {
-        val overlay = EntryWaitingCapture.field(activity, "recoveryOverlay") as? AndroidRecoveryOverlay
-        val scope = EntryWaitingCapture.field(activity, "nativeScope")
-        val setupScope = EntryWaitingCapture.field(activity, "setupScope")
-        val setup = EntryWaitingCapture.field(activity, "setupFlow") as? SetupFlowOwner
-        val session = overlay?.let { EntryWaitingCapture.field(it, "recoverySession") as? AndroidRecoverySession }
-        val owner = scope?.let { EntryWaitingCapture.field(it, "owner") as AndroidVaultStorageGate.Owner }
-        val operation = scope?.let { EntryWaitingCapture.field(it, "credential") as? CredentialOperationOwner }
-        val credential = operation?.let { EntryWaitingCapture.field(it, "credential") as? CredentialSecurityOwner }
-        val accepted = credential?.let { EntryWaitingCapture.field(it, "delivered") == true } == true
-        val global = (EntryWaitingCapture.field(activity, "appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover
-        val input = overlay?.findViewById<EditText>(R.id.vault_native_recovery_word_input)
-        val exact = scope != null && scope === setupScope && owner?.isCurrent == true && setup?.isTerminal == false
-        val ready = exact && accepted && session?.mode == AndroidRecoverySession.Mode.RESTORE &&
-            session.phase == AndroidRecoverySession.Phase.ENTERING && overlay?.privacyReady == true &&
-            overlay.isShown && !global.held && input?.isShown == true && input.isEnabled
-        val flutter = descendants(activity.window.decorView).filterIsInstance<io.flutter.embedding.android.FlutterView>().firstOrNull()
-        return JSONObject().put("nativeRestoreReady", ready).put("exactNativeParent", exact)
-            .put("nativeCredentialAccepted", accepted).put("childPending", operation?.hasPrivateWork == true)
-            .put("nativeFlutterAccessibilityHidden",
-                flutter?.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
     }
 
     private fun selectWalletCredential(window: View, title: String, biometrics: Boolean = false) {
@@ -9387,113 +9003,45 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun showRecoveryKeyboard(activity: E2EMainActivity) {
-        mainNow {
-            val input = recoveryWordInput(activity.window.decorView)
-            input.requestFocus()
-            val ime = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
-                as android.view.inputmethod.InputMethodManager
-            ime.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-        }
-        await {
-            recoveryWordInput(activity.window.decorView)
-                .rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
-        }
+        RecoveryInputUi(this, activity).focus()
+        await { activity.window.decorView.rootWindowInsets
+            ?.isVisible(android.view.WindowInsets.Type.ime()) == true }
     }
 
-    private fun assertRestoreProgress(overlay: AndroidRecoveryOverlay, detail: String) {
-        val node = overlay.findViewById<View>(R.id.vault_native_setup_progress).createAccessibilityNodeInfo()
-        check(node.contentDescription == "Step 3 of 3: Back up")
-        check(node.stateDescription == detail)
-        check(descendants(overlay).filterIsInstance<TextView>().none { it.text.toString() == detail })
-    }
+
 
     private fun verifyAtomicRestoreWordInput(activity: E2EMainActivity, report: Bundle) {
+        val input = RecoveryInputUi(this, activity)
+        input.awaitVisible()
         showRecoveryKeyboard(activity)
-        captureNativeFile(activity, report, "restoreEmptyPng")
-        mainNow {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-            val input = recoveryWordInput(overlay)
-            input.setText("ABANDON!")
-            check(input.text.all { it in 'a'..'z' || it == ' ' })
-            assertRestoreProgress(overlay, "0 of 24 words entered · Word 1")
-            input.setText("abandonxx")
-            check(input.text.toString() == "abandonx")
-            input.setText("abandön")
-            check(input.text.all { it in 'a'..'z' || it == ' ' })
-            check(descendants(activity.window.decorView).any { it === overlay })
-            input.setText("zzzz ")
-            check(input.text.toString() == "zzzz")
-            input.append("a")
-            check(input.text.toString() == "zzzza")
-            check(descendants(activity.window.decorView).any { it === overlay })
-            assertRestoreProgress(overlay, "0 of 24 words entered · Word 1")
-            input.setText("")
-            val connection = checkNotNull(input.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
-            check(connection.commitText("abandon ", 1))
-            check(input.text.isEmpty())
-            assertRestoreProgress(overlay, "1 of 24 words entered · Word 2")
-        }
-        mainNow {
-            val input = recoveryWordInput(activity.window.decorView)
-            input.setText("ab")
-            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-            check(input.text.toString() == "ab")
-            input.setText("aban")
-            check(input.text.toString() == "aban")
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-            assertRestoreProgress(overlay, "1 of 24 words entered · Word 2")
-        }
-        mainNow {
-            val input = recoveryWordInput(activity.window.decorView)
-            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-            check(input.text.isEmpty())
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-            assertRestoreProgress(overlay, "2 of 24 words entered · Word 3")
-            val third = recoveryWordInput(activity.window.decorView)
-            third.setText("aban ")
-            check(third.text.isEmpty())
-            assertRestoreProgress(overlay, "3 of 24 words entered · Word 4")
-        }
+        input.typePrefix("zzzz")
+        input.submitWord()
+        check(input.atPosition(1) && input.valueIsHidden())
+        input.typePrefix("aban")
+        input.awaitSuggestion()
+        input.chooseSuggestion()
+        check(input.atPosition(2))
+        input.enterWord("abandon")
+        input.previous()
+        check(input.atPosition(2))
+        input.enterWord("abandon")
+        input.enterWord("abandon")
+        check(input.atPosition(4) && input.valueIsHidden())
+        input.viewEntered()
+        input.viewEntered()
+        report.putBoolean("flutterRecoveryInputInteractions", true)
+        report.putInt("filledInputCaptures", 0)
     }
 
     private fun capture(activity: Activity, report: Bundle, key: String) {
         check(!WordDisplayUi(this).isVisible()) { "Word-display frames are not captured" }
-        if (CredentialUi(this).isVisible()) {
+        if (CredentialUi(this).isVisible() || ExtraWordUi(this, activity).isVisible() || RecoveryInputUi(this, activity).isVisible()) {
             check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
             report.putString("${key}NotCaptured", "Protected Flutter credential; native Canvas capture does not prove this surface")
             return
         }
         mainNow {
             val view = activity.window.decorView
-            descendants(view).filter {
-                it is AndroidRecoveryOverlay ||
-                    it is AndroidPassphraseOverlay
-            }.filter { modal ->
-                // A retiring modal may remain mounted under its replacement.
-                // Only the current owner isolates every older sibling.
-                val parent = modal.parent as? ViewGroup
-                parent != null && parent.indexOfChild(modal) == parent.childCount - 1
-            }.forEach { modal ->
-                val parent = modal.parent as ViewGroup
-                repeat(parent.childCount) { index ->
-                    val sibling = parent.getChildAt(index)
-                    if (sibling !== modal) check(sibling.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
-                }
-                check(!modal.accessibilityPaneTitle.isNullOrEmpty())
-                descendants(modal).filterIsInstance<Button>().forEach { button ->
-                    val background = button.background
-                    val ripple = when (background) {
-                        is android.graphics.drawable.RippleDrawable -> background
-                        is android.graphics.drawable.StateListDrawable ->
-                            background.current as? android.graphics.drawable.RippleDrawable
-                        else -> null
-                    }
-                    check(ripple != null)
-                    check(background.isStateful && ripple.isStateful)
-                }
-                report.putBoolean("nativeModalSemanticsIsolated", true)
-                report.putString("nativeModalSemanticsOwner", modal.javaClass.simpleName)
-            }
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(android.graphics.Canvas(bitmap))
             val output = ByteArrayOutputStream()
@@ -9521,142 +9069,55 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun enterWord(activity: E2EMainActivity, word: String) {
-        if (restoreEntryPath) showRecoveryKeyboard(activity)
-        mainNow {
-            val input = recoveryWordInput(activity.window.decorView)
-            check(input.isEnabled)
-            check(input.inputType and android.text.InputType.TYPE_MASK_CLASS ==
-                android.text.InputType.TYPE_CLASS_TEXT)
-            check(input.inputType and android.text.InputType.TYPE_MASK_VARIATION ==
-                android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
-            check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
-            check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
-            check(input.privateImeOptions ==
-                "com.android.inputmethod.latin.noMicrophoneKey,com.google.android.inputmethod.latin.noMicrophoneKey")
-            check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
-            check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
-            check(!input.isSaveEnabled)
-            input.setText(word)
-            input.setSelection(word.length)
-            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-        }
-        waitForIdleSync()
-        if (restoreEntryPath) {
-            var geometry = "not measured"
-            repeat(30) {
-                var visibleAboveKeyboard = false
-                mainNow {
-                    val input = descendants(activity.window.decorView).filterIsInstance<EditText>().singleOrNull {
-                        it.id == R.id.vault_native_recovery_word_input
-                    }
-                    if (input == null) {
-                        val review = descendants(activity.window.decorView).filterIsInstance<TextView>().any {
-                            it.text.toString() == "All 24 words entered."
-                        }
-                        visibleAboveKeyboard = review && activity.window.decorView.rootWindowInsets
-                            ?.isVisible(android.view.WindowInsets.Type.ime()) != true
-                    } else if (!input.isEnabled) {
-                        visibleAboveKeyboard = true
-                    } else {
-                        val visible = android.graphics.Rect()
-                        activity.window.decorView.getWindowVisibleDisplayFrame(visible)
-                        val inputRect = android.graphics.Rect()
-                        val hasRect = input.getGlobalVisibleRect(inputRect)
-                        val imeVisible = input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
-                        geometry = "input=$inputRect height=${input.height} viewport=$visible ime=$imeVisible"
-                        visibleAboveKeyboard = imeVisible && hasRect && inputRect.height() == input.height &&
-                            inputRect.bottom <= visible.bottom
-                    }
-                }
-                if (visibleAboveKeyboard) return
-                Thread.sleep(50)
-            }
-            error("Recovery input must remain fully visible above the actual system keyboard: $geometry")
-        }
+        RecoveryInputUi(this, activity).enterWord(word)
     }
 
-    // Execute against the actual production overlay and Android framework. A
-    // source-order check or inputType alone cannot detect a replaced transform.
+    // Actual Flutter input/AX boundary. Raster masking is verified separately
+    // from emulator display frames; this must not claim a native transformation.
     private fun verifyPassphraseMasking(activity: E2EMainActivity, report: Bundle) {
-        stage = "Native passphrase masking on both fields"
-        mainNow {
-            val overlay = descendants(activity.window.decorView)
-                .filterIsInstance<AndroidPassphraseOverlay>().single()
-            val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Confirm extra word"))
-            checkPassphraseInputPrivacy(inputs)
-            val open = overlay.findViewById<View>(R.id.vault_native_passphrase_open)
-            check(!open.isEnabled)
-            val publicProbe = "public masking probe 42"
-            try {
-                inputs.forEachIndexed { index, input ->
-                    check(input.isSingleLine)
-                    check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI != 0)
-                    check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
-                    check(!input.isSaveEnabled)
-                    check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO)
-                    check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO)
-                    check(input.filterTouchesWhenObscured)
-                    check(!input.isTextSelectable)
-                    input.setText(publicProbe)
-                    check(open.isEnabled == (index == 1))
-                    val fieldLabel = descendants(overlay).filterIsInstance<TextView>().single {
-                        it !is EditText && it.labelFor == input.id
-                    }
-                    check(fieldLabel.isShown) { "A filled passphrase field must retain its visible label" }
-                    check(android.text.TextUtils.equals(fieldLabel.text, input.contentDescription)) {
-                        "The filled passphrase field label must still describe its input"
-                    }
-                    val transformation = input.transformationMethod
-                    check(transformation is android.text.method.PasswordTransformationMethod) {
-                        "Passphrase fields must retain the platform password transformation"
-                    }
-                    val masked = transformation.getTransformation(input.editableText, input).toString()
-                    check(masked.length == publicProbe.length && masked != publicProbe &&
-                        masked.all { it == '\u2022' }) {
-                        "The framework must mask the complete fixed public probe on both fields"
-                    }
-                    val node = input.createAccessibilityNodeInfo()
-                    try {
-                        check(node.isPassword && node.text == null && node.contentDescription == input.contentDescription)
-                    } finally {
-                        node.recycle()
-                    }
-                }
-            } finally {
-                inputs.forEach { it.editableText.clear() }
-            }
-            check(inputs.all { it.editableText.isEmpty() })
-            check(!open.isEnabled)
-        }
+        stage = "Flutter extra-word value-free purpose controls"
+        val extraWord = ExtraWordUi(this, activity)
+        extraWord.awaitReady()
+        check(!extraWord.submitEnabled())
+        val publicProbe = "public masking probe 42"
+        extraWord.fill(publicProbe, publicProbe)
+        check(extraWord.submitEnabled())
+        check(extraWord.assertValueFreePurposeNodes() == 2)
+        check(flutterNode(publicProbe) == null)
+        extraWord.type(ExtraWordUi.PRIMARY, "")
+        extraWord.type(ExtraWordUi.CONFIRMATION, "")
+        check(!extraWord.submitEnabled())
         report.putString("passphraseMaskingEvidence", JSONObject()
-            .put("schema", "vault.android-passphrase-masking.v1")
+            .put("schema", "vault.android-extra-word-purpose-privacy.v1")
             .put("syntheticOnly", true)
             .put("fieldCount", 2)
-            .put("platformPasswordTransformation", true)
-            .put("publicProbeMasked", true)
-            .put("probeClearedBeforeCapture", true)
+            .put("purposeButtonRoles", true)
+            .put("valueFreeAccessibility", true)
+            .put("inputCleared", true)
+            .put("rasterMaskingCheckedHere", false)
             .put("productionAuthenticationExecuted", false)
             .toString())
     }
 
-    private fun checkPassphraseInputPrivacy(inputs: List<EditText>) {
-        check(inputs.size == 2)
-        inputs.forEach { input ->
-            check(input.inputType and android.text.InputType.TYPE_MASK_CLASS ==
-                android.text.InputType.TYPE_CLASS_TEXT)
-            check(input.inputType and android.text.InputType.TYPE_MASK_VARIATION ==
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
-            check(input.privateImeOptions ==
-                "com.android.inputmethod.latin.noMicrophoneKey,com.google.android.inputmethod.latin.noMicrophoneKey")
-        }
-    }
-
     private fun recoveryOwnerActive(activity: E2EMainActivity): Boolean =
         MainActivity::class.java.getDeclaredField("setupFlow").apply { isAccessible = true }.get(activity) != null ||
-            MainActivity::class.java.getDeclaredField("recoveryOverlay").apply { isAccessible = true }.get(activity) != null
+            recoveryOwner(activity) != null
+
+    private fun recoveryOwner(activity: E2EMainActivity): AndroidRecoveryOwner? =
+        MainActivity::class.java.getDeclaredField("recoveryOwner").apply { isAccessible = true }
+            .get(activity) as? AndroidRecoveryOwner
 
     private fun click(activity: E2EMainActivity, id: Int) {
+        val input = RecoveryInputUi(this, activity)
+        if (input.isVisible()) {
+            when (id) {
+                R.id.vault_native_recovery_primary -> if (input.invalidWords()) input.restart()
+                    else if (input.isComplete()) input.continueRestore() else input.submitWord()
+                R.id.vault_native_recovery_close -> input.back()
+                else -> error("A native control cannot drive Flutter recovery input")
+            }
+            return
+        }
         val words = WordDisplayUi(this)
         if (words.isVisible()) {
             when (id) {
@@ -9672,38 +9133,8 @@ class RecoveryInstrumentation : Instrumentation() {
             (backup.introductionVisible() || backup.exhaustedVisible() || backup.confirmedVisible())) { backup.exit(); return }
         if (id == R.id.vault_native_recovery_primary && backup.confirmedVisible()) { backup.save(); return }
         if (id == R.id.vault_native_recovery_primary && backup.exhaustedVisible()) { backup.showWordsAgain(); return }
-        mainNow {
-            val owner = currentNativeOverlay(activity)
-            val matches = descendants(owner).filter { it.isShown && it.id == id }.toList()
-            check(matches.size == 1) {
-                "Expected one visible native control $id, found ${matches.size}"
-            }
-            val button = matches.single()
-            check(button.isClickable)
-            check(button.isEnabled)
-            check(button.performClick())
-        }
-        waitForIdleSync()
+        error("No native secret-word control remains for this Flutter purpose")
     }
-
-    private fun currentNativeOverlay(activity: E2EMainActivity): View =
-        descendants(activity.window.decorView).filter {
-            it.isShown && (it is AndroidRecoveryOverlay ||
-                it is AndroidPassphraseOverlay)
-        }.single()
-
-    private fun recoveryWordInput(root: View): EditText = descendants(root).filterIsInstance<EditText>().single {
-        it.id == R.id.vault_native_recovery_word_input
-    }
-
-    private fun passphraseInputs(root: View): List<EditText> = listOf(
-        descendants(root).filterIsInstance<EditText>().single {
-            it.id == R.id.vault_native_passphrase_input
-        },
-        descendants(root).filterIsInstance<EditText>().single {
-            it.id == R.id.vault_native_passphrase_confirmation
-        },
-    )
 
     private fun allow(activity: E2EMainActivity, setPasscode: Boolean = false) {
         var showingPasscode = false

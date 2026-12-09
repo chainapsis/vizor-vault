@@ -7,6 +7,23 @@ import UIKit
 final class CredentialChannelTests: XCTestCase {
   private let codec = FlutterStandardMethodCodec.sharedInstance()
 
+  func testExtraWordSubmitAloneAdmits256ByteInputBeforeOwnerValidation() throws {
+    for (method, count, accepted) in [("extraWord.submit", 256, true),
+                                     ("extraWord.submit", 257, false),
+                                     ("extraWord.begin", 65, false),
+                                     ("verify", 65, false)] {
+      let packet = try XCTUnwrap(IOSCredentialWirePacket(codec.encode(
+        FlutterMethodCall(methodName: method, arguments: ["version": 1,
+          "id": String(repeating: "a", count: 64),
+          "token": FlutterStandardTypedData(bytes: Data(repeating: 1, count: 32)),
+          "primary": FlutterStandardTypedData(bytes: Data(repeating: 65, count: count)),
+          "confirmation": FlutterStandardTypedData(bytes: Data(repeating: 66, count: count))]))))
+      defer { packet.finish() }
+      XCTAssertEqual(packet.methodCall() != nil, accepted)
+    }
+    XCTAssertEqual(IOSCredentialWirePacket.maximumBytes, 4096)
+  }
+
   func testStandardCodecIntegersAreUnalignedAndBooleansAreNotIntegers() throws {
     let fields: [String: Any] = ["version": 1, "coverEpoch": Int64.max, "selectionEpoch": 2, "state": "locked"]
     let packet = try XCTUnwrap(IOSCredentialWirePacket(codec.encode(FlutterMethodCall(methodName: "privacyReady", arguments: fields))))
@@ -435,7 +452,7 @@ final class WordDisplayTests: XCTestCase {
     defer { borrow = nil }
     let privacy = IOSAppPrivacyCover(
       safe: { borrow?.isOpen != true && !uncertain },
-      state: { .unavailable }, install: {}, release: { releases += 1 }, send: { _ in })
+      state: { .unavailable }, install: {}, release: { done in releases += 1; done(true) }, send: { _ in })
     func ready() -> String? {
       guard let packet = IOSCredentialWirePacket(codec.encode(FlutterMethodCall(
         methodName: "privacyReady", arguments: privacy.fields))) else {
@@ -445,7 +462,9 @@ final class WordDisplayTests: XCTestCase {
       guard let (_, fields) = packet.methodCall() else {
         XCTFail("Malformed Ready packet"); return nil
       }
-      return privacy.ready(fields: fields, packet: packet)["status"] as? String
+      var result: [String: Any]?
+      privacy.ready(fields: fields, packet: packet) { result = $0 }
+      return result?["status"] as? String
     }
     privacy.attach()
     borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },

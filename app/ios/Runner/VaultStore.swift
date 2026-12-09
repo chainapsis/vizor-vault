@@ -2905,6 +2905,7 @@ final class IOSVaultCoordinator {
 
   func submitPassphrase(
     id: String, first: IOSPassphraseUTF8, confirmation: IOSPassphraseUTF8,
+    submitted: (() -> Void)? = nil,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -2927,7 +2928,9 @@ final class IOSVaultCoordinator {
       }
     }
     switch status {
-    case 0?: startPassphraseAuthentication(operation, attempt: attempt)
+    case 0?:
+      submitted?()
+      startPassphraseAuthentication(operation, attempt: attempt)
     case 5?: retire(operation, failure: .expired)
     case 13?: finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.resourceLimit))
     case 16?: finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.passphraseMismatch))
@@ -3030,22 +3033,24 @@ final class IOSVaultCoordinator {
     retire(operation, failure: .cancelled)
   }
 
-  func passphraseContextKind() -> IOSPassphraseContextKind {
+  func walletContext() -> IOSWalletContext? {
     precondition(Thread.isMainThread)
-    guard !hasCleanupFault else { return .unavailable }
+    guard !hasCleanupFault else { return nil }
     let ticket = admission.ticket()
-    guard var state = admission.dispatch(ticket, { sessions.passphraseContextStatus() }) else { return .unavailable }
+    guard var state = admission.dispatch(ticket, { sessions.passphraseContextStatus() }) else { return nil }
     defer { withUnsafeMutableBytes(of: &state) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    guard state.status == 0 else { return .unavailable }
+    guard state.status == 0, state.generation != 0 else { return nil }
     switch state.kind {
     case 1:
       selectedPassphraseId = nil
-      return .base
+      return IOSWalletContext(kind: .base, generation: state.generation)
     case 2:
-      return selectedPassphraseId == nil ? .unavailable : .passphrase
-    default: return .unavailable
+      return selectedPassphraseId == nil ? nil : IOSWalletContext(kind: .passphrase, generation: state.generation)
+    default: return nil
     }
   }
+
+  func passphraseContextKind() -> IOSPassphraseContextKind { walletContext()?.kind ?? .unavailable }
 
   func closePassphraseContext(completion: ((Result<Bool, IOSVaultFailure>) -> Void)?) {
     precondition(Thread.isMainThread)

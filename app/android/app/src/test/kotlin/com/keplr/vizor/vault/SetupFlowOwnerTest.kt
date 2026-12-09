@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SetupFlowOwnerTest {
+    @Test fun onlyDeliberateCancellationMayRenewAnAddition() {
+        for (reason in listOf(VaultFailureCode.CANCELLED, VaultFailureCode.INACTIVE,
+            VaultFailureCode.EXPIRED, VaultFailureCode.RECOVERY_INTERRUPTED, VaultFailureCode.STORAGE)) {
+            val flow = owner()
+            assertFalse(flow.cancellationAllowsAdditionRetry)
+            flow.cancel(reason)
+            assertEquals(reason == VaultFailureCode.CANCELLED, flow.cancellationAllowsAdditionRetry)
+            flow.cancel(VaultFailureCode.CANCELLED)
+            assertEquals(reason == VaultFailureCode.CANCELLED, flow.cancellationAllowsAdditionRetry)
+        }
+        val interrupted = owner()
+        interrupted.cancel(VaultFailureCode.CANCELLED)
+        interrupted.cancel(VaultFailureCode.INACTIVE)
+        assertFalse(interrupted.cancellationAllowsAdditionRetry)
+    }
+
     @Test fun confirmRewindKeepsParentAndChoicesWithIncreasingRevisionAndNoNewStart() {
         var starts = 0
         var resumes = 0
@@ -48,19 +64,38 @@ class SetupFlowOwnerTest {
         assertEquals("vault_recovery_interrupted", replies.last()["code"])
     }
 
-    @Test fun restoreNeverPublishesPublicBackupOrSavingAndKeepsItsOriginalContinuation() {
+    @Test fun restorePublishesOnlyInputAndRetainsExactTerminationOwnership() {
         val owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, {}, mode = AndroidRecoverySession.Mode.RESTORE)
         val lock = request(owner)
         var completion: Map<String, Any>? = null
         owner.continueFlow(lock) { completion = it }
-        for (phase in SetupBackupPhase.entries)
+        for (phase in SetupBackupPhase.entries.filter { it != SetupBackupPhase.RESTORE_INPUT })
             refused(VaultFailureCode.INVALID_INPUT) { owner.publishPublic(phase) }
         assertNull(completion)
         assertEquals("nativeFlow", owner.snapshot()["phase"])
+        var terminal: Map<String, Any>? = null
+        owner.awaitTermination(SetupFlowRequest(id, owner.generation)) { terminal = it }
+        owner.publishPublic(SetupBackupPhase.RESTORE_INPUT)
+        assertEquals("restoreInput", completion!!["phase"])
+        assertEquals(owner.generation, completion!!["generation"])
+        assertEquals(3L, completion!!["revision"])
+        assertNull(terminal)
+        refused(VaultFailureCode.INVALID_INPUT) {
+            owner.continueFlow(SetupFlowRequest(id, owner.generation, 3, action = "save")) {}
+        }
         owner.finish(Result.success(Unit))
-        assertEquals("completed", completion!!["phase"])
+        assertEquals("restoreInput", completion!!["phase"])
+        assertEquals("completed", terminal!!["phase"])
+        assertEquals(owner.generation, terminal!!["generation"])
         assertNull(owner.savingRevision)
+    }
+
+    @Test fun createCannotPublishRestoreInput() {
+        val owner = owner()
+        owner.continueFlow(request(owner)) {}
+        refused(VaultFailureCode.INVALID_INPUT) { owner.publishPublic(SetupBackupPhase.RESTORE_INPUT) }
+        assertEquals("nativeFlow", owner.snapshot()["phase"])
     }
 
     @Test fun backupCommandsHaveExactActionAndWaitShapes() {

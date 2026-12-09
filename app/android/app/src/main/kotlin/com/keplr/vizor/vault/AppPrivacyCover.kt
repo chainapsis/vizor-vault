@@ -16,6 +16,7 @@ internal class AppPrivacyCover(
     private val nativeSecretSurface: () -> View? = { null },
     private val protectedWordBorrow: () -> Unit = {},
     private val wordBorrowOpen: () -> Boolean = { false },
+    private val showGuidance: () -> Unit = {},
 ) {
     private val window = activity.window
     private val main = Handler(Looper.getMainLooper())
@@ -55,6 +56,7 @@ internal class AppPrivacyCover(
         else if (nativeSecretSurface() == null) restoreAccessibility(null)
     }
     fun nativeState(state: AppPrivacyState, selectionRetired: Boolean = false) {
+        if (state == AppPrivacyState.UNAVAILABLE) showGuidance()
         val previous = gate.current.state
         val unlock = previous == AppPrivacyState.LOCKED && state == AppPrivacyState.OPEN
         gate.nativeState(state, selectionRetired || state != previous && !unlock)

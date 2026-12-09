@@ -16,6 +16,7 @@ enum IOSWalletPINFeedback: Equatable {
   case confirmationMismatch
   case duplicate
   case biometricCancelled
+  case faceIDUnavailable, touchIDUnavailable, biometricsUnavailable, biometricsLockedOut
   case delayed(milliseconds: UInt64)
 
 }
@@ -175,12 +176,12 @@ final class IOSWalletPINAttemptFlow {
       controller?.noteBiometricEnrollmentRetired()
     }
     switch result {
-    case .failure(.cancelled) where purpose == .unlock &&
+    case .failure(let failure) where (failure == .cancelled || failure == .unavailable) && purpose == .unlock &&
       controller?.isAwaitingUnlockBiometrics == true:
       // The exact worker has returned after draining its pending attempt.
       // A revoked/background operation never reaches this current-ticket path.
       // Retry requires a fresh user credential and the same enrolled factor.
-      present(feedback: .biometricCancelled)
+      present(feedback: controller?.biometricRetryFeedback ?? .biometricCancelled)
     case .success(let value) where value.outcome == .mismatch:
       present(feedback: value.delayMilliseconds > 0
         ? .delayed(milliseconds: value.delayMilliseconds) : .mismatch)

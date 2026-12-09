@@ -136,6 +136,11 @@ appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
 storyboard. Android uses `vault_launch_ground` for the launch drawable, the
 Android 12+ system splash background and the window behind Flutter. The
 Android adaptive launcher icon uses a fixed `#151515` background behind its mark.
+Android keeps its system starting window until the initial inventory observation
+and the existing privacy-cover release, with a three-second upper bound. Flutter's
+opaque SurfaceView continues rendering beneath this first-draw hold. Fault guidance,
+pause and destruction end only the draw hold; they never release the privacy cover.
+After the first draw, ordinary foreground return uses the existing cover normally.
 
 ## Typography
 
@@ -183,14 +188,25 @@ Clip the body viewport below the measured top bar, including the status-bar
 inset, so scrolling content never paints behind its pinned title or controls.
 Use a smooth 12-point fade inside that viewport; resting content begins
 16 points below the bar. Preserve overflow scrolling at full text scale. The
-action dock reserves its controls, 12 points between actions and the greater of the
-bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
+action dock reserves its controls and 12 points between actions. Android's resting
+bottom padding is the greater of the bottom safe-area inset plus 16 points or
+16 points; iOS retains the greater of its inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
 actions remain legible and reachable while content moves. The scaffold resizes
 above the reported keyboard; its full-width dock follows it, with the last
 action 12 points above a raised keyboard, matching Vizor's mobile footer.
+Without a dock, StepScaffold's Android scroll content ends with the greater of
+40 points or the navigation-bar inset plus 16 points. Its iOS and docked content
+retain 40 points. Undocked Android result pages use the same clearance;
+iOS result assurance gaps retain their existing spacing.
+Independent undocked lists use the same clearance unless their enclosing
+SafeArea already reserves the navigation inset.
 Interpolate the dock's bottom inset from its resting safe-area value to 12
-using the same keyboard progress as the password components. At rest the dock
-retains the bottom safe-area inset or 16 points. The body stays
+using the same keyboard progress as the password components. A per-screen
+`dockHorizontalPadding` override passes through every action and the shared
+dismiss wrapper; full-bleed rows may use zero without an extra reservation.
+At rest the dock
+uses that platform's resting padding, shared with credential viewport prediction
+and PIN layout. The body stays
 above the dock and, when needed, the iOS dismiss control's 48-point height and
 16-point gap. A shared outside-tap action unfocuses editable input on touch
 as well as pointer devices; composite input regions preserve their hit groups
@@ -257,6 +273,8 @@ radius and a 3-point stroke.
   the sunken surface and secondary ink, with activation removed. Fill, text
   and icon colors share one 120 ms ease-out interpolation on press and
   release; preserve the palette endpoints.
+  A temporary busy action may retain its resting paint while removing
+  pointer, keyboard and accessibility activation.
   Give each Pressable its own semantics boundary so its label and action do
   not become a page or sheet action. Preserve the visible name, identifier,
   enabled/tap state, checked/selected role and enclosing MergeSemantics group.
@@ -328,30 +346,83 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
-  Verified payment, internal-move and ordered reviews use the same figure,
-  recipient card, grouped facts and quiet details entry. Keep arbitrary memo
-  data as a data marker, with exact bytes in the bound technical disclosure.
-  Request subtitles use the centered header-subtitle role; active connection
-  warnings and linked-sequence context retain their conditions before the figure.
+  Verified payments and ordered reviews with external destinations retain the
+  figure, recipient cards, grouped facts and quiet details entry. When every
+  output is explicitly native-verified as owned by this vault, with no opaque
+  outputs, internal and pool moves instead use one card below the figure:
+  Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
+  show any owned transparent destination. Type, mainnet Network, full addresses
+  and per-transaction amounts move into the one-tap Transaction details page;
+  testnet Network remains on the review. Omit empty Message rows. Preserve
+  non-empty messages, linked-request context, connection
+  status, public/cross-pool warnings, high-fee, no-expiry and unusual-change
+  warnings, and the existing approval control. Any external or unverified output,
+  and voting, keeps its existing presentation. Privacy warnings take precedence
+  over a generic within-vault reassurance. Keep arbitrary memo
+  data as a data marker, with exact bytes in plain Transaction details rows.
+  Keep hidden-vault badges in Details under Signing with, not on review pages.
+  Request m of n uses the response Signed label's centered headline size and
+  weight, with ordinary ink and no check icon. Omit the linked-sequence sentence;
+  leave voting labels unchanged. Internal-move figures use 24-point vertical
+  padding, keep Total leaving above the normal phone's approval dock, and use
+  one 24-point gap between their card and Details link. Moves labels and tags
+  share a vertically centered line until their scaled content cannot fit.
+  Separate connection and pool warnings by the normal section gap. Fee and
+  unusual-change warnings align to the rows' 16-point content inset and have
+  space above and below.
+  Review Moves and Details Pools share native per-member input/output values.
+  One pool retains its name without a tap. Several pools on one side use one
+  Shielded tag, or a warning-tinted Mixed tag if transparent is present. The
+  chevron tag has a 44-point target and an independent screen-reader action;
+  it opens the existing floating sheet with From/To pool amounts, without
+  computing new totals. Retire that sheet with its bound review.
   Transparent batch-member pages retain their full native facts and exact
   address-prefix grouping. Human-readable block heights use grouped decimal
-  formatting; technical bytes and hashes retain their exact source values.
+  formatting; displayed memo bytes retain their exact source values.
   Approval appearance variants share the same binding and lifecycle logic.
   All signing responses use the canonical QR layout with one catalog title
-  and caption. Retain their native timer, step or round, continuation action,
-  QR playback controls and applicable viewing-data warnings.
+  and caption. Mark them **Signed**, or **Signed n of N** for continuing
+  requests; voting keeps its native round label. Retain their native timer,
+  continuation action, help/playback row and applicable viewing-data warnings.
 - **Round details.** The shared read-only page groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
-  provenance. Original complete native facts stay in the existing technical
-  disclosure. Its caller owns the immutable review, child lifetime and Back;
+  provenance. Its caller owns the immutable review, child lifetime and Back;
   return wording names the actual review or batch-summary parent. This page
   grants no approval and owns no native request or transaction policy.
+  For the compact all-owned move presentation, keep aggregate totals on the
+  review, not repeated above the member facts in Details. Show signing
+  vault, Network, full owned addresses, per-member amounts, fees and expiry;
+  show the offline-height limitation once after the last member. Present verified
+  dependency pool, parent and amount directly as Spent from an earlier
+  transaction, also for external payments. Keep Type on single-transaction
+  Details only. Give each output its own amount, full address and normal row
+  divider; show native shielded-value increase separately from output values.
+  Omit zero Change/padding and the Details for support disclosure on these
+  pages. Preserve nonempty text/data memos, scheduled/target heights,
+  nonstandard input sources, opaque-output count/caveat and voting facts as
+  ordinary rows. Remove duplicate summaries and hashes. Error-screen support
+  details and all native review/approval facts remain unchanged.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
-  across density changes. For multipart displays, expose the visible part
-  and playback controls. A coarser level is available through **Scan not
-  working?** when more levels exist. Preserve the receipt and time controls
-  that apply to the current QR.
+  across density changes. Account and response QR use a 327pt white square when space
+  permits, shrinking toward the canonical compact plate on constrained layouts.
+  Its reserved row initially shows **Scan not working?** only. That action
+  selects the first coarser level once and replaces the row with Previous,
+  Pause/Play and Next icons; Previous and Next pause and wrap. When it fits,
+  show a small part label beside the icons and center the complete group by
+  its visible drawing/text edges. Reserve the widest tabular part label so
+  numbering and Pause/Play do not shift the group. Center wrapped help text. Keep the row
+  height stable across this transition, including at large text. Separate the
+  plate, control highlight and following metadata by 8pt each. Center visible
+  label ink within the highlight using even leading and measured, text-scaled
+  SF/Roboto optical adjustments. A response that is still one part after help
+  retains the slot without playback controls. Other multipart displays retain
+  their visible part and playback controls. Preserve applicable receipt and
+  time controls.
+- **My address QR.** Keep the existing order and actions. Size the plate from
+  the room left after the actual address/owner content, capped at 240pt. Retain
+  the 200pt compact limit on narrow or larger-text layouts, the four-module
+  quiet zone, and at least 24pt between Rotate address and Check an address.
 
 ### Motion
 
@@ -506,7 +577,9 @@ The 24-word display may render in Flutter only under the
 [recovery-word display contract](docs/SECURITY.md#flutter-recovery-word-display),
 with position-only semantics. The backup quiz uses the same display-word
 exception and its platform-specific accessibility rules. Keep recovery-word
-entry and extra-word screens native. Privacy cover/capture handling,
+entry native. Extra-word entry uses the
+[bounded Flutter input contract](docs/SECURITY.md#flutter-extra-word-entry).
+Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 
 The shared PIN/password components render through the global credential route;
@@ -532,19 +605,47 @@ dot (approximately 7-point diameter and 10-point advance), inside the same
 the displayed style for caret placement and horizontal scrolling. Only focus
 or error draws the outline; its constant width keeps the card size stable.
 Its platform keyboard configuration stays obscured during deliberate app reveal.
+The caret becomes visible immediately after focus, input or selection changes.
+Match Flutter's platform caret timing: Android toggles every 500 ms; iOS holds
+then fades on a one-second cycle. As with Flutter text fields, Reduce Motion
+keeps this editing feedback. Blink updates repaint only the value-free caret,
+without rebuilding text or changing semantics. Stop and hide it on blur,
+inactive lifecycle, disabled tickers and disposal.
+The recovery-word variant paints the current lowercase ASCII prefix visibly,
+without an eye control or an accessible value. Bound that prefix to eight
+letters; Space or Next accepts an exact dictionary word or a unique completion,
+while ambiguous prefixes remain editable. Keep the same input connection when
+the public word ordinal changes. Previous removes the last accepted index.
+Only an explicit final Continue transfers the 24 indices; retiring the input
+clears and seals the field before any asynchronous work.
 The app host consumes finite OS `keyboardFrame {startInset,endInset}` geometry
 on the keyboard toolbar channel after `attachKeyboardFrame(null)`. Derive one
 progress value from the engine's current inset and those endpoints; use it for
-body scrolling, spacing and dock geometry, with no independent
+body scrolling, spacing and vertical dock geometry, with no independent
 animation clock, guessed keyboard height or focus-triggered size switch.
-Keep the password card at its 76-point ordinary minimum. With that same keyboard
-progress, compact the prompt mark from 56 to 36 points and its following gap
-from 28 to 12 points. Keep the mark, title, description, full card, feedback and
+Keep the password card at its 76-point ordinary minimum. On single-field forms,
+with that same keyboard progress, retain the 56-point unlock mark and 28-point
+gaps when the full form and reserved feedback fit the final keyboard viewport.
+Spend only missing height on the existing compression range: mark down to 36
+points and gaps down to 12 points. Derive that amount from the endpoint body
+constraints, including the action dock, rather than a phone-size threshold.
+Keep the mark, title, description, full card, feedback and
 actions visible on an ordinary 375×812 unlock screen including the Passwords row.
 Scroll only the remaining overflow on smaller windows or enlarged text; fade
 the mark before it reaches the viewport clip. Reserve full feedback space in
 both normal and failed single-field states. Paired password-setting forms omit
 empty feedback; a failure retains the full guidance and scrolls as needed.
+Paired forms retain their resting layout and their existing compact keyboard
+layout, including the heading position, card spacing and rule spacing. Calculate
+those two budgets for the window and text scale, using the OS-announced inset;
+interpolate between them from the engine's current inset. Reanchor a changed
+endpoint or reversal from the layout already painted, without a second clock,
+overshoot or a late correction. Choose the heading's pinned policy from both
+endpoint budgets, rather than changing it at an intermediate fit threshold.
+The title, cards and rules shrink together in one direction and expand together
+on closing. Keep the whole title, both cards and all rules visible on an ordinary
+375×812 screen with its Passwords row. Reveal focused input on constrained
+layouts; switching between two fully visible fields does not move the form.
 Retarget interruption/reversal from current
 progress and scroll offset. Apply viewport corrections during layout so the
 first painted frame follows the current keyboard inset. Floating/hardware absence
@@ -600,30 +701,65 @@ ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Platform replacement edits and focused Backspace/Delete share the same bounded
 current value and selection; key repeats never add editing history.
+An empty editor starts and clears with a collapsed cursor at zero; publish a
+valid selection to the platform before accepting hardware character input.
+Tap positions the caret at the finger; long-press dragging moves it without
+selection handles or menus. A normal horizontal swipe scrolls the text. Measure
+against the painted text, style and scale, retaining one mask dot per UTF-16
+unit while snapping caret movement to whole graphemes. iOS spacebar dragging
+previews the caret and commits once on release, without accumulated overshoot
+at either edge. Revealing or hiding the value preserves its cursor position.
+Send an editing state only when it differs from the last platform exchange.
 For every purpose, enable password submission only when each submitted field
 meets the native password format. Native still compares confirmation and
 credentials under the existing attempt policy.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
-cleanup remain the route owner's responsibility. Recovery and extra-word UI
-remain native.
+cleanup remain the route owner's responsibility. Recovery input remains native;
+extra-word input reuses the value-excluded field with Unicode/raw-byte bounds.
 
-On iOS, `VaultKeyboardToolbar` permits a native keyboard-dismiss checkmark only
-for focused Flutter password or editable text input with a positive keyboard
-inset that has settled at the announced endpoint. Hide the request during show,
-hide, reversal or a new endpoint change. The native control also requires a docked keyboard guide in the active
-Flutter host, below its window privacy cover and outside native modal screens.
-Use the Vizor Wallet control: a 48-point glass capsule, 19-point semibold blue
-checkmark (`#0088FF`), 11 points from the trailing safe edge and 16 points above
-the keyboard. Its accessible name is **Done**. Flutter hosts its value-free
-accessibility node at the native-reported visible control rectangle; hidden or
-offscreen native controls have no accessible proxy. It requests Flutter unfocus only,
-without submission, validation or reading input. Hide on native keyboard hide
-and inactivity. The toolbar preserves the content's viewport, keyboard inset
-and action widths; screen layout owns scrolling and bottom action placement.
-PIN's own keypad and native word/extra-word
-screens are excluded.
+Extra-word fields require exact raw confirmation equality before Open or keyboard
+Done can submit. Rust retains authoritative normalization and validation.
+Fields set `showPasswordSuggestions: false` independently of
+`showKeyboardDismissAction`, which remains enabled. On iOS, attach the
+obscured input client, prepare its public `oneTimeCode` content type, and only
+then show the keyboard; Flutter autofill remains disabled. This suppresses
+the Passwords bar while retaining the shared Done control. Open uses the same
+shared dismiss dock as the password action.
+A late preparation cannot show a
+retired, unfocused or replaced client. The shared default remains `true` for
+app-password entry, preserving its existing keyboard accessories.
+
+On iOS, `VaultKeyboardToolbar` permits a Flutter keyboard-dismiss checkmark only
+for focused Flutter password, extra-word or editable text input. Use the OS
+keyboard's own progress to reserve 64 points and fade/scale in the check during
+opening, and release that space during closing. Do not add a second animation
+or wait for the keyboard to settle before changing the action width. The check
+becomes tappable only after the positive inset settles at its announced endpoint.
+Keep a shown check steady through positive-inset accessory resizes and field
+transfers. Hold the largest settled positive viewport inset during that eligible
+iOS keyboard session so the footer and check do not dip with a transient shorter
+accessory row. Clear that floor on window-size changes, closing, zero inset,
+focus exit or inactivity; accept a new settled floor only from keyboard geometry
+reported for the current window size;
+animation overshoot never sets it. Closing reverses from the current painted
+keyboard progress. A dismissal tap blocks further interaction immediately and
+keeps that closing geometry until the OS finishes. An opted-out recovery-word
+input or inactivity removes the check immediately. Other focus exits also remove
+the check. The last
+action shares the row with the check; a secondary method switch keeps symmetric
+clearance while the primary action above remains full width. Use the app's
+raised 48-point round button and press feedback, with a 0.5-point outline and
+the tall system check's approximately 21×20-point blue ink bounds (`#0088FF`)
+drawn with round caps and a 2.7-point stroke, 11 points from the trailing safe edge and 16 points above
+the keyboard. Its accessible name is **Done**. Enable pointer and accessibility
+actions only when fully shown. It requests Flutter unfocus only, without
+submission, validation or reading input. Native code reports keyboard frames and
+prepares suppression traits; Flutter owns the check's layout and semantics.
+The toolbar publishes this viewport inset to its content; screen layout owns
+scrolling and bottom action placement.
+PIN's own keypad and remaining native word screens are excluded.
 
 Credential automation roles are static public semantics identifiers. PIN keys
 use `vault.credential.pin.key.0` through `.9`, and Delete uses
@@ -737,7 +873,7 @@ Show no additional paper instruction. Keep the shield note **Anyone who sees
 these words can take your funds.** Dock **Hide** below the approved all-24 grid;
 hiding immediately conceals words and completes the same native owner cleanup.
 Use 24 pt content/action sides, a 54 pt minimum primary action and bottom padding
-of max(safe-area bottom, 16). Use three columns when they fit, then two or one at larger text sizes;
+from the shared platform Dock rule above. Use three columns when they fit, then two or one at larger text sizes;
 scroll and keep complete words legible. Show the range once
 on the setup backup card; place each backup ordinal above its word with a
 rule below. Settings retains its existing word-card layout. Put the shield and dashed
@@ -761,26 +897,52 @@ failure and retry states without a separate full-page committing screen.
 again. Restore uses one numbered field with suggestions and a pinned
 continuation. Frame it as a 68-point front card over two 15-point peeks, with
 20-point corners and a fixed 3-point focus ring. Animate the public stack
-position with a critically damped 0.5-second spring; keep the native word owner
+position with a critically damped 0.5-second spring, retargeted from its current
+position and velocity; reduced motion settles immediately. Keep input retirement
 and mandatory concealment independent of that motion. Display only the typed
-prefix in the field. Previous uses the existing native previous-selection
-operation, and **View entered** opens the native indexed review sheet.
-After word 24 the keyboard closes. Show **All 24 words entered.**
-on the same screen, with **Continue** to check the checksum and commit. If
-the checksum fails, show the invalid-phrase message in that status line and
-replace Continue with **Start over**, which clears the native word buffer and
-returns to word 1. Restoring does not collect a wallet start.
+prefix beside its public ordinal. Previous removes the last local index and
+clears the current prefix; **View entered** opens an indexed editing sheet
+without replacing the unfinished input client. Closing preserves its prefix;
+selecting an entered word clears the prefix and the selected word and tail,
+without prefilling an old word. Suggestions replace the disabled Continue dock;
+the input accepts a complete word through the keyboard's Next action or Space.
+Suggestion and entered-word accessibility labels expose only public ordinals.
+On iOS this field explicitly hides keyboard accessories so the Passwords strip
+and floating Done control cannot occupy or cover its continuation dock.
+Reserve one 54-point bottom slot for either 44-point raised word-style
+suggestions or the horizontal Previous/Continue row. Previous is a 54-point
+round left-arrow button that grows in after the first word, with an ordinal-free
+**Previous word** accessibility label. Center the card and its fixed 24-point
+status and 44-point **View entered** row between the heading and keyboard.
+On short viewports, shrink only the 40-point heading clearance as needed to
+keep the entire View entered target above the dock; larger layouts retain it.
+Suggestions scroll to the screen edges with a 24-point fade and content inset.
+The scaffold's dock padding defaults to the page margin; full-bleed actions can
+own their content insets without putting visible controls outside hit-test bounds.
+Refused input shakes the card, respecting reduced motion. The entered-word
+sheet uses ruled 48-point rows and can expand from half to 92% of the screen.
+After word 24 the keyboard closes. Retain the live word-24 card and show green
+**All 24 words entered.** on the same screen, with **Continue** to check the
+checksum and commit. Submission immediately removes the live card along with
+the erased draft, preserving only inert public layout. If
+the checksum fails, show the invalid-phrase message in the reserved review row and
+replace Continue with **Start over**, which returns to word 1 under a fresh
+input capability after both drafts have been erased. Restoring does not collect
+a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
-**extra word**. Its native entry has two obscured fields and a leading cancel
+**extra word**. Its Flutter entry has two obscured fields and a leading Back
 action. Fold the typo warning into the introduction instead of a separate
 dashed notice. Open becomes available after both fields contain input. Keep
 the exact-match, composition, required-input, invalid-input, resource-limit
 and extra-space feedback. After accepted input, retain the entry page with
 an indeterminate spinner inside the disabled Open button and disabled fields.
-The native Cancel action keeps its existing cancellation and drain owner;
-there is no separate finishing page or completed-open claim.
-Reveal native content over an opaque cover with a 200 ms, 24-point rise.
+Back keeps the existing native cancellation and drain owner; it is fenced while
+checking. Retire entered values immediately and retain empty disabled field
+shapes until the selected hidden context is adopted. Use the ordinary
+`VaultPageTransition`; keep the app Navigator mounted and add no native modal,
+finishing page or completed-open claim.
+Remaining native content reveals over an opaque cover with a 200 ms, 24-point rise.
 Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
@@ -820,8 +982,11 @@ design and keep their recovery presentation.
   passcode check are advisory here. Confirmed key protection enables
   native setup.
 - Prepare and its readiness result separate actual observations from personal
-  acknowledgments. Put only known observations in **Vault checks**, with their
-  actual **On/Off** value. On iOS, a known **Network connection** uses
+  acknowledgments. Supported first readings keep their final status-row group
+  and glyph space while pending; hide the initial preparation spinner for
+  300ms. Bound public advice reads to 1500ms, then treat an unanswered reading
+  as unknown and require its manual confirmation. Put known observations in
+  **Vault checks**, with their actual **On/Off** value. On iOS, a known **Network connection** uses
   **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
   switch value. Android reports its individual known switches and location,
   not an all-network-path observation. Split each fact so an active setting
@@ -906,8 +1071,9 @@ design and keep their recovery presentation.
   select it from QR data.
   When Testnet is active, show a status-only Testnet pill in Home's existing
   44-point notice row, alongside Hidden vault when both apply. Keep default-size
-  Home at 375×812 without scrolling. The verified network fact remains on review,
-  account QR and address screens.
+  Home at 375×812 without scrolling. The verified network fact remains on review
+  and address screens. Account QR omits the Mainnet Network row; Testnet keeps
+  its warning-colored network fact.
 - Experimental row icons use the existing warning ink: Testnet uses science,
   One-time address signing uses counter_1.
 - Connection gating and its explicit ignore choice follow the
@@ -935,15 +1101,14 @@ design and keep their recovery presentation.
   context. Present ordinary payments, multiple recipients, batches,
   votes, shielding and pool moves with their matching review sections.
   Keep the fee, recipient amounts, change and external debit distinct.
-  Use the complete verified address in details and keep exact technical
-  facts under the applicable disclosure. Exclude zero padding from
+  Use the complete verified address and decision facts in Details. Exclude zero padding from
   recipient lists and summaries.
 - Payment review shows the serif amount and a recipient card with the pool sign,
   address-type label and full grouped address. For multiple recipients
   and independent transactions, show the aggregate first and open each row's
   own amount, address, message and applicable fee. Return to the same
-  summary. Details group Pools, Inputs, Outputs and Expiry, with exact
-  technical facts in the disclosure. Voting shows delegated voting power,
+  summary. Details group Pools, Inputs, Outputs and Expiry as plain rows.
+  Voting shows delegated voting power,
   the voting key and the no-funds notice. Attribute the round name and
   snapshot to Vizor Wallet. A pool move shows the verified source and
   destination before fee and expiry.
@@ -961,8 +1126,21 @@ design and keep their recovery presentation.
   **Back to Home**, and **Nothing was signed.** for unsigned refusals.
   Name a service-specific payment only when Vault can verify its purpose.
 - Deliberate approval leads to fresh native authorization and then **Show to
-  Vizor Wallet**. Give the response its step or round label. Keep the QR
-  whole at large text and place the heading below it when space is limited.
+  Vizor Wallet**. Put a green check with **Signed** or **Signed n of N** above
+  the plate; voting retains its round label. Keep the QR whole at large text,
+  shrinking to the space left by its heading when needed. The same Account
+  help/player row follows it. **Scan not working?** selects only the first
+  existing coarser density and reveals playback for multipart responses.
+  Keep response pacing and the complete native frame-count metadata. Below
+  the row, retain **Screen stays awake. Scan this with Vizor Wallet to finish
+  this request.**, followed by the native timer and Sapling warning when
+  applicable. Signed labels use the existing positive ink in both themes.
+  When timer and Sapling warning appear together at ordinary text sizes,
+  measure all that chrome and let only the plate yield enough room to keep
+  it above Done without scrolling. Preserve the 272pt compact minimum (or
+  the available width when narrower); when the complete chrome cannot fit
+  above that minimum, scroll the heading and metadata instead of collapsing
+  the code.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.

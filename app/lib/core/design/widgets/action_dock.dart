@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/design_tokens.dart';
 import '../motion/vault_motion.dart';
+import 'keyboard_dismiss_dock.dart';
 
 /// Prioritizes warnings when the viewport has little room for scaled text.
 bool usesCompactConsentLayout(BuildContext context) {
@@ -37,18 +38,24 @@ class VaultActionDock extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, bounds) => Padding(
                 padding: EdgeInsets.fromLTRB(
-                  VaultSpacing.md,
+                  0,
                   usesCompactConsentLayout(context)
                       ? VaultSpacing.xs
                       : VaultSpacing.sm,
-                  VaultSpacing.md,
+                  0,
                   usesCompactConsentLayout(context)
                       ? VaultSpacing.sm
                       : VaultSpacing.md,
                 ),
                 child: SizedBox(
                   width: double.infinity,
-                  child: VaultEntryRegion(index: 2, child: child),
+                  child: VaultEntryRegion(
+                    index: 2,
+                    child: VaultKeyboardDismissDock(
+                      horizontalPadding: VaultSpacing.md,
+                      child: child,
+                    ),
+                  ),
                 ),
               ),
             ),

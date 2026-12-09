@@ -17,12 +17,11 @@ const NATIVE_DISPLAY_SCHEMA_VERSION: u8 = 1;
 const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 2;
 
 pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
-pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
+pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 600;
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
 pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize =
-    SPEND_RESPONSE_FRAGMENT_BYTES * MAX_SIGNING_ROUND_RESPONSE_FRAMES;
+pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize = 12_800;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
@@ -227,9 +226,16 @@ fn signing_round_encoder(
     Ok(encoder)
 }
 
+/// Draws a UR in uppercase, which a QR code stores in fewer modules. Scanners read it in
+/// lowercase.
+fn ur_qr_code(fragment: &str) -> Result<QrCode, StableError> {
+    let text = Zeroizing::new(fragment.to_ascii_uppercase());
+    QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M)
+        .map_err(|_| StableError::TransportLimit)
+}
+
 fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
-    let qr = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)
-        .map_err(|_| StableError::TransportLimit)?;
+    let qr = ur_qr_code(fragment)?;
     let side = qr.width();
     if side > MAX_SIDE {
         return Err(StableError::TransportLimit);
@@ -272,6 +278,22 @@ pub(crate) fn signing_round_response_geometry(
         drop(frame);
         drop(fragment);
     }
+    if fragment_count > 1 {
+        // The last repair frame has the longest sequence number, so none is larger.
+        for _ in 1..fragment_count {
+            drop(Zeroizing::new(
+                encoder
+                    .next_fragment()
+                    .map_err(|_| StableError::TransportLimit)?,
+            ));
+        }
+        let last = Zeroizing::new(
+            encoder
+                .next_fragment()
+                .map_err(|_| StableError::TransportLimit)?,
+        );
+        max_side = max_side.max(signing_round_qr_frame(&last)?.side);
+    }
     drop(encoder);
     // Diagnostic sum only. Round presentation retains one derived frame at a
     // time, unlike eager response families.
@@ -305,8 +327,11 @@ pub(crate) fn signing_round_response_display(
     Ok(Zeroizing::new(bytes))
 }
 
-/// Maps an indexed display slot to its cycle without changing the primary
-/// cycle's indices or the response handle. Equal-sized single cycles are omitted.
+/// Maps an indexed display slot to its piece size, its cycle's length and the frame's
+/// position from the encoder, without changing the primary cycle's indices or the
+/// response handle. Equal-sized single cycles are omitted. Repair frames for the primary
+/// cycle follow the cycles; the coarser ones have none, to stay within the unique
+/// fragments that a receiver admits.
 pub(crate) fn signing_round_response_slot(
     canonical_bytes: usize,
     mut index: usize,
@@ -325,7 +350,12 @@ pub(crate) fn signing_round_response_slot(
             previous_count = count;
         }
     }
-    None
+    let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
+    (primary > 1 && index < primary).then_some((
+        SPEND_RESPONSE_FRAGMENT_BYTES,
+        primary,
+        primary + index,
+    ))
 }
 
 pub(crate) fn signing_round_response_frame(
@@ -371,8 +401,7 @@ fn qr_frames_from_encoder(
                     .next_fragment()
                     .map_err(|_| StableError::TransportLimit)?,
             );
-            let qr = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
-                .map_err(|_| StableError::TransportLimit)?;
+            let qr = ur_qr_code(&frame)?;
             let size = qr.width();
             if size > MAX_SIDE {
                 return Err(StableError::TransportLimit);
@@ -436,9 +465,8 @@ mod tests {
 
     #[test]
     fn response_slots_span_three_bounded_cycles() {
-        // Largest response accepted by the primary frame cap.
-        let bytes = SPEND_RESPONSE_FRAGMENT_BYTES * MAX_SIGNING_ROUND_RESPONSE_FRAMES;
-        for (start, size, count) in [(0, 400, 32), (32, 200, 64), (96, 100, 128)] {
+        let bytes = MAX_SIGNING_ROUND_RESPONSE_BYTES;
+        for (start, size, count) in [(0, 600, 22), (22, 200, 64), (86, 100, 128)] {
             assert_eq!(
                 signing_round_response_slot(bytes, start),
                 Some((size, count, 0))
@@ -448,15 +476,86 @@ mod tests {
                 Some((size, count, count - 1))
             );
         }
-        assert_eq!(signing_round_response_slot(bytes, 224), None);
+        // Then repair frames for the first one.
+        for index in 0..22 {
+            assert_eq!(
+                signing_round_response_slot(bytes, 214 + index),
+                Some((600, 22, 22 + index))
+            );
+        }
+        assert_eq!(signing_round_response_slot(bytes, 236), None);
+        // A receiver admits all of them in one scan.
+        const { assert!(236 <= vault_protocol::MAX_UNIQUE_FRAGMENTS) };
+
+        // A single frame needs none. Its coarser cycles have 3 and 6 frames.
+        assert_eq!(signing_round_response_slot(600, 0), Some((600, 1, 0)));
+        assert_eq!(signing_round_response_slot(600, 9), Some((100, 6, 5)));
+        assert_eq!(signing_round_response_slot(600, 10), None);
+    }
+
+    #[test]
+    fn repair_frames_replace_any_one_missed_frame() {
+        use std::time::Duration;
+        use vault_protocol::{ReceiveStatus, UrReassembler};
+        let response =
+            signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
+        let geometry = signing_round_response_geometry(&response).unwrap();
+        let mut encoder =
+            UrFragmentEncoder::for_signing_round_response(&response, SPEND_RESPONSE_FRAGMENT_BYTES)
+                .unwrap();
+        let count = encoder.fragment_count();
+        let frames: Vec<_> = (0..2 * count)
+            .map(|_| encoder.next_fragment().unwrap())
+            .collect();
+        for missed in 0..count {
+            let mut receiver = UrReassembler::new_for(UrMessageType::RoundResponse);
+            let received = frames
+                .iter()
+                .enumerate()
+                .filter(|(position, _)| *position != missed)
+                .find_map(
+                    |(position, frame)| match receiver.receive(frame, Duration::ZERO) {
+                        Ok(ReceiveStatus::Complete(message)) => Some((position, message)),
+                        other => {
+                            assert!(matches!(other, Ok(ReceiveStatus::Incomplete { .. })));
+                            None
+                        }
+                    },
+                );
+            let (position, message) = received.expect("complete without the missed frame");
+            assert!(position >= count);
+            assert_eq!(message.encode().unwrap(), response.encode().unwrap());
+        }
+        // Each is shown at its slot, no larger than the metadata says.
+        let slots = (0..).take_while(|index| {
+            signing_round_response_slot(geometry.canonical_bytes, *index).is_some()
+        });
+        let total = slots.count();
+        for index in total - count..total {
+            let frame = signing_round_response_frame(&response, geometry, index).unwrap();
+            let drawn = signing_round_qr_frame(&frames[count + index - (total - count)]).unwrap();
+            assert_eq!(*frame.modules, *drawn.modules);
+        }
+        assert!(signing_round_response_frame(&response, geometry, total).is_err());
+    }
+
+    #[test]
+    fn response_frames_are_no_denser_than_400_bytes_in_lowercase() {
+        let response =
+            signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
+        let geometry = signing_round_response_geometry(&response).unwrap();
+        let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 400).unwrap();
+        let fragment = encoder.next_fragment().unwrap();
+        let lowercase = QrCode::with_error_correction_level(&fragment, EcLevel::M).unwrap();
+        assert!(geometry.max_side <= lowercase.width());
     }
 
     #[test]
     fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
         for (shape, expected_bytes, expected_frames) in [
-            (SigningRoundCapacityShape::LowIndices, 6_882, 18),
-            (SigningRoundCapacityShape::HighIndices, 6_978, 18),
-            (SigningRoundCapacityShape::WiderIndices, 7_266, 19),
+            (SigningRoundCapacityShape::LowIndices, 6_882, 12),
+            (SigningRoundCapacityShape::HighIndices, 6_978, 12),
+            (SigningRoundCapacityShape::WiderIndices, 7_266, 13),
         ] {
             let fixture = signing_round_capacity_fixture(shape);
             let geometry = signing_round_response_geometry(&fixture.response).unwrap();
@@ -626,11 +725,11 @@ mod tests {
                 UrFragmentEncoder::for_account_multipart(&message, piece_size).unwrap();
             assert_eq!(encoder.fragment_count(), expected_count);
             for frame in frames {
-                let qr = QrCode::with_error_correction_level(
-                    encoder.next_fragment().unwrap().as_bytes(),
-                    EcLevel::M,
-                )
-                .unwrap();
+                let fragment = encoder.next_fragment().unwrap();
+                let draw =
+                    |text: &str| QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
+                let qr = draw(&fragment.to_ascii_uppercase());
+                assert!(qr.width() < draw(&fragment).width());
                 assert!(qr.width() <= MAX_SIDE);
                 assert_eq!(frame["size"], qr.width());
                 let modules = frame["modules"].as_str().unwrap();
@@ -647,7 +746,7 @@ mod tests {
 
     #[test]
     fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
-        assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 400);
+        assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 600);
         assert_eq!(ACCOUNT_DENSITY_FRAME_COUNTS, [2, 4, 8]);
         assert_eq!(MAX_ACCOUNT_FRAMES, 8);
 

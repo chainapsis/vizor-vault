@@ -1,3 +1,5 @@
+import 'support/wallet_context_fixture.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -290,10 +292,9 @@ void main() {
       });
       await _sign(controller, service);
       final id = controller.operationId!;
-      final reply = await PlatformSigningRoundClient().redisplayResponse(
-        id,
-        signingRound: true,
-      );
+      final reply = await PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+      ).redisplayResponse(id, signingRound: true);
       await controller.hideResponse();
       final gate = Completer<SharedSpendResponse>();
       service.onRedisplay = (_, _) => gate.future;

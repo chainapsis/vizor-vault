@@ -1,0 +1,363 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/app_privacy_host.dart';
+import '../../../app/privacy_cover_controller.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/widgets/secret_text_field.dart';
+import '../../../core/design/widgets/retired_secret_field.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/native/secret_payload.dart';
+import '../native/extra_word_contract.dart';
+import '../state/extra_word_route_controller.dart';
+
+class ExtraWordScreen extends StatefulWidget {
+  const ExtraWordScreen({super.key, required this.controller});
+  final ExtraWordRouteController controller;
+  @override
+  State<ExtraWordScreen> createState() => _ExtraWordScreenState();
+
+  static Widget frame(
+    BuildContext context,
+    ExtraWordRouteController controller,
+    List<Widget> fields, {
+    VoidCallback? submit,
+    bool warning = false,
+    bool tooLong = false,
+  }) => _ExtraWordScreenState.frame(
+    context,
+    controller,
+    fields,
+    submit: submit,
+    warning: warning,
+    tooLong: tooLong,
+  );
+}
+
+class _ExtraWordScreenState extends State<ExtraWordScreen>
+    with WidgetsBindingObserver {
+  PrivacyCoverController? _privacy;
+  _ExtraWordInputs? _inputs;
+  int _submittedLength = 0, _submittedConfirmationLength = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.controller.addListener(_routeChanged);
+    _syncInputs();
+  }
+
+  @override
+  void didUpdateWidget(ExtraWordScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_routeChanged);
+      _dropInputs();
+      _submittedLength = _submittedConfirmationLength = 0;
+      widget.controller.addListener(_routeChanged);
+      _syncInputs();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final privacy = AppPrivacyScope.maybeOf(context);
+    if (!identical(privacy, _privacy)) {
+      _privacy?.removeListener(_privacyChanged);
+      _privacy = privacy;
+      privacy?.addListener(_privacyChanged);
+    }
+    _privacyChanged();
+  }
+
+  void _privacyChanged() {
+    if (_privacy?.covered == true) {
+      _inputs?.retire();
+    } else if (_privacy?.covered == false) {
+      widget.controller.admit();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) return;
+    if (state != AppLifecycleState.inactive) _clearMasks();
+    _inputs?.retire();
+  }
+
+  void _clearMasks() {
+    if (_submittedLength == 0 && _submittedConfirmationLength == 0) return;
+    _submittedLength = _submittedConfirmationLength = 0;
+    if (mounted) setState(() {});
+  }
+
+  void _inputChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _routeChanged() {
+    _syncInputs();
+    if (mounted) setState(() {});
+  }
+
+  void _syncInputs() {
+    final controller = widget.controller;
+    if (controller.inputEnabled &&
+        (_privacy?.covered == true ||
+            const {
+              AppLifecycleState.inactive,
+              AppLifecycleState.hidden,
+              AppLifecycleState.paused,
+              AppLifecycleState.detached,
+            }.contains(WidgetsBinding.instance.lifecycleState))) {
+      // A retry can arrive after checking was covered. It must not create a
+      // new admitted editor or request a keyboard behind that cover.
+      _dropInputs();
+      _submittedLength = _submittedConfirmationLength = 0;
+      controller.clearForPrivacy();
+      return;
+    }
+    if (!controller.inputEnabled) {
+      _dropInputs();
+    } else if (_inputs == null || _inputs!.revision != controller.revision) {
+      _dropInputs();
+      final inputs = _ExtraWordInputs(controller.revision, _inputChanged);
+      _inputs = inputs;
+      inputs.unregister = controller.registerInputRetirement(
+        inputs.revision,
+        inputs.retire,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            identical(inputs, _inputs) &&
+            !inputs.retired &&
+            controller.inputEnabled) {
+          inputs.firstFocus.requestFocus();
+        }
+      });
+    }
+    if (!controller.submissionPending) {
+      _submittedLength = _submittedConfirmationLength = 0;
+    }
+  }
+
+  void _dropInputs() {
+    final inputs = _inputs;
+    _inputs = null;
+    inputs?.dispose();
+  }
+
+  void _submit() {
+    final inputs = _inputs;
+    if (inputs == null ||
+        !widget.controller.inputEnabled ||
+        !inputs.canSubmit) {
+      return;
+    }
+    // UI-only bounded counts survive the synchronous input erasure. No entered
+    // text is moved to the route controller or kept in the checking frame.
+    _submittedLength = inputs.first.length;
+    _submittedConfirmationLength = inputs.confirmation.length;
+    Uint8List? first, second;
+    try {
+      first = inputs.first.takeBytes();
+      second = inputs.confirmation.takeBytes();
+      final payload = ExtraWordPayload(first, second);
+      first = second = null;
+      unawaited(widget.controller.submit(payload));
+    } catch (_) {
+      _clearMasks();
+      rethrow;
+    } finally {
+      first?.fillRange(0, first.length, 0);
+      second?.fillRange(0, second.length, 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.controller.removeListener(_routeChanged);
+    _privacy?.removeListener(_privacyChanged);
+    _submittedLength = _submittedConfirmationLength = 0;
+    _dropInputs();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inputs = _inputs;
+    final editing =
+        widget.controller.inputEnabled && inputs != null && !inputs.retired;
+    return frame(
+      context,
+      widget.controller,
+      [
+        if (editing)
+          VaultSecretTextField(
+            key: ValueKey((inputs.revision, 'primary')),
+            label: 'Extra word',
+            identifier: 'vault.extraWord.primary',
+            showPasswordSuggestions: false,
+            controller: inputs.first,
+            enabled: true,
+            focusNode: inputs.firstFocus,
+            textInputAction: TextInputAction.next,
+            onSubmitted: inputs.confirmationFocus.requestFocus,
+          )
+        else
+          VaultRetiredSecretField(
+            label: 'Extra word',
+            obscuredLength: _submittedLength,
+          ),
+        const SizedBox(height: 10),
+        if (editing)
+          VaultSecretTextField(
+            key: ValueKey((inputs.revision, 'confirmation')),
+            label: 'Confirm extra word',
+            identifier: 'vault.extraWord.confirmation',
+            showPasswordSuggestions: false,
+            controller: inputs.confirmation,
+            enabled: true,
+            focusNode: inputs.confirmationFocus,
+            onSubmitted: _submit,
+          )
+        else
+          VaultRetiredSecretField(
+            label: 'Confirm extra word',
+            obscuredLength: _submittedConfirmationLength,
+          ),
+      ],
+      submit: editing && inputs.canSubmit ? _submit : null,
+      warning: editing && inputs.first.hasSpaceWarning,
+      tooLong:
+          editing &&
+          (!inputs.first.extraWordWithinLimit ||
+              !inputs.confirmation.extraWordWithinLimit),
+    );
+  }
+
+  static Widget frame(
+    BuildContext context,
+    ExtraWordRouteController controller,
+    List<Widget> fields, {
+    VoidCallback? submit,
+    bool warning = false,
+    bool tooLong = false,
+  }) {
+    final checking = controller.phase == ExtraWordPhase.checking;
+    final message = tooLong
+        ? 'This extra word is too long. Enter a shorter one.'
+        : switch (controller.feedback) {
+            ExtraWordFeedback.none => null,
+            ExtraWordFeedback.mismatch =>
+              'The entries do not match. Enter the extra word again.',
+            ExtraWordFeedback.invalid =>
+              'This extra word cannot be used. Enter it again.',
+            ExtraWordFeedback.limit =>
+              'This extra word is too long. Enter a shorter one.',
+          };
+    return Semantics(
+      identifier: 'vault.screen.extra_word',
+      container: true,
+      explicitChildNodes: true,
+      child: StepScaffold(
+        handlesSystemBack: false,
+        navigationTitle: 'Open hidden vault',
+        onBack: () => unawaited(controller.cancel()),
+        backFenced: checking,
+        content: [
+          Text(
+            "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault.",
+            style: context.type.body.copyWith(
+              color: context.colors.inkSecondary,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 28),
+          ...fields,
+          if (warning) ...[
+            const SizedBox(height: 12),
+            Text(
+              'The extra word has a space at the start or end, or two spaces in a row. Spaces are part of the extra word.',
+              style: context.type.callout,
+            ),
+          ],
+          if (message != null) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                message,
+                style: context.type.callout.copyWith(
+                  color: context.colors.danger,
+                ),
+              ),
+            ),
+          ],
+        ],
+        actions: [
+          VaultButton(
+            identifier: 'vault.extraWord.submit',
+            label: 'Open',
+            onPressed: submit,
+            icon: checking
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The admitted field slots, replaced on every retry while the page stays put.
+class _ExtraWordInputs {
+  _ExtraWordInputs(this.revision, this.changed) {
+    first.addListener(changed);
+    confirmation.addListener(changed);
+  }
+  final int revision;
+  final VoidCallback changed;
+  final first = VaultPasswordController.extraWord();
+  final confirmation = VaultPasswordController.extraWord();
+  final firstFocus = FocusNode(), confirmationFocus = FocusNode();
+  VoidCallback? unregister;
+  bool retired = false;
+  bool get canSubmit =>
+      !retired &&
+      !first.isEmpty &&
+      !confirmation.isEmpty &&
+      !first.isComposing &&
+      !confirmation.isComposing &&
+      first.extraWordWithinLimit &&
+      confirmation.extraWordWithinLimit &&
+      first.matches(confirmation);
+  void retire() {
+    if (retired) return;
+    retired = true;
+    first.retire();
+    confirmation.retire();
+    firstFocus.unfocus();
+    confirmationFocus.unfocus();
+  }
+
+  void dispose() {
+    unregister?.call();
+    first.removeListener(changed);
+    confirmation.removeListener(changed);
+    retire();
+    first.dispose();
+    confirmation.dispose();
+    firstFocus.dispose();
+    confirmationFocus.dispose();
+  }
+}

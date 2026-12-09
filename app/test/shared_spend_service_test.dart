@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'dart:convert';
@@ -98,6 +99,7 @@ void main() {
         };
       });
       final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       );
       final binding = SharedRoundBinding.fromNative({
@@ -167,6 +169,7 @@ void main() {
       };
     });
     final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     final binding = SharedRoundBinding.fromNative({
@@ -180,7 +183,7 @@ void main() {
       _failure('invalid_shared_spend_frame'),
     );
     await expectLater(
-      service.responseFrame(_id, response, 2),
+      service.responseFrame(_id, response, 4),
       _failure('invalid_shared_spend_frame'),
     );
     expect(calls, before);
@@ -219,6 +222,7 @@ void main() {
 
   test('preserves the response frame budget for an approved request', () async {
     final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     for (final count in [1, 32, 33, 64]) {
@@ -273,6 +277,7 @@ void main() {
 
   test('preserves stable frame and closure error envelopes', () async {
     final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     final binding = SharedRoundBinding.fromNative({
@@ -309,6 +314,7 @@ void main() {
 
   test('promotes only fixed custody error envelopes to typed faults', () async {
     final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     final binding = SharedRoundBinding.fromNative({
@@ -402,6 +408,7 @@ void main() {
     'multiplexes shared events without replacing privacy revocations',
     () async {
       final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       );
       final events = <SharedSpendEvent>[];
@@ -409,6 +416,7 @@ void main() {
       final subscriptions = [
         service.events.listen(events.add),
         PlatformAccountClient(
+          selectedContext: fixtureWalletContext,
           credentialOperations: const TerminalCredentialRunner(),
         ).privacyRevocations.listen(accounts.add),
       ];
@@ -566,6 +574,7 @@ void main() {
 
   test('validates every method reply field and bounded integer', () async {
     final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     final variants = <Map<String, dynamic>>[
@@ -651,6 +660,7 @@ void main() {
     'maps only native stable platform codes without provider details',
     () async {
       final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       );
       for (final (native, expected) in const [

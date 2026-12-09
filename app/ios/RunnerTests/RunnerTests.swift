@@ -166,10 +166,12 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(deliveries, 1)
     XCTAssertEqual(releases, 513)
     capture("ur:bytes/second")
-    capture("ur:bytes/first")
+    // Either case is the same UR.
+    capture("UR:BYTES/SECOND")
+    capture("UR:BYTES/FIRST")
     XCTAssertEqual(submitted, ["ur:bytes/first", "ur:bytes/second", "ur:bytes/first"])
     XCTAssertEqual(deliveries, 3, "Nonconsecutive repeats still reach native admission")
-    XCTAssertEqual(releases, 515)
+    XCTAssertEqual(releases, 516)
     coordinator.invalidate()
     admission.close()
   }

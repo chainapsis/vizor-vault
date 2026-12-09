@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -380,6 +381,51 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final exit in ['retry', 'background', 'privacy']) {
+      testWidgets('${platform.name} submitted password checks clear on $exit', (
+        tester,
+      ) async {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final pending = Completer<CredentialStep>();
+        native.onSubmit = (_, _) => pending.future;
+        await mount(tester);
+        await present(
+          tester,
+          _frame(flow: 'setupCreate', purpose: 'set', method: 'password'),
+        );
+        tester.testTextInput.enterText('PublicFixture1!');
+        await tester.testTextInput.receiveAction(TextInputAction.next);
+        await _paint(tester);
+        tester.testTextInput.enterText('PublicFixture1!');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await _paint(tester);
+        List<CheckState> checks() => tester
+            .widgetList<StatusGlyph>(find.byType(StatusGlyph))
+            .map((glyph) => glyph.state)
+            .toList();
+        expect(checks(), [CheckState.ok, CheckState.ok, CheckState.ok]);
+        if (exit == 'retry') {
+          pending.complete(
+            native.need(
+              '1'.padLeft(64, '0'),
+              purpose: CredentialPurpose.set,
+              method: CredentialMethod.password,
+              feedback: CredentialFeedback.confirmationMismatch,
+            ),
+          );
+        } else if (exit == 'privacy') {
+          controller.clearForPrivacy();
+        } else {
+          controller.setForeground(false);
+          await _paint(tester);
+          controller.setForeground(true);
+        }
+        await _paint(tester);
+        expect(checks().where((state) => state == CheckState.ok), isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
     for (final state in ['empty', 'mismatching', 'matching']) {
       testWidgets('${platform.name} password match guidance: $state', (
         tester,
@@ -488,6 +534,7 @@ void main() {
           final title = find.byType(CredentialTitle);
           final restingTitleTop = tester.getRect(title).top;
           await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
+          double? markTravel;
           for (final t in [0.0, .125, .25, .5, .75, .875, 1.0]) {
             tester.view.viewInsets = FakeViewPadding(bottom: 340 * t);
             await _paint(tester, settleKeyboard: false);
@@ -498,16 +545,20 @@ void main() {
               );
             }
             if (!setup) {
+              final mark = tester
+                  .widget<VaultLogoMetal>(
+                    find.descendant(
+                      of: find.byType(CredentialRouteForm),
+                      matching: find.byType(VaultLogoMetal),
+                    ),
+                  )
+                  .size;
+              if (t > 0) markTravel ??= (56 - mark) / t;
+              expect(mark, inInclusiveRange(36, 56));
               expect(
-                tester
-                    .widget<VaultLogoMetal>(
-                      find.descendant(
-                        of: find.byType(CredentialRouteForm),
-                        matching: find.byType(VaultLogoMetal),
-                      ),
-                    )
-                    .size,
-                closeTo(56 - 20 * t, .01),
+                mark,
+                closeTo(56 - (markTravel ?? 0) * t, .01),
+                reason: 'Fit-based compression follows the same IME progress.',
               );
             } else {
               expect(
@@ -985,6 +1036,7 @@ void main() {
         tester.view.viewInsets = const FakeViewPadding();
         tester.view.padding = const FakeViewPadding(top: 44, bottom: 34);
         await _paint(tester);
+        await tester.pumpAndSettle();
         expect(tester.getRect(submit), before);
         expect(tester.takeException(), isNull);
       },
@@ -1028,6 +1080,13 @@ void main() {
           await _paint(tester);
           expect(fields, findsNothing);
           expect(tester.testTextInput.hasAnyClients, isFalse);
+          expect(
+            tester
+                .widgetList<StatusGlyph>(find.byType(StatusGlyph))
+                .map((glyph) => glyph.state),
+            [CheckState.ok, CheckState.ok, CheckState.ok],
+            reason: 'The submitted mask keeps the already satisfied checklist',
+          );
           for (final (index, label) in ['Password', 'Enter it again'].indexed) {
             final card = find
                 .ancestor(

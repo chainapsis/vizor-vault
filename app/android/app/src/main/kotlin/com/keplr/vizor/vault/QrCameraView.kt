@@ -378,7 +378,7 @@ internal class QrCameraView(
         var addressCandidate: String? = null
         var unifiedCandidate: ByteArray? = null
         try {
-            val fragment = decoder.decode(image) ?: return
+            val fragment = CameraFramePolicy.lowercaseUr(decoder.decode(image) ?: return)
             if (fragment == lastFragment) return
             lastFragment = fragment
             if (localAdmission.purpose == CameraPurpose.UNIFIED) {

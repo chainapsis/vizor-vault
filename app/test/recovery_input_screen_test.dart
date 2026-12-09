@@ -1,0 +1,389 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/features/setup/model/recovery_dictionary.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/setup/native/recovery_input_client.dart';
+import 'package:vizor_vault/features/setup/screens/recovery_input_screen.dart';
+import 'package:vizor_vault/features/setup/state/setup_flow_controller.dart';
+
+import 'setup_flow_controller_test.dart'
+    show ControlledSetupClient, nextMicrotasks;
+import 'support/credential_operation_actor.dart';
+
+class InputActor implements RecoveryInputClient {
+  final begins = <RecoveryInputBinding>[];
+  final cancelled = <RecoveryInputBinding>[];
+  final adopted = <int>[];
+  Completer<CredentialToken>? beginReply;
+  final submitReply = Completer<RecoveryInputSubmit>();
+  int submissions = 0;
+  @override
+  Future<CredentialToken> begin(RecoveryInputBinding binding) async {
+    begins.add(binding);
+    return beginReply?.future ??
+        CredentialToken.parse(Uint8List(32)..fillRange(0, 32, 7))!;
+  }
+
+  @override
+  Future<RecoveryInputSubmit> submit(
+    RecoveryInputBinding binding,
+    CredentialToken token,
+    RecoveryWordsPayload payload,
+  ) {
+    submissions++;
+    token.take().fillRange(0, 32, 0);
+    payload.encodeOnce((bytes) {
+      adopted.addAll(bytes);
+      return ByteData(0);
+    });
+    return submitReply.future;
+  }
+
+  @override
+  Future<void> cancel(RecoveryInputBinding binding) async {
+    cancelled.add(binding);
+  }
+}
+
+Future<(SetupFlowController, ControlledSetupClient)> restoreFlow() async {
+  final native = ControlledSetupClient();
+  final flow = SetupFlowController(native);
+  flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+  await nextMicrotasks();
+  native.continueReply = Completer()
+    ..complete(native.receipt(SetupFlowPhase.restoreInput));
+  await flow.continueFlow();
+  return (flow, native);
+}
+
+Future<void> mount(
+  WidgetTester tester,
+  SetupFlowController flow,
+  InputActor input, {
+  PrivacyCoverController? privacy,
+  VoidCallback Function(VoidCallback)? register,
+}) async {
+  Widget screen = RecoveryInputScreen(
+    flow: flow,
+    frame: flow.publicFrame!,
+    client: input,
+    onBack: () => unawaited(flow.cancel()),
+    registerRetirement: register,
+  );
+  if (privacy != null) {
+    screen = AppPrivacyScope(privacy: privacy, child: screen);
+  }
+  await tester.pumpWidget(
+    MaterialApp(theme: buildAppTheme(Brightness.light), home: screen),
+  );
+  await tester.pump();
+}
+
+Future<void> enterPublicFixture(WidgetTester tester) async {
+  // Explicit public dictionary indices, never a user-supplied phrase.
+  for (var i = 0; i < 24; i++) {
+    final field = tester.widget<VaultSecretTextField>(
+      find.byType(VaultSecretTextField),
+    );
+    field.controller.replaceRecoveryPrefix(recoveryDictionary[i]);
+    field.onSubmitted!();
+    await tester.pump();
+  }
+}
+
+Future<bool> paintsInk(CustomPainter painter) async {
+  final recorder = ui.PictureRecorder();
+  painter.paint(ui.Canvas(recorder), const Size(200, 28));
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(200, 28);
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final bytes = data!.buffer.asUint8List();
+  final visible = bytes.any((byte) => byte != 0);
+  bytes.fillRange(0, bytes.length, 0);
+  image.dispose();
+  picture.dispose();
+  return visible;
+}
+
+void main() {
+  testWidgets(
+    'word 24 stays on input and submission erases every entered word before awaiting native',
+    (tester) async {
+      final (flow, _) = await restoreFlow();
+      final input = InputActor();
+      addTearDown(flow.dispose);
+      await mount(tester, flow, input);
+      await enterPublicFixture(tester);
+      expect(find.text('All 24 words entered.'), findsOneWidget);
+      final completed = find.byKey(
+        const ValueKey('vault.recovery.input.completedCard'),
+      );
+      expect(completed, findsOneWidget);
+      final completedPainter = tester
+          .widget<CustomPaint>(
+            find.descendant(of: completed, matching: find.byType(CustomPaint)),
+          )
+          .painter!;
+      expect(await tester.runAsync(() => paintsInk(completedPainter)), isTrue);
+      expect(input.submissions, 0);
+      expect(flow.lastPublicFrame!.phase, SetupFlowPhase.lockChoice);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+      );
+      // Even a stale painter retained by the compositor must read the retired
+      // owner as blank before another frame or the native reply can arrive.
+      expect(await tester.runAsync(() => paintsInk(completedPainter)), isFalse);
+      await tester.pump();
+      expect(input.submissions, 1);
+      expect(flow.saving, isTrue);
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(completed, findsNothing);
+      expect(find.text('Enter your secret passphrase'), findsOneWidget);
+      expect(find.textContaining(recoveryDictionary[23]), findsNothing);
+      expect(input.adopted, hasLength(48));
+      input.submitReply.complete(RecoveryInputSubmit.accepted);
+      await tester.pump();
+      expect(input.submissions, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'invalid checksum offers a fresh input operation with no retained words',
+    (tester) async {
+      final (flow, _) = await restoreFlow();
+      final input = InputActor();
+      addTearDown(flow.dispose);
+      await mount(tester, flow, input);
+      await enterPublicFixture(tester);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+      );
+      input.submitReply.complete(RecoveryInputSubmit.invalidWords);
+      await tester.pump();
+      expect(flow.saving, isFalse);
+      expect(find.text("These words don't work"), findsOneWidget);
+      expect(
+        find.text('A word may be wrong or out of order. Enter all 24 again.'),
+        findsOneWidget,
+      );
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      expect(find.text('Start over'), findsOneWidget);
+      await tester.tap(find.text('Start over'));
+      await tester.pump();
+      expect(input.begins, hasLength(2));
+      expect(input.begins[0].operation, isNot(input.begins[1].operation));
+      expect(
+        tester
+            .widget<VaultSecretTextField>(find.byType(VaultSecretTextField))
+            .label,
+        'Word 1',
+      );
+      expect(
+        tester
+            .widget<VaultSecretTextField>(find.byType(VaultSecretTextField))
+            .controller
+            .isEmpty,
+        isTrue,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'closing the entered-word sheet preserves the unfinished prefix and native capability',
+    (tester) async {
+      final (flow, _) = await restoreFlow();
+      final input = InputActor();
+      addTearDown(flow.dispose);
+      await mount(tester, flow, input);
+      var field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      field.controller.replaceRecoveryPrefix(recoveryDictionary[0]);
+      field.onSubmitted!();
+      await tester.pump();
+      field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      field.controller.replaceRecoveryPrefix('ab');
+      await tester.pump();
+      await tester.ensureVisible(find.text('View entered'));
+      await tester.tap(find.text('View entered'));
+      await tester.pumpAndSettle();
+      expect(find.text(recoveryDictionary[0]), findsOneWidget);
+      expect(field.controller.length, 2);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('ab'), findsOneWidget);
+      expect(input.submissions, 0);
+      expect(input.begins, hasLength(1));
+      expect(flow.publicFrame!.phase, SetupFlowPhase.restoreInput);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'candidates expose ordinal buttons and indexed editing discards the selected tail',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final (flow, _) = await restoreFlow();
+      final input = InputActor();
+      addTearDown(flow.dispose);
+      await mount(tester, flow, input);
+      var field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      field.controller.replaceRecoveryPrefix('aban');
+      await tester.pump();
+      final candidate = find.bySemanticsLabel('Word suggestion 1');
+      final data = tester.getSemantics(candidate).getSemanticsData();
+      expect(data.value, isEmpty);
+      expect(data.label, 'Word suggestion 1');
+      expect(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+        findsNothing,
+      );
+      await tester.tap(candidate);
+      await tester.pump();
+      field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      field.controller.replaceRecoveryPrefix(recoveryDictionary[1]);
+      field.onSubmitted!();
+      await tester.pump();
+      field.controller.replaceRecoveryPrefix('ac');
+      await tester.pump();
+      await tester.ensureVisible(find.text('View entered'));
+      await tester.tap(find.text('View entered'));
+      await tester.pumpAndSettle();
+      final first = find.bySemanticsLabel('Recovery word 1');
+      expect(tester.getSemantics(first).getSemanticsData().value, isEmpty);
+      await tester.tap(first);
+      await tester.pumpAndSettle();
+      field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      expect(field.label, 'Word 1');
+      expect(field.controller.isEmpty, isTrue);
+      expect(find.text('View entered'), findsNothing);
+      expect(input.begins, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'owner retirement removes an open entered-word sheet before another frame can retain its words',
+    (tester) async {
+      final (flow, _) = await restoreFlow();
+      final input = InputActor();
+      addTearDown(flow.dispose);
+      VoidCallback? retire;
+      await mount(
+        tester,
+        flow,
+        input,
+        register: (callback) {
+          retire = callback;
+          return () {};
+        },
+      );
+      final field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      field.controller.replaceRecoveryPrefix(recoveryDictionary[0]);
+      field.onSubmitted!();
+      await tester.pump();
+      await tester.ensureVisible(find.text('View entered'));
+      await tester.tap(find.text('View entered'));
+      await tester.pumpAndSettle();
+      expect(find.text(recoveryDictionary[0]), findsOneWidget);
+      retire!();
+      await tester.pumpAndSettle();
+      expect(find.text(recoveryDictionary[0]), findsNothing);
+      expect(find.text('Entered words'), findsNothing);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('late begin cannot revive a retired editor or retain its token', (
+    tester,
+  ) async {
+    final (flow, _) = await restoreFlow();
+    final input = InputActor()..beginReply = Completer<CredentialToken>();
+    addTearDown(flow.dispose);
+    VoidCallback? retire;
+    await mount(
+      tester,
+      flow,
+      input,
+      register: (action) {
+        retire = action;
+        return () {};
+      },
+    );
+    retire!();
+    final token = CredentialToken.parse(Uint8List(32)..fillRange(0, 32, 3))!;
+    input.beginReply!.complete(token);
+    await tester.pump();
+    expect(
+      input.cancelled.every((b) => identical(b, input.begins.single)),
+      isTrue,
+    );
+    expect(() => token.take(), throwsA(isA<CredentialFailure>()));
+    expect(find.byType(VaultSecretTextField), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'existing app-wide cover gates admission and synchronously retires active input',
+    (tester) async {
+      final (flow, native) = await restoreFlow();
+      final input = InputActor();
+      final credentials = CredentialOperationActor();
+      final privacy = PrivacyCoverController(credentials, clearInput: () {});
+      addTearDown(() async {
+        flow.dispose();
+        privacy.dispose();
+        await credentials.dispose();
+      });
+      await mount(tester, flow, input, privacy: privacy);
+      expect(input.begins, isEmpty);
+      const cover = PrivacyCover(1, 1, PrivacyState.empty);
+      credentials.covers.add(cover);
+      await privacy.acknowledgeFrame(cover);
+      await tester.pump();
+      expect(input.begins, hasLength(1));
+      final field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      field.controller.replaceRecoveryPrefix('ab');
+      credentials.covers.add(const PrivacyCover(2, 1, PrivacyState.empty));
+      expect(field.controller.isEmpty, isTrue);
+      await tester.pump();
+      expect(native.cancellations, 1);
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

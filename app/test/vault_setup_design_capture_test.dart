@@ -80,7 +80,8 @@ void main() {
         if (isSetup) {
           await app.begin();
           app.continueSetupIntroduction();
-          if (!scene.startsWith('preparation')) {
+          if (!scene.startsWith('preparation') &&
+              scene != 'protection-details') {
             final assessment = app.inspectProtection();
             if (scene != 'protection-pending') await assessment;
           }
@@ -127,6 +128,13 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
         } else {
+          if (scene == 'protection-details') {
+            // Settle the optional advice, then follow the manual checks before
+            // entering Protection; a direct jump now correctly returns to Prepare.
+            await tester.pump(const Duration(milliseconds: 1500));
+            await checkPhoneThroughPreparation(tester);
+            await tester.pump(const Duration(milliseconds: 1500));
+          }
           if (scene.startsWith('protection-')) {
             for (var row = 0; row < 3; row++) {
               await tester.pump(const Duration(milliseconds: 420));

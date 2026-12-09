@@ -48,7 +48,9 @@ account display uses exactly 2, 4 and 8 source frames for its primary and two
 coarser cycles, with piece-size limit `ceil(body_bytes / frame_count)`.
 Actual counts and capacity must pass before disclosure. The optical limit is
 117 modules at EC M and the native display limit remains 96 KiB.
-UR fragments are at most 4096 bytes of text. Fragment
+UR fragments are at most 4096 bytes of text. A QR code may hold one in uppercase,
+which takes fewer modules, and Vault draws its own that way. A scanner converts text
+that starts with `UR:` to lowercase first. Fragment
 payload is normally 800 bytes and never more than 1536 bytes. General messages
 allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
 receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
@@ -61,10 +63,14 @@ session-wide unique-fragment budgets carry over. A matching single-part frame
 may finish a partial multipart scan. A different message is still a mixed
 session. Signing requests retain one geometry for the entire scan.
 
-Vault round responses start with 400-byte pieces and at most 32 frames.
+Vault round responses are at most 12,800 bytes and start with 600-byte pieces.
 Optional coarser cycles use 200 and 100 bytes and allow at most 64 and 128
 frames respectively. A cycle that would exceed its frame cap is omitted.
-Projection of the original cycle must succeed before review.
+Projection of the original cycle must succeed before review. The original cycle, if it
+has several frames, also has as many repair frames: fountain parts with the sequence
+numbers that follow. A receiver can use one in place of a frame it missed. The coarser
+cycles have none, so that every frame of a response fits the receiver's 256 unique
+fragments.
 
 ## Message schemas
 

@@ -6,19 +6,22 @@ final class IOSAppPrivacyCover {
   private let safe: () -> Bool
   private let state: () -> State
   private let install: () -> Void
-  private let release: () -> Void
+  private let release: (@escaping (Bool) -> Void) -> Void
   private let send: ([String: Any]) -> Void
   private var coverEpoch: Int64 = 1
   private var selectionEpoch: Int64 = 1
   private var observedState = State.unavailable
   private var attached = false
+  private var waitingForSafe = false
+  private var releasing = false
   private(set) var requiresCover = true
+  var isPublicGuidance: Bool { observedState == .lockUnconfirmed || observedState == .unavailable }
   var publicGuidanceReleased: Bool {
-    !requiresCover && (observedState == .lockUnconfirmed || observedState == .unavailable)
+    !requiresCover && isPublicGuidance
   }
 
   init(safe: @escaping () -> Bool, state: @escaping () -> State,
-       install: @escaping () -> Void, release: @escaping () -> Void,
+       install: @escaping () -> Void, release: @escaping (@escaping (Bool) -> Void) -> Void,
        send: @escaping ([String: Any]) -> Void) {
     self.safe = safe; self.state = state; self.install = install
     self.release = release; self.send = send
@@ -76,24 +79,56 @@ final class IOSAppPrivacyCover {
     } else { observedState = next }
   }
 
+  /// A blocked Ready is retried by a native eligibility transition, never a timer.
+  func retryIfSafe() {
+    precondition(Thread.isMainThread)
+    guard waitingForSafe, requiresCover, attached else { return }
+    if state() != observedState {
+      waitingForSafe = false
+      require(republish: true); return
+    }
+    guard safe() else { return }
+    waitingForSafe = false
+    require(republish: true)
+  }
+
   func ready(fields candidate: [String: IOSCredentialWirePacket.Value],
-             packet: IOSCredentialWirePacket) -> [String: Any] {
+             packet: IOSCredentialWirePacket, reply: @escaping ([String: Any]) -> Void) {
     precondition(Thread.isMainThread)
     guard Set(candidate.keys) == ["version", "coverEpoch", "selectionEpoch", "state"],
           case .integer(1)? = candidate["version"],
           case .integer(let cover)? = candidate["coverEpoch"], cover > 0,
           case .integer(let selection)? = candidate["selectionEpoch"], selection > 0,
           let name = packet.string(candidate["state"], maximum: 16), State(rawValue: name) != nil else {
-      return ["version": 1, "status": "unsafe"]
+      reply(["version": 1, "status": "unsafe"]); return
     }
     // Refresh native state before equality; a stale open frame cannot release a fault.
     if state() != observedState { require(republish: true) }
     guard cover == coverEpoch, selection == selectionEpoch, name == observedState.rawValue else {
-      var stale = fields; stale["status"] = "stale"; return stale
+      var stale = fields; stale["status"] = "stale"; reply(stale); return
     }
-    guard attached, safe() else { return ["version": 1, "status": "unsafe"] }
-    requiresCover = false
-    release()
-    return ["version": 1, "status": "released"]
+    guard attached, safe() else {
+      waitingForSafe = true
+      reply(["version": 1, "status": "unsafe"]); return
+    }
+    guard !releasing else { reply(["version": 1, "status": "unsafe"]); return }
+    waitingForSafe = false
+    releasing = true
+    release { [weak self] removed in
+      guard let self else { reply(["version": 1, "status": "unsafe"]); return }
+      self.releasing = false
+      if self.state() != self.observedState { self.require(republish: true) }
+      guard cover == self.coverEpoch, selection == self.selectionEpoch,
+            name == self.observedState.rawValue, self.state() == self.observedState else {
+        var stale = self.fields; stale["status"] = "stale"; reply(stale); return
+      }
+      guard removed, self.attached, self.safe() else {
+        if removed { self.require(republish: true) }
+        self.waitingForSafe = true
+        reply(["version": 1, "status": "unsafe"]); return
+      }
+      self.requiresCover = false
+      reply(["version": 1, "status": "released"])
+    }
   }
 }

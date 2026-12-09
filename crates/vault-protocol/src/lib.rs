@@ -715,7 +715,7 @@ fn read_fixed<const N: usize>(decoder: &mut minicbor::Decoder<'_>) -> Result<[u8
 pub struct UrFragmentEncoder {
     inner: Option<ur::Encoder>,
     single: Option<String>,
-    sensitive_primary: Option<SensitivePrimaryEncoder>,
+    sensitive: Option<SensitiveEncoder>,
     fragment_count: usize,
     emitted: usize,
 }
@@ -827,7 +827,7 @@ impl UrFragmentEncoder {
                 body,
                 UrMessageType::Account.as_str(),
             )?),
-            sensitive_primary: None,
+            sensitive: None,
             fragment_count: 1,
             emitted: 0,
         })
@@ -863,7 +863,7 @@ impl UrFragmentEncoder {
             return Ok(Self {
                 inner: None,
                 single: Some(ur::encode(&bytes, ur_type)),
-                sensitive_primary: None,
+                sensitive: None,
                 fragment_count: 1,
                 emitted: 0,
             });
@@ -880,14 +880,15 @@ impl UrFragmentEncoder {
         Ok(Self {
             inner: Some(inner),
             single: None,
-            sensitive_primary: None,
+            sensitive: None,
             fragment_count,
             emitted: 0,
         })
     }
 
-    /// Encodes a typed signing-round response as a zeroizing primary UR cycle.
-    /// Emits exactly `fragment_count()` frames before `EncoderExhausted`.
+    /// Encodes a typed signing-round response as a zeroizing UR cycle: `fragment_count()`
+    /// primary frames, then as many repair frames unless there is only one, and then
+    /// `EncoderExhausted`. A repair frame can stand in for a primary frame that was missed.
     /// Rust-owned payload and scratch buffers are erased on exit; returned
     /// frames have their own caller-controlled lifetimes.
     pub fn for_signing_round_response(
@@ -912,13 +913,12 @@ impl UrFragmentEncoder {
             return Err(Error::EnvelopeTooLarge(envelope.len()));
         }
         let payload = encode_ur_bytes_payload_sensitive(&envelope)?;
-        let sensitive_primary =
-            SensitivePrimaryEncoder::new(payload, fragment_data_bytes, ur_type)?;
-        let fragment_count = sensitive_primary.fragment_count;
+        let sensitive = SensitiveEncoder::new(payload, fragment_data_bytes, ur_type)?;
+        let fragment_count = sensitive.fragment_count;
         Ok(Self {
             inner: None,
             single: None,
-            sensitive_primary: Some(sensitive_primary),
+            sensitive: Some(sensitive),
             fragment_count,
             emitted: 0,
         })
@@ -932,7 +932,7 @@ impl UrFragmentEncoder {
         if self.emitted >= MAX_SEQUENCE_NUMBER as usize {
             return Err(Error::EncoderExhausted);
         }
-        if let Some(encoder) = &mut self.sensitive_primary {
+        if let Some(encoder) = &mut self.sensitive {
             let fragment = encoder.next_fragment()?;
             self.emitted += 1;
             return Ok(fragment);
@@ -962,7 +962,7 @@ fn validate_fragment_data_bytes(fragment_data_bytes: usize) -> Result<(), Error>
     Ok(())
 }
 
-struct SensitivePrimaryEncoder {
+struct SensitiveEncoder {
     ur_type: &'static str,
     payload: Zeroizing<Vec<u8>>,
     fragment_count: usize,
@@ -972,7 +972,7 @@ struct SensitivePrimaryEncoder {
     emitted: usize,
 }
 
-impl SensitivePrimaryEncoder {
+impl SensitiveEncoder {
     fn new(
         payload: Zeroizing<Vec<u8>>,
         fragment_data_bytes: usize,
@@ -1000,34 +1000,40 @@ impl SensitivePrimaryEncoder {
     }
 
     fn next_fragment(&mut self) -> Result<String, Error> {
-        if self.emitted >= self.fragment_count {
+        let total = match self.fragment_count {
+            1 => 1,
+            count => 2 * count,
+        };
+        if self.emitted >= total {
             return Err(Error::EncoderExhausted);
         }
         let sequence = self.emitted + 1;
         let fragment = if self.fragment_count == 1 {
             encode_single_primary_fragment(&self.payload, self.ur_type)?
         } else {
-            self.encode_multipart_primary_fragment(sequence)?
+            self.encode_multipart_fragment(sequence)?
         };
         self.emitted += 1;
-        if self.emitted == self.fragment_count {
+        if self.emitted == total {
             self.payload.zeroize();
         }
         Ok(fragment)
     }
 
-    fn encode_multipart_primary_fragment(&self, sequence: usize) -> Result<String, Error> {
-        let start = (sequence - 1)
-            .checked_mul(self.fragment_length)
-            .ok_or(Error::UrEncode)?;
-        let end = start
-            .checked_add(self.fragment_length)
-            .map(|end| end.min(self.payload.len()))
-            .ok_or(Error::UrEncode)?;
-        let mut part = Zeroizing::new(vec![0; self.fragment_length]);
-        part[..end - start].copy_from_slice(&self.payload[start..end]);
+    fn encode_multipart_fragment(&self, sequence: usize) -> Result<String, Error> {
         let sequence = u32::try_from(sequence).map_err(|_| Error::UrEncode)?;
         let sequence_count = u32::try_from(self.fragment_count).map_err(|_| Error::UrEncode)?;
+        let mut part = Zeroizing::new(vec![0; self.fragment_length]);
+        for piece in self.pieces(sequence, sequence_count)? {
+            let piece = self
+                .payload
+                .chunks(self.fragment_length)
+                .nth(piece)
+                .ok_or(Error::UrEncode)?;
+            for (mixed, byte) in part.iter_mut().zip(piece) {
+                *mixed ^= byte;
+            }
+        }
         let cbor = encode_fountain_part_sensitive(
             sequence,
             sequence_count,
@@ -1055,6 +1061,20 @@ impl SensitivePrimaryEncoder {
         .map_err(|_| Error::UrEncode)?;
         append_minimal_bytewords(&mut result, &cbor)?;
         result.finish().map_err(|_| Error::UrEncode)
+    }
+
+    /// The pieces that a frame mixes: one for a primary frame, some for a repair frame.
+    /// The choice is upstream's, made from the frame's header without its data.
+    fn pieces(&self, sequence: u32, sequence_count: u32) -> Result<Vec<usize>, Error> {
+        let header = encode_fountain_part_sensitive(
+            sequence,
+            sequence_count,
+            self.message_length,
+            self.checksum,
+            &[0],
+        )?;
+        let part: ur::fountain::Part = minicbor::decode(&header).map_err(|_| Error::UrEncode)?;
+        Ok(part.indexes())
     }
 }
 

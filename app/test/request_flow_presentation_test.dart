@@ -1,5 +1,5 @@
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
-    show AmountHero;
+    show AmountHero, PayeeCard;
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
@@ -520,7 +520,8 @@ void main() {
             findsOneWidget,
           );
           expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
-          expect(find.text(ScreenCopy.verifiedThisAccount), findsWidgets);
+          expect(find.text('Stays in'), findsOneWidget);
+          expect(find.byType(PayeeCard), findsNothing);
           expect(
             find.byKey(const ValueKey('verified-value-source')),
             findsOneWidget,
@@ -540,7 +541,10 @@ void main() {
           await controller.approve();
           await tester.pumpAndSettle();
           expect(controller.phase, RequestPhase.responded);
-          expect(find.text('Part 1 of 2'), findsOneWidget);
+          expect(find.textContaining('Part '), findsNothing);
+          expect(find.text(ScreenCopy.scanNotWorking), findsOneWidget);
+          expect(find.byKey(const ValueKey('qr-frame-next')), findsNothing);
+          expect(find.text(ScreenCopy.signed), findsOneWidget);
           expect(find.textContaining(' .... '), findsNothing);
           expect(find.text('Transaction details'), findsNothing);
         }
@@ -603,12 +607,14 @@ void main() {
           expect(controller.phase, RequestPhase.responded);
           expect(find.text('Signing request'), findsNothing);
           expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-          expect(find.text('Part 1 of 2'), findsOneWidget);
+          expect(find.textContaining('Part '), findsNothing);
+          expect(find.text(ScreenCopy.scanNotWorking), findsOneWidget);
+          expect(find.byKey(const ValueKey('qr-frame-next')), findsNothing);
           final expected = switch (scenario) {
-            'migration-immediate-single-review' => ScreenCopy.scanResponse,
-            'migration-private-round-2-review' => 'Request 2 of 2',
+            'migration-immediate-single-review' => ScreenCopy.signed,
+            'migration-private-round-2-review' => 'Signed 2 of 2',
             'voting-round-2-review' => ScreenCopy.voteResponseStep(2, 2),
-            _ => 'Request 1 of 2',
+            _ => 'Signed 1 of 2',
           };
           expect(find.text(expected), findsOneWidget);
           final scroll = tester
@@ -625,6 +631,20 @@ void main() {
             scenario.replaceFirst('-review', '-response'),
             flow,
           );
+        }
+        if (controller.phase == RequestPhase.responded) {
+          final displayId = controller.response!.displayId;
+          final help = find.text(ScreenCopy.scanNotWorking);
+          await tester.ensureVisible(help);
+          await tester.tap(help);
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining(RegExp(r'^Part [12] of 2$')),
+            viewport.textScale == 1 ? findsOneWidget : findsNothing,
+          );
+          expect(controller.responseSource!.frameCount, 2);
+          expect(find.byKey(const ValueKey('qr-frame-next')), findsOneWidget);
+          expect(controller.response!.displayId, displayId);
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());

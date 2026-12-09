@@ -62,6 +62,11 @@ class SceneDelegate: FlutterSceneDelegate {
       observer.accessibilityElementsHidden = true
       observer.onUnsafe = { [weak self] in
         guard let self, self.nativeBridge.hasPrivatePresentation else { return }
+        if self.nativeBridge.hasRecoveryInput {
+          self.installPrivacyCover()
+          self.nativeBridge.recoveryInputScreenshotTaken()
+          return
+        }
         if self.nativeBridge.hasDeliveredWordDisplay {
           self.nativeBridge.wordDisplayWillCover(reason: "exposure")
           self.installPrivacyCover()
@@ -97,7 +102,8 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   private func removePrivacyCoverIfSafe() {
-    guard let window else { return }
+    nativeBridge.retryPrivacyCoverIfSafe()
+    guard let window, !nativeBridge.requiresPrivacyCover else { return }
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
       captureSafe: captureObserver?.isSafe == true,
       cleanupRequiresCover: nativeBridge.requiresPrivacyCover)

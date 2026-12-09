@@ -570,7 +570,7 @@ class HomeConnectionWarningStrip extends StatelessWidget {
       return Semantics(
         liveRegion: true,
         child: Padding(
-          padding: const EdgeInsets.only(top: 24, bottom: 16),
+          padding: const EdgeInsets.only(top: 24, bottom: 20),
           child: const Note(ScreenCopy.connectedToNetwork, tone: NoteTone.warn),
         ),
       );

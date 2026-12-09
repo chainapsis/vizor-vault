@@ -55,7 +55,7 @@ enum IOSSigningRoundRequest {
           let index = source["index"] as? NSNumber,
           CFGetTypeID(index) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: index.objCType)),
-          index.int64Value >= 0, index.int64Value < Int64(32 + 64 + 128)
+          index.int64Value >= 0, index.int64Value < Int64(32 + 64 + 128 + 32)
     else { return nil }
     return (id, displayId, index.intValue)
   }
@@ -545,7 +545,8 @@ final class IOSSigningRoundMetadata {
     func countForSlot(_ index: Int) -> Int? {
       guard index >= 0 else { return nil }
       var position = index
-      for count in [frameCount] + coarserFrameCounts {
+      // Repair frames for the first cycle come last.
+      for count in [frameCount] + coarserFrameCounts + [frameCount] {
         if position < count { return count }
         position -= count
       }

@@ -35,9 +35,10 @@ void main() {
         'retry-create',
         'retry-import',
       ]) {
-        testWidgets('$platform $method $origin unlock is a locked root', (
-          tester,
-        ) async {
+        final behavior = origin.startsWith('retry-')
+            ? 'continues keyless addition without unlock'
+            : 'unlock is a locked root';
+        testWidgets('$platform $method $origin $behavior', (tester) async {
           debugDefaultTargetPlatformOverride = platform;
           addTearDown(() => debugDefaultTargetPlatformOverride = null);
           tester.view.physicalSize = const Size(375, 812);
@@ -80,10 +81,20 @@ void main() {
           if (origin != 'lock') {
             await app.addWallet();
             app.continueAdditionIntroduction();
-            if (origin.startsWith('retry-') || origin == 'cancelled-addition') {
-              await restoreThroughPreparation(app);
-            } else {
-              await app.begin();
+            final prepare =
+                origin.startsWith('retry-') || origin == 'cancelled-addition'
+                ? restoreThroughPreparation(app)
+                : app.begin();
+            var prepared = false;
+            unawaited(prepare.then((_) => prepared = true));
+            // VaultApp supplies a real public-frame waiter. Drive its frames
+            // before awaiting the action, including the first addition transfer.
+            for (var i = 0; i < 20 && !prepared; i++) {
+              await tester.pump(const Duration(milliseconds: 16));
+            }
+            expect(prepared, isTrue);
+            await prepare;
+            if (origin == 'addition') {
               await app.goBack();
             }
             expect(app.stage, AppStage.welcome);
@@ -111,6 +122,15 @@ void main() {
             await tester.tap(vaultControl(VaultSemanticIds.actionBack));
           }
           await tester.pumpAndSettle();
+          if (origin.startsWith('retry-')) {
+            expect(credentials.frame, isNull);
+            expect(app.stage, AppStage.checklist);
+            expect(app.walletEntryState, WalletEntryState.adding);
+            expect(vault.authenticatedInspections, 1);
+            expect(vault.walletAdditions, 1);
+            expect(native.revokes, 0);
+            return;
+          }
           final frame = credentials.frame;
           expect(frame, isNotNull);
           expect(find.text('Storage could not be checked'), findsNothing);

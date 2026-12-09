@@ -75,7 +75,14 @@ void main() {
           812 - 340 - 12,
           reason: 'Save follows the shared 12pt gap above IME',
         );
-        expect(tester.getRect(save).width, before.width);
+        expect(
+          tester.getRect(save).width,
+          before.width - (platform == TargetPlatform.iOS ? 64 : 0),
+        );
+        expect(
+          find.bySemanticsIdentifier('vault.keyboard.dismiss'),
+          platform == TargetPlatform.iOS ? findsOneWidget : findsNothing,
+        );
         expect(
           tester.getRect(input).bottom,
           lessThanOrEqualTo(tester.getRect(save).top),

@@ -46,8 +46,9 @@ private class ClaimedRecoveryFailureActivity : MainActivity() {
     override fun recoveryCustodyBusy(): Boolean = false
     override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner) =
         AndroidVaultInventory(VaultInventoryState.LOCKED)
-    override fun claimNativeWalletAdditionRecovery() {
+    override fun claimNativeWalletAdditionRecovery(): ByteArray {
         claims++
+        return ByteArray(8)
     }
     override fun resetNativeOwner(): Boolean = true
     override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
