@@ -5,7 +5,6 @@ pub mod multi_wallet;
 pub mod native_operation;
 pub mod native_vault;
 pub mod passphrase;
-pub mod wallet_start;
 
 mod derivation;
 mod governance;

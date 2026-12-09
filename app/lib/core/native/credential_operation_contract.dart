@@ -19,6 +19,7 @@ enum CredentialFlow {
   removal,
   biometricRemoval,
   signingPolicy,
+  networkSwitch,
 }
 
 enum CredentialAction { back, cancel, switchToPin, switchToPassword }

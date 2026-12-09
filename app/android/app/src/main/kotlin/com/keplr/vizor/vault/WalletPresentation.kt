@@ -10,7 +10,6 @@ internal class WalletPresentation(
     val origin: Int,
     val month: String?,
     private val sessionBytes: ByteArray,
-    val walletStart: WalletStartChoice = WalletStartChoice.None,
 ) {
     init { require(sessionBytes.size == 8) }
     val avatarId: String? get() = if (avatar == 0) null else VaultAvatarId.entries[avatar - 1].wire
@@ -34,7 +33,7 @@ internal class WalletPresentation(
         }
 
         fun decode(bytes: ByteArray): WalletPresentation {
-            if (bytes.size != 154) throw VaultFailure(VaultFailureCode.CORRUPT)
+            if (bytes.size != 149) throw VaultFailure(VaultFailureCode.CORRUPT)
             val length = ByteBuffer.wrap(bytes, 0, 2).short.toInt() and 0xffff
             if (length > 128 || bytes.copyOfRange(2 + length, 130)
                     .any { it != 0.toByte() }
@@ -58,44 +57,9 @@ internal class WalletPresentation(
             if (month != null && !VaultSetupMonth.isCanonical(month)) throw VaultFailure(
                 VaultFailureCode.CORRUPT
             )
-            val startKind = bytes[141].toInt() and 0xff
-            val startValue = ByteBuffer.wrap(bytes, 142, 4).int.toLong() and 0xffff_ffffL
-            val walletStart = try { WalletStartChoice.decode(startKind, startValue) }
-            catch (_: Exception) { throw VaultFailure(VaultFailureCode.CORRUPT) }
-            if (!walletStart.isValidFor(origin, month)) {
-                throw VaultFailure(VaultFailureCode.CORRUPT)
-            }
-            val session = bytes.copyOfRange(146, 154)
+            val session = bytes.copyOfRange(141, 149)
             if (session.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.CORRUPT)
-            return WalletPresentation(name.takeIf { it.isNotEmpty() }, avatar, origin, month, session, walletStart)
-        }
-
-        fun previewEffectiveHeight(
-            session: ByteArray,
-            wallet: WalletNativeClient = WalletNative,
-        ): Long? {
-            if (session.size != 8 || session.all { it == 0.toByte() }) {
-                throw VaultFailure(VaultFailureCode.CORRUPT)
-            }
-            return wallet.call(
-                19,
-                ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
-                session,
-            ).use { reply ->
-                if (reply.outcome != 0 || reply.token.any { it != 0.toByte() } ||
-                    reply.counter.isNotEmpty() || reply.document.isNotEmpty()) {
-                    throw walletRefusal(reply)
-                }
-                when (reply.extra.size) {
-                    0 -> null
-                    4 -> (ByteBuffer.wrap(reply.extra).int.toLong() and 0xffff_ffffL).also {
-                        if (it !in WalletStartChoice.SAPLING_ACTIVATION_HEIGHT..WalletStartChoice.MAX_HEIGHT) {
-                            throw VaultFailure(VaultFailureCode.CORRUPT)
-                        }
-                    }
-                    else -> throw VaultFailure(VaultFailureCode.CORRUPT)
-                }
-            }
+            return WalletPresentation(name.takeIf { it.isNotEmpty() }, avatar, origin, month, session)
         }
 
         fun selectionSessionBytes(): ByteArray = WalletNative.call(15).use {
@@ -128,25 +92,4 @@ internal class WalletPresentation(
             it.extra.copyOf()
         }
     }
-}
-
-/** Exact non-secret setup metadata channel boundary; hidden contexts omit base facts. */
-internal object WalletSetupMetadataChannel {
-    fun acceptsRead(arguments: Any?): Boolean = PresentationRequest.slotRead(arguments)
-
-    fun encode(metadata: WalletPresentation?, network: Int, effectiveHeight: Long?): Map<String, Any?> =
-        mapOf(
-            "version" to 2,
-            "network" to network,
-            "origin" to when (metadata?.origin) {
-                1 -> "created"
-                2 -> "restored"
-                else -> null
-            },
-            "month" to metadata?.month,
-            "startKind" to metadata?.walletStart?.kind,
-            "startValue" to metadata?.walletStart?.value?.takeUnless { metadata.walletStart is WalletStartChoice.None },
-            "effectiveHeight" to effectiveHeight,
-            "session" to metadata?.session,
-        )
 }

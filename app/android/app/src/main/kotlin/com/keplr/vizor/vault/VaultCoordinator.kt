@@ -14,6 +14,7 @@ internal sealed interface WalletPinAuthorizationDetail {
     data object Phrase : WalletPinAuthorizationDetail
     data object Sign : WalletPinAuthorizationDetail
     data object Account : WalletPinAuthorizationDetail
+    data object Network : WalletPinAuthorizationDetail
 }
 
 internal class WalletPasscodePresentationOwner(
@@ -476,6 +477,7 @@ internal class AndroidVaultCoordinator(
             val biometricRemoval: WalletCredentialBinding? = null,
         ) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
+        class NetworkAuthorization(val token: ByteArray) : Intent
         class AccountExport(
             val id: String,
             val kind: AndroidAccountExportKind,
@@ -503,6 +505,7 @@ internal class AndroidVaultCoordinator(
                 is Wallet -> {passcode.fill(0);authorization.fill(0);biometricRemoval?.close()}
                 is Presentation -> { name.fill(0); session.fill(0) }
                 is NetworkEntry -> token.fill(0)
+                is NetworkAuthorization -> token.fill(0)
                 is RoundSign -> { lease.fill(0); requestRetire.fill(0); terminal.fill(0) }
                 is PhraseReveal -> handle.fill(0)
                 is AccountExport -> token.fill(0)
@@ -582,6 +585,14 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
         }
         start(Intent.NetworkEntry(token.copyOf()), { completion(it.map { Unit }) })
+    }
+
+    fun authorizeNetworkSwitch(token: ByteArray, deadline: Long, completion: (Result<Unit>) -> Unit) {
+        scheduler.requireMain()
+        if (token.size != 32 || token.all { it == 0.toByte() }) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
+        }
+        start(Intent.NetworkAuthorization(token.copyOf()), { completion(it.map { Unit }) }, deadline = deadline)
     }
 
     fun resume() { scheduler.requireMain(); lifetime.resume() }
@@ -1679,7 +1690,8 @@ internal class AndroidVaultCoordinator(
             }
         val ticket = reservation.ticket
         val signingAuthorization = try {
-            if (intent is Intent.RoundSign || intent is Intent.AccountExport && intent.kind == AndroidAccountExportKind.ACCOUNT)
+            if (intent is Intent.RoundSign || intent is Intent.NetworkAuthorization ||
+                intent is Intent.AccountExport && intent.kind == AndroidAccountExportKind.ACCOUNT)
                 biometricPresenter.captureSigningAuthorization() else null
         } catch (failure: Exception) {
             lifetime.cancel(ticket)
@@ -1772,6 +1784,7 @@ internal class AndroidVaultCoordinator(
                     is Intent.Presentation -> store.preparePresentation(intent.name,intent.avatar,intent.session)
                     is Intent.Wallet -> store.prepareWalletAction(intent.kind,intent.passcode,intent.authorization)
                     is Intent.NetworkEntry -> store.prepareNetworkEntry(intent.token)
+                    is Intent.NetworkAuthorization -> store.prepareNetworkSwitchAuthorization(intent.token)
                     is Intent.RoundSign -> store.prepareRoundSigning(intent.lease, intent.terminal) {
                         intent.published.set(true)
                     }
@@ -1803,7 +1816,7 @@ internal class AndroidVaultCoordinator(
 
     private fun authenticate(current: Operation) {
         if (current.intent is Intent.RoundSign || current.intent is Intent.PhraseReveal ||
-            current.intent is Intent.AccountExport) {
+            current.intent is Intent.AccountExport || current.intent is Intent.NetworkAuthorization) {
             requestSelectedPasscode(current)
             return
         }
@@ -1820,6 +1833,7 @@ internal class AndroidVaultCoordinator(
                 is Intent.PhraseReveal -> WalletPinAuthorizationDetail.Phrase
                 is Intent.RoundSign -> WalletPinAuthorizationDetail.Sign
                 is Intent.AccountExport -> WalletPinAuthorizationDetail.Account
+                is Intent.NetworkAuthorization -> WalletPinAuthorizationDetail.Network
                 else -> throw VaultFailure(VaultFailureCode.NATIVE)
             }
             current.prompt = passcodePresenter.present(authorizationDetail,
@@ -2136,7 +2150,7 @@ internal class AndroidVaultCoordinator(
                     return
                 }
                 if(current.intent is Intent.Wallet || current.intent is Intent.Presentation){ complete(current,result);return }
-                if (current.intent is Intent.NetworkEntry) {
+                if (current.intent is Intent.NetworkEntry || current.intent is Intent.NetworkAuthorization) {
                     result.getOrNull()?.fill(0)
                     complete(current, result.map { null })
                     return
@@ -2457,7 +2471,7 @@ internal class AndroidVaultCoordinator(
                 sessions.cancelAccountExport(intent.token) in setOf(0, 5, 6)
             }.getOrDefault(false)
         }
-        if (intent is Intent.NetworkEntry) return@transition true
+        if (intent is Intent.NetworkEntry || intent is Intent.NetworkAuthorization) return@transition true
         if (intent is Intent.PhraseReveal) {
             return@transition runCatching { sessions.cancelHandle(intent.handle) in setOf(0, 2, 5) }.getOrDefault(false)
         }
@@ -2483,6 +2497,7 @@ internal class AndroidVaultCoordinator(
                 }
                 is Intent.Wallet, is Intent.Presentation -> 0
                 is Intent.NetworkEntry -> error("Network entry uses exact cleanup")
+                is Intent.NetworkAuthorization -> error("Network authorization uses exact cleanup")
                 is Intent.AccountExport -> error("Account exports use exact cleanup")
                 is Intent.PassphraseOpen -> error("Passphrase opening uses exact cleanup")
             }

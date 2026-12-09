@@ -52,12 +52,19 @@ typedef struct VaultNetworkSwitchResult {
   VaultNativeToken token;
   uint32_t requires_read;
 } VaultNetworkSwitchResult;
+typedef struct VaultNetworkAuthorizationResult {
+  uint32_t status;
+  VaultNativeToken token;
+} VaultNetworkAuthorizationResult;
 VaultNetworkStateResult vault_network_state(void);
 /* Native platform only, after confirmed empty custody and complete cleanup. */
 uint32_t vault_network_wallet_removed(void);
 uint32_t vault_network_bind_current(const uint8_t *generation, size_t len);
+VaultNetworkAuthorizationResult vault_network_authorization_begin(
+    const uint8_t *generation, size_t len);
 VaultNetworkSwitchResult vault_network_switch_begin(
-    uint32_t target, const uint8_t *generation, size_t len);
+    uint32_t target, const uint8_t *generation, size_t len,
+    const uint8_t *authorization, size_t authorization_len);
 uint32_t vault_network_switch_prepare(
     VaultNativeToken token, const uint8_t *payload, size_t len);
 uint32_t vault_network_switch_commit(VaultNativeToken token);
@@ -119,7 +126,7 @@ typedef struct VaultNativeFinishResult {
  * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
  * 14 stage draft addition (consume original draft only after exact durable ACK),
  * 15 selected session epoch,16 capacity,17 transfer setup authority,18 claim setup,
- * 19 selected wallet-start height preview,20 onboarding reminder,21 selected summary,
+ * 19 reserved (rejected),20 onboarding reminder,21 selected summary,
  * 22 selected credential identity.
  * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
  * Outcome: 0 ok,1 mismatch,2 unavailable credential,3 full,4 delay,5 storage,6 stale,
@@ -130,14 +137,10 @@ typedef struct VaultNativeFinishResult {
  * native setup owner holds the checked slot key until command 14, cancel or
  * Lock. Command 14 begins a fresh bounded staging deadline.
  * Command 14: root,document,counter,answers6-or-empty,draft-token32,empty,
- * checked-addition-token32,origin(1 created or 2 restored)+YYYY-MM[7]+
- * wallet-start-kind[1]+value[4] BE (exactly 13 bytes). Explicit choice is restored only.
+ * checked-addition-token32,origin(1 created or 2 restored)+YYYY-MM[7] (exactly 8 bytes).
  * Creation uses14, not a consuming material export before durable write.
- * Command 11 extra: slot plaintext bytes 32..178 (146 bytes, no entropy),
- * followed by the selected session epoch (8-byte little-endian; total 154).
- * Relative byte 141 is start kind; 142..146 is its BE u32; 146..154 is session.
- * Command 19: only field 6=session8; OK extra is empty or a 4-byte BE height.
- * No token, document, checkpoint, protected read or PIN reservation is produced.
+ * Command 11 extra: slot plaintext bytes 32..173 (141 bytes, no entropy),
+ * followed by the selected session epoch (8-byte little-endian; total 149).
  * Command 12 field 6 must equal the editor-captured selected session epoch.
  * Command 15: selected session epoch only (8-byte little-endian); no input fields.
  * Successful command 3 Open/old credential/delete/reauthorize and command 14

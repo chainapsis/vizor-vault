@@ -321,10 +321,7 @@ class CreationModeInstrumentation : Instrumentation() {
         check(owned.selectedPayloadReads.get() == selectedReadsBefore)
         stage = "$phase account QR presentation"
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
-        if (phase == "restore") {
-            check(WalletPresentation.read().walletStart == WalletStartChoice.None)
-            captureSetupSurface(owned, "restored-account")
-        }
+        if (phase == "restore") captureSetupSurface(owned, "restored-account")
         accountQrFrameCount = awaitAccountQrFrameCount()
         val account = checkNotNull(owned.pairingContextExport).copyOf()
         try {
@@ -469,6 +466,8 @@ class CreationModeInstrumentation : Instrumentation() {
             check(NativeBridge.signerNetwork() == 1)
             val result = java.util.concurrent.atomic.AtomicReference<Boolean?>()
             mainNow { owned.activateFixtureNetwork(2, result::set) }
+            CredentialUi(this).awaitPrompt("Enter your PIN")
+            CredentialUi(this).enterPin()
             await { result.get() != null }
             check(result.get() == true && NativeBridge.signerNetwork() == 2)
             await { flutterScreenNode(FlutterScreenId.HOME) != null }

@@ -1168,15 +1168,6 @@ class StorageScreen extends StatelessWidget {
       title: problem.title,
       detail: problem.description,
       actions: [
-        if (controller.inventory?.recoveryEligible == true)
-          VaultListRow(
-            label: ShellCopy.viewRecoveryWords,
-            semanticsIdentifier: VaultSemanticIds.phraseEntry,
-            showChevron: controller.canViewRecoveryWords,
-            onTap: controller.canViewRecoveryWords
-                ? controller.openPhraseView
-                : null,
-          ),
         if (support != null)
           VaultListRow(
             label: ScreenCopy.detailsForSupport,
@@ -1728,6 +1719,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       firstRun: widget.firstRun,
                       onArrivalComplete: widget.onDismissIntroduction,
                       isHidden: passphrase,
+                      isTestnet: kSignerNetwork == 'testnet',
                       animateEntrance: animateEntrance,
                       scrollStorageKey: scrollKey,
                       name: name,
@@ -1758,6 +1750,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   controller.walletPresentationEpoch,
                 )),
                 isHidden: passphrase,
+                isTestnet: kSignerNetwork == 'testnet',
                 warning: warning,
                 admittedWithRisk: showsWarning && !connectionBlocked,
                 unavailable: controller.homeAccessUnavailable

@@ -114,6 +114,16 @@ class PresentationPreferencesTest {
         assertFalse(VaultSetupMonth.isCanonical("2026-13"))
     }
 
+    @Test fun setupCommandIsOriginThenMonthAndRejectsUnknownOriginsAndMonths() {
+        for (origin in 1..2) {
+            assertArrayEquals(byteArrayOf(origin.toByte()) + "2026-11".toByteArray(),
+                VaultSetupMonth.setupCommand(origin, "2026-11"))
+        }
+        for ((origin, month) in listOf(0 to "2026-11", 3 to "2026-11", 2 to "2026-13")) {
+            assertThrows(VaultFailure::class.java) { VaultSetupMonth.setupCommand(origin, month) }
+        }
+    }
+
 
 
 

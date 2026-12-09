@@ -22,6 +22,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             return Err(VaultNativeStatus::Pending);
         }
         let target_generation = owner.generation.wrapping_add(1);
+        owner.locked_hidden_close = None;
         owner.pending_hidden = Some(PendingHiddenContext {
             opened_at: Instant::now(),
             token: Zeroizing::new(token),
@@ -384,6 +385,11 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
         if owner.closing_hidden.is_some() {
             let closing = owner.closing_hidden.as_mut().expect("checked above");
+            if closing.kind == ClosingKind::WalletLockClose {
+                return Ok(VaultNativeToken {
+                    bytes: *closing.token,
+                });
+            }
             if closing.kind != ClosingKind::ContextCancel {
                 return Err(VaultNativeStatus::Pending);
             }
@@ -415,6 +421,11 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
             } else if let Some(pending) = owner.pending_hidden.take() {
                 (pending.token, pending.authorization, pending.staged, false)
             } else {
+                if let Some((generation, token)) = owner.locked_hidden_close.as_ref()
+                    && *generation == owner.generation
+                {
+                    return Ok(VaultNativeToken { bytes: **token });
+                }
                 return Err(VaultNativeStatus::ViewingStale);
             };
         if selected_changed {
@@ -466,10 +477,22 @@ pub extern "C" fn vault_passphrase_context_close_commit(
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
         let Some(closing) = owner.closing_hidden.as_ref() else {
+            if owner
+                .locked_hidden_close
+                .as_ref()
+                .is_some_and(|(generation, token)| {
+                    *generation == owner.generation && **token == close.bytes
+                })
+            {
+                return Ok(VaultNativeStatus::Ok);
+            }
             return Err(VaultNativeStatus::ViewingStale);
         };
         if *closing.token != close.bytes {
             return Err(VaultNativeStatus::InvalidHandle);
+        }
+        if closing.kind == ClosingKind::WalletLockClose {
+            return Err(VaultNativeStatus::Pending);
         }
         if closing.kind != ClosingKind::ContextClose {
             return Err(VaultNativeStatus::ViewingStale);

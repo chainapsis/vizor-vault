@@ -259,7 +259,16 @@ final class IOSRecoverySession {
           (0..<24).allSatisfy({ bytes[$0 * 2] < 8 }) else { throw IOSVaultFailure.invalidInput }
     for index in 0..<48 { indices[index] = bytes[index] }
     selectedCount = 24
-    try beginConfirmation()
+    do {
+      try beginConfirmation()
+    } catch IOSVaultFailure.corrupt {
+      // Only a checksum rejection stays ready for the owner's restart;
+      // every other failure ends this one-shot submission.
+      throw IOSVaultFailure.corrupt
+    } catch {
+      indices.erase(); selectedCount = 0
+      throw error
+    }
     indices.erase(); selectedCount = 0
   }
 

@@ -26,7 +26,6 @@ import '../features/signing/native/signing_round_client.dart';
 import '../features/scanning/native/unified_scan_client.dart';
 import '../features/wallet/native/vault_client.dart';
 import '../core/wallet/signer_network_client.dart';
-import '../core/wallet/setup_metadata_client.dart';
 import 'app_controller.dart';
 import '../core/native/word_display_contract.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
@@ -50,7 +49,6 @@ class VaultApp extends StatefulWidget {
     this.retirementService,
     this.accountService,
     this.accountDisplayNameStore,
-    this.setupMetadataService,
     this.sharedSpendService,
     this.requestCameraService,
     this.addressService,
@@ -73,7 +71,6 @@ class VaultApp extends StatefulWidget {
   final AccountClient? accountService;
   final AccountDisplayNameClient? accountDisplayNameStore;
 
-  final SetupMetadataClient? setupMetadataService;
   final SigningRoundClient? sharedSpendService;
   final CameraPermissionClient? requestCameraService;
   final AddressCheckClient? addressService;
@@ -109,7 +106,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     retirementService: widget.retirementService,
     accountService: widget.accountService,
     accountDisplayNameStore: widget.accountDisplayNameStore,
-    setupMetadataService: widget.setupMetadataService,
     sharedSpendService: widget.sharedSpendService,
     requestCameraService: widget.requestCameraService,
     addressService: widget.addressService,

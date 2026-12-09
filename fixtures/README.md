@@ -30,7 +30,7 @@ producer or silently rewrite its provenance.
 
 | Directory | Regeneration entry point / retained input |
 | --- | --- |
-| account-wallet-start | The [compatibility runner](../crates/vault-protocol/tests/check_wallet_start_compatibility.py) reconstructs and checks the parser vectors with --output `<fresh-output>`; the independent original CBOR exporter is not retained. |
+| account-export | No local generator is retained. Synthetic parser vectors from an independent CBOR encoder; mainnet-named-former-start-height is an account QR from a version that sent key 22. |
 | android-e2e | vault-test-host native-producer-response-qr-fixture maximum-no-change `<response.cbor>` `<fresh-output>` produces frames.json and expected-matrices.json. Write each text fixture as payload, side and row-major modules, one per line; frame 1 is the corruption control and frame 2 the pure-barcode control. |
 | android-e2e/qr-decoder | No local image-plane generator is retained. Keep the recorded compressed planes and adjacent expected-text files; each .y.z is zlib-compressed 8-bit row-major luminance, row stride=width and pixel stride=1. Preserve the rotation metadata in the instrumentation fixture. |
 | app | No current publisher recreates all retained UI snapshots. wire-compaction-provenance.json owns their source hashes/selectors. Current native account measurements use VAULT_SAPLING_ACCOUNT_QR_ARTIFACT_DIRECTORY=`<fresh-output>` cargo test --locked -p vault-mobile display::tests::export_public_account_qr_artifacts -- --ignored --exact; these are new measurements, not byte-for-byte reconstruction of the older account DTO. Local schema revisions are not QR-wire versions. |
@@ -78,10 +78,11 @@ producer or silently rewrite its provenance.
   bytes, hashes and consensus-status.json; do not regenerate it as admitted
   migration. The current refusal is SpendError::SaplingOrchardInflow.
   Cryptographic extraction alone did not check that pool-flow rule.
-- account-wallet-start's historical decoder check needs local Git commit
-  7337dee9d3aae60ad3b76cd543caa37aa2e9c0a7, whose protocol tree matches
-  published SDK pin 63860351. The probe is host-only; no old decoder is linked
-  into the product.
+- native-vault/stored-vaults.json is a vault file written by
+  fbef5e1ade6797edd576a493a52037a04fa12f75 from public words. It shows that vaults
+  already on phones still open, so do not regenerate it.
+- sapling-viewing-account/mainnet-wallet-start-419200-account.cbor is an account QR
+  from a version that sent key 22. Current code cannot write it.
 
 The commands above describe producers, not completed runs. Current per-file
 manifests remain the authority for bytes; no fixture data is changed by a

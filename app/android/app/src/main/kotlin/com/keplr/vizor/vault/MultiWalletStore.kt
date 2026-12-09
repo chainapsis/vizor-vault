@@ -562,10 +562,7 @@ internal class AndroidMultiWalletStore(
                         draftToken,
                         ByteArray(0),
                         checked,
-                        WalletStartChoice.None.setupCommand(
-                            if (restored) 2 else 1,
-                            VaultSetupMonth.local(),
-                        ),
+                        VaultSetupMonth.setupCommand(if (restored) 2 else 1, VaultSetupMonth.local()),
                     ).use { prepared ->
                         if (prepared.outcome != 7) {
                             throw walletRefusal(prepared)
@@ -743,7 +740,7 @@ internal class AndroidMultiWalletStore(
         body: (ByteArray, ByteArray?) -> ByteArray,
     ): VaultWordRead {
         if ((!verificationOnly && purpose !in 1.toByte()..4.toByte()) ||
-            (verificationOnly && purpose != 8.toByte()) || operation.size != 32 ||
+            (verificationOnly && purpose !in setOf(8.toByte(), 9.toByte())) || operation.size != 32 ||
             operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val use = acquireUse()
         var ownedIntent: ByteArray? = null
@@ -838,7 +835,7 @@ internal class AndroidMultiWalletStore(
                         reconcileAuthenticated(openedRoot, initial)
                         val reserved = wallet.call(
                             2, openedRoot, originalDocument, initial.counter ?: ByteArray(0),
-                            ByteArray(0), intent, clock(), session, byteArrayOf(if (verificationOnly) 8 else 7),
+                            ByteArray(0), intent, clock(), session, byteArrayOf(if (verificationOnly) purpose else 7),
                         )
                         reserved.use {
                             if (reserved.outcome != 0) {
@@ -1077,6 +1074,11 @@ internal class AndroidMultiWalletStore(
 
     override fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
         selectedAuthorizedRead(8, lease, verificationOnly = true) { _, _ ->
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        }
+
+    override fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization =
+        selectedAuthorizedRead(9, token, verificationOnly = true) { _, _ ->
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         }
 

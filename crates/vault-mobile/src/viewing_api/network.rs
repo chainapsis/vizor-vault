@@ -86,12 +86,36 @@ struct PendingSwitch {
     cancelled: bool,
 }
 
+struct SwitchAuthorization {
+    token: Zeroizing<[u8; HANDLE_BYTES]>,
+    opened_at: Instant,
+    source_epoch: u64,
+    source_generation: u64,
+    source_wallet_epoch: u64,
+    custody_generation: [u8; 32],
+    verified: bool,
+}
+
+/// A selected-wallet credential ACK may verify only this exact Testnet intent.
+/// It conveys no selected read or spending authority.
+pub(crate) struct NetworkSwitchAuthorization {
+    token: Zeroizing<[u8; HANDLE_BYTES]>,
+    deadline: Instant,
+}
+
+impl NetworkSwitchAuthorization {
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ViewingNetworkState {
     active_custody_generation: Option<[u8; 32]>,
     caches: [Option<CachedBase>; 2],
     pending: Option<PendingSwitch>,
     expired: Option<Zeroizing<[u8; HANDLE_BYTES]>>,
+    authorization: Option<SwitchAuthorization>,
 }
 
 pub(super) fn cache_installed(owner: &mut ViewingOwner) {
@@ -107,6 +131,14 @@ pub(super) fn cache_installed(owner: &mut ViewingOwner) {
 }
 
 pub(super) fn expire_pending(owner: &mut ViewingOwner) {
+    if owner
+        .network
+        .authorization
+        .as_ref()
+        .is_some_and(|authorization| !authorization_is_current(owner, authorization))
+    {
+        owner.network.expired = owner.network.authorization.take().map(|value| value.token);
+    }
     if let Some(pending) = owner.network.pending.as_mut()
         && pending.opened_at.elapsed() >= INSTALL_TIMEOUT
     {
@@ -144,6 +176,12 @@ pub struct VaultNetworkSwitchResult {
     pub status: VaultNativeStatus,
     pub token: VaultNativeToken,
     pub requires_read: u32,
+}
+
+#[repr(C)]
+pub struct VaultNetworkAuthorizationResult {
+    pub status: VaultNativeStatus,
+    pub token: VaultNativeToken,
 }
 
 impl VaultNetworkSwitchResult {
@@ -235,17 +273,131 @@ fn quiescent(owner: &ViewingOwner, session: &SessionOwner) -> Result<(), VaultNa
     }
 }
 
+fn authorization_is_current(owner: &ViewingOwner, authorization: &SwitchAuthorization) -> bool {
+    selected_network() == NetworkId::Mainnet
+        && authorization.source_epoch == activation_epoch()
+        && authorization.source_generation == owner.generation
+        && authorization.source_wallet_epoch == owner.wallet_epoch
+        && owner.network.active_custody_generation == Some(authorization.custody_generation)
+        && authorization.opened_at.elapsed() < INSTALL_TIMEOUT
+}
+
+/// Creates a bounded Testnet intent without staging or changing either network.
+///
+/// # Safety
+/// `generation` must remain valid, readable and unchanged for exactly `len`
+/// bytes during the call, without concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_network_authorization_begin(
+    generation: *const u8,
+    len: usize,
+) -> VaultNetworkAuthorizationResult {
+    let _entry = entry();
+    let result = catch_unwind(|| {
+        if generation.is_null() || len != 32 || selected_network() != NetworkId::Mainnet {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
+        // SAFETY: The caller owns the readable region for the validated length.
+        let generation: [u8; 32] = unsafe { std::slice::from_raw_parts(generation, len) }
+            .try_into()
+            .expect("validated custody generation length");
+        let mut owner = healthy_lock()?;
+        let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+        let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
+        quiescent(&owner, &session)?;
+        if mutation_pending(&owner) || owner.network.authorization.is_some() {
+            return Err(VaultNativeStatus::Pending);
+        }
+        if owner.wallet.is_none()
+            || owner.base_ready.is_none()
+            || owner.network.active_custody_generation != Some(generation)
+        {
+            return Err(VaultNativeStatus::BindingMismatch);
+        }
+        let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+        owner.network.authorization = Some(SwitchAuthorization {
+            token: Zeroizing::new(token),
+            opened_at: Instant::now(),
+            source_epoch: activation_epoch(),
+            source_generation: owner.generation,
+            source_wallet_epoch: owner.wallet_epoch,
+            custody_generation: generation,
+            verified: false,
+        });
+        Ok(VaultNativeToken { bytes: token })
+    })
+    .unwrap_or(Err(VaultNativeStatus::Internal));
+    match result {
+        Ok(token) => VaultNetworkAuthorizationResult {
+            status: VaultNativeStatus::Ok,
+            token,
+        },
+        Err(status) => VaultNetworkAuthorizationResult {
+            status,
+            token: zero_token(),
+        },
+    }
+}
+
+pub(crate) fn capture_switch_authorization(
+    token: &[u8],
+) -> Result<NetworkSwitchAuthorization, VaultNativeStatus> {
+    let owner = healthy_lock()?;
+    let authorization = owner
+        .network
+        .authorization
+        .as_ref()
+        .ok_or(VaultNativeStatus::InvalidLease)?;
+    if authorization.verified
+        || token != authorization.token.as_slice()
+        || !authorization_is_current(&owner, authorization)
+    {
+        return Err(VaultNativeStatus::InvalidLease);
+    }
+    Ok(NetworkSwitchAuthorization {
+        token: Zeroizing::new(*authorization.token),
+        deadline: authorization.opened_at + INSTALL_TIMEOUT,
+    })
+}
+
+pub(crate) fn authorize_switch(proof: NetworkSwitchAuthorization) -> Result<(), VaultNativeStatus> {
+    let mut owner = healthy_lock()?;
+    let authorization = owner
+        .network
+        .authorization
+        .as_ref()
+        .ok_or(VaultNativeStatus::InvalidLease)?;
+    if authorization.verified
+        || *authorization.token != *proof.token
+        || Instant::now() >= proof.deadline
+        || !authorization_is_current(&owner, authorization)
+    {
+        return Err(VaultNativeStatus::InvalidLease);
+    }
+    owner
+        .network
+        .authorization
+        .as_mut()
+        .expect("checked exact authorization")
+        .verified = true;
+    Ok(())
+}
+
 /// Stages a derived network of the same verified custody generation.
 /// No empty-wallet or target-storage namespace exists.
 ///
 /// # Safety
 /// `generation` must remain valid, readable, and unchanged for exactly 32 bytes
 /// during this call, with no concurrent mutation.
+/// A non-null `authorization` must likewise remain readable for exactly
+/// `authorization_len` bytes. Mainnet requires a null pointer and zero length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_network_switch_begin(
     target: u32,
     generation: *const u8,
     len: usize,
+    authorization: *const u8,
+    authorization_len: usize,
 ) -> VaultNetworkSwitchResult {
     let _entry = entry();
     let result = catch_unwind(|| {
@@ -272,6 +424,39 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         if owner.network.active_custody_generation != Some(generation) {
             return Err(VaultNativeStatus::BindingMismatch);
         }
+        let authorization = if authorization_len == 0 && authorization.is_null() {
+            None
+        } else if authorization_len == HANDLE_BYTES && !authorization.is_null() {
+            // SAFETY: The caller owns the fixed-size readable authorization region.
+            Some(unsafe { std::slice::from_raw_parts(authorization, authorization_len) })
+        } else {
+            return Err(VaultNativeStatus::InvalidInput);
+        };
+        if target == NetworkId::Mainnet && authorization.is_some() {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
+        if target == NetworkId::Testnet
+            && !owner
+                .network
+                .authorization
+                .as_ref()
+                .is_some_and(|authorization| {
+                    authorization.verified
+                        && authorization.custody_generation == generation
+                        && authorization_is_current(&owner, authorization)
+                })
+        {
+            return Err(VaultNativeStatus::InvalidLease);
+        }
+        if target == NetworkId::Testnet
+            && !owner
+                .network
+                .authorization
+                .as_ref()
+                .is_some_and(|proof| authorization == Some(proof.token.as_slice()))
+        {
+            return Err(VaultNativeStatus::InvalidLease);
+        }
         let identity = owner.network.caches[index(target)]
             .as_ref()
             .and_then(|cache| {
@@ -287,6 +472,8 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         let requires_read =
             identity.is_none() || (owner.active_hidden.is_some() && hidden_identity.is_none());
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+        // Consume even for a cached target; replay never reaches staging.
+        owner.network.authorization = None;
         owner.network.pending = Some(PendingSwitch {
             token: Zeroizing::new(token),
             opened_at: Instant::now(),
@@ -510,6 +697,15 @@ pub extern "C" fn vault_network_switch_cancel(token: VaultNativeToken) -> VaultN
         let mut owner = healthy_lock()?;
         if owner
             .network
+            .authorization
+            .as_ref()
+            .is_some_and(|authorization| *authorization.token == token.bytes)
+        {
+            owner.network.authorization = None;
+            return Ok(VaultNativeStatus::Ok);
+        }
+        if owner
+            .network
             .expired
             .as_ref()
             .is_some_and(|old| **old == token.bytes)
@@ -651,6 +847,42 @@ pub(crate) fn reset_network_for_test() {
 }
 
 #[cfg(test)]
+pub(crate) fn begin_with_verified_fixture(
+    target: u32,
+    generation: &[u8; 32],
+) -> VaultNetworkSwitchResult {
+    // Activation/retirement unit fixtures install viewing owners directly, without
+    // a credential store. Model the preceding verified operation in those tests.
+    // Real credential/ACK, bypass, cancellation and replay tests use the C ABI.
+    let proof = if target == NetworkId::Testnet as u32 {
+        let mut owner = owner().lock().unwrap();
+        let token = random_handle().unwrap();
+        owner.network.authorization = Some(SwitchAuthorization {
+            token: Zeroizing::new(token),
+            opened_at: Instant::now(),
+            source_epoch: activation_epoch(),
+            source_generation: owner.generation,
+            source_wallet_epoch: owner.wallet_epoch,
+            custody_generation: *generation,
+            verified: true,
+        });
+        Some(Zeroizing::new(token))
+    } else {
+        None
+    };
+    // SAFETY: Owned fixed-size fixture buffers remain live and immutable.
+    unsafe {
+        vault_network_switch_begin(
+            target,
+            generation.as_ptr(),
+            generation.len(),
+            proof.as_ref().map_or(ptr::null(), |value| value.as_ptr()),
+            proof.as_ref().map_or(0, |_| HANDLE_BYTES),
+        )
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use vault_store::native_vault::{VaultDraft, WORD_COUNT};
@@ -682,8 +914,7 @@ mod tests {
     }
 
     fn begin(target: NetworkId, generation: &[u8; 32]) -> VaultNetworkSwitchResult {
-        // SAFETY: The test generation remains readable for the exact call.
-        unsafe { vault_network_switch_begin(target as u32, generation.as_ptr(), generation.len()) }
+        begin_with_verified_fixture(target as u32, generation)
     }
 
     fn prepare(token: VaultNativeToken, payload: &[u8]) -> VaultNativeStatus {
@@ -1182,13 +1413,14 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         for target in [0, 1, 3, u32::MAX] {
             // SAFETY: This empty custody_generation supplies no buffer.
-            let result = unsafe { vault_network_switch_begin(target, ptr::null(), 0) };
+            let result =
+                unsafe { vault_network_switch_begin(target, ptr::null(), 0, std::ptr::null(), 0) };
             assert_eq!(result.status, VaultNativeStatus::InvalidInput);
             assert_eq!(result.token.bytes, [0; HANDLE_BYTES]);
         }
         // SAFETY: A missing nonempty custody_generation is deliberately rejected.
         assert_eq!(
-            unsafe { vault_network_switch_begin(2, ptr::null(), 0) }.status,
+            unsafe { vault_network_switch_begin(2, ptr::null(), 0, std::ptr::null(), 0) }.status,
             VaultNativeStatus::InvalidInput
         );
         assert!(!mutation_pending(&owner().lock().unwrap()));
