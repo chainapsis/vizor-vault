@@ -15,11 +15,7 @@ import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/widgets/result_badge.dart';
-import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/task_components.dart'
-    show VaultSupportActions;
-import '../../../core/design/widgets/vault_button.dart' as foundation;
+import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
 
@@ -139,25 +135,19 @@ class _PhraseScreenState extends State<PhraseScreen> {
       return Semantics(
         identifier: VaultSemanticIds.screenPhrase,
         container: true,
-        child: ResultScaffold(
-          hero: const ResultBadge(tone: ResultTone.warn),
+        child: VaultResult(
+          variant: VaultResultVariant.closeOnly,
           title: ScreenCopy.viewingStopped,
           detail: message == null
               ? ScreenCopy.retryWhileAppActive
               : AppCopy.message(message),
           handlesSystemBack: false,
-          actions: [
-            VaultSupportActions(
-              details: support,
-              actions: [
-                foundation.VaultButton.secondary(
-                  label: ScreenCopy.close,
-                  identifier: VaultSemanticIds.phraseClose,
-                  onPressed: controller.closePhraseView,
-                ),
-              ],
-            ),
-          ],
+          supportDetails: support,
+          primaryAction: VaultResultAction(
+            label: ScreenCopy.close,
+            identifier: VaultSemanticIds.phraseClose,
+            onPressed: controller.closePhraseView,
+          ),
         ),
       );
     }

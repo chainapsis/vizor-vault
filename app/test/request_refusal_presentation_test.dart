@@ -13,7 +13,7 @@ import 'package:vizor_vault/features/signing/screens/request_refusal_presentatio
 import 'support/vault_semantic_finders.dart';
 
 void main() {
-  testWidgets('refusal header and Home retain the same terminal exit', (
+  testWidgets('refusal has one terminal exit beside its correction', (
     tester,
   ) async {
     var exits = 0;
@@ -29,8 +29,7 @@ void main() {
           presentation: presentation,
           detail: presentation.detail,
           close: () => exits++,
-          closeIdentifier: 'test.close',
-          homeIdentifier: 'test.home',
+          exitIdentifier: 'test.home',
           onUpdate: () => updates++,
         ),
       ),
@@ -39,10 +38,9 @@ void main() {
     await tester.tap(find.text(ScreenCopy.howToUpdate));
     expect(updates, 1);
     expect(exits, 0);
-    await tester.tap(vaultControl('test.close'));
-    expect(exits, 1);
+    expect(find.byType(CloseButtonRound), findsNothing);
     await tester.tap(vaultControl('test.home'));
-    expect(exits, 2);
+    expect(exits, 1);
   });
   for (final inline in [false, true]) {
     for (final ios in [false, true]) {
@@ -59,8 +57,7 @@ void main() {
           presentation: presentation,
           detail: presentation.detail,
           close: () => exits++,
-          closeIdentifier: 'test.close',
-          homeIdentifier: 'test.home',
+          exitIdentifier: 'test.home',
           onPrimary: () => corrections++,
         );
         await tester.pumpWidget(
@@ -87,8 +84,7 @@ void main() {
         expect(find.byType(ResultAction), findsNothing);
         await tester.tap(vaultControl('test.home'));
         expect(exits, 1);
-        await tester.tap(vaultControl('test.close'));
-        expect(exits, 2);
+        expect(find.byType(CloseButtonRound), findsNothing);
         expect(corrections, 0);
       });
     }
@@ -115,8 +111,7 @@ void main() {
             presentation: presentation,
             detail: presentation.detail,
             close: () => exits++,
-            closeIdentifier: 'test.close',
-            homeIdentifier: 'test.home',
+            exitIdentifier: 'test.home',
             onPrimary: () => corrections++,
             onUpdate: () => corrections++,
           ),
@@ -127,10 +122,10 @@ void main() {
         (widget) =>
             widget is VaultButton && widget.kind == VaultButtonKind.primary,
       );
-      expect(filled, presentation.homeActions ? findsOneWidget : findsNothing);
+      expect(filled, findsOneWidget);
       final quiet = find.byType(ResultAction);
-      expect(quiet, presentation.homeActions ? findsNothing : findsOneWidget);
-      await tester.tap(presentation.homeActions ? filled : quiet);
+      expect(quiet, findsOneWidget);
+      await tester.tap(quiet);
       await tester.pumpAndSettle();
       expect(corrections, 1);
       expect(exits, 0);
@@ -166,8 +161,7 @@ void main() {
           presentation: presentation,
           detail: presentation.detail,
           close: () {},
-          closeIdentifier: 'test.close',
-          homeIdentifier: 'test.home',
+          exitIdentifier: 'test.home',
         );
         await tester.pumpWidget(
           MaterialApp(
@@ -176,22 +170,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(
-          find.byType(inline ? StepScaffold : ResultScaffold),
-          findsOneWidget,
-        );
-        expect(
-          find.byType(CloseButtonRound),
-          inline || presentation.homeActions ? findsOneWidget : findsNothing,
-        );
-        expect(
-          find.text(ScreenCopy.close),
-          inline || presentation.homeActions ? findsNothing : findsOneWidget,
-        );
-        expect(
-          find.text(ScreenCopy.backToHome),
-          inline || presentation.homeActions ? findsOneWidget : findsNothing,
-        );
+        expect(find.byType(ResultScaffold), findsOneWidget);
+        expect(find.byType(CloseButtonRound), findsNothing);
+        expect(find.text(ScreenCopy.close), findsOneWidget);
+        expect(find.text(ScreenCopy.backToHome), findsNothing);
         expect(find.text(presentation.title), findsOneWidget);
         if (code == ControllerMessageCode.signingNetworkUnverified) {
           expect(
@@ -231,8 +213,7 @@ void main() {
               presentation: presentation,
               detail: presentation.detail,
               close: () => homes++,
-              closeIdentifier: 'test.close',
-              homeIdentifier: 'test.home',
+              exitIdentifier: 'test.home',
             ),
           ),
         );

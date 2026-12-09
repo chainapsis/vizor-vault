@@ -21,8 +21,7 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
@@ -125,19 +124,16 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
         identifier: VaultSemanticIds.screenReceiveAddress,
         container: true,
         liveRegion: true,
-        child: ResultScaffold(
-          showBack: false,
+        child: VaultResult(
+          variant: VaultResultVariant.closeOnly,
           handlesSystemBack: false,
-          hero: const ResultBadge(tone: ResultTone.warn),
           title: ScreenCopy.addressCannotBeShown,
           detail: AppCopy.message(message),
-          actions: [
-            VaultButton(
-              label: ScreenCopy.close,
-              onPressed: controller.closeAccountReveal,
-              identifier: VaultSemanticIds.actionPageClose,
-            ),
-          ],
+          primaryAction: VaultResultAction(
+            label: ScreenCopy.close,
+            onPressed: controller.closeAccountReveal,
+            identifier: VaultSemanticIds.actionPageClose,
+          ),
         ),
       );
     }

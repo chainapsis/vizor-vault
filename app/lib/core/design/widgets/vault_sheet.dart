@@ -288,6 +288,7 @@ class VaultSheetContents extends StatefulWidget {
     this.closeKey,
     this.constrainBody = false,
     this.showTitle = true,
+    this.titleReservation,
   }) : assert(title != ''),
        assert(showTitle || constrainBody);
 
@@ -303,6 +304,10 @@ class VaultSheetContents extends StatefulWidget {
 
   /// Hero-led sheets retain their route name without a visible title row.
   final bool showTitle;
+
+  /// Reserve a related live heading's height so a status update does not move
+  /// the sheet. The visible title and its semantics remain [title].
+  final String? titleReservation;
 
   @override
   State<VaultSheetContents> createState() => _VaultSheetContentsState();
@@ -334,41 +339,42 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
       style: const TextStyle(fontSize: 16, height: 22 / 16),
       child: contents,
     );
-    Widget scrolling({required bool includeHeader}) => ScrollAffordance(
-      expand: false,
-      topFadeHeight: 20,
-      bottomFadeHeight: 28,
-      fadeColor: theme.scaffoldBackgroundColor,
-      builder: (scroll) => SingleChildScrollView(
-        controller: scroll,
-        padding: includeHeader
-            ? const EdgeInsets.only(bottom: VaultSheetTokens.bottom)
-            : const EdgeInsets.fromLTRB(
-                VaultSheetTokens.side,
-                VaultSheetTokens.titleGap,
-                VaultSheetTokens.side,
-                VaultSheetTokens.bottom,
-              ),
-        child: includeHeader
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  header,
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      VaultSheetTokens.side,
-                      VaultSheetTokens.titleGap,
-                      VaultSheetTokens.side,
-                      0,
-                    ),
-                    child: body,
+    Widget scrolling({required bool includeHeader, Widget? measuredHeader}) =>
+        ScrollAffordance(
+          expand: false,
+          topFadeHeight: 20,
+          bottomFadeHeight: 28,
+          fadeColor: theme.scaffoldBackgroundColor,
+          builder: (scroll) => SingleChildScrollView(
+            controller: scroll,
+            padding: includeHeader
+                ? const EdgeInsets.only(bottom: VaultSheetTokens.bottom)
+                : const EdgeInsets.fromLTRB(
+                    VaultSheetTokens.side,
+                    VaultSheetTokens.titleGap,
+                    VaultSheetTokens.side,
+                    VaultSheetTokens.bottom,
                   ),
-                ],
-              )
-            : body,
-      ),
-    );
+            child: includeHeader
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      measuredHeader ?? header,
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          VaultSheetTokens.side,
+                          VaultSheetTokens.titleGap,
+                          VaultSheetTokens.side,
+                          0,
+                        ),
+                        child: body,
+                      ),
+                    ],
+                  )
+                : body,
+          ),
+        );
     return Semantics(
       container: !widget.showTitle,
       namesRoute: !widget.showTitle,
@@ -401,7 +407,28 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
                         VaultSheetTokens.titleClearance,
                   ),
                 );
-            final headerHeight = VaultSheetTokens.top + titlePainter.height;
+            var titleHeight = titlePainter.height;
+            if (widget.titleReservation case final reservation?) {
+              titlePainter.text = TextSpan(
+                text: reservation,
+                style: DefaultTextStyle.of(context).style
+                    .merge(VaultSheetTokens.title),
+              );
+              titlePainter.layout(
+                maxWidth: math.max(
+                  0,
+                  bounds.maxWidth -
+                      VaultSheetTokens.side * 2 -
+                      VaultSheetTokens.titleClearance,
+                ),
+              );
+              titleHeight = math.max(titleHeight, titlePainter.height);
+            }
+            final headerHeight = VaultSheetTokens.top + titleHeight;
+            final measuredHeader = ConstrainedBox(
+              constraints: BoxConstraints(minHeight: headerHeight),
+              child: header,
+            );
             titlePainter.dispose();
             // A keyboard can leave less room than the full-scaled title itself.
             // Share the scroll in that viewport so every word remains reachable.
@@ -416,13 +443,13 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
                 if (!widget.showTitle)
                   contents
                 else if (scrollHeader)
-                  scrolling(includeHeader: true)
+                  scrolling(includeHeader: true, measuredHeader: measuredHeader)
                 else
                   Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      header,
+                      measuredHeader,
                       Flexible(
                         child: widget.constrainBody
                             ? Padding(

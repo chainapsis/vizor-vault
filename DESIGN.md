@@ -329,11 +329,20 @@ radius and a 3-point stroke.
   and neutral outcomes. Pair the icon ink and fill from the same status role.
   A caller may supply an outcome glyph while retaining that role's palette;
   existing neutral ownership marks keep their own glyph. Full-screen results
-  share ResultScaffold and announce their outcome heading. Ordinary results
-  have no top X and their measured Dock ends in a single secondary Close.
-  The other-vault, wrong-network, update-needed and one-time-disabled refusals
-  instead use a top X, primary action and plain Back to home. Unreadable QR
-  retains the ordinary result layout. System Back keeps the same exit owner.
+  share ResultScaffold and announce their outcome heading. VaultResult fixes
+  five presentations: retry uses a caution exclamation mark and a filled retry;
+  close-only uses a neutral X and a filled Close; recovery-blocked uses a
+  danger X and the existing admitted recovery action; pre-sign refusal uses a
+  neutral X, filled Close and the unsigned assurance; non-blocking notice uses
+  a small caution exclamation mark inside a sheet with its header X. Full-page
+  variants have no duplicate header X. Secondary actions use quiet text below
+  the main action. Typed refusal corrections retain their existing callback
+  and availability below Close. System Back keeps the same exit owner.
+  Variants never create admission, retries, exits or recovery authority.
+  Preserve success badges, no-action locked/removal results, rich address
+  verdicts, setup step returns and inline/camera surfaces. Notice sheets retain
+  their existing facts and corrective actions; if full-scaled actions consume
+  the available height, scroll the body and actions together below the header.
   Elsewhere, show Back only for a real previous step. Quiet result actions use
   16/22 semibold text and at least 44-point targets, growing when words wrap.
   VaultSupportDetails supplies the one support entry: a centered text link with
@@ -1205,7 +1214,7 @@ design and keep their recovery presentation.
   and **Check the account in your wallet app.** It offers only normal dismissal
   and never suggests another vault or credential. A wrong network offers Scan
   again, a disabled one-time setting offers Settings, an update requirement offers the offline
-  guide, and unreadable QR input offers **Scan again**. Keep **Back to Home**
+  guide, and unreadable QR input offers **Scan again**. Keep **Close**
   and **Nothing was signed.** for unsigned refusals; omit **Details for support**.
   Name a service-specific payment only when Vault can verify its purpose.
 - Deliberate approval leads to fresh native authorization and then **Show to

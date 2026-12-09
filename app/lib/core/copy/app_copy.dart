@@ -28,7 +28,7 @@ abstract final class AppCopy {
       'Native capability inspection is unavailable.',
 
     AppMessage.accountQrExpired =>
-      'Account QR expired. Slide again to show a new QR.',
+      'Account QR expired. Tap Show account QR to show a new QR.',
     AppMessage.setupCompleted =>
       'Vault setup completed. Keep your secret passphrase safe.',
     AppMessage.appSettingsUnavailable =>

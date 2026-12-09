@@ -10,8 +10,8 @@ import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/result_badge.dart';
-import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
@@ -20,9 +20,7 @@ import '../../../core/design/widgets/vault_components.dart'
 import '../../../core/design/widgets/step_scaffold.dart'
     show BackChevron, StepScaffold;
 import '../../../core/design/widgets/slide_to_approve.dart';
-import '../../../core/design/widgets/task_components.dart'
-    show VaultListRow, VaultSupportActions;
-import '../../../core/design/widgets/vault_button.dart' as foundation;
+import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
@@ -98,8 +96,10 @@ class _RetirementScreenState extends State<RetirementScreen> {
         child: AbsorbPointer(
           absorbing: busy,
           child: _presentation.outcome
-              ? ResultScaffold(
-                  hero: const ResultBadge(tone: ResultTone.warn),
+              ? VaultResult(
+                  variant: _presentation.canCheck
+                      ? VaultResultVariant.retry
+                      : VaultResultVariant.closeOnly,
                   title: _presentation.canCheck
                       ? ScreenCopy.checkWalletRemoval
                       : ScreenCopy.removalNeedsAttention,
@@ -112,32 +112,27 @@ class _RetirementScreenState extends State<RetirementScreen> {
                     walletName,
                     confirmation: false,
                   ),
-                  actions: [
-                    VaultSupportActions(
-                      details: support,
-                      actions: [
-                        if (_presentation.canCheck)
-                          foundation.VaultButton(
-                            label: ScreenCopy.checkRemovalAgain,
-                            identifier: VaultSemanticIds.retirementRecheck,
-                            onPressed: busy
-                                ? null
-                                : controller.checkRetirementAgain,
-                          ),
-                        if (_presentation.canCheck)
-                          ResultAction(
-                            label: ScreenCopy.close,
-                            identifier: VaultSemanticIds.actionClose,
-                            onPressed: busy ? null : controller.closeRetirement,
-                          )
-                        else
-                          foundation.VaultButton(
-                            label: ScreenCopy.close,
-                            identifier: VaultSemanticIds.actionClose,
-                            onPressed: busy ? null : controller.closeRetirement,
-                          ),
-                      ],
-                    ),
+                  supportDetails: support,
+                  primaryAction: _presentation.canCheck
+                      ? VaultResultAction(
+                          label: ScreenCopy.checkRemovalAgain,
+                          identifier: VaultSemanticIds.retirementRecheck,
+                          onPressed: busy
+                              ? null
+                              : controller.checkRetirementAgain,
+                        )
+                      : VaultResultAction(
+                          label: ScreenCopy.close,
+                          identifier: VaultSemanticIds.actionClose,
+                          onPressed: busy ? null : controller.closeRetirement,
+                        ),
+                  secondaryActions: [
+                    if (_presentation.canCheck)
+                      VaultResultAction(
+                        label: ScreenCopy.close,
+                        identifier: VaultSemanticIds.actionClose,
+                        onPressed: busy ? null : controller.closeRetirement,
+                      ),
                   ],
                 )
               : _confirmation(context, walletName, support),

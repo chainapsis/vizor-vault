@@ -7,7 +7,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
-import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
@@ -67,7 +66,7 @@ void main() {
     );
     for (final ignored in [false, true]) {
       testWidgets(
-        'status Home keeps connection state after choice $ignored $brightness',
+        'Home keeps connection state after choice $ignored $brightness',
         (tester) async {
           var warnings = 0;
           configureCaptureViewport(tester, (
@@ -79,7 +78,7 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               theme: buildAppTheme(brightness),
-              home: HomeStatusContent(
+              home: HomeContent(
                 name: 'Patient Guardian',
                 avatar: const SizedBox.square(dimension: 40),
                 onSettings: () {},

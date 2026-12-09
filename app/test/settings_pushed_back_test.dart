@@ -156,8 +156,7 @@ void main() {
           ),
           detail: 'Update before trying again.',
           close: () => closes++,
-          closeIdentifier: 'refusal.close',
-          homeIdentifier: 'refusal.home',
+          exitIdentifier: 'refusal.home',
         ),
       ),
     );

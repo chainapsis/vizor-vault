@@ -1015,14 +1015,8 @@ void main() {
             code == 'binding_mismatch' ||
             code == 'unsupported_version';
         expect(find.byType(ResultScaffold), findsOneWidget);
-        expect(
-          find.byType(ResultBadge),
-          code != 'unsupported_version' ? findsOneWidget : findsNothing,
-        );
-        expect(
-          find.byType(VaultLogoMetal),
-          code == 'unsupported_version' ? findsOneWidget : findsNothing,
-        );
+        expect(find.byType(ResultBadge), findsOneWidget);
+        expect(find.byType(VaultLogoMetal), findsNothing);
         expect(
           find.text(ScreenCopy.nothingWasSigned),
           ported ? findsOneWidget : findsNothing,
@@ -1034,14 +1028,7 @@ void main() {
           retry ? findsOneWidget : findsNothing,
         );
         expect(find.text(ScreenCopy.tryAgain), findsNothing);
-        expect(
-          find.text(
-            const {'binding_mismatch', 'unsupported_version'}.contains(code)
-                ? ScreenCopy.backToHome
-                : ScreenCopy.close,
-          ),
-          findsOneWidget,
-        );
+        expect(find.text(ScreenCopy.close), findsOneWidget);
         expect(find.text(ScreenCopy.scanNewRequest), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.settingsOfflineUpdate),
@@ -1098,28 +1085,28 @@ void main() {
       (
         'other-wallet',
         'binding_mismatch',
-        ResultTone.danger,
+        ResultTone.neutral,
         ScreenCopy.otherWalletRefusal,
         false,
       ),
       (
         'unverified-network',
         'network_mismatch',
-        ResultTone.danger,
+        ResultTone.neutral,
         ScreenCopy.requestVerificationFailed,
         false,
       ),
       (
         'unsupported-version',
         'unsupported_version',
-        ResultTone.danger,
+        ResultTone.neutral,
         ScreenCopy.updateRequestRefusal,
         false,
       ),
       (
         'one-time-off',
         'one_time_address_verification_disabled',
-        ResultTone.warn,
+        ResultTone.neutral,
         ScreenCopy.oneTimeOffRefusal,
         true,
       ),
@@ -1170,15 +1157,8 @@ void main() {
             ControllerMessageCode.signingNetworkUnverified,
           );
         }
-        if (code == 'unsupported_version') {
-          expect(find.byType(VaultLogoMetal), findsOneWidget);
-          expect(find.byType(ResultBadge), findsNothing);
-        } else {
-          expect(
-            tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-            tone,
-          );
-        }
+        expect(find.byType(VaultLogoMetal), findsNothing);
+        expect(tester.widget<ResultBadge>(find.byType(ResultBadge)).tone, tone);
         expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
         expect(find.byType(SlideToApprove), findsNothing);
         expect(controller.review, isNull);
@@ -1771,7 +1751,7 @@ void main() {
         expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
         expect(
           tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-          ResultTone.warn,
+          ResultTone.neutral,
         );
         expect(service.approvals, isEmpty);
         await captureDesignSurface(
@@ -4072,7 +4052,7 @@ void main() {
         (
           SharedRequestController.wrongNetworkMessage,
           ScreenCopy.requestVerificationFailed,
-          ResultTone.danger,
+          ResultTone.neutral,
           controllerMessageText(SharedRequestController.wrongNetworkMessage),
         ),
         (
@@ -4094,25 +4074,25 @@ void main() {
         (
           SharedRequestController.cleanupMessage,
           'Restart Vizor Vault',
-          ResultTone.danger,
+          ResultTone.warn,
           controllerMessageText(SharedRequestController.cleanupMessage),
         ),
         (
           SharedRequestController.walletAccessMessage,
           'Wallet access unavailable',
-          ResultTone.danger,
+          ResultTone.warn,
           controllerMessageText(SharedRequestController.walletAccessMessage),
         ),
         (
           const ControllerMessage(ControllerMessageCode.requestClosed),
           'Request closed',
-          ResultTone.neutral,
+          ResultTone.warn,
           ScreenCopy.requestClosedNextStep,
         ),
         (
           const ControllerMessage(ControllerMessageCode.requestStopped),
           'Request cancelled',
-          ResultTone.neutral,
+          ResultTone.warn,
           controllerMessageText(
             const ControllerMessage(ControllerMessageCode.requestStopped),
           ),
@@ -4120,25 +4100,25 @@ void main() {
         (
           const ControllerMessage(ControllerMessageCode.requestNotApproved),
           'Request not approved',
-          ResultTone.neutral,
+          ResultTone.warn,
           null,
         ),
         (
           const ControllerMessage(ControllerMessageCode.signingNotApproved),
           'Signing not approved',
-          ResultTone.neutral,
+          ResultTone.warn,
           null,
         ),
         (
           const ControllerMessage(ControllerMessageCode.signingStopped),
           'Signing stopped',
-          ResultTone.neutral,
+          ResultTone.warn,
           ScreenCopy.signingStoppedNextStep,
         ),
         (
           SharedRequestController.unsupportedAddressMessage,
           ScreenCopy.saplingRefusal,
-          ResultTone.warn,
+          ResultTone.neutral,
           ScreenCopy.saplingRefusalDetail,
         ),
       ]) {
@@ -4348,7 +4328,7 @@ void main() {
     expect(find.text('Signed response expired'), findsOneWidget);
     expect(
       tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-      ResultTone.warn,
+      ResultTone.neutral,
     );
   });
 
@@ -5518,8 +5498,8 @@ void main() {
       expect(settingsButton.hitTestable(), findsOneWidget);
       expect(closeButton.hitTestable(), findsOneWidget);
       expect(
-        tester.getRect(closeButton).top,
-        greaterThanOrEqualTo(tester.getRect(settingsButton).bottom),
+        tester.getRect(settingsButton).top,
+        greaterThanOrEqualTo(tester.getRect(closeButton).bottom),
       );
       await tester.tap(find.text(ScreenCopy.refusalOpenSettings).hitTestable());
       await _pumpFrames(tester, count: 6);
