@@ -3306,7 +3306,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(flutterNode("Vault setup cancelled.") == null)
             } else {
                 // Ordinary cancellation returns to the usable preparation result.
-                awaitFlutter("You confirm")
+                awaitFlutter("You confirmed")
                 awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                 check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
                 check(flutterNode("Vault setup cancelled.") == null)
@@ -6012,7 +6012,7 @@ class RecoveryInstrumentation : Instrumentation() {
         SetupBackupUi(this).exit()
         await { !recoveryOwnerActive(activity) }
         scrollFlutterToTop()
-        awaitFlutter("You confirm")
+        awaitFlutter("You confirmed")
         awaitFlutterActions(FlutterControlId.SETUP_CREATE)
         check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
         check(flutterNode("Vault setup cancelled.") == null)
@@ -6998,7 +6998,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAdditionalSensitiveSurfaces(activity: E2EMainActivity, evidence: JSONObject, runNonce: String) {
         fun recovery() = checkNotNull(recoveryOwner(activity))
         fun returnToWelcome() {
-            awaitFlutter("You confirm")
+            awaitFlutter("You confirmed")
             clickFlutter(FlutterControlId.ACTION_BACK)
             awaitFlutter("Prepare this phone")
             clickFlutter(FlutterControlId.ACTION_BACK)
@@ -8195,7 +8195,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     }
                     if (polishCaptureIds == setOf("create-confirm-done")) {
                         closeRecovery()
-                        awaitFlutter("You confirm")
+                        awaitFlutter("You confirmed")
                         awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                         check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
                         check(flutterNode("Vault setup cancelled.") == null)
@@ -8288,7 +8288,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             closeRecovery()
-            if (!polishFg13) awaitFlutter("You confirm")
+            if (!polishFg13) awaitFlutter("You confirmed")
             awaitFlutterActions(FlutterControlId.SETUP_CREATE)
             if (!polishFg13) check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
             check(flutterNode("Vault setup cancelled.") == null)
