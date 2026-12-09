@@ -1063,8 +1063,16 @@ design and keep their recovery presentation.
   its amber signal panel and **This phone is connected to a network** heading.
   When only Bluetooth or Location remains and no network is indicated, use
   **This phone isn't fully offline** in the same layout. Keep the panel, heading,
-  controls and sheet geometry stable during recheck. Android keeps its
-  system-settings links as secondary actions below the same observed-fact group.
+  controls and sheet geometry stable during recheck. On Android, each amber or
+  unreadable fact is a 44-point-or-larger pressed row that opens that exact
+  system setting, with a chevron and an accessible button label ending in
+  “opens settings”. Safe rows have no action or chevron; reserve its column so
+  values align. All four rows share one height, growing together for large
+  text; stack labels and values only when both columns cannot fit. At large
+  Android text, reduce the decorative signal panel to 64 points so a complete
+  row fits above the unchanged action dock. Rows become
+  inert during recheck. Keep Check again, Ignore and settings-open errors.
+  iOS retains its existing facts and system instructions.
 - Share the signal panel between the Home warning and Settings offline check.
   Use an amber Wi-Fi alert for an observed cause, green with the ASCII field
   when Android confirms the checked settings are off, and neutral ink when
