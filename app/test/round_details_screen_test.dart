@@ -39,7 +39,7 @@ void main() {
               walletName: 'Vault 1',
               isPassphraseWallet: true,
               fromBatchSummary: fromBatch,
-              technicalDetails: const Text('Complete native facts'),
+
               onBack: () => returned++,
             ),
           ),
@@ -63,16 +63,12 @@ void main() {
         expect(
           addresses.map((address) => address.address),
           round.members.expand(
-            (member) => member.review.review.paymentDestinations.map(
-              (output) => output.address,
-            ),
+            (member) => member.review.review.outputs
+                .where((output) => output.amountZat > 0)
+                .map((output) => output.address),
           ),
         );
-        expect(find.text('Complete native facts'), findsNothing);
-        await tester.ensureVisible(find.text(ScreenCopy.detailsForSupport));
-        await tester.tap(find.text(ScreenCopy.detailsForSupport));
-        await tester.pumpAndSettle();
-        expect(find.text('Complete native facts'), findsOneWidget);
+        expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
         await tester.tap(
           find.text(fromBatch ? 'Back to summary' : 'Back to review'),
         );
@@ -100,7 +96,7 @@ void main() {
           home: RoundDetailsScreen(
             round: round,
             walletName: 'Vault 1',
-            technicalDetails: const SizedBox.shrink(),
+
             onBack: () {},
           ),
         ),
@@ -118,7 +114,7 @@ void main() {
       expect(
         tester
             .widgetList<DetailRow>(find.byType(DetailRow))
-            .where((row) => row.label == ScreenCopy.verifiedThisAccount)
+            .where((row) => row.label == 'To this vault')
             .map((row) => row.value),
         outputs.map((output) => formatZat(output.amountZat)),
       );
@@ -142,7 +138,7 @@ void main() {
           home: RoundDetailsScreen(
             round: round,
             walletName: 'Vault 1',
-            technicalDetails: const SizedBox.shrink(),
+
             onBack: () {},
           ),
         ),

@@ -479,6 +479,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       CredentialFeedback.none => null,
       CredentialFeedback.biometricCancelled =>
         'Authentication was cancelled. Try again.',
+      CredentialFeedback.faceIDUnavailable => 'Face ID is unavailable. Check access for Vizor Vault in Settings, then try again.',
+      CredentialFeedback.touchIDUnavailable => 'Touch ID is unavailable. Check access for Vizor Vault in Settings, then try again.',
+      CredentialFeedback.biometricsUnavailable => 'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
+      CredentialFeedback.biometricsLockedOut => 'Biometrics are locked for now. Unlock your device with its passcode, then try again.',
       CredentialFeedback.mismatch =>
         password
             ? 'That password didn’t open a vault.'
@@ -832,6 +836,15 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   double _passwordStatusHeight(BuildContext context, double width) {
     var height = 42.0;
     for (final feedback in CredentialFeedback.values) {
+      if (const {
+            CredentialFeedback.faceIDUnavailable,
+            CredentialFeedback.touchIDUnavailable,
+            CredentialFeedback.biometricsUnavailable,
+            CredentialFeedback.biometricsLockedOut,
+          }.contains(feedback) &&
+          feedback != frame.feedback) {
+        continue;
+      }
       final text = _feedbackFor(feedback);
       if (text == null) continue;
       final painter = TextPainter(

@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -922,6 +923,7 @@ void main() {
       addTearDown(() => mockCredentialMethods(messenger, channel, null));
 
       final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       );
       final response = await service.finish(id, binding);

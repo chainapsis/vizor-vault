@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
@@ -120,6 +121,7 @@ void main() {
       };
     });
     final service = PlatformAccountClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     final display = await service.reveal(id);
@@ -166,6 +168,7 @@ void main() {
       mockCredentialMethods(messenger, channel, (_) async => value);
       await expectLater(
         PlatformAccountClient(
+          selectedContext: fixtureWalletContext,
           credentialOperations: const TerminalCredentialRunner(),
         ).reveal(id),
         throwsA(isA<NativeFailure>()),
@@ -175,6 +178,7 @@ void main() {
 
   test('cancel requires exact terminal acknowledgement and bounds provider failures', () async {
     final service = PlatformAccountClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     for (final status in ['closed', 'absent']) {

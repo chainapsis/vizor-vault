@@ -97,12 +97,14 @@ class ReviewActionAmount extends StatelessWidget {
     this.uniformDenomination = false,
     this.centered = false,
     this.caption,
+    this.verticalPadding = 44,
   });
   final String action;
   final int amountZat;
   final TextStyle? eyebrowStyle;
   final bool uniformDenomination, centered;
   final String? caption;
+  final double verticalPadding;
   @override
   Widget build(BuildContext context) {
     if (centered) {
@@ -116,6 +118,7 @@ class ReviewActionAmount extends StatelessWidget {
             amount: formatReviewZecAmount(amountZat),
             unit: ScreenCopy.zecSuffix.trim(),
             caption: caption,
+            verticalPadding: verticalPadding,
           ),
         ),
       );

@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:flutter/services.dart';
@@ -45,7 +46,8 @@ void main() {
         });
         final admitted = NativeSupportDiagnostic.tryParse(details);
         await expectLater(
-          PlatformAddressCheckClient().verify(id, handle),
+          PlatformAddressCheckClient(selectedContext: fixtureWalletContext)
+              .verify(id, handle),
           throwsA(
             isA<CustodyFault>()
                 .having((fault) => fault.code, 'code', 'vault_custody_missing')
@@ -68,12 +70,15 @@ void main() {
   List<Future<Object?> Function()> protectedActions() {
     return [
       () => PlatformAccountClient(
+        selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       ).reveal(id),
       () => PlatformPhraseViewClient(
         credentialOperations: const TerminalCredentialRunner(),
       ).launch(id),
-      () => PlatformAddressCheckClient().verify(id, handle),
+      () =>
+          PlatformAddressCheckClient(selectedContext: fixtureWalletContext)
+              .verify(id, handle),
     ];
   }
 

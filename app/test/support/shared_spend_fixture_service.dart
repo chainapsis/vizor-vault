@@ -1,3 +1,4 @@
+import 'wallet_context_fixture.dart';
 import 'credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -25,6 +26,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     this.roundReviewBuilder,
     this.replayAfterFirstReview = false,
   }) : _platform = PlatformSigningRoundClient(
+         selectedContext: fixtureWalletContext,
          credentialOperations: const TerminalCredentialRunner(),
        ),
        _review =
@@ -100,11 +102,11 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   Stream<SharedSpendEvent> get events => _events.stream;
 
   void installChannel() {
-    _messenger.setMockMethodCallHandler(_channel, _handleChannelCall);
+    mockWalletMethods(_messenger, _channel, _handleChannelCall);
   }
 
   Future<void> dispose() async {
-    _messenger.setMockMethodCallHandler(_channel, null);
+    mockWalletMethods(_messenger, _channel, null);
     await _events.close();
   }
 

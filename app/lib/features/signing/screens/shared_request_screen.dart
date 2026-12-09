@@ -19,7 +19,6 @@ import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
-import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
@@ -51,10 +50,9 @@ import '../review/spend_review_body.dart';
 import '../review/special_request_review.dart';
 import '../review/spend_review_details.dart';
 import '../review/signing_intent_review.dart';
+import '../review/owned_move_presentation.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/accessibility/vault_identified_semantics.dart';
-import '../../../core/design/widgets/vault_sheet.dart' show VaultSheetScope;
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 
@@ -169,8 +167,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 
   Future<void> _openPaymentDetails(
     SharedReviewReady frozen,
-    SpendReview review,
-    Widget contents, {
+    SpendReview review, {
     int? moveZat,
     String? kindLabel,
   }) async {
@@ -179,17 +176,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       (onBack) => PaymentDetailsScreen(
         review: review,
         account: _reviewWalletName,
+        isPassphraseWallet: widget.isPassphraseWallet,
+        changeIndexUnusualOverride: frozen is SharedRoundReviewReady
+            ? frozen.review.changeIndexUnusual
+            : null,
         moveZat: moveZat,
         kindLabel: kindLabel,
-        moreDetails: VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewSupportDetails,
-          child: VaultDisclosureRow(
-            label: ScreenCopy.detailsForSupport,
-            children: [
-              VaultSheetScope(child: VaultInlineDetails(child: contents)),
-            ],
-          ),
-        ),
         onBack: onBack,
       ),
     );
@@ -205,22 +197,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       return _openPaymentDetails(
         frozen,
         review,
-        SpendReviewDetails(
-          review: review,
-          isPassphraseWallet: widget.isPassphraseWallet,
-          walletName: _reviewWalletName,
-          outputs: verifiedSpendOutputs(
-            review,
-            widget.accountName,
-            walletName: _reviewWalletName,
-            includeZeroValueOutputs: kind.isSaplingMove,
-          ),
-        ),
         moveZat: kind == SpecialRequestKind.shielding
             ? round.shieldedValueIncreaseZat
             : round.internalOutputZat,
         kindLabel: kind == SpecialRequestKind.shielding
             ? 'Shielding'
+            : kind == SpecialRequestKind.saplingConsolidation
+            ? ScreenCopy.move
             : 'Migration',
       );
     }
@@ -230,13 +213,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         round: round,
         walletName: _reviewWalletName,
         isPassphraseWallet: widget.isPassphraseWallet,
-        technicalDetails: SigningRoundReviewBody(
-          isPassphraseWallet: widget.isPassphraseWallet,
-          review: round,
-          accountName: widget.accountName,
-          walletName: _reviewWalletName,
-          showSigningAccount: true,
-        ),
         onBack: back,
       ),
     );
@@ -693,7 +669,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               (singleRoundReview.hasSaplingSpends &&
                   singleRoundReview.paymentDestinations.single.pool ==
                       SpendPool.transparent));
-      final collection = CollectionReviewKind.fromRound(roundReview);
+      final collection =
+          roundReview?.isPayment == true &&
+              reviewProvesOwnedDestinations(
+                roundReview!.members.map((member) => member.review.review),
+              )
+          ? null
+          : CollectionReviewKind.fromRound(roundReview);
       final specialReview = SpecialRequestKind.fromRound(roundReview);
       final fidelityReview =
           fidelitySinglePayment || collection != null || specialReview != null;
@@ -933,7 +915,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                 );
                           final contentPadding = EdgeInsets.fromLTRB(
                             inset,
-                            showingResponse
+                            showingResponse ||
+                                    (showingReview &&
+                                        roundLabel != null &&
+                                        votingRound == null)
                                 ? 8
                                 : showingReview && familyReview
                                 ? currentPresentation
@@ -1183,39 +1168,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 'review-request-subtitle',
                                               ),
                                               textAlign: TextAlign.center,
-                                              style: context.type.footnote
+                                              style: context.type.headline
                                                   .copyWith(
-                                                    fontWeight: FontWeight.w600,
+                                                    fontWeight:
+                                                        MediaQuery.boldTextOf(
+                                                          context,
+                                                        )
+                                                        ? FontWeight.bold
+                                                        : FontWeight.w600,
+                                                    color: context.colors.ink,
                                                   ),
                                             ),
-                                            const SizedBox(height: 8),
-                                          ],
-                                          if (roundReview?.isPayment == true &&
-                                              roundReview!
-                                                  .intermediates
-                                                  .isNotEmpty) ...[
-                                            Column(
-                                              key: const ValueKey(
-                                                'review-request-context',
-                                              ),
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                Text(
-                                                  ScreenCopy.linkedSequence,
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .bodySmall
-                                                      ?.copyWith(
-                                                        color: context
-                                                            .secondaryText,
-                                                        fontSize: 16,
-                                                        height: 21 / 16,
-                                                      ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 16),
+                                            const SizedBox(height: 12),
                                           ],
                                           if (controller.hasTimedBudget &&
                                               controller.remaining <=
@@ -1247,6 +1211,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           ],
                                           if (specialReview != null)
                                             SpecialRequestReview(
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
                                               connectionWarning:
                                                   widget.connectionWarning,
                                               kind: specialReview,
@@ -1275,17 +1241,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 ),
                                               ),
                                               openDetails: () {
-                                                final details =
-                                                    SigningRoundReviewBody(
-                                                      isPassphraseWallet: widget
-                                                          .isPassphraseWallet,
-                                                      review: roundReview,
-                                                      accountName:
-                                                          widget.accountName,
-                                                      walletName:
-                                                          _reviewWalletName,
-                                                      showSigningAccount: true,
-                                                    );
                                                 if (collection ==
                                                     CollectionReviewKind
                                                         .payments) {
@@ -1293,7 +1248,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     _openPaymentDetails(
                                                       frozen,
                                                       singleRoundReview!,
-                                                      details,
                                                     ),
                                                   );
                                                 } else {
@@ -1309,8 +1263,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                         isPassphraseWallet: widget
                                                             .isPassphraseWallet,
                                                         fromBatchSummary: true,
-                                                        technicalDetails:
-                                                            details,
                                                         onBack: back,
                                                       ),
                                                     ),
@@ -1364,7 +1316,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                               .single
                                                               .review
                                                               .review,
-                                                          contents,
                                                           moveZat:
                                                               roundReview
                                                                   .allMembersInternalMove
@@ -1388,8 +1339,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                             isPassphraseWallet:
                                                                 widget
                                                                     .isPassphraseWallet,
-                                                            technicalDetails:
-                                                                contents,
                                                             onBack: back,
                                                           ),
                                                         ),

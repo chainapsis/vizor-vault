@@ -1,3 +1,5 @@
+import 'support/wallet_context_fixture.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -40,6 +42,7 @@ void main() {
     Uint8List modules, {
     int size = 21,
   }) => codec.encodeSuccessEnvelope({
+    'context': fixtureWalletContext().fields,
     'version': 1,
     'id': id,
     'displayId': descriptor.displayId,
@@ -132,6 +135,8 @@ void main() {
           final call = codec.decodeMethodCall(message);
           expect(call.method, 'sharedSpendResponseFrame');
           expect(call.arguments, {
+            'contextKind': 'base',
+            'contextGeneration': '1',
             'version': 1,
             'id': id,
             'displayId': descriptor.displayId,
@@ -341,7 +346,9 @@ void main() {
   test(
     'round event decoding uses one bounded codec independently of registration',
     () async {
-      final platform = PlatformSigningRoundClient();
+      final platform = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+      );
       final received = <SharedSpendEvent>[];
       final errors = <Object>[];
       final subscription = platform.events.listen(

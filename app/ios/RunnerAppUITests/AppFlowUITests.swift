@@ -2769,6 +2769,30 @@ final class AppFlowUITests: XCTestCase {
     if expected.caseName == "ordinary-four-change" {
       XCTAssertTrue(isExactCurrentSharedFourChange(expected))
     }
+    if ["self", "immediate"].contains(expected.caseName) {
+      let outputs = display.payments + display.ownedOutputs
+      XCTAssertFalse(outputs.isEmpty)
+      XCTAssertTrue(outputs.allSatisfy {
+        ["owned_external_payment", "owned_internal"].contains($0.role)
+      })
+      verifyCurrentSharedReviewField(label: "Stays in", value: display.accountName)
+      verifyCurrentSharedReviewField(label: "Tx fee", value: corpusZec(display.feeZat))
+      verifyCurrentSharedReviewField(label: "Total leaving", value: corpusZec(display.externalDebitZat))
+      tap(identifier: "vault.review.transaction_details")
+      for output in outputs where output.amountZat > 0 {
+        reveal(spokenAddress(output.address))
+        XCTAssertTrue(app.descendants(matching: .any).matching(
+          NSPredicate(format: "label CONTAINS %@", spokenAddress(output.address)))
+          .firstMatch.isHittable, "Owned address must be visible after one Details tap")
+      }
+      reveal("Signing with")
+      reveal(display.accountName)
+      reveal(expected.network == "testnet" ? "Zcash testnet" : "Zcash mainnet")
+      reveal("Back to review")
+      element("Back to review").tap()
+      revealCurrentSharedReview("Stays in")
+      return
+    }
     if expected.caseName == "immediate" {
       XCTAssertEqual(display.intent, "immediate_migration")
       XCTAssertTrue(display.payments.isEmpty)

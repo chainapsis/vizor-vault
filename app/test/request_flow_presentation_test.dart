@@ -1,5 +1,5 @@
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
-    show AmountHero;
+    show AmountHero, PayeeCard;
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
@@ -520,7 +520,8 @@ void main() {
             findsOneWidget,
           );
           expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
-          expect(find.text(ScreenCopy.verifiedThisAccount), findsWidgets);
+          expect(find.text('Stays in'), findsOneWidget);
+          expect(find.byType(PayeeCard), findsNothing);
           expect(
             find.byKey(const ValueKey('verified-value-source')),
             findsOneWidget,

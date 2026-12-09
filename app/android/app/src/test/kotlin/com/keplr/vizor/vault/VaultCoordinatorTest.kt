@@ -234,7 +234,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     override fun passphraseStatus(): ByteArray {
         passphraseStatusQueries++
         if (passphraseStatusThrows) throw IllegalStateException()
-        return ByteBuffer.allocate(8).putInt(0).putInt(passphraseKind).array()
+        return ByteBuffer.allocate(16).putInt(0).putInt(passphraseKind).putLong(1).array()
     }
     var finishExport: (ByteArray) -> ByteArray = { throw VaultFailure(VaultFailureCode.NATIVE) }
     override fun finishAccountExport(token: ByteArray) = finishExport(token)
@@ -934,6 +934,30 @@ class VaultCoordinatorTest {
 
 
 
+    @Test fun pauseRetainsHiddenIdentityAndStopStillClosesIt() {
+        val f = fixture()
+        f.sessions.passphraseKind = 2
+        f.sessions.passphraseCloseBeginStatus = 0
+        repeat(2) { f.coordinator.pause(); f.scheduler.drain(); f.coordinator.resume() }
+        assertEquals(AndroidPassphraseContextKind.PASSPHRASE, f.coordinator.passphraseContextKind())
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertFalse(f.coordinator.hasCleanupFault)
+        f.coordinator.stop(); f.scheduler.drain()
+        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(1, f.sessions.passphraseCloseCommits)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun pauseCancelsPendingExtraWordWorkWithoutClosingSelectedIdentity() {
+        val f = fixture(); f.existingVault()
+        f.coordinator.beginPassphrase("ab".repeat(32)) {}
+        f.coordinator.pause(); f.scheduler.drain(); f.coordinator.resume()
+        assertEquals(1, f.sessions.passphraseCancels)
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
     @Test fun explicitCredentialRetirementDrainsPendingBeforeSelectedContextClose() {
         val f = fixture(); f.existingVault()
         f.coordinator.beginPassphrase("ab".repeat(32)) {}
@@ -976,7 +1000,7 @@ class VaultCoordinatorTest {
     @Test fun inactivityDrainCannotMintANewCleanupBudgetAfterOriginalDeadline() {
         val f = fixture(); f.existingVault()
         f.coordinator.beginPassphrase("ab".repeat(32)) {}
-        f.coordinator.pause()
+        f.coordinator.stop()
         f.scheduler.clock += 120_000
         f.coordinator.stop()
         f.coordinator.resume()
@@ -991,7 +1015,7 @@ class VaultCoordinatorTest {
         val id = "ab".repeat(32)
         f.coordinator.beginPassphrase(id) {}
         f.sessions.passphraseCloseBeginStatus = 0
-        f.coordinator.pause()
+        f.coordinator.stop()
         var acknowledged = false
         f.coordinator.cancelPassphrase(id) { assertTrue(it.isSuccess); acknowledged = true }
         f.scheduler.workerOne()
@@ -1015,7 +1039,7 @@ class VaultCoordinatorTest {
         val f = fixture(); f.existingVault()
         f.coordinator.beginPassphrase("ab".repeat(32)) {}
         f.sessions.passphraseCloseBeginStatus = 0
-        f.coordinator.pause()
+        f.coordinator.stop()
         f.scheduler.clock += 80_000
         f.scheduler.workerOne(); f.scheduler.mainOne(); f.scheduler.mainOne()
         f.scheduler.clock += 40_000
@@ -1063,7 +1087,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.sessions.passphraseCloseBeginStatus = 0
         f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) {}
-        f.coordinator.pause()
+        f.coordinator.stop()
         f.scheduler.clock += 120_000
         var acknowledged: Result<Unit>? = null
         f.coordinator.cancel { acknowledged = it }
@@ -1116,11 +1140,11 @@ class VaultCoordinatorTest {
     }
 
     @Test fun pendingPassphraseStatusWithRetiringBaseIsUnavailable() {
-        val packet = ByteBuffer.allocate(8).putInt(4).putInt(1).array()
-        assertEquals(AndroidPassphraseContextKind.UNAVAILABLE, consumePassphraseStatusPacket(packet))
+        val packet = ByteBuffer.allocate(16).putInt(4).putInt(1).putLong(0).array()
+        assertNull(WalletContext.consume(packet))
         assertTrue(packet.all { it == 0.toByte() })
-        assertThrows(VaultFailure::class.java) {
-            consumePassphraseStatusPacket(ByteBuffer.allocate(8).putInt(5).putInt(1).array())
+        assertThrows(IllegalArgumentException::class.java) {
+            WalletContext.consume(ByteBuffer.allocate(16).putInt(5).putInt(1).putLong(0).array())
         }
     }
 

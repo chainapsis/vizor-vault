@@ -1108,7 +1108,7 @@ void main() {
           );
           expect(tester.widget<Text>(from).maxLines, isNull);
           if (passphrase) {
-            expect(find.text(AppCopy.passphraseWallet), findsOneWidget);
+            expect(find.text(AppCopy.passphraseWallet), findsNothing);
           }
           expect(tester.takeException(), isNull);
         },

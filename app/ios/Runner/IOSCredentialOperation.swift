@@ -132,6 +132,10 @@ final class IOSCredentialOperationOwner {
     case .confirmationMismatch: feedback = "confirmationMismatch"
     case .duplicate: feedback = "duplicate"
     case .biometricCancelled: feedback = "biometricCancelled"
+    case .faceIDUnavailable: feedback = "faceIDUnavailable"
+    case .touchIDUnavailable: feedback = "touchIDUnavailable"
+    case .biometricsUnavailable: feedback = "biometricsUnavailable"
+    case .biometricsLockedOut: feedback = "biometricsLockedOut"
     }
     operation.reply = nil
     operation.challengePending = false
