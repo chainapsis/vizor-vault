@@ -42,7 +42,6 @@ import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
-import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
@@ -746,16 +745,13 @@ Future<void> _captureRouteGuidance(
   await tester.pumpAndSettle();
   final page = find.byType(PaymentDetailsScreen);
   if (page.evaluate().isNotEmpty) {
-    final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
-    await tester.ensureVisible(support);
-    await tester.tap(support);
-    await tester.pumpAndSettle();
+    expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
     await tester.ensureVisible(find.text(ScreenCopy.signingWith));
     await _pumpFrames(tester);
-    expect(find.text(ScreenCopy.toRecipient), findsWidgets);
+    expect(find.byType(AddressBlock), findsWidgets);
     expect(
       find.descendant(of: page, matching: find.text(ScreenCopy.intentTotal)),
-      findsOneWidget,
+      findsNothing,
     );
     await captureDesignSurface(
       tester,
@@ -1544,12 +1540,6 @@ void main() {
       final move = isShielding
           ? round.shieldedValueIncreaseZat
           : round.internalOutputZat;
-      final change =
-          round.members.single.review.review.outputs.fold<int>(
-            0,
-            (sum, output) => sum + output.amountZat,
-          ) -
-          move;
       expect(
         tester.widget<AmountHero>(find.byType(AmountHero)).amount,
         formatReviewZecAmount(move),
@@ -1564,18 +1554,38 @@ void main() {
             .moveZat,
         move,
       );
+      final outputs = round.members.single.review.review.outputs
+          .where((output) => output.amountZat > 0)
+          .toList();
       expect(
         tester
-            .widget<DetailRow>(find.widgetWithText(DetailRow, 'To this vault'))
-            .value,
-        '${formatReviewZecAmount(move)} TAZ',
+            .widgetList<DetailRow>(
+              find.widgetWithText(DetailRow, 'To this vault'),
+            )
+            .map((row) => row.value),
+        outputs.map((output) => formatZat(output.amountZat)),
       );
-      expect(
-        tester
-            .widget<DetailRow>(find.widgetWithText(DetailRow, 'Change · yours'))
-            .value,
-        '${formatReviewZecAmount(change)} TAZ',
-      );
+      expect(find.text('Change · yours'), findsNothing);
+      if (isShielding) {
+        expect(
+          tester
+              .widget<DetailRow>(
+                find.widgetWithText(DetailRow, 'Shielded value increase'),
+              )
+              .value,
+          formatZat(move),
+        );
+      }
+      for (final output in round.members.single.review.review.outputs.where(
+        (output) => output.amountZat > 0,
+      )) {
+        expect(
+          tester
+              .widgetList<AddressBlock>(find.byType(AddressBlock))
+              .map((block) => block.address),
+          contains(output.address),
+        );
+      }
       await tester.tap(find.text('Back to review'));
       await tester.pumpAndSettle();
       expect(controller.review, same(frozen));
@@ -1680,7 +1690,8 @@ void main() {
           expect(find.byType(CurrentDetailsLink), findsNothing);
           expect(find.byType(DetailsLink), findsOneWidget);
           expect(find.byType(KindChip), findsNothing);
-          expect(find.widgetWithText(KindRow, 'Migration'), findsOneWidget);
+          expect(find.widgetWithText(KindRow, 'Migration'), findsNothing);
+          expect(find.text('Stays in'), findsOneWidget);
           final approval = tester.widget<SlideToApprove>(
             find.byType(SlideToApprove),
           );
@@ -2056,9 +2067,7 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(collectionDetails);
             await tester.pumpAndSettle();
-            final wallet = find.text(
-              transactions ? 'Vault 1' : 'Vault 1 · Testnet',
-            );
+            final wallet = find.text('Vault 1');
             expect(wallet, findsOneWidget);
             expect(find.textContaining('Account 0'), findsNothing);
             await tester.ensureVisible(wallet);
@@ -2088,7 +2097,12 @@ void main() {
                 ? ScreenCopy.transparentAddress
                 : ScreenCopy.shieldedAddress;
             expect(find.text(title), findsOneWidget);
-            expect(find.text(outputType), findsOneWidget);
+            expect(
+              find.text(outputType),
+              scenario == 'payment-owned-transparent'
+                  ? findsNothing
+                  : findsOneWidget,
+            );
             expect(spend.externalPaymentZat, output.amountZat);
             expect(
               tester
@@ -2117,14 +2131,20 @@ void main() {
             final direction = output.pool == SpendPool.transparent
                 ? 'Transparent'
                 : 'Ironwood';
-            final chip = tester.widget<KindChip>(find.byType(KindChip));
-            expect(chip.label, 'Sapling to $direction');
-            expect(
-              chip.tone,
-              output.pool == SpendPool.transparent
-                  ? ChipTone.warn
-                  : ChipTone.neutral,
-            );
+            if (scenario == 'payment-owned-transparent') {
+              expect(find.byType(KindChip), findsNothing);
+              expect(find.text('Stays in'), findsOneWidget);
+              expect(find.text(ScreenCopy.transparent), findsWidgets);
+            } else {
+              final chip = tester.widget<KindChip>(find.byType(KindChip));
+              expect(chip.label, 'Sapling to $direction');
+              expect(
+                chip.tone,
+                output.pool == SpendPool.transparent
+                    ? ChipTone.warn
+                    : ChipTone.neutral,
+              );
+            }
             expect(
               tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
               'Slide to send $amount TAZ',
@@ -2167,7 +2187,7 @@ void main() {
               viewport: viewport,
               primaryControls: const ['Back to review'],
             );
-            final wallet = find.text('Vault 1 · Testnet');
+            final wallet = find.text('Vault 1');
             expect(wallet, findsOneWidget);
             expect(find.text('Account 0 · Testnet'), findsNothing);
             await tester.ensureVisible(wallet);
@@ -2227,9 +2247,15 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.byType(PaymentDetailsScreen), findsOneWidget);
             expect(find.text(ScreenCopy.transactionDetails), findsOneWidget);
-            expect(find.text('Migration'), findsOneWidget);
+            expect(
+              find.text(
+                scenario == 'consolidation' ? ScreenCopy.move : 'Migration',
+              ),
+              findsOneWidget,
+            );
             expect(find.text('Stays shielded'), findsOneWidget);
-            expect(find.text('Vault 1 · Testnet'), findsOneWidget);
+            expect(find.text('Vault 1'), findsOneWidget);
+            expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
             expect(
               find.text('Account 0 · ${ScreenCopy.zcashTestnet}'),
               findsNothing,
@@ -2245,7 +2271,21 @@ void main() {
 
             expectDetail('2 notes · Sapling', '0.02 TAZ');
             expectDetail('To this vault', '$amount TAZ');
-            expectDetail('Change · yours', '0 TAZ');
+            expect(
+              find.widgetWithText(DetailRow, 'Change · yours'),
+              findsNothing,
+            );
+            for (final output
+                in frozen.review.members.single.review.review.outputs.where(
+                  (output) => output.amountZat > 0,
+                )) {
+              expect(
+                tester
+                    .widgetList<AddressBlock>(find.byType(AddressBlock))
+                    .map((block) => block.address),
+                contains(output.address),
+              );
+            }
             expectDetail(
               'Fee',
               scenario == 'ironwood' ? '0.0002 TAZ' : '0.0001 TAZ',
@@ -2276,21 +2316,7 @@ void main() {
                 primaryControls: const ['Back to review'],
               );
             }
-            final technical = find.text(ScreenCopy.detailsForSupport);
-            await tester.ensureVisible(technical);
-            await tester.pump();
-            await tester.tap(technical);
-            await tester.pumpAndSettle();
-            for (final (index, output) in exactOutputs.indexed) {
-              final value = find.descendant(
-                of: outputRow(index),
-                matching: find.byType(VaultAmountText),
-              );
-              expect(
-                tester.widget<VaultAmountText>(value).amount,
-                output.amountZat,
-              );
-            }
+            expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
             await tester.tap(find.text('Back to review'));
             await tester.pumpAndSettle();
             expect(controller.review, same(frozen));
@@ -2966,30 +2992,23 @@ void main() {
         await _finishScanCompletion(tester);
         expect(controller.phase, RequestPhase.reviewing);
         void expectContext() {
-          final group = find.byKey(const ValueKey('review-request-context'));
           final subtitle = find.byKey(
             const ValueKey('review-request-subtitle'),
           );
-          final position = find.text(ScreenCopy.requestOf(2, 2));
-          final linked = find.text(ScreenCopy.linkedSequence);
-          final sender = find.byKey(const ValueKey('verified-value-source'));
+          final label = tester.widget<BalancedText>(subtitle);
+          expect(label.data, ScreenCopy.requestOf(2, 2));
+          expect(label.style?.fontWeight, FontWeight.w600);
+          expect(label.style?.color, tester.element(subtitle).colors.ink);
+          expect(find.text(ScreenCopy.linkedSequence), findsNothing);
           expect(
-            tester.widget<BalancedText>(subtitle).data,
-            ScreenCopy.requestOf(2, 2),
-          );
-          expect(tester.widget<Text>(position).textAlign, TextAlign.center);
-          expect(find.descendant(of: group, matching: linked), findsOneWidget);
-          expect(
-            tester.getTopLeft(subtitle).dy,
-            greaterThanOrEqualTo(tester.getBottomLeft(find.byType(AppBar)).dy),
+            find.byKey(const ValueKey('review-request-context')),
+            findsNothing,
           );
           expect(
-            tester.getTopLeft(linked).dy,
+            tester
+                .getTopLeft(find.byKey(const ValueKey('verified-value-source')))
+                .dy,
             greaterThanOrEqualTo(tester.getBottomLeft(subtitle).dy),
-          );
-          expect(
-            tester.getTopLeft(sender).dy,
-            greaterThanOrEqualTo(tester.getBottomLeft(group).dy),
           );
           expect(find.text(' · ${ScreenCopy.zcashTestnet}'), findsNothing);
         }
@@ -3272,6 +3291,33 @@ void main() {
         );
         expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
         expect(find.text('Slide to send 0.0021 TAZ'), findsNothing);
+        final frozen = controller.review;
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.reviewTransactionDetails),
+        );
+        await tester.tap(
+          vaultControl(VaultSemanticIds.reviewTransactionDetails),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(RoundDetailsScreen), findsOneWidget);
+        expect(find.text('Spent from an earlier transaction'), findsOneWidget);
+        expect(find.text('To a later transaction'), findsOneWidget);
+        expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
+        final addresses = tester
+            .widgetList<AddressBlock>(find.byType(AddressBlock))
+            .map((block) => block.address)
+            .toList();
+        for (final member in round.members) {
+          for (final output in member.review.review.outputs.where(
+            (output) => output.amountZat > 0,
+          )) {
+            expect(addresses, contains(output.address));
+          }
+        }
+        await tester.tap(find.text('Back to review'));
+        await tester.pumpAndSettle();
+        expect(controller.review, same(frozen));
+        expect(service.approvals, isEmpty);
         await _closeController(tester, controller);
       },
     );
@@ -3478,7 +3524,8 @@ void main() {
       tester.widget<AmountHero>(find.byType(AmountHero)).amount,
       formatReviewZecAmount(round.internalOutputZat),
     );
-    expect(find.text(ScreenCopy.movedWithinWallet), findsOneWidget);
+    expect(find.text('Stays in'), findsOneWidget);
+    expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
     expect(
       tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
       approvalLabel,
@@ -3830,14 +3877,14 @@ void main() {
       final finish = Completer<Map<String, dynamic>>();
       final value = rig(finishReply: finish);
       await _reachReview(tester, value, isPassphraseWallet: true);
-      expect(find.byType(PassphraseWalletBadge), findsOneWidget);
+      expect(find.byType(PassphraseWalletBadge), findsNothing);
       final frozen = value.controller.review;
       expect(value.finishCalls, 0);
       await _completeApprovalSlide(tester, pointer: 2066);
       await value.flush();
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
-      expect(find.byType(PassphraseWalletBadge), findsOneWidget);
+      expect(find.byType(PassphraseWalletBadge), findsNothing);
       expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
       expect(value.controller.review, same(frozen));
       expect(value.finishCalls, 1);
@@ -4947,16 +4994,9 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.byType(PaymentDetailsScreen), findsOneWidget);
-    await tester.ensureVisible(
-      vaultControl(VaultSemanticIds.reviewSupportDetails),
-    );
-    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
-    await tester.pumpAndSettle();
-    expect(
-      find.bySemanticsIdentifier(VaultSemanticIds.reviewFundingDetails),
-      findsOneWidget,
-    );
-    expect(find.text('Funding'), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+    expect(find.text(ScreenCopy.inputs), findsOneWidget);
+    expect(find.byType(AddressBlock), findsWidgets);
     await tester.tap(find.text('Back to review'));
     await tester.pumpAndSettle();
     expect(find.text('Tx fee'), findsOneWidget);
@@ -5019,176 +5059,27 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
 
-    final sheet = find.byType(PaymentDetailsScreen);
+    expect(find.byType(PaymentDetailsScreen), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
     expect(vaultControl(VaultSemanticIds.reviewApprove), findsNothing);
-    final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
-    expect(find.text(ScreenCopy.signingWith), findsNothing);
-    await tester.ensureVisible(support);
-    await tester.tap(support);
-    await tester.pumpAndSettle();
-    expect(sheet, findsOneWidget);
-    expect(
-      find.descendant(of: sheet, matching: find.byType(ReviewActionAmount)),
-      findsNothing,
-    );
-    expect(
-      find.descendant(of: sheet, matching: find.byType(ReviewValueBar)),
-      findsNothing,
-    );
-    expect(
-      find.descendant(of: sheet, matching: find.text(ScreenCopy.accountLabel)),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: sheet, matching: find.text(ScreenCopy.signingWith)),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: sheet, matching: find.text(ScreenCopy.intentTotal)),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: sheet, matching: find.text(ScreenCopy.backToYou)),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: sheet,
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is VaultChunkedValue &&
-              widget.value == review.payments.single.address,
-        ),
-      ),
-      findsOneWidget,
-    );
-    for (final identifier in [
-      VaultSemanticIds.reviewOutputSummary(0),
-      VaultSemanticIds.reviewOutputPool(0),
-      VaultSemanticIds.reviewOutputAddress(0),
-    ]) {
-      expect(
-        find.descendant(
-          of: sheet,
-          matching: find.bySemanticsIdentifier(identifier),
-        ),
-        findsOneWidget,
-      );
-    }
-    expect(find.text(ScreenCopy.funding), findsOneWidget);
-    expect(find.text(ScreenCopy.feeAndExpiry), findsOneWidget);
-    expect(find.text(ScreenCopy.inputs), findsWidgets);
-    expect(find.text(ScreenCopy.outputs), findsWidgets);
-    expect(find.text(ScreenCopy.technicalDetails), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+    expect(find.text(ScreenCopy.signingWith), findsOneWidget);
+    expect(find.text(ScreenCopy.networkLabel), findsOneWidget);
     expect(find.text(ScreenCopy.requestDigest), findsNothing);
-
-    Text sectionHeading(Finder section, String label) => tester.widget<Text>(
-      find.descendant(of: section, matching: find.text(label)).first,
-    );
-
-    final fundingSection = find.byKey(const ValueKey('single-send-funding'));
-    final feeSection = find.byKey(const ValueKey('single-send-fee-expiry'));
-    final outputsSection = find.byKey(const ValueKey('single-send-outputs'));
-    final technicalSection = find.byKey(
-      const ValueKey('single-send-technical'),
-    );
-    for (final (section, label) in [
-      (fundingSection, ScreenCopy.funding),
-      (feeSection, ScreenCopy.feeAndExpiry),
-      (outputsSection, ScreenCopy.outputs),
-      (technicalSection, ScreenCopy.technicalDetails),
-    ]) {
-      final style = sectionHeading(section, label).style!;
-      expect(style.fontSize, 16);
-      expect(style.fontWeight, FontWeight.w600);
-      expect(style.letterSpacing, .2);
-      expect(style.color, AppColors.lightHeading);
+    expect(find.text(ScreenCopy.technicalDetails), findsNothing);
+    expect(find.text(ScreenCopy.inputs), findsOneWidget);
+    expect(find.text(ScreenCopy.outputs), findsOneWidget);
+    for (final output in review.outputs.where(
+      (output) => output.amountZat > 0,
+    )) {
+      final address = find.byWidgetPredicate(
+        (widget) => widget is AddressBlock && widget.address == output.address,
+      );
+      expect(address, findsOneWidget);
+      await tester.ensureVisible(address);
+      await tester.pumpAndSettle();
+      expect(address.hitTestable(), findsOneWidget);
     }
-
-    final feeLabel = tester.widget<Text>(
-      find.descendant(
-        of: feeSection,
-        matching: find.text(ScreenCopy.networkFee),
-      ),
-    );
-    expect(feeLabel.style!.fontSize, 16);
-    expect(feeLabel.style!.fontWeight, FontWeight.w400);
-    expect(feeLabel.style!.color, AppColors.lightSecondary);
-    final feeValue = tester.widget<VaultAmountText>(
-      find.descendant(
-        of: find.byKey(const ValueKey('single-send-fee-0')),
-        matching: find.byType(VaultAmountText),
-      ),
-    );
-    expect(feeValue.style!.fontFamily, 'Geist Mono');
-    expect(feeValue.style!.fontSize, 14);
-    expect(feeValue.style!.fontWeight, FontWeight.w400);
-
-    final netBalance = review.poolBalances.firstWhere(
-      (balance) => balance.inputZat != 0 || balance.outputZat != 0,
-    );
-    final netRow = find.byKey(
-      ValueKey('single-send-funding-${netBalance.pool.name}-net'),
-    );
-    final netLabel = tester.widget<Text>(
-      find.descendant(of: netRow, matching: find.text(ScreenCopy.net)),
-    );
-    expect(netLabel.style!.fontSize, 16);
-    expect(netLabel.style!.fontWeight, FontWeight.w500);
-    expect(netLabel.style!.color, AppColors.lightHeading);
-    expect(tester.getSize(netRow).height, greaterThanOrEqualTo(48));
-
-    final feeRow = find.byKey(const ValueKey('single-send-fee-0'));
-    final expiryRow = find.byKey(const ValueKey('single-send-fee-1'));
-    final chainNote = find.descendant(
-      of: feeSection,
-      matching: find.text(ScreenCopy.offlineChainLimit),
-    );
-    expect(
-      tester.getTopLeft(feeRow).dy,
-      lessThan(tester.getTopLeft(expiryRow).dy),
-    );
-    expect(
-      tester.getTopLeft(expiryRow).dy,
-      lessThan(tester.getTopLeft(chainNote).dy),
-    );
-    final chainNoteStyle = tester.widget<Text>(chainNote).style!;
-    expect(chainNoteStyle.fontSize, 16);
-    expect(chainNoteStyle.height, 19 / 16);
-    expect(chainNoteStyle.color, AppColors.lightSecondary);
-
-    Finder dividedRows(Finder section) => find.descendant(
-      of: section,
-      matching: find.byWidgetPredicate(
-        (widget) =>
-            widget is Container &&
-            widget.decoration is BoxDecoration &&
-            (widget.decoration! as BoxDecoration).border != null,
-      ),
-    );
-    expect(dividedRows(feeSection), findsOneWidget);
-    expect(
-      dividedRows(outputsSection),
-      findsNWidgets(review.payments.length + review.internalOutputs.length - 1),
-    );
-    final firstOutputRow = find.ancestor(
-      of: find.byKey(const ValueKey('verified-value-output-detail-0')),
-      matching: find.byWidgetPredicate(
-        (widget) => widget is Container && widget.constraints?.minHeight == 48,
-      ),
-    );
-    expect(firstOutputRow, findsOneWidget);
-    expect(tester.getSize(firstOutputRow).height, greaterThanOrEqualTo(48));
-    final outputBadge = find.descendant(
-      of: outputsSection,
-      matching: find.byType(ReviewInputAddressBadge),
-    );
-    expect(outputBadge, findsOneWidget);
-    expect(
-      tester.getSize(outputBadge).width,
-      lessThan(tester.getSize(firstOutputRow).width),
-    );
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Back to review'));
     await tester.pumpAndSettle();
