@@ -167,6 +167,50 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_autoLockEvent<'lo
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_sessionTransition<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    event: jint,
+    now_ms: jlong,
+    ticket: jlong,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        // Allocate before granting any id. A later copy failure releases only
+        // an exact new executor/permit that was never delivered to Kotlin.
+        let output = match env.new_byte_array(48) {
+            Ok(output) => output,
+            Err(_) => return ptr::null_mut(),
+        };
+        let (event, now_ms, ticket) = match (
+            u32::try_from(event),
+            u64::try_from(now_ms),
+            u64::try_from(ticket),
+        ) {
+            (Ok(event), Ok(now_ms), Ok(ticket)) => (event, now_ms, ticket),
+            _ => (0, 0, 0),
+        };
+        let value = vault_session_transition(event, now_ms, ticket);
+        let mut packet = [0_u8; 48];
+        packet[..4].copy_from_slice(&(value.status as u32).to_be_bytes());
+        packet[4..8].copy_from_slice(&value.flags.to_be_bytes());
+        packet[8..16].copy_from_slice(&value.ticket.to_be_bytes());
+        packet[16..24].copy_from_slice(&value.revision.to_be_bytes());
+        packet[24..32].copy_from_slice(&value.generation.to_be_bytes());
+        packet[32..40].copy_from_slice(&value.wallet_epoch.to_be_bytes());
+        packet[40..44].copy_from_slice(&value.changed.to_be_bytes());
+        packet[44..].copy_from_slice(&value.reserved.to_be_bytes());
+        match env.set_byte_array_region(&output, 0, &packet.map(|byte| byte as i8)) {
+            Ok(()) => output.into_raw(),
+            Err(_) => {
+                crate::viewing_api::session_delivery_failed(event, now_ms, &value);
+                ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginVaultRemovalFiles<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
@@ -522,59 +566,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseCancel<
     catch_unwind(AssertUnwindSafe(|| {
         native_token(&env, &context)
             .map(|token| vault_passphrase_context_cancel(token))
-            .unwrap_or_else(|status| status)
-    }))
-    .unwrap_or(VaultNativeStatus::Internal) as jint
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseCloseBegin<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-) -> jbyteArray {
-    let mut accepted = None;
-    let packet = catch_unwind(AssertUnwindSafe(|| {
-        // Allocate the JVM destination before changing native selection. The
-        // fixed-size encode below needs no further application allocation.
-        let output = match env.new_byte_array(36) {
-            Ok(output) => output,
-            Err(_) => return ptr::null_mut(),
-        };
-        let result = vault_passphrase_context_close_begin();
-        if result.status == VaultNativeStatus::Ok {
-            accepted = Some(result.close);
-        }
-        let mut bytes = [0u8; 36];
-        bytes[..4].copy_from_slice(&(result.status as u32).to_be_bytes());
-        bytes[4..].copy_from_slice(&result.close.bytes);
-        let bytes = bytes.map(|value| value as i8);
-        match env.set_byte_array_region(&output, 0, &bytes) {
-            Ok(()) => output.into_raw(),
-            Err(_) => ptr::null_mut(),
-        }
-    }))
-    .unwrap_or(ptr::null_mut());
-    if packet.is_null()
-        && let Some(close) = accepted
-    {
-        // Attempt only exact-owner retirement. Pending remains unavailable;
-        // the platform must report a cleanup fault and drain its lifetime
-        // before treating this as closed. A stale delivery must never reset
-        // an unrelated replacement viewing identity.
-        let _ = vault_passphrase_context_close_commit(close);
-    }
-    packet
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseCloseCommit<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    close: JByteArray<'local>,
-) -> jint {
-    catch_unwind(AssertUnwindSafe(|| {
-        native_token(&env, &close)
-            .map(|token| vault_passphrase_context_close_commit(token))
             .unwrap_or_else(|status| status)
     }))
     .unwrap_or(VaultNativeStatus::Internal) as jint

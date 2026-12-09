@@ -93,7 +93,7 @@ class MainActivityRecoveryEntryTest {
 
     @Test
     fun productionRecoveryEntryRequiresAdditionPermissionForOccupiedStorage() {
-        val activity = Robolectric.buildActivity(RecoveryEntryActivity::class.java).get()
+        val activity = testMainActivityController(RecoveryEntryActivity::class.java).get()
         MainActivity::class.java.getDeclaredField("isForeground").apply {
             isAccessible = true
             setBoolean(activity, true)
@@ -113,7 +113,7 @@ class MainActivityRecoveryEntryTest {
         assertNull(allowed.error)
         assertEquals(1, activity.presentations)
 
-        val occupiedActivity = Robolectric.buildActivity(MissingPermitRecoveryEntryActivity::class.java).get()
+        val occupiedActivity = testMainActivityController(MissingPermitRecoveryEntryActivity::class.java).get()
         MainActivity::class.java.getDeclaredField("isForeground").apply {
             isAccessible = true
             setBoolean(occupiedActivity, true)
@@ -145,7 +145,7 @@ class MainActivityRecoveryEntryTest {
 
     @Test
     fun directOccupiedRecoveryPresentationAlsoRequiresTheNativePermission() {
-        val activity = Robolectric.buildActivity(MissingPermitRecoveryEntryActivity::class.java).get()
+        val activity = testMainActivityController(MissingPermitRecoveryEntryActivity::class.java).get()
         MainActivity::class.java.getDeclaredField("isForeground").apply {
             isAccessible = true
             setBoolean(activity, true)
@@ -165,7 +165,7 @@ class MainActivityRecoveryEntryTest {
     }
 
     @Test fun publicLockRetainsAdmissionUntilExactCancelAndStaleCancelCannotRetireSuccessor() {
-        val activity = Robolectric.buildActivity(PublicSetupEntryActivity::class.java).get()
+        val activity = testMainActivityController(PublicSetupEntryActivity::class.java).get()
         activity.setContentView(FrameLayout(activity))
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
         fun begin(id: String): Map<*, *> {
@@ -218,7 +218,7 @@ class MainActivityRecoveryEntryTest {
     }
 
     @Test fun failedRetryIssuanceRevokesAndReportsStorage() {
-        val activity = Robolectric.buildActivity(PublicSetupEntryActivity::class.java).get()
+        val activity = testMainActivityController(PublicSetupEntryActivity::class.java).get()
         activity.setContentView(FrameLayout(activity))
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
         val begin = Reply()
@@ -246,7 +246,7 @@ class MainActivityRecoveryEntryTest {
     }
 
     @Test fun publicLockChoiceRetainsAdmissionUntilActualCancellationWithoutAFrameReply() {
-        val activity = Robolectric.buildActivity(PublicSetupEntryActivity::class.java).get()
+        val activity = testMainActivityController(PublicSetupEntryActivity::class.java).get()
         activity.setContentView(FrameLayout(activity))
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
         val begin = Reply()

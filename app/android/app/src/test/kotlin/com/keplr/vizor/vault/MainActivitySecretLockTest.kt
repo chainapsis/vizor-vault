@@ -52,14 +52,14 @@ class MainActivitySecretLockTest {
     }
 
     private class Fixture(activityClass: Class<out MainActivity> = MainActivity::class.java) {
-        private val controller = Robolectric.buildActivity(activityClass)
+        private val controller = testMainActivityController(activityClass)
         val activity = controller.get()
         val parent = FrameLayout(activity)
         val scheduler = RoundScheduler()
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
-                    if (method.name == "beginPassphraseClose") ByteBuffer.allocate(36).putInt(15).array()
+                arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
+                    if (method.name == "sessionTransition") testSessionReply(sessionArguments)
                     else error("No native session")
                 } as VaultNativeSessions,
             { error("No custody owner") }, {})
@@ -312,9 +312,9 @@ class MainActivitySecretLockTest {
                 action
             } as VaultProtectedStore
             val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, called, _ ->
-                check(called.name == "beginPassphraseClose")
-                ByteBuffer.allocate(36).putInt(15).array()
+                arrayOf(VaultNativeSessions::class.java)) { _, called, sessionArguments ->
+                check(called.name == "sessionTransition")
+                testSessionReply(sessionArguments)
             } as VaultNativeSessions
             val biometric = object : WalletBiometricPresenter {
                 override fun captureSigningAuthorization(): WalletSigningAuthorization =
@@ -500,9 +500,9 @@ class MainActivitySecretLockTest {
             action
         } as VaultProtectedStore
         val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-            arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
-            check(method.name == "beginPassphraseClose")
-            ByteBuffer.allocate(36).putInt(15).array()
+            arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
+            check(method.name == "sessionTransition")
+            testSessionReply(sessionArguments)
         } as VaultNativeSessions
         val scheduler = object : VaultScheduler by f.scheduler {
             override fun now() = android.os.SystemClock.elapsedRealtime()
@@ -736,9 +736,9 @@ class MainActivitySecretLockTest {
             }
         } as VaultProtectedStore
         val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-            arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
-            check(method.name == "beginPassphraseClose")
-            ByteBuffer.allocate(36).putInt(15).array()
+            arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
+            check(method.name == "sessionTransition")
+            testSessionReply(sessionArguments)
         } as VaultNativeSessions
         val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
             sessions, { owner }, {}, nativeAccess = SyntheticVaultNative())

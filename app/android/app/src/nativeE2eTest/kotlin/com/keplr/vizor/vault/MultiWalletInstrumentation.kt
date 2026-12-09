@@ -1061,7 +1061,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
             },
             wallet = observedWallet,
-            lockAdmission = WalletLockAdmission(),
+            selectionAdmission = SessionSelection(),
         )
 
         fun draft(): ByteArray {

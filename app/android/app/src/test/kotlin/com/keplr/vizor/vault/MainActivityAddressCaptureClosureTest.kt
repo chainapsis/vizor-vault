@@ -39,8 +39,8 @@ class MainActivityAddressCaptureClosureTest {
         org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
         assertTrue(AndroidAutoLock.deviceSafe(f.activity))
         val idle = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(), f.scheduler,
-            Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, _, _ ->
-                error("No native session")
+            Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session")
             } as VaultNativeSessions, { f.owner }, {})
         MainActivity::class.java.getDeclaredField("nativeVault\$delegate").apply { isAccessible = true }.set(f.activity, lazyOf(idle))
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true }.set(f.activity, true)
@@ -58,7 +58,7 @@ class MainActivityAddressCaptureClosureTest {
     }
     private class Fixture(val timed: Boolean = false) {
         val id = "12".repeat(32); val source = "23".repeat(32); val selected = "34".repeat(32)
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val use = owner.acquireUse()
         val record: ScanCaptureRecord
         val scheduler = RoundScheduler()
@@ -90,7 +90,8 @@ class MainActivityAddressCaptureClosureTest {
             MainActivity::class.java.getDeclaredField("currentCapture").apply { isAccessible = true }.set(activity, record)
             val vault = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(),
             scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                    arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+                    arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session") } as VaultNativeSessions,
                 { owner }, {})
             addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
                 { error("No new scan") }, { addressClassification() }, { false }, { registry.clearHandle(it)?.invoke() },

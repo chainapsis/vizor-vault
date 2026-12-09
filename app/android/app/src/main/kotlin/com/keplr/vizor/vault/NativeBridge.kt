@@ -15,6 +15,7 @@ internal object NativeBridge {
     external fun supportedNetworkUpgradeName(): String
     external fun oneTimeAddressVerificationPolicySet(enabled: Int): Int
     external fun autoLockEvent(event: Int, nowMs: Long, deviceSafe: Int, delaySeconds: Int, timerEpoch: Long): ByteArray?
+    external fun sessionTransition(event: Int, nowMs: Long, ticket: Long): ByteArray?
     external fun networkState(): ByteArray
     external fun networkWalletRemoved(): Int
     external fun networkBindCurrent(generation: ByteArray): Int
@@ -107,8 +108,6 @@ internal object NativeBridge {
     external fun passphrasePrepare(token: ByteArray, protectedRecord: ByteBuffer): Int
     external fun passphraseCommit(token: ByteArray): Int
     external fun passphraseCancel(token: ByteArray): Int
-    external fun passphraseCloseBegin(): ByteArray
-    external fun passphraseCloseCommit(token: ByteArray): Int
     external fun passphraseStatus(): ByteArray
 
     fun resetOwner(): Boolean {

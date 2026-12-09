@@ -8,8 +8,11 @@ move session state into Rust can be checked against one table.
 - `cases.json` is the contract: per case a start state, ordered events, the
   expected result of each event (`expect`) and the expected end state.
 - `../session_contract.rs` is the adapter. Its `Driver` runs events through the
-  public C ABI of the current Rust owner. An event or observation it cannot
-  express fails the case as unsupported instead of passing.
+  Rust owner, retaining the internal close-begin/commit semantic probes after
+  their native ABI was retired. An event or observation it cannot express fails
+  the case as unsupported instead of passing. The production transition ABI's
+  exact executor, admission, receipt and delivery-failure races are tested in
+  `src/viewing_api/session/tests.rs`.
 
 Run: `cargo test -p vault-mobile --test session_contract`
 Run the not-yet-possible cases (they fail until their step lands):

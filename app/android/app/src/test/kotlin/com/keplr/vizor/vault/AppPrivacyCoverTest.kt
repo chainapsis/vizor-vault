@@ -20,7 +20,7 @@ import org.robolectric.annotation.LooperMode
 class AppPrivacyCoverTest {
     @Test fun userScanCancelOmitsOnlyAnUncoveredInteractiveForegroundPlate() {
         Fixture().use { f ->
-            val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+            val activity = testMainActivityController().get()
             fun field(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name)
                 .apply { isAccessible = true }.set(activity, value)
             field("appPrivacyCover\$delegate", lazyOf(f.owner)); field("isForeground", true)

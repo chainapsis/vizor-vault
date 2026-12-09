@@ -54,7 +54,8 @@ internal class CheckedRecoverySetup : AutoCloseable {
     val coordinator = AndroidVaultCoordinator({ exact -> check(exact === owner); store },
         AndroidRustAdmission(), scheduler,
         Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-            arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No protected read in component fixture") } as VaultNativeSessions,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No protected read in component fixture") } as VaultNativeSessions,
         { owner }, {}, nativeAccess = nativeAccess, walletAuthorizationCancel = { token ->
             assertArrayEquals(grant, token)
             releases++

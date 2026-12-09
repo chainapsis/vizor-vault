@@ -1642,8 +1642,6 @@ class E2EMainActivity : MainActivity() {
             )
             override fun commitPassphrase(token: ByteArray) = NativeBridge.passphraseCommit(token)
             override fun cancelPassphrase(token: ByteArray) = NativeBridge.passphraseCancel(token)
-            override fun beginPassphraseClose() = NativeBridge.passphraseCloseBegin()
-            override fun commitPassphraseClose(token: ByteArray) = NativeBridge.passphraseCloseCommit(token)
             override fun passphraseStatus() = NativeBridge.passphraseStatus()
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)

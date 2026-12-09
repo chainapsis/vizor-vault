@@ -1,0 +1,162 @@
+package com.keplr.vizor.vault
+
+import android.app.Application
+import android.content.Intent
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
+
+/** Test-only scripted Rust boundary; production has no local session fallback. */
+internal class TestSessionDriver(private val shared: TestSessionDriver? = null) : SessionTransitionDriver {
+    var clock: () -> Long = { 0 }
+    var pause: (Long) -> Unit = { Thread.sleep(it) }
+    var lockStep: () -> Boolean = { true }
+    var closeHasContext: () -> Boolean = { false }
+    var closeStep: () -> Int = { 0 }
+    private var serial = 0L
+    private var fenced = false
+    private var executor: Long? = null
+    private var deadline = 0L
+    private var failed = false
+    private var fault = false
+    private var receipt: Long? = null
+    private var close: Long? = null
+    private var closeDeadline = 0L
+    private var changed = false
+    private var closeReceipt: Long? = null
+    private val permits = mutableSetOf<Long>()
+    private var revision = 0L
+
+    @Synchronized override fun call(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult {
+        shared?.let { owner ->
+            return synchronized(owner) {
+                val previous = owner.lockStep
+                owner.lockStep = lockStep
+                try { owner.call(command, nowMs, ticket) } finally { owner.lockStep = previous }
+            }
+        }
+        fun result(status: Int = 0, id: Long = 0): SessionTransitionResult {
+            val flags = (if (fenced) SessionCommand.LOCK_PENDING else 0) or
+                (if (executor != null) SessionCommand.LOCK_IN_FLIGHT else 0) or
+                (if (failed) SessionCommand.LOCK_FAILURE else 0) or
+                (if (close != null) SessionCommand.CLOSE_PENDING else 0) or
+                (if (fault) SessionCommand.CLEANUP_FAULT else 0)
+            return SessionTransitionResult(status, flags, id, revision, revision, revision, changed)
+        }
+        return when (command) {
+            SessionCommand.STATE -> result()
+            SessionCommand.LOCK_FENCE -> { fenced = true; result() }
+            SessionCommand.LOCK_CLAIM -> {
+                if (executor != null) result(4) else {
+                    fenced = true; failed = false; deadline = nowMs + 120_000
+                    executor = ++serial; result(id = serial)
+                }
+            }
+            SessionCommand.LOCK_STEP -> when {
+                receipt == ticket -> result(id = ticket)
+                executor != ticket -> result(15)
+                nowMs >= deadline -> { executor = null; result(5) }
+                permits.isNotEmpty() -> result(4)
+                !lockStep() -> result(4)
+                else -> {
+                    fenced = false; executor = null; failed = false; receipt = ticket; revision++
+                    closeReceipt = close; close = null
+                    result(id = ticket)
+                }
+            }
+            SessionCommand.LOCK_RECEIPT -> result(if (receipt == ticket) 0 else 15, ticket)
+            SessionCommand.LOCK_ABANDON, SessionCommand.LOCK_FAILED -> {
+                if (executor != ticket) result(15) else {
+                    executor = null; failed = command == SessionCommand.LOCK_FAILED; result()
+                }
+            }
+            SessionCommand.ADMISSION_BEGIN -> {
+                if (fenced || close != null || fault || permits.size >= 16) result(4)
+                else { val id = ++serial; permits.add(id); result(id = id) }
+            }
+            SessionCommand.ADMISSION_END -> {
+                if (permits.remove(ticket)) result() else { fault = true; result(2) }
+            }
+            SessionCommand.CLOSE_REQUEST -> {
+                if (fault) result(9) else {
+                    if (close == null) { close = ++serial; closeDeadline = nowMs + 120_000; changed = closeHasContext() }
+                    result(id = checkNotNull(close))
+                }
+            }
+            SessionCommand.CLOSE_STEP -> when {
+                closeReceipt == ticket -> result(id = ticket)
+                close != ticket -> result(15)
+                fenced -> result(4)
+                nowMs >= closeDeadline -> { fault = true; close = null; result(9) }
+                else -> {
+                    val status = closeStep()
+                    if (status != 4) { closeReceipt = ticket; close = null }
+                    if (status !in setOf(0, 4, 15)) fault = true
+                    result(status, ticket)
+                }
+            }
+            SessionCommand.CLEANUP_FAILED -> { fault = true; close = null; result(9) }
+            else -> result(1)
+        }
+    }
+
+    fun selection() = SessionSelection(this, { clock() }, { pause(it) }, { true })
+}
+
+internal object TestSessionEnvironment {
+    private val owners = java.util.WeakHashMap<Application, SessionSelection>()
+    val process: SessionSelection get() = synchronized(owners) {
+        owners.getOrPut(RuntimeEnvironment.getApplication()) { TestSessionDriver().selection() }
+    }
+}
+
+internal fun testMainActivityController(intent: Intent? = null) =
+    testMainActivityController(MainActivity::class.java, intent)
+
+internal fun <T : MainActivity> testMainActivityController(
+    activityClass: Class<T>, intent: Intent? = null,
+): org.robolectric.android.controller.ActivityController<T> {
+    val controller = if (intent == null) Robolectric.buildActivity(activityClass)
+        else Robolectric.buildActivity(activityClass, intent)
+    val shared = TestSessionEnvironment.process.driver as TestSessionDriver
+    controller.get().sessionSelection = TestSessionDriver(shared).selection()
+    return controller
+}
+
+private val MainActivity.scriptedSession get() = sessionSelection.driver as TestSessionDriver
+internal var MainActivity.lifecycleWalletLock: () -> Boolean
+    get() = scriptedSession.lockStep
+    set(value) { scriptedSession.lockStep = value }
+internal var MainActivity.lifecycleWalletLockNow: () -> Long
+    get() = scriptedSession.clock
+    set(value) { scriptedSession.clock = value }
+internal var MainActivity.lifecycleWalletLockPause: (Long) -> Unit
+    get() = scriptedSession.pause
+    set(value) { scriptedSession.pause = value }
+
+/** Old test assertions may drive completion, but production completion is
+ * established only by the Rust DrainStep and exact receipt. */
+internal fun SessionSelection.complete(lease: SessionSelection.Lease, succeeded: Boolean): Boolean {
+    if (!succeeded) return failed(lease)
+    val script = driver as TestSessionDriver
+    val previous = script.lockStep; script.lockStep = { true }
+    return try { step(lease).status == 0 } finally { script.lockStep = previous }
+}
+internal fun <T> SessionSelection.admit(body: () -> T): T = admit(body, {})
+internal fun SessionSelection.lockIfCurrent(lease: SessionSelection.Lease, nativeLock: () -> Boolean): Boolean? {
+    val script = driver as TestSessionDriver
+    val previous = script.lockStep; script.lockStep = nativeLock
+    return try { when (step(lease).status) { 0 -> true; 4 -> false; else -> null } }
+    finally { script.lockStep = previous }
+}
+
+/** An explicitly absent selected context for tests that prohibit native calls. */
+internal fun testSessionReply(arguments: Array<out Any?>?): SessionTransitionResult {
+    val command = arguments!![0] as Int
+    return when (command) {
+        SessionCommand.STATE -> SessionTransitionResult(0, 0)
+        SessionCommand.CLOSE_REQUEST, SessionCommand.CLOSE_STEP ->
+            SessionTransitionResult(0, 0, ticket = 1)
+        SessionCommand.CLEANUP_FAILED -> SessionTransitionResult(9, SessionCommand.CLEANUP_FAULT)
+        else -> error("Unexpected session command")
+    }
+}

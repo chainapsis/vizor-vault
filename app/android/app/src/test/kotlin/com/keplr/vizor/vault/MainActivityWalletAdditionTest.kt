@@ -137,7 +137,7 @@ class MainActivityWalletAdditionTest {
     @Test
     fun publicAdditionPaintPreservesRequiredCoversAndLifecycleProtection() {
         for (covered in listOf(false, true)) {
-            val controller = Robolectric.buildActivity(WalletAdditionActivity::class.java)
+            val controller = testMainActivityController(WalletAdditionActivity::class.java)
             val activity = controller.get()
             activity.setContentView(FrameLayout(activity))
             MainActivity::class.java.getDeclaredField("isForeground").apply {
@@ -186,7 +186,7 @@ class MainActivityWalletAdditionTest {
     }
 
     private inline fun <reified T : MainActivity> activity(): T =
-        Robolectric.buildActivity(T::class.java).get().also { activity ->
+        testMainActivityController(T::class.java).get().also { activity ->
             activity.setContentView(FrameLayout(activity))
             MainActivity::class.java.getDeclaredField("isForeground").apply {
                 isAccessible = true

@@ -137,7 +137,7 @@ class AutoLockTest {
     }
 
     @Test fun expiredSelectionCannotStartANativeStoreUseWhileLockDeliveryIsQueued() {
-        val clock = Clock(); val admission = WalletLockAdmission(); val activity = Any()
+        val clock = Clock(); val admission = TestSessionDriver().selection(); val activity = Any()
         val owner = AndroidAutoLockOwner({ 30 }, { true }, clock, admission::fence) { code, _, _, _, _ ->
             AutoLockDecision(code == AutoLockEvent.ADMISSION) }
         owner.attach(activity) {}; owner.start(activity); owner.stop(activity)
@@ -147,7 +147,7 @@ class AutoLockTest {
     }
 
     @Test fun aRetiredDeliveryCannotIssueALockAgainstAFreshNativeSelection() {
-        val admission = WalletLockAdmission(); val clock = Clock(); var locks = 0; var expired = true
+        val admission = TestSessionDriver().selection(); val clock = Clock(); var locks = 0; var expired = true
         val owner = AndroidAutoLockOwner({ 30 }, { true }, clock, admission::fence) { code, _, _, _, _ ->
             AutoLockDecision(expired && code == AutoLockEvent.ADMISSION) }
         val activity = Any()

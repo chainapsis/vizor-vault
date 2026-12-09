@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 class QrCameraViewHandoffTest {
     /** Exact native owner/registry with synthetic STREAMING, never a camera or protected storage. */
     private class PreviewFixture : AutoCloseable {
-        private val controller = Robolectric.buildActivity(MainActivity::class.java)
+        private val controller = testMainActivityController()
         val activity = controller.get()
         val privacy: AppPrivacyCover
         val gate = AndroidVaultStorageGate()
@@ -398,7 +398,7 @@ class QrCameraViewHandoffTest {
     }
 
     private class Fixture {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         private val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader,
             arrayOf(BinaryMessenger::class.java)) { _, _, _ -> null } as BinaryMessenger
         val view = QrCameraView(activity, messenger, 5, null, null)

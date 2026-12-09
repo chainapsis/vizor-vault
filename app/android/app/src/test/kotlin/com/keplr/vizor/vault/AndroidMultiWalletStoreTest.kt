@@ -1490,7 +1490,7 @@ class AndroidMultiWalletStoreTest {
             native,
             wallet = wallet,
             clock = { CLOCK.copyOf() },
-            lockAdmission = WalletLockAdmission(),
+            selectionAdmission = TestSessionDriver().selection(),
             retireBiometricEnrollment = { onRetireBiometricEnrollment(it) },
         )
 

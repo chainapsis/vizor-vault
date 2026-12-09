@@ -36,7 +36,7 @@ class CredentialWorkCompletionTest {
         WorkDartExecutor.messenger = WorkMessenger()
         WorkActivity.pending = null
         WorkLogObserver.observed.clear()
-        activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        activity = testMainActivityController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
         ReflectionHelpers.setField(activity, "isForeground", true)
         shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)

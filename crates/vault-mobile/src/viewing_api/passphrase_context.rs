@@ -373,8 +373,11 @@ pub extern "C" fn vault_passphrase_context_cancel(context: VaultNativeToken) -> 
     .unwrap_or_else(|status| status)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseContextCloseResult {
+pub fn vault_passphrase_context_close_begin() -> VaultPassphraseContextCloseResult {
+    close_begin_for_request(None)
+}
+
+pub(super) fn close_begin_for_request(expected: Option<u64>) -> VaultPassphraseContextCloseResult {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
         return VaultPassphraseContextCloseResult::failure(VaultNativeStatus::Internal);
@@ -382,6 +385,15 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
     let result = catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = healthy_lock()?;
+        if let Some(id) = expected {
+            if !owner.session_control.owns_close(id) {
+                return Err(VaultNativeStatus::ViewingStale);
+            }
+            if owner.session_control.lock_pending() || owner.wallet_transition {
+                return Err(VaultNativeStatus::Pending);
+            }
+        }
+
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
         if owner.closing_hidden.is_some() {
@@ -467,10 +479,7 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_passphrase_context_close_commit(
-    close: VaultNativeToken,
-) -> VaultNativeStatus {
+pub fn vault_passphrase_context_close_commit(close: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
         return VaultNativeStatus::Internal;

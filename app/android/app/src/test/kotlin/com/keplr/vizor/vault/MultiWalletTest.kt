@@ -336,34 +336,4 @@ class MultiWalletTest {
         }
     }
 
-    @Test
-    fun lifecycleLockAdmissionCoalescesAndAStaleDrainCannotReleaseNewWork() {
-        val admission = WalletLockAdmission()
-        val first = checkNotNull(admission.begin())
-        assertNull(admission.begin())
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        admission.complete(first, true)
-        admission.admit { Unit }
-
-        val second = checkNotNull(admission.begin())
-        admission.complete(first, true)
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        admission.complete(second, false)
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        val retry = checkNotNull(admission.begin())
-        assertSame(second, retry)
-        admission.complete(retry, true)
-        admission.admit { Unit }
-        admission.admit { Unit }
-
-        val abandoned = checkNotNull(admission.begin())
-        assertTrue(admission.abandon(abandoned))
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        val recreatedActivityRetry = checkNotNull(admission.begin())
-        assertNotSame(abandoned, recreatedActivityRetry)
-        assertFalse(admission.complete(abandoned, true))
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        assertTrue(admission.complete(recreatedActivityRetry, true))
-        admission.admit { Unit }
-    }
 }

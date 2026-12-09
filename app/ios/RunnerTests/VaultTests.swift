@@ -486,6 +486,33 @@ private final class RemovalKeychain: IOSVaultKeychain {
   }
 }
 
+/// Isolates scripted terminal close failures from Rust's process-sticky fault.
+/// Ordinary integration cases below still invoke the real shared Rust owner.
+private final class ScriptedCloseTransitions {
+  private let lock = NSLock()
+  private let closeStatus: UInt32
+  private var pending = false
+  private var faulted = false
+  init(status: UInt32) { closeStatus = status }
+  func call(_ command: UInt32, _ nowMs: UInt64, _ ticket: UInt64) -> VaultSessionTransitionResult {
+    lock.lock(); defer { lock.unlock() }
+    var status: UInt32 = 0, resultTicket: UInt64 = 0
+    switch command {
+    case 6: pending = true; resultTicket = 71
+    case 7:
+      status = ticket == 71 ? closeStatus : 15
+      pending = status == 4
+      resultTicket = ticket
+    case 8: break
+    case 11: pending = false; faulted = true; status = 9
+    default: status = 1
+    }
+    return VaultSessionTransitionResult(status: status,
+      flags: (pending ? 8 : 0) | (faulted ? 32 : 0), ticket: resultTicket,
+      revision: 1, generation: 1, wallet_epoch: 1, changed: 1, reserved: 0)
+  }
+}
+
 private final class FaultVaultSessions: IOSVaultNativeSessions {
   var abortStatus: UInt32?
   var resetSucceeds = true
@@ -531,8 +558,9 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var passphraseCancels = 0
   var passphraseCancelOverride: ((VaultNativeToken) -> UInt32)?
   var passphraseCloseBegins = 0
-  var passphraseCloseCommits = 0
-  var passphraseCloseCommitOverride: ((VaultNativeToken) -> UInt32)?
+  var passphraseCloseSteps = 0
+  var passphraseCloseStepOverride: ((UInt64, UInt64) -> VaultSessionTransitionResult)?
+  var sessionTransitionOverride: IOSSessionTransitions.Report?
   var passphraseStatusOverride: (() -> VaultPassphraseContextStateResult)?
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
     pairingExportBegins.append((kind.rawValue, Data(buffer: intent)))
@@ -598,13 +626,12 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     passphraseCancels += 1
     return passphraseCancelOverride?(context) ?? vault_passphrase_context_cancel(context)
   }
-  func beginPassphraseContextClose() -> VaultPassphraseContextCloseResult {
-    passphraseCloseBegins += 1
-    return vault_passphrase_context_close_begin()
-  }
-  func commitPassphraseContextClose(_ close: VaultNativeToken) -> UInt32 {
-    passphraseCloseCommits += 1
-    return passphraseCloseCommitOverride?(close) ?? vault_passphrase_context_close_commit(close)
+  func sessionTransition(_ command: UInt32, nowMs: UInt64, ticket: UInt64) -> VaultSessionTransitionResult {
+    if command == 6 { passphraseCloseBegins += 1 }
+    if command == 7 { passphraseCloseSteps += 1 }
+    if let sessionTransitionOverride { return sessionTransitionOverride(command, nowMs, ticket) }
+    if command == 7, let passphraseCloseStepOverride { return passphraseCloseStepOverride(ticket, nowMs) }
+    return vault_session_transition(command, nowMs, ticket)
   }
   func passphraseContextStatus() -> VaultPassphraseContextStateResult {
     passphraseStatusOverride?() ?? vault_passphrase_context_status()
@@ -3964,7 +3991,7 @@ final class VaultTests: XCTestCase {
     wait(for: [closed], timeout: 8)
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertGreaterThanOrEqual(sessions.passphraseCloseSteps, 2)
   }
 
   func testConfirmedWalletLockBeforeHiddenCloseDoesNotLatchAStorageFault() throws {
@@ -4016,12 +4043,14 @@ final class VaultTests: XCTestCase {
     wait(for: [opened], timeout: 8)
 
     let entered = expectation(description: "accepted close waits before its real native commit")
-    sessions.passphraseCloseCommitOverride = { token in
-      entered.fulfill()
-      XCTAssertEqual(releaseCommit.wait(timeout: .now() + 8), .success)
-      let status = vault_passphrase_context_close_commit(token)
-      XCTAssertEqual(status, 0)
-      return status
+    sessions.passphraseCloseStepOverride = { ticket, nowMs in
+      if sessions.passphraseCloseSteps == 1 {
+        entered.fulfill()
+        XCTAssertEqual(releaseCommit.wait(timeout: .now() + 8), .success)
+      }
+      let result = vault_session_transition(7, nowMs, ticket)
+      XCTAssertEqual(result.status, 0)
+      return result
     }
     let closed = expectation(description: "close joins the completed device Lock")
     onMain { coordinator.closePassphraseContext { result in
@@ -4060,7 +4089,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testUnconfirmedHiddenCloseFailuresStillLatchStorageFault() throws {
-    for status: UInt32 in [15, 8, 9] {
+    for status: UInt32 in [8, 9] {
       let sessions = FaultVaultSessions()
       let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
       defer {
@@ -4072,7 +4101,8 @@ final class VaultTests: XCTestCase {
       beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
       submitPassphrase(coordinator, first: "public failure fixture", confirmation: "public failure fixture") { _ in }
       wait(for: [opened], timeout: 8)
-      sessions.passphraseCloseCommitOverride = { _ in status }
+      let driver = ScriptedCloseTransitions(status: status)
+      sessions.sessionTransitionOverride = driver.call
       let closed = expectation(description: "unconfirmed close fails closed")
       onMain { coordinator.closePassphraseContext { result in
         XCTAssertEqual(result.failure, .storage)
@@ -4092,6 +4122,93 @@ final class VaultTests: XCTestCase {
       VaultPassphraseContextStateResult(status: 4, kind: 1, generation: 0)
     }
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .unavailable) }
+  }
+
+  func testKnownStaleHiddenCloseCancelsCallerWithoutFaultingCurrentSelection() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let opened = expectation(description: "current hidden selection")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "public stale fixture", confirmation: "public stale fixture") { _ in }
+    wait(for: [opened], timeout: 8)
+    let driver = ScriptedCloseTransitions(status: 15)
+    sessions.sessionTransitionOverride = driver.call
+    let closed = expectation(description: "stale close caller is cancelled")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertEqual(result.failure, .cancelled)
+      closed.fulfill()
+    } }
+    wait(for: [closed], timeout: 8)
+    onMain {
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
+    }
+  }
+
+  func testSessionTransitionAdapterConvertsClockAndRejectsMalformedResults() {
+    let unknownStatuses: [UInt32] = [3, 6, 7, 8, 10, UInt32.max]
+    for malformed in 0..<(4 + unknownStatuses.count) {
+      var commands: [(UInt32, UInt64, UInt64)] = []
+      let transitions = IOSSessionTransitions(report: { command, now, ticket in
+        commands.append((command, now, ticket))
+        var result = VaultSessionTransitionResult(status: 0, flags: 0, ticket: 0,
+          revision: 1, generation: 1, wallet_epoch: 1, changed: 0, reserved: 0)
+        if command == 8 {
+          switch malformed {
+          case 0: result.flags = 64
+          case 1: result.changed = 2
+          case 2: result.reserved = 1
+          case 3: result.ticket = UInt64.max
+          default: result.status = unknownStatuses[malformed - 4]
+          }
+        }
+        return result
+      }, now: { 501.25 })
+      let result = transitions.state()
+      XCTAssertEqual(result.status, 9)
+      XCTAssertNotEqual(result.flags & IOSSessionTransitions.Flag.cleanupFault, 0)
+      XCTAssertEqual(commands.map { $0.0 }, [8, 11])
+      XCTAssertTrue(commands.allSatisfy { $0.1 == 501_250 && $0.2 == 0 })
+    }
+  }
+
+  func testSessionTransitionClaimNeverUsesPendingOrZeroTicketAsAnExecutor() throws {
+    var cleanupFailures = 0
+    var claimStatus: UInt32 = 4
+    let transitions = IOSSessionTransitions(report: { command, _, _ in
+      if command == 11 { cleanupFailures += 1 }
+      return VaultSessionTransitionResult(status: command == 2 ? claimStatus : 0,
+        flags: 1, ticket: 0, revision: 1, generation: 1, wallet_epoch: 1, changed: 0, reserved: 0)
+    })
+    XCTAssertNil(try transitions.claim())
+    XCTAssertEqual(cleanupFailures, 0)
+    claimStatus = 0
+    XCTAssertThrowsError(try transitions.claim())
+    XCTAssertEqual(cleanupFailures, 1)
+    let grants: [IOSSessionTransitions.Command] = [.claim, .closeRequest, .admissionBegin]
+    let exact: [IOSSessionTransitions.Command] = [.step, .closeStep, .receipt]
+    for command in grants + exact {
+      var failures: [UInt64] = []
+      var responseTicket: UInt64 = grants.contains(command) ? 0 : 72
+      let driver = IOSSessionTransitions(report: { event, _, ticket in
+        if event == 11 { failures.append(ticket) }
+        return VaultSessionTransitionResult(status: 0, flags: 0,
+          ticket: event == command.rawValue ? responseTicket : 0,
+          revision: 1, generation: 1, wallet_epoch: 1, changed: 0, reserved: 0)
+      })
+      let requested: UInt64 = exact.contains(command) ? 71 : 0
+      XCTAssertEqual(driver.call(command, ticket: requested).status, 9)
+      XCTAssertEqual(failures, [0])
+      responseTicket = 71
+      XCTAssertEqual(driver.call(command, ticket: requested).status, 0)
+      XCTAssertEqual(failures, [0])
+    }
   }
 
   func testPassphraseGlobalCloseUsesCurrentSelectionAndStalePendingCancelCannotCloseReplacement() throws {
@@ -4132,7 +4249,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.isBusy)
   }
 
-  func testPassphraseCloseKeepsExactTokenAndSelectionUntilPendingClaimsDrain() throws {
+  func testPassphraseCloseKeepsExactOpaqueIdAndSelectionUntilPendingClaimsDrain() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -4147,11 +4264,19 @@ final class VaultTests: XCTestCase {
 
     let terminalAttempt = expectation(description: "close reaches terminal attempt")
     let allowTerminal = DispatchSemaphore(value: 0)
-    sessions.passphraseCloseCommitOverride = { token in
-      if sessions.passphraseCloseCommits < 3 { return 4 }
-      terminalAttempt.fulfill()
-      _ = allowTerminal.wait(timeout: .now() + 8)
-      return vault_passphrase_context_close_commit(token)
+    var closeIDs: [UInt64] = []
+    sessions.passphraseCloseStepOverride = { ticket, nowMs in
+      closeIDs.append(ticket)
+      if sessions.passphraseCloseSteps < 3 {
+        var result = vault_session_transition(8, nowMs, 0)
+        result.status = 4; result.ticket = ticket
+        return result
+      }
+      if sessions.passphraseCloseSteps == 3 {
+        terminalAttempt.fulfill()
+        _ = allowTerminal.wait(timeout: .now() + 8)
+      }
+      return vault_session_transition(7, nowMs, ticket)
     }
     let closed = expectation(description: "close publishes only after terminal result")
     var callbacks = 0
@@ -4166,12 +4291,14 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(callbacks, 0)
     XCTAssertTrue(coordinator.isBusy)
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 3)
+    XCTAssertEqual(sessions.passphraseCloseSteps, 3)
     allowTerminal.signal()
     wait(for: [closed], timeout: 8)
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
     XCTAssertEqual(callbacks, 1)
     XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(Set(closeIDs).count, 1)
+    XCTAssertTrue(closeIDs.allSatisfy { $0 != 0 })
   }
 
   func testPassphraseMismatchNeverReadsCustodyAndExactCancelDrainsToken() throws {
@@ -4598,7 +4725,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [closed], timeout: 8)
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertGreaterThanOrEqual(sessions.passphraseCloseSteps, 2)
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
   }
 
@@ -4620,7 +4747,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
       XCTAssertEqual(sessions.passphraseCloseBegins, 0)
-      XCTAssertEqual(sessions.passphraseCloseCommits, 0)
+      XCTAssertEqual(sessions.passphraseCloseSteps, 0)
     }
     let closed = expectation(description: "actual background closes the selected context")
     onMain {
@@ -4636,7 +4763,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [closed], timeout: 8)
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertGreaterThanOrEqual(sessions.passphraseCloseSteps, 2)
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
@@ -4660,7 +4787,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didEnterBackground(allowIdleReset: false)
       func observe() {
-        if sessions.passphraseCloseCommits > 0, !coordinator.isBusy {
+        if sessions.passphraseCloseSteps > 0, !coordinator.isBusy {
           closed.fulfill()
           return
         }
@@ -4672,7 +4799,7 @@ final class VaultTests: XCTestCase {
     sessions.passphraseStatusOverride = nil
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertGreaterThanOrEqual(sessions.passphraseCloseSteps, 2)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -7539,7 +7666,6 @@ final class VaultTests: XCTestCase {
           bridge.testMultiWalletBackgroundLock = {
             started.fulfill()
             guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
-            try store.lock()
           }
           bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
           available = false
@@ -7663,7 +7789,6 @@ final class VaultTests: XCTestCase {
       bridge.testMultiWalletBackgroundLock = {
         started.fulfill()
         guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
-        try store.lock()
       }
       bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
       bridge.willResignActive(); bridge.resetSensitiveState()
@@ -11092,6 +11217,14 @@ final class VaultTests: XCTestCase {
 
   func testCompletedInactiveCleanupIsNotRepeatedByBackgroundOrDuplicateCallbacks() throws {
     let sessions = FaultVaultSessions()
+    let closeWorkersFinished = DispatchSemaphore(value: 0)
+    sessions.sessionTransitionOverride = { command, nowMs, ticket in
+      let result = vault_session_transition(command, nowMs, ticket)
+      if command == 7, result.status == 0, !Thread.isMainThread {
+        closeWorkersFinished.signal()
+      }
+      return result
+    }
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(
       sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -11108,8 +11241,16 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(sessions.resets, 1)
       coordinator.didBecomeActive()
       coordinator.didEnterBackground()
-      XCTAssertEqual(sessions.resets, 2)
+      // Keep main delivery queued until both real Rust close workers finish.
+      // Cleanup must still retain those callbacks after Rust drops its fence.
+      for _ in 0..<2 {
+        XCTAssertEqual(closeWorkersFinished.wait(timeout: .now() + 8), .success)
+      }
+      XCTAssertEqual(coordinator.sessionTransitions.state().flags & IOSSessionTransitions.Flag.closePending, 0)
+      XCTAssertTrue(coordinator.isBusy)
     }
+    awaitCleanup(coordinator)
+    onMain { XCTAssertEqual(sessions.resets, 2) }
   }
 
   func testBackgroundErasesDeliveredViewingKeyHandleWithoutSecondCompletion() throws {

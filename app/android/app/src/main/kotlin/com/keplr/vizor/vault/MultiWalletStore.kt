@@ -115,13 +115,13 @@ internal class AndroidMultiWalletStore(
     private val native: VaultNativeAccess = DirectVaultNativeAccess,
     private val wallet: WalletNativeClient = WalletNative,
     private val clock: () -> ByteArray = { wallet.clock(context) },
-    private val lockAdmission: WalletLockAdmission = AndroidWalletLockAdmission.process,
+    private val selectionAdmission: SessionSelection = AndroidSessionSelection.process,
     private val retireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {
         AndroidVaultBiometrics.disable(context, it.walletId)
     },
 ) : VaultProtectedStore {
     private fun acquireUse(): AndroidVaultStorageGate.Use =
-        lockAdmission.admit { owner.acquireUse() }
+        selectionAdmission.admit({ owner.acquireUse() }, { it.close() })
 
     private fun selectedSession(): ByteArray = wallet.call(15).use { reply ->
         if (reply.outcome != 0 || reply.extra.size != 8 ||

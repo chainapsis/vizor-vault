@@ -108,6 +108,48 @@ uint32_t vault_work_fault(uint32_t kind);
 uint32_t vault_work_faults(void);
 uint32_t vault_work_pending(void);
 
+/* Shared session transition commands. A ticket is an exact process-local
+ * executor/close/admission id, never a display or custody authorization.
+ * now_ms is sleep-inclusive monotonic time. Commands 2/6/9 grant a nonzero id;
+ * successful 3/7/12 replies echo the exact input id. Control metadata remains
+ * available on errors; it is not a private payload. Command 11 accepts zero
+ * for an unattributed cleanup/transport failure. Lock expiry keeps a retryable
+ * fence, while unknown cleanup failure is sticky. */
+enum {
+  VAULT_SESSION_LOCK_FENCE = 1,
+  VAULT_SESSION_LOCK_CLAIM = 2,
+  VAULT_SESSION_LOCK_STEP = 3,
+  VAULT_SESSION_LOCK_ABANDON = 4,
+  VAULT_SESSION_LOCK_FAILED = 5,
+  VAULT_SESSION_CLOSE_REQUEST = 6,
+  VAULT_SESSION_CLOSE_STEP = 7,
+  VAULT_SESSION_STATE = 8,
+  VAULT_SESSION_ADMISSION_BEGIN = 9,
+  VAULT_SESSION_ADMISSION_END = 10,
+  VAULT_SESSION_CLEANUP_FAILED = 11,
+  VAULT_SESSION_LOCK_RECEIPT = 12
+};
+enum {
+  VAULT_SESSION_LOCK_PENDING = 1,
+  VAULT_SESSION_LOCK_IN_FLIGHT = 2,
+  VAULT_SESSION_LOCK_FAILURE = 4,
+  VAULT_SESSION_CLOSE_PENDING = 8,
+  VAULT_SESSION_SWITCH_PENDING = 16,
+  VAULT_SESSION_CLEANUP_FAULT = 32
+};
+typedef struct VaultSessionTransitionResult {
+  uint32_t status;
+  uint32_t flags;
+  uint64_t ticket;
+  uint64_t revision;
+  uint64_t generation;
+  uint64_t wallet_epoch;
+  uint32_t changed;
+  uint32_t reserved;
+} VaultSessionTransitionResult;
+VaultSessionTransitionResult vault_session_transition(uint32_t event,
+    uint64_t now_ms, uint64_t ticket);
+
 
 typedef struct VaultQrLifetimeLeaseResult {
   uint32_t status;
@@ -416,10 +458,6 @@ typedef struct VaultPassphraseContextBeginResult {
   uint32_t status;
   VaultNativeToken context;
 } VaultPassphraseContextBeginResult;
-typedef struct VaultPassphraseContextCloseResult {
-  uint32_t status;
-  VaultNativeToken close;
-} VaultPassphraseContextCloseResult;
 typedef struct VaultPassphraseContextStateResult {
   uint32_t status;
   uint32_t kind; /* 0 unavailable, 1 base, 2 passphrase-derived */
@@ -433,13 +471,9 @@ uint32_t vault_custody_passphrase_context_prepare(VaultNativeToken context,
     const uint8_t *payload, size_t len);
 uint32_t vault_passphrase_context_commit(VaultNativeToken context);
 /* Cancel only a pending open; preserve any current base-wallet request.
- * Close is global lock/background cleanup: revoke the selected hidden context
- * (or pending open), cancel the current request, then drain authorization and
- * viewing claims before close_commit reports success. */
+ * Selected hidden-context closure uses vault_session_transition. */
 uint32_t vault_passphrase_context_cancel(VaultNativeToken context);
 VaultPassphraseContextStateResult vault_passphrase_context_status(void);
-VaultPassphraseContextCloseResult vault_passphrase_context_close_begin(void);
-uint32_t vault_passphrase_context_close_commit(VaultNativeToken close);
 /* Bounded address recognition and selected-context verification. Recognition
  * accepts at most 4096 bytes and is network-independent. Verification retains
  * at most 512 exact printable ASCII bytes and uses the installed paired viewing

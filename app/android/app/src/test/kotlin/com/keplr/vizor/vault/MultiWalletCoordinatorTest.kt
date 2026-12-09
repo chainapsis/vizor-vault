@@ -60,8 +60,9 @@ class MultiWalletCoordinatorTest {
         private val sessions = Proxy.newProxyInstance(
             VaultNativeSessions::class.java.classLoader,
             arrayOf(VaultNativeSessions::class.java),
-        ) { _, method, _ ->
-            if (method.name == "reset") true else error("No signing session command expected")
+        ) { _, method, arguments ->
+            if (method.name == "sessionTransition") testSessionReply(arguments)
+            else if (method.name == "reset") true else error("No signing session command expected")
         } as VaultNativeSessions
         private val native = Proxy.newProxyInstance(
             VaultNativeAccess::class.java.classLoader,

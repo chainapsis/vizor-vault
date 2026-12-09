@@ -32,7 +32,7 @@ class MainActivityNetworkChannelTest {
     }
 
     private fun dispatch(method: String, arguments: Any?, reply: Reply): Boolean {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         return ReflectionHelpers.callInstanceMethod(activity, "handleNetworkChannelCall",
             ClassParameter.from(MethodCall::class.java, MethodCall(method, arguments)),
             ClassParameter.from(MethodChannel.Result::class.java, reply))

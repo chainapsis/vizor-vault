@@ -95,11 +95,11 @@ internal class AndroidAutoLockOwner(
 internal object AndroidAutoLock {
     @Volatile private var owner: AndroidAutoLockOwner? = null
 
-    @Synchronized fun process(context: Context): AndroidAutoLockOwner = owner ?: run {
+    @Synchronized fun process(context: Context, fence: () -> Unit = AndroidSessionSelection.process::fence): AndroidAutoLockOwner = owner ?: run {
         val app = context.applicationContext
         val store = AndroidVaultPresentationStore(VaultNamespace.directory(app.noBackupFilesDir.toPath(), "vault-presentation-v1"))
         AndroidAutoLockOwner({ read(store) }, { deviceSafe(app) }, SystemVaultScheduler(),
-            AndroidWalletLockAdmission.process::fence, this::rust).also { owner = it }
+            fence, this::rust).also { owner = it }
     }
 
     fun checkBeforeAdmission(): Boolean = owner?.checkBeforeAdmission() ?: true

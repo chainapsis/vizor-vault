@@ -216,15 +216,66 @@ pub(crate) fn other_workers_pending_for_switch() -> bool {
 }
 
 pub(crate) fn invalidate_pending() {
-    if let Ok(mut gate) = gate() {
+    if let Ok(mut gate) = transition_gate() {
+        let retired = gate.invalidate_pending();
+        drop(gate);
+        drop(retired);
+    }
+}
+
+/// Session transitions acquire this gate before Viewing and Session. No guard
+/// survives payload destruction or a scheduled drain poll.
+pub(crate) struct WalletTransitionGate(std::sync::MutexGuard<'static, Gate>);
+
+pub(crate) struct RetiredWalletAdmissions {
+    entry: Option<([u8; 32], Entry)>,
+    change: Option<([u8; 32], Authorization)>,
+    addition: Option<([u8; 32], AdditionAuthorization)>,
+    read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
+}
+
+impl WalletTransitionGate {
+    pub(crate) fn invalidate_pending(&mut self) -> RetiredWalletAdmissions {
+        let gate = &mut self.0;
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
-        gate.entry = None;
         gate.entry_deadline = None;
-        gate.change = None;
-        gate.addition = None;
-        gate.read = None;
+        // These capabilities are retired rather than transferred. Erase the
+        // original slot before moving the owned authorization out for drop.
+        if let Some((token, _)) = gate.entry.as_mut() {
+            token.zeroize();
+        }
+        if let Some((token, _)) = gate.change.as_mut() {
+            token.zeroize();
+        }
+        if let Some((token, _)) = gate.addition.as_mut() {
+            token.zeroize();
+        }
+        if let Some((token, _)) = gate.read.as_mut() {
+            token.zeroize();
+        }
+        RetiredWalletAdmissions {
+            entry: gate.entry.take(),
+            change: gate.change.take(),
+            addition: gate.addition.take(),
+            read: gate.read.take(),
+        }
     }
+}
+
+impl Drop for RetiredWalletAdmissions {
+    fn drop(&mut self) {
+        drop(self.entry.take());
+        let _ = self.change.take();
+        drop(self.addition.take());
+        drop(self.read.take());
+    }
+}
+
+pub(crate) fn transition_gate() -> Result<WalletTransitionGate, VaultNativeStatus> {
+    gate()
+        .map(WalletTransitionGate)
+        .map_err(|_| VaultNativeStatus::Internal)
 }
 
 fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
