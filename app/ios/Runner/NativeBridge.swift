@@ -4257,7 +4257,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         return self.multiWalletMutationEpoch == mutation && self.credentialBackgroundEpoch == backgroundEpoch
       }
       do {
-        guard current(), try multiWallet.selectedPresentation().session == expectedSession else {
+        guard current(), try multiWallet.selectionSession() == expectedSession else {
           throw IOSVaultFailure.cancelled
         }
       } catch {

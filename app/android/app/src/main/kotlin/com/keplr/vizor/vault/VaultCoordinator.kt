@@ -1118,8 +1118,14 @@ internal class AndroidVaultCoordinator(
     fun closePassphraseContext(deadline: Long, completion: (Result<Boolean>) -> Unit) {
         scheduler.requireMain()
         val now = scheduler.now()
-        if (deadline <= now || deadline - now > 120_000 || passphraseClosePending) {
+        if (deadline <= now || deadline - now > 120_000) {
             completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
+            return
+        }
+        if (passphraseClosePending) {
+            // Only the existing token's terminal receipt can confirm this close.
+            // Joining must not replace its worker or extend its frozen deadline.
+            passphraseCloseWaiters.add(completion)
             return
         }
         val begun = try {

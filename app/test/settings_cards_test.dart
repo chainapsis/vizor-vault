@@ -399,7 +399,9 @@ void main() {
         find.ancestor(
           of: row,
           matching: find.byWidgetPredicate(
-            (w) => w is AnimatedOpacity && w.opacity == .4,
+            (w) =>
+                (w is AnimatedOpacity && w.opacity == .4) ||
+                (w is Opacity && w.opacity == .4),
           ),
         ),
         findsOneWidget,

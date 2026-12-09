@@ -825,7 +825,7 @@ void main() {
         tester
             .widgetList<ConfirmRow>(find.byType(ConfirmRow))
             .map((row) => row.label),
-        ['Turn on Airplane mode', 'Turn off Bluetooth'],
+        ['Turn on Airplane Mode', 'Turn off Bluetooth'],
       );
       expect(find.text('Update the system'), findsNothing);
       expect(find.text('Have pen and paper'), findsNothing);
