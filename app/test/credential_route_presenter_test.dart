@@ -14,7 +14,6 @@ import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
-import 'package:vizor_vault/core/design/motion/reveal.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
@@ -203,15 +202,18 @@ void main() {
         final entry = find
             .ancestor(
               of: find.byType(CredentialRouteForm),
-              matching: find.byType(Reveal),
+              matching: find.byType(FadeTransition),
             )
             .first;
-        final opacity = find
-            .descendant(of: entry, matching: find.byType(Opacity))
-            .first;
-        expect(tester.widget<Opacity>(opacity).opacity, lessThan(1));
+        expect(
+          tester.widget<FadeTransition>(entry).opacity.value,
+          reduced ? 1 : lessThan(1),
+        );
         await tester.pump(const Duration(milliseconds: 100));
-        expect(tester.widget<Opacity>(opacity).opacity, greaterThan(0));
+        expect(
+          tester.widget<FadeTransition>(entry).opacity.value,
+          greaterThan(0),
+        );
         await tester.pump(const Duration(seconds: 1));
         final field = tester.widget<VaultSecretTextField>(
           find.byType(VaultSecretTextField),
@@ -237,7 +239,11 @@ void main() {
               )
               .first,
         );
-        expect(exit.opacity.value, reduced ? 1 : lessThan(1));
+        expect(exit.opacity.value, 1);
+        expect(
+          find.byType(CredentialMethodShape),
+          reduced ? findsNothing : findsOneWidget,
+        );
         await tester.pumpAndSettle();
         expect(find.text('Underlying private route'), findsOneWidget);
       },

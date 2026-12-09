@@ -284,10 +284,9 @@ void main() {
             expect(find.byType(VaultSecretTextField), findsNothing);
             expect(find.text('Public9!'), findsNothing);
             expect(find.text('••••••••'), findsOneWidget);
-            expect(
-              tester.widget<VaultButton>(find.byType(VaultButton)).icon,
-              isNotNull,
-            );
+            final submit = tester.widget<VaultButton>(find.byType(VaultButton));
+            expect(submit.label, 'Unlocking…');
+            expect(submit.onPressed, isNull);
             controller.clearForPrivacy();
             await paint(tester);
             expect(find.text('••••••••'), findsNothing);
