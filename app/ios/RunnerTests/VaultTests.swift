@@ -870,9 +870,10 @@ final class IOSTestPrivateWork: IOSPrivateWork {
   private var last: UInt64 = 0
   private(set) var pending: Set<UInt64> = []
   var failEnd = false
+  var refuseBegin = false
   private(set) var faulted = false
   func begin() -> UInt64? {
-    guard !faulted else { return nil }
+    guard !faulted, !refuseBegin else { return nil }
     last += 1; pending.insert(last); return last
   }
   func end(_ ticket: UInt64) { if pending.remove(ticket) == nil || failEnd { faulted = true } }
@@ -5497,6 +5498,42 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(work.pending.isEmpty)
     XCTAssertTrue(current.hasCleanupFault)
     XCTAssertTrue(coordinator.storageGate.hasCleanupFault)
+  }
+
+  func testUnifiedAddressRegistrationOrBindingRefusalCancelsExactLeaseWithoutRetainedWork() throws {
+    for (refuse, cancelled) in [(true, UInt32(0)), (true, 9), (false, 0), (false, 9)] {
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+      let work = IOSTestPrivateWork(); work.refuseBegin = refuse
+      let root = try coordinator.storageGate.reserveOwner()
+      defer { root.close() }
+      var token = VaultNativeToken()
+      withUnsafeMutableBytes(of: &token) { $0.initializeMemory(as: UInt8.self, repeating: 0x42) }
+      let frame = IOSUnifiedFrozenFrame(Array((receiveCases()[1]["address"] as! String).utf8))
+      defer { frame.close() }
+      var cancellations = 0, bindings = 0
+      let owner = IOSVaultAddressScan(coordinator: coordinator, now: { 0 }, foreground: { true },
+        cameraOccupied: { false }, beginNative: { XCTFail("Adoption never starts a fresh lease"); return VaultQrLifetimeLeaseResult() },
+        registerCamera: { _ in XCTFail("Refused registration cannot admit a camera"); return false }, clearCamera: { _ in },
+        cancelNative: { observed in
+          XCTAssertEqual(withUnsafeBytes(of: observed) { Array($0) }, [UInt8](repeating: 0x42, count: 32))
+          cancellations += 1; return cancelled
+        }, revoke: { _ in }, work: work)
+      let admission = IOSCameraAdmission(token: 1, viewId: 1, handle: String(repeating: "1", count: 64), generation: 1, purpose: .unified)
+      let stopped = IOSUnifiedCaptureStop(handle: admission.handle, admission: admission)
+      onMain {
+        let result = owner.adoptUnified(id: "address",
+          native: VaultQrLifetimeLeaseResult(status: 0, lease: token, lifetime_kind: IOSQrLifetime.untimedTag, remaining_ms: 0),
+          originalLifetime: .untimed, storageOwner: root, candidate: frame, stopped: stopped, network: .selected,
+          bindCapture: { _ in bindings += 1; return false })
+        XCTAssertEqual(result.failure, cancelled == 0 ? (refuse ? .busy : .cancelled) : .storage)
+      }
+      XCTAssertEqual(cancellations, 1)
+      XCTAssertEqual(bindings, refuse ? 0 : 1)
+      XCTAssertFalse(owner.hasOwner)
+      XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertEqual(work.faulted, cancelled != 0)
+      XCTAssertEqual(coordinator.storageGate.hasCleanupFault, cancelled != 0)
+    }
   }
 
   func testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication() {

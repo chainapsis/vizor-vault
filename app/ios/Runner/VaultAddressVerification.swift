@@ -319,18 +319,31 @@ final class IOSVaultAddressScan {
       $0.map { String(format: "%02x", $0) }.joined()
     }
     guard !hasCleanupFault, !hasOwner, !coordinator.isBusy,
-          storageOwner.isCurrent, foreground(), alias != stopped.handle,
-          stopped.claim(selectedHandle: alias), bindCapture(alias) else {
+          storageOwner.isCurrent, foreground(), alias != stopped.handle else {
       if !cancelled(native.lease) { latch(storageOwner) }
       return .failure(work.faulted ? .storage : .cancelled)
     }
+    guard let ticket = work.begin() else {
+      if !cancelled(native.lease) { latch(storageOwner) }
+      return .failure(work.faulted ? .storage : .busy)
+    }
+    guard stopped.claim(selectedHandle: alias), bindCapture(alias) else {
+      if !cancelled(native.lease) { latch(storageOwner) }
+      work.end(ticket)
+      if work.faulted { storageOwner.block() }
+      return .failure(work.faulted ? .storage : .cancelled)
+    }
     let current = Operation(
-      id: id, lifetime: lifetime, storageOwner: storageOwner, network: network, ticket: work.begin())
+      id: id, lifetime: lifetime, storageOwner: storageOwner, network: network, ticket: ticket)
     current.handle = native.lease
     current.hex = alias
     current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
     current.phase = .candidate
     operation = current
+    if let failure = activeFailure(current) {
+      retire(current, reason: failure)
+      return .failure(failure)
+    }
     return .success([
       "version": 1, "id": id, "handle": alias, "lifetime": channelLifetime,
     ])
