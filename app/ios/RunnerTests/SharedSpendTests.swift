@@ -1675,7 +1675,7 @@ final class SharedSpendTests: XCTestCase {
         frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
         concealRequest: { _ in 0 }, terminalCancel: { _ in nativeTerminations += 1; return 0 },
         clearCamera: { _ in }, makeAlias: { alias += 1; return String(repeating: String(alias), count: 64) }, event: { _ in })
-      let bridge = VaultTests.signingBridgeFixture(rounds)
+      let bridge = VaultTests.signingBridgeFixture(rounds, ownerID: id)
       nativeBridge = bridge
       let peer = NativeBridgeTestMessenger()
       peer.configure(bridge, presenter: host); bridge.didBecomeActive()

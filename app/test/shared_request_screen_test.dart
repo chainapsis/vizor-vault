@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
@@ -441,6 +442,7 @@ final class _ScreenRig {
     mockCredentialMethods(messenger, _channel, _handleCall);
     controller = SharedRequestController(
       PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       ),
       waitForHiddenFrame: () async {

@@ -1,6 +1,9 @@
+export '../../../core/wallet/wallet_context.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
+import '../../../core/wallet/wallet_context.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/secret_channel_exchange.dart';
@@ -10,13 +13,11 @@ import 'extra_word_contract.dart';
 
 enum PassphraseOutcome { opened, cancelled }
 
-enum WalletContextKind { unavailable, base, passphrase }
-
 abstract interface class PassphraseClient {
   Future<PassphraseOutcome> launch(String id);
   Future<void> cancel(String id);
   Future<void> close(String id);
-  Future<WalletContextKind> context();
+  Future<WalletContextIdentity> context();
 }
 
 /// Flutter owns transient extra-word input and adopts one-use capabilities.
@@ -225,25 +226,20 @@ final class PlatformPassphraseClient
   Future<void> close(String id) => _retire('closePassphraseWallet', id);
 
   @override
-  Future<WalletContextKind> context() async {
+  Future<WalletContextIdentity> context() async {
     try {
       final value = await _channel.invokeMapMethod<String, dynamic>(
         'passphraseWalletStatus',
         const {'version': 1},
       );
       if (value == null ||
-          value.length != 2 ||
-          !value.keys.every(const {'version', 'kind'}.contains) ||
+          value.length != 3 ||
+          !value.keys.every(const {'version', 'kind', 'generation'}.contains) ||
           value['version'] is! int ||
           value['version'] != 1) {
         throw const NativeFailure('invalid_passphrase_result');
       }
-      return switch (value['kind']) {
-        'base' => WalletContextKind.base,
-        'passphrase' => WalletContextKind.passphrase,
-        'unavailable' => WalletContextKind.unavailable,
-        _ => throw const NativeFailure('invalid_passphrase_result'),
-      };
+      return WalletContextIdentity.parse({...value}..remove('version'));
     } on NativeFailure {
       rethrow;
     } catch (_) {

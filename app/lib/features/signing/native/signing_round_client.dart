@@ -1,3 +1,4 @@
+import '../../../core/wallet/wallet_context.dart';
 import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/credential_operation_start.dart';
@@ -357,11 +358,14 @@ abstract interface class SigningRoundClient {
 }
 
 final class PlatformSigningRoundClient implements SigningRoundClient {
-  PlatformSigningRoundClient({this.credentialOperations})
-    : _privacy = PlatformPrivacyEventClient.instance,
-      _channel = PlatformCapabilityClient.channel;
+  PlatformSigningRoundClient({
+    this.credentialOperations,
+    required this.selectedContext,
+  }) : _privacy = PlatformPrivacyEventClient.instance,
+       _channel = PlatformCapabilityClient.channel;
 
   final CredentialOperationRunner? credentialOperations;
+  final WalletContextIdentity? Function() selectedContext;
   final PlatformPrivacyEventClient _privacy;
   final MethodChannel _channel;
   String? _roundScanId;
@@ -483,21 +487,28 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
     if (binding is! SharedRoundBinding) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
+    final context = WalletContextCall(selectedContext);
     try {
       final receipt = await runCredentialOperation(
         credentialOperations,
         CredentialFlow.signing,
         'finishSharedSpend',
-        {'version': 1, 'id': id, ...binding.toChannelValue()},
+        context.arguments({
+          'version': 1,
+          'id': id,
+          ...binding.toChannelValue(),
+        }),
         checkPurposeFailure: (value) {
-          if (value is Map) _throwMethodError(value, id);
+          if (value is Map && value['kind'] == 'sharedSpend') {
+            _throwMethodError(context.unwrap(value), id);
+          }
         },
       );
       if (receipt.outcome == CredentialOutcome.cancelled &&
           receipt.value == null) {
         throw const NativeFailure('cancelled');
       }
-      final value = credentialPurposeValue(receipt);
+      final value = context.unwrap(credentialPurposeValue(receipt));
       _throwMethodError(value, id);
       try {
         return _response(id, value, signingRound: true);
@@ -707,10 +718,20 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
     Map<String, dynamic> arguments,
   ) async {
     try {
-      return await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      final context =
+          const {
+            'startSigningScan',
+            'acknowledgeSigningScanHidden',
+            'sharedSpendResponseFrame',
+            'redisplaySharedSpendResponse',
+          }.contains(method)
+          ? WalletContextCall(selectedContext)
+          : null;
+      final value = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         method,
-        arguments,
+        context?.arguments(arguments) ?? arguments,
       );
+      return context?.unwrap(value) ?? value;
     } on PlatformException catch (failure) {
       throw _platformFailure(failure);
     } catch (failure) {

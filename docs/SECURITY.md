@@ -975,6 +975,15 @@ exact native token until all pending workers and claims drain; an expired open
 status alone is not cleanup proof. The same hidden identity spans authorized
 network switches.
 
+Wallet-data channel reads bind the displayed base/hidden kind to the native
+process-local viewing generation. Native checks that identity before admission
+and again before returning data, and retains it across an operation's follow-up
+reads. Flutter accepts the reply only for the same currently displayed identity.
+This observation is not an authorization token and is never persisted or added
+to QR wire data. A temporary Android pause retires pending work and private
+presentation while retaining the selected hidden identity until actual stop or
+Lock, matching the iOS inactive/background distinction.
+
 Recovery is paper backup only. Exclude seed QR, clipboard, share sheet, cloud
 backup, device transfer and automatic digital backup. Recover invalid or missing
 custody on a newly prepared offline signer; never suggest deletion or reinstall

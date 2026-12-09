@@ -170,7 +170,7 @@ internal interface VaultNativeSessions {
     fun cancelPassphrase(token: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun beginPassphraseClose(): ByteArray = ByteBuffer.allocate(36).putInt(15).array()
     fun commitPassphraseClose(token: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun passphraseStatus(): ByteArray = ByteBuffer.allocate(8).putInt(14).putInt(0).array()
+    fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(14).putInt(0).putLong(0).array()
     fun abortDraft(token: ByteArray): Int
     fun cancelHandle(handle: ByteArray): Int
     fun reset(): Boolean
@@ -261,25 +261,6 @@ internal fun consumeQrLifetimeLeasePacket(packet: ByteArray, now: Long): Android
             throw VaultFailure(VaultFailureCode.NATIVE)
         }
         return AndroidQrLifetimeLease(lease, lifetime)
-    } finally { packet.fill(0) }
-}
-
-internal fun consumePassphraseStatusPacket(packet: ByteArray): AndroidPassphraseContextKind {
-    try {
-        if (packet.size != 8) throw VaultFailure(VaultFailureCode.NATIVE)
-        val source = ByteBuffer.wrap(packet)
-        val status = source.int
-        val kind = source.int
-        if (status != 0) {
-            if (status == 4 && kind in 0..1) return AndroidPassphraseContextKind.UNAVAILABLE
-            if (kind != 0) throw VaultFailure(VaultFailureCode.NATIVE)
-            return AndroidPassphraseContextKind.UNAVAILABLE
-        }
-        return when (kind) {
-            1 -> AndroidPassphraseContextKind.BASE
-            2 -> AndroidPassphraseContextKind.PASSPHRASE
-            else -> throw VaultFailure(VaultFailureCode.NATIVE)
-        }
     } finally { packet.fill(0) }
 }
 
@@ -607,7 +588,8 @@ internal class AndroidVaultCoordinator(
     fun pause() {
         scheduler.requireMain()
         lifetime.pause()
-        retireForInactivity()
+        cancelKeyless()
+        cancel()
     }
 
     fun stop() {
@@ -1119,11 +1101,8 @@ internal class AndroidVaultCoordinator(
         }
     }
 
-    fun passphraseContextKind(): AndroidPassphraseContextKind = try {
-        consumePassphraseStatusPacket(sessions.passphraseStatus())
-    } catch (_: Exception) {
-        AndroidPassphraseContextKind.UNAVAILABLE
-    }
+    fun walletContext(): WalletContext? = runCatching { WalletContext.consume(sessions.passphraseStatus()) }.getOrNull()
+    fun passphraseContextKind(): AndroidPassphraseContextKind = walletContext()?.kind ?: AndroidPassphraseContextKind.UNAVAILABLE
 
     fun closePassphraseContext(deadline: Long, completion: (Result<Boolean>) -> Unit) {
         scheduler.requireMain()
