@@ -2369,6 +2369,8 @@ mod nu7_tests;
 #[cfg(test)]
 mod nu8_tests;
 #[cfg(test)]
+mod pq_address_tests;
+#[cfg(test)]
 mod pq_keys_tests;
 #[cfg(test)]
 mod pq_tests;

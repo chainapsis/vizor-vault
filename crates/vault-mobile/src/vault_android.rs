@@ -1312,6 +1312,27 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultNetworkStatu
     .unwrap_or(VaultNativeStatus::Internal) as jint
 }
 
+/// Status, then on success the Quantum-Safe receive address display JSON. The
+/// protected record stays in its direct buffer, as for signing.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultPqReceiveAddress<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    authenticated: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match direct_payload(&env, &authenticated) {
+            // SAFETY: The direct buffer remains readable through the call.
+            Ok(payload) => unsafe {
+                vault_custody_pq_receive_address(payload.as_ptr(), payload.len())
+            },
+            Err(status) => VaultNativeFinishResult::failure(status),
+        };
+        buffer_packet(&env, result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 fn buffer_packet(env: &JNIEnv<'_>, result: VaultNativeFinishResult) -> jbyteArray {
     let result = NativeBuffer(result);
     let bytes = if result.0.status == VaultNativeStatus::Ok {

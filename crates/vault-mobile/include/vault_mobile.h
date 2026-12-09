@@ -342,6 +342,18 @@ uint32_t vault_custody_validate(const uint8_t *input, size_t len);
 /* Validate canonical custody before native-selected network derivation:
  * 0 valid, 1 invalid. Grants no request or signing authority. */
 uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
+/* Quantum-Safe receive address of the selected vault: Testnet post-quantum
+ * key 0, derived from the seed on every call. Pass the 80-byte protected record
+ * of a fresh read with purpose 5 and clear it after the call. A hidden vault
+ * derives with its native passphrase context. Refusals, in order: 1 null or
+ * wrong length, 31 setting off, 11 not Testnet, 4 network switch pending,
+ * 14 no selected vault, 1 invalid record, 3 record of another vault or
+ * selection changed before derivation, 8 derivation failed; after derivation,
+ * 15 Lock or selection changed, 31 setting changed. 9 internal, 10 display
+ * limit. Success is UTF-8 JSON {ok, kind "pqReceiveAddress", network
+ * "testnet", address, frame {size, modules}}. Rust stores nothing and writes
+ * no log event. Free the result. */
+VaultNativeFinishResult vault_custody_pq_receive_address(const uint8_t *payload, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.
  * Begin is keyless. Fresh protected retrieval is the platform caller's duty.

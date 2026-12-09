@@ -91,6 +91,23 @@ pub(super) fn receive_address_display(
     address: &str,
     network: NetworkId,
 ) -> Result<Vec<u8>, StableError> {
+    address_display("receiveAddress", address, network)
+}
+
+/// The same presentation for the post-quantum receive address, which has its own
+/// kind so that it is never shown as the Orchard one.
+pub(super) fn pq_receive_address_display(
+    address: &str,
+    network: NetworkId,
+) -> Result<Vec<u8>, StableError> {
+    address_display("pqReceiveAddress", address, network)
+}
+
+fn address_display(
+    kind: &'static str,
+    address: &str,
+    network: NetworkId,
+) -> Result<Vec<u8>, StableError> {
     let qr = QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
         .map_err(|_| StableError::TransportLimit)?;
     let size = qr.width();
@@ -99,7 +116,7 @@ pub(super) fn receive_address_display(
     }
     serialize_json(&ReceiveAddressDisplay {
         ok: true,
-        kind: "receiveAddress",
+        kind,
         network: match network {
             NetworkId::Mainnet => "mainnet",
             NetworkId::Testnet => "testnet",
