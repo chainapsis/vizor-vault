@@ -287,14 +287,11 @@ enum IOSScreenshotRoute: Equatable {
   /// Nothing private is presented and no shield is confirmed: unchanged no-op.
   case ignore
 
-  /// Recovery-word display, backup quiz, restore input, extra-word entry and
-  /// PIN/password entry terminate even with a confirmed shield (defense in
-  /// depth for short, restartable secret surfaces); each of them is also
-  /// private presentation. Without a confirmed shield the pre-shield policy
-  /// applies unchanged.
-  static func decide(shieldConfirmed: Bool, terminatingSurface: Bool,
-                     privatePresentation: Bool) -> IOSScreenshotRoute {
-    if shieldConfirmed { return terminatingSurface ? .terminate : .inform }
+  /// A confirmed shield keeps every flow, including secret surfaces, like
+  /// Vizor Wallet's warning-only seed screens. Without a confirmed shield the
+  /// pre-shield termination policy applies unchanged.
+  static func decide(shieldConfirmed: Bool, privatePresentation: Bool) -> IOSScreenshotRoute {
+    if shieldConfirmed { return .inform }
     return privatePresentation ? .terminate : .ignore
   }
 }

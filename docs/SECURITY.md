@@ -122,15 +122,12 @@ the global cover and revocation above.
 `userDidTakeScreenshotNotification` arrives after the image exists. Native then
 checks the live layer structure, not a remembered status: the current scene
 window must still sit under the secure canvas with secure entry enabled. With a
-confirmed shield:
-
-- Recovery-word display, the backup quiz, restore input, extra-word entry and
-  PIN/password entry or change still terminate (defense in depth for short,
-  restartable secret surfaces).
-- Every other surface, including setup steps, review, response QR, Home,
-  Settings and scans, keeps its flow, owners, deadlines and cover state. Native
-  sends only a value-free `screenshotBlocked {version:1}` event. Flutter shows
-  one informational sheet unless the privacy cover or credential route is up.
+confirmed shield every surface keeps its flow, owners, deadlines and cover
+state, including recovery-word display, the backup quiz, restore input,
+extra-word entry and PIN/password entry or change, as Vizor Wallet's seed
+screens only warn. Native sends only a value-free `screenshotBlocked {version:1}`
+event. Flutter shows one informational sheet; while the privacy cover or the
+credential route is up, the sheet waits until they close.
 
 A pending, failed, disabled or detached shield fails closed to the termination
 that predates it: private presentation is retired and an idle screen is
@@ -384,10 +381,10 @@ draft before awaiting native and keeps constant, inert page paint until the
 existing setup termination exchange settles. The existing app-wide privacy
 cover gates admission. New cover, inactivity, lock, cancellation, expiry or
 owner replacement retires input immediately and joins exact native cleanup.
-An iOS screenshot interrupts restore input even with a confirmed
-[screenshot shield](#ios-screenshot-shield), with screenshot wording that does
-not claim words were captured: native cannot distinguish empty from partial
-Flutter input before submission. Do not add an input-progress
+Unless the [screenshot shield](#ios-screenshot-shield) is confirmed, an iOS
+screenshot interrupts restore input with screenshot wording that does not claim
+words were captured: native cannot distinguish empty from partial Flutter input
+before submission. Do not add an input-progress
 RPC or per-route rendering acknowledgment to make that distinction.
 
 This approach leaves Dart/framework/IME memory residue that cannot be
@@ -1012,8 +1009,8 @@ remain residual risks.
 
 iOS shows a black shield until active safe presentation, rechecks scene/window
 capture before disclosure, hides words/accessibility content before dismissal
-and terminates on unknown/captured state, screenshot notification (even with a
-confirmed [screenshot shield](#ios-screenshot-shield)), inactivity or
+and terminates on unknown/captured state, screenshot notification without a
+confirmed [screenshot shield](#ios-screenshot-shield), inactivity or
 disappearance. Screenshot notification is post-capture. Trusted VoiceOver
 services may read individual words.
 

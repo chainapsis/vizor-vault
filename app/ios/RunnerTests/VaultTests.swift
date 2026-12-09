@@ -2267,7 +2267,7 @@ final class VaultTests: XCTestCase {
   func testQuizTransientInactiveCoverCancelsOpenReadWithFlutterStalled() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "inactiveRead")
   }
-  func testScreenshotKeepsPublicSetupWithConfirmedShieldAndOtherwiseNamesScreenshot() throws {
+  func testScreenshotKeepsSetupAndPINEntryWithConfirmedShieldAndOtherwiseNamesScreenshot() throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
@@ -2294,26 +2294,41 @@ final class VaultTests: XCTestCase {
     var confirmed = true
     var blocked = 0
     var receipt: [String: Any]?
-    let terminated = expectation(description: "Unconfirmed shield retires public setup")
+    let terminated = expectation(description: "Unconfirmed shield retires setup PIN entry")
     onMain {
       sceneDelegate.testNativeBridge = bridge
       sceneDelegate.testScreenshotShieldConfirmed = { confirmed }
+      bridge.screenshotShieldConfirmed = { confirmed }
       bridge.testScreenshotBlocked = { blocked += 1 }
       messenger.call("awaitSetupTermination", arguments: owner) {
         receipt = $0 as? [String: Any]; terminated.fulfill()
       }
       XCTAssertTrue(bridge.hasPrivatePresentation)
-      XCTAssertFalse(bridge.hasScreenshotTerminatingSurface)
       sceneDelegate.testScreenshotTaken()
       XCTAssertEqual(blocked, 1)
     }
     onMain { XCTAssertNil(receipt, "A confirmed shield keeps the public setup step") }
     onMain {
+      messenger.call("continueSetupFlow", arguments: owner.merging([
+        "revision": 1, "method": "pin", "useBiometrics": false
+      ]) { _, new in new }) { _ in }
+    }
+    waitForWalletPIN(in: presenter)
+    onMain {
+      let prompt = bridge.testCredentialPrompt
+      XCTAssertNotNil(prompt)
+      sceneDelegate.testScreenshotTaken()
+      XCTAssertEqual(blocked, 2)
+      XCTAssertTrue(prompt?.isCurrent == true, "A confirmed shield keeps PIN entry")
+      XCTAssertTrue(bridge.testCredentialPrompt === prompt)
+    }
+    onMain { XCTAssertNil(receipt, "A confirmed shield keeps setup during PIN entry") }
+    onMain {
       confirmed = false
       sceneDelegate.testScreenshotTaken()
     }
     wait(for: [terminated], timeout: 8)
-    XCTAssertEqual(blocked, 1)
+    XCTAssertEqual(blocked, 2)
     XCTAssertEqual(receipt?["phase"] as? String, "failed")
     XCTAssertEqual(receipt?["code"] as? String, "vault_screenshot_taken")
   }

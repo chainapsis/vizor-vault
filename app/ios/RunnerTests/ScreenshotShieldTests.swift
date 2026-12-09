@@ -188,21 +188,13 @@ final class ScreenshotShieldTests: XCTestCase {
     XCTAssertFalse(canvasLayer.sublayers?.contains(windowLayer) ?? false)
   }
 
-  func testRouteInformsOnlyForConfirmedShieldOutsideSecretSurfaces() {
+  func testRouteInformsForEveryConfirmedSurfaceAndOtherwiseKeepsTermination() {
     typealias Route = IOSScreenshotRoute
-    for privatePresentation in [false, true] {
-      XCTAssertEqual(Route.decide(shieldConfirmed: true, terminatingSurface: false,
-                                  privatePresentation: privatePresentation), .inform)
-      XCTAssertEqual(Route.decide(shieldConfirmed: true, terminatingSurface: true,
-                                  privatePresentation: privatePresentation), .terminate)
-    }
+    XCTAssertEqual(Route.decide(shieldConfirmed: true, privatePresentation: true), .inform)
+    XCTAssertEqual(Route.decide(shieldConfirmed: true, privatePresentation: false), .inform)
     // Without a confirmed shield the pre-shield policy is unchanged.
-    XCTAssertEqual(Route.decide(shieldConfirmed: false, terminatingSurface: false,
-                                privatePresentation: true), .terminate)
-    XCTAssertEqual(Route.decide(shieldConfirmed: false, terminatingSurface: true,
-                                privatePresentation: true), .terminate)
-    XCTAssertEqual(Route.decide(shieldConfirmed: false, terminatingSurface: false,
-                                privatePresentation: false), .ignore)
+    XCTAssertEqual(Route.decide(shieldConfirmed: false, privatePresentation: true), .terminate)
+    XCTAssertEqual(Route.decide(shieldConfirmed: false, privatePresentation: false), .ignore)
   }
 
   func testSceneInformsWithConfirmedShieldAndIgnoresWithoutOne() {
@@ -211,7 +203,6 @@ final class ScreenshotShieldTests: XCTestCase {
     var blocked = 0
     bridge.testScreenshotBlocked = { blocked += 1 }
     XCTAssertFalse(bridge.hasPrivatePresentation)
-    XCTAssertFalse(bridge.hasScreenshotTerminatingSurface)
     let coverBefore = bridge.requiresPrivacyCover
     let scene = SceneDelegate()
     scene.testNativeBridge = bridge

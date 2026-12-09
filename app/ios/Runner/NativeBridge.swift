@@ -781,14 +781,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var hasRecoveryInput: Bool { recoveryPresenter?.restoreInputActive == true }
-  /// Secret surfaces that a screenshot still terminates with a confirmed
-  /// screenshot shield: recovery-word display, backup quiz, restore input,
-  /// extra-word entry and PIN/password entry or change.
-  var hasScreenshotTerminatingSurface: Bool {
-    hasRecoveryInput || hasDeliveredWordDisplay || hasPhrasePresentation ||
-      credentialOperations.hasPrivateWork || walletPasscodeChange != nil ||
-      extraWordInput?.hasWork == true
-  }
+  /// Bound by the scene; owners with their own screenshot observers consult it
+  /// so a confirmed shield keeps their flow.
+  var screenshotShieldConfirmed: () -> Bool = { false }
   func recoveryInputScreenshotTaken() {
     guard hasRecoveryInput else { return }
     privacyCover.require()
@@ -1278,6 +1273,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     #endif
     let controller = IOSRecoveryOwner(mode: mode, native: native,
       committer: committer,
+      screenshotShielded: { [weak self] in self?.screenshotShieldConfirmed() == true },
       safe: { [weak self, weak presenter] in
         guard let self, let presenter else { return false }
         return root.isCurrent && self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe &&

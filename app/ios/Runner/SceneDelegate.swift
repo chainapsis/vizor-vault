@@ -76,6 +76,7 @@ class SceneDelegate: FlutterSceneDelegate {
       observer.isUserInteractionEnabled = false
       observer.accessibilityElementsHidden = true
       observer.onUnsafe = { [weak self] in self?.screenshotTaken() }
+      nativeBridge.screenshotShieldConfirmed = { [weak self] in self?.screenshotShieldConfirmed == true }
       observer.onCaptureChange = { [weak self, weak observer] in
         guard let self, let observer else { return }
         if !observer.isSafe, self.nativeBridge.hasPrivatePresentation {
@@ -106,12 +107,11 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   /// Screenshot notifications arrive after capture. A confirmed shield keeps
-  /// ordinary flows and informs; secret surfaces and an unconfirmed shield keep
-  /// the existing termination. Recording/mirroring is handled separately.
+  /// every flow and informs; an unconfirmed shield keeps the existing
+  /// termination. Recording/mirroring is handled separately.
   private func screenshotTaken() {
     let bridge = nativeBridge
     switch IOSScreenshotRoute.decide(shieldConfirmed: screenshotShieldConfirmed,
-                                     terminatingSurface: bridge.hasScreenshotTerminatingSurface,
                                      privatePresentation: bridge.hasPrivatePresentation) {
     case .ignore: return
     case .inform: bridge.screenshotBlocked()
