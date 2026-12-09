@@ -73,9 +73,22 @@ void main() {
     expect(
       ConnectionObservation.fromNative({
         ...payload(),
-        'airplaneMode': 'off',
         'usbDebugging': 'on',
         'locationServices': 'unknown',
+      }).homeBlockingCauses,
+      isEmpty,
+    );
+    // Android Airplane Mode off can leave a cellular radio on that release
+    // cannot observe, so it blocks like an enabled radio.
+    expect(
+      ConnectionObservation.fromNative({...payload(), 'airplaneMode': 'off'})
+          .homeBlockingCauses,
+      {ConnectionWarningCause.airplaneModeOff},
+    );
+    expect(
+      ConnectionObservation.fromNative({
+        ...payload(),
+        'airplaneMode': 'unknown',
       }).homeBlockingCauses,
       isEmpty,
     );
