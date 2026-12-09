@@ -878,7 +878,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               gap,
               _Section(
                 label: 'Experimental',
-                footer: 'For small amounts only.',
                 children: [
                   _BoolRow(
                     icon: VaultIcons.experimental,

@@ -2064,7 +2064,6 @@ void main() {
         tester.widget<Semantics>(experimental).properties.label,
         'One-time address signing',
       );
-      expect(find.text('For small amounts only.'), findsOneWidget);
       final remove = vaultControl(VaultSemanticIds.retirementEntry);
       await tester.ensureVisible(remove);
       await tester.pumpAndSettle();
