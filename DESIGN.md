@@ -405,6 +405,12 @@ or authentication callbacks. Do not insert an Opening your wallet page. First My
 entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
+While Quantum-Safe signing is on and the vault is on Testnet, My address shows a
+Shielded | Quantum-Safe switch above the plate. Quantum-Safe closes the shielded
+display, asks for the vault's credential every time, and shows the Testnet
+address of post-quantum key 0 with the linked-payments caution and no rotation.
+A cancelled credential keeps My address open with a button to ask again. The
+two choices stack when either label cannot fit on one line.
 
 After native unlock succeeds, retain the cleared input presentation for at most
 15 seconds while adopting destination data. Expiry uses the existing failure
