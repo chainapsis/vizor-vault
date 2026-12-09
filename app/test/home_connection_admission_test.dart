@@ -287,7 +287,9 @@ void main() {
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
     expect(find.text('This phone is connected to a network'), findsOneWidget);
-    expect(rig.app.homeConnectionBlocked, isFalse);
+    // Airplane Mode off alone still blocks Android Home; a recheck never
+    // grants the Ignore override.
+    expect(rig.app.homeConnectionBlocked, isTrue);
     expect(rig.app.ignoredOfflineRisk, isFalse);
   });
 
