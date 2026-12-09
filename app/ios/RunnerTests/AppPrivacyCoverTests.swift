@@ -338,6 +338,21 @@ final class AppPrivacyCoverTests: XCTestCase {
     XCTAssertEqual(facts, 2); XCTAssertEqual(safety, 1)
   }
 
+  func testRetiredBindingCannotIssueAnotherBindUntilExplicitAttachment() throws {
+    let h = PrivacyHarness(); h.bind()
+    let old = h.owner.fields
+    h.enqueueTransportFailure(2, after: h.current)
+    h.owner.require(republish: true)
+    let requests = h.requests.count
+    h.owner.require(republish: true)
+    h.owner.detach()
+    XCTAssertEqual(try h.ready(old)["status"] as? String, "unsafe")
+    XCTAssertEqual(h.requests.count, requests)
+    XCTAssertTrue(h.owner.requiresCover)
+    h.bind(owner: 2)
+    XCTAssertEqual(h.owner.nativeContext, 2)
+  }
+
   func testMalformedRustResultsNeverInventATupleOrRelease() {
     for malformed in 0..<7 {
       var releases = 0

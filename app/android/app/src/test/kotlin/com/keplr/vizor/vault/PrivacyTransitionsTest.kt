@@ -136,4 +136,19 @@ class PrivacyTransitionsTest {
         assertTrue(gate.held)
         assertNull(gate.current)
     }
+
+    @Test fun retiredWindowCallbacksCannotBindOverTheirSuccessor() {
+        val rust = TestPrivacyDriver()
+        val first = AppPrivacyCoverGate(rust, { false }, {}, {}, {})
+        first.attach()
+        val second = AppPrivacyCoverGate(rust, { false }, {}, {}, {})
+        second.attach()
+        val current = checkNotNull(second.current)
+        first.requireProtection(force = true)
+        first.requireProtection(force = true)
+        first.detach()
+        assertEquals(current, second.current)
+        assertEquals(AppPrivacyReadyStatus.RELEASED,
+            second.ready(current, { true }, { true }, { true }, { false }).status)
+    }
 }

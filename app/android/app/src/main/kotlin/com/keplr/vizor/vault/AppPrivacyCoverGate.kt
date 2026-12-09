@@ -55,15 +55,18 @@ internal class AppPrivacyCoverGate(
     fun bindWindow() { protect(); bind(attached = false, alreadyInstalled = true) }
     fun requireProtection(force: Boolean = false) {
         protect()
-        if (context == 0L) bind(attached = false, alreadyInstalled = true)
+        if (context == 0L) return
         apply(call(PrivacyCommand.PROTECT,
             facts() or if (force) PrivacyCommand.FORCE else 0), alreadyInstalled = true)
     }
     fun detach() {
         protect()
-        apply(call(PrivacyCommand.DETACH, facts()), alreadyInstalled = true)
+        if (context != 0L) apply(call(PrivacyCommand.DETACH, facts()), alreadyInstalled = true)
+        context = 0L
     }
-    fun wordBorrowSettled() = apply(call(PrivacyCommand.WORD_SETTLED, facts()))
+    fun wordBorrowSettled() {
+        if (context != 0L) apply(call(PrivacyCommand.WORD_SETTLED, facts()))
+    }
     fun observeInventory(inventory: PrivacyInventory, selectionRetired: Boolean = false) =
         apply(call(PrivacyCommand.OBSERVE, facts(inventory) or
             if (selectionRetired) PrivacyCommand.SELECTION_RETIRED else 0))
@@ -75,7 +78,7 @@ internal class AppPrivacyCoverGate(
 
     fun ready(tuple: AppPrivacyTuple, engineCurrent: () -> Boolean, osSafe: () -> Boolean,
         nativeSecretSurfacesSafe: () -> Boolean, wordBorrowOpen: () -> Boolean): CredentialOperationReply.Privacy {
-        if (!engineCurrent()) return unsafe()
+        if (!engineCurrent() || context == 0L) return unsafe()
         val captured = context
         fun eligibility(removed: Boolean = false) = facts() or
             (if (engineCurrent() && osSafe()) PrivacyCommand.OS_SAFE else 0) or

@@ -238,6 +238,7 @@ impl PrivacyCover {
                     return Ok((Reply::Snapshot, 0));
                 }
                 if !retired && self.current.state == State::Locked && next == State::Open {
+                    self.release = None;
                     self.current.state = next;
                     Ok((Reply::Snapshot, if self.attached { PUBLISH } else { 0 }))
                 } else {
@@ -246,10 +247,15 @@ impl PrivacyCover {
                 }
             }
             SETTLE => {
-                if self.held || !os_safe || next.guidance() {
+                // An already-active word/quiz scope is not an OS departure.
+                // Its read and surface guards still apply to Ready/Removed.
+                if self.held || facts & OS_SAFE == 0 || next.guidance() {
                     let effects = self.protect(next, retired || next.guidance() && changed, true);
                     Ok((Reply::Snapshot, effects))
                 } else {
+                    if changed {
+                        self.release = None;
+                    }
                     // Already-painted public Lock may advance privacy generation
                     // without adding a plate or another frame dependency.
                     if changed && next != State::Open && !self.bump(true) {

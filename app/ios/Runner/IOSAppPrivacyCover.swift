@@ -32,9 +32,10 @@ final class IOSAppPrivacyCover {
   private let release: (@escaping () -> Bool, @escaping (Bool) -> Void) -> Void
   private let send: ([String: Any]) -> Void
   // Issued engine/window binding only; no native tuple or policy state copy.
+  // nil is never bound; zero retires this OS binding until explicit attach.
   private var context: UInt64?
   /// Resource binding for the OS removal closure's still-current check.
-  var nativeContext: UInt64? { context }
+  var nativeContext: UInt64? { context.flatMap { $0 == 0 ? nil : $0 } }
 
   init(safe: @escaping () -> Bool, facts: @escaping () -> UInt32,
        report: @escaping Report = { vault_privacy_transition($0, $1, $2, $3, $4, $5) },
@@ -67,9 +68,10 @@ final class IOSAppPrivacyCover {
   /// Minimal BIND precedes safe(), which may itself read a privacy SNAPSHOT.
   /// Closures and OS effects always execute after the Rust call has returned.
   private func ensureContext(alreadyInstalled: Bool = false) -> Bool {
-    if context != nil { return true }
+    if let context { return context > 0 }
     let result = report(1, 0, 0, 0, 0, 0)
     guard valid(result), result.status == 0, result.reply == 0, result.flags & 32 == 0 else {
+      context = 0
       if !alreadyInstalled { install() }
       return false
     }
@@ -78,7 +80,7 @@ final class IOSAppPrivacyCover {
     return true
   }
   private func snapshot() -> VaultPrivacyCoverResult? {
-    guard let owner = context else { return nil }
+    guard let owner = context, owner > 0 else { return nil }
     let result = report(10, owner, 0, 0, 0, 0)
     return valid(result, owner: owner) && result.status == 0 && result.reply == 0 &&
       result.flags & 12 == 0 ? result : nil
@@ -103,7 +105,7 @@ final class IOSAppPrivacyCover {
     guard context == owner else { return }
     let result = report(2, owner, input, 0, 0, 0)
     guard context == owner else { return }
-    guard valid(result, owner: owner), result.status == 0 else { context = nil; return }
+    guard valid(result, owner: owner), result.status == 0 else { context = 0; return }
     effects(result, alreadyInstalled: true)
   }
   private func event(_ event: UInt32, extra: UInt32 = 0,
@@ -113,7 +115,7 @@ final class IOSAppPrivacyCover {
     guard context == owner else { return }
     let result = report(event, owner, input, 0, 0, 0)
     guard valid(result, owner: owner), result.status == 0 else {
-      context = nil
+      context = 0
       if result.status != 15, !alreadyInstalled { install() }
       return
     }
@@ -132,7 +134,7 @@ final class IOSAppPrivacyCover {
     install()
     let result = report(1, 0, facts() | 512 | 64, 0, 0, 0)
     guard valid(result), result.status == 0, result.reply == 0, result.flags & 32 == 0 else {
-      context = nil; return
+      context = 0; return
     }
     context = result.owner
     effects(result, alreadyInstalled: true)
@@ -140,10 +142,11 @@ final class IOSAppPrivacyCover {
   func detach() {
     precondition(Thread.isMainThread)
     install()
+    guard context.map({ $0 > 0 }) == true else { context = 0; return }
     event(9, alreadyInstalled: true)
     // Retire the native window binding as well as Rust's attached policy.
     // A delayed OS remover must fail its still-current check immediately.
-    context = nil
+    context = 0
   }
   func require(selectionChanged: Bool = false, republish: Bool = false) {
     precondition(Thread.isMainThread)
@@ -183,7 +186,7 @@ final class IOSAppPrivacyCover {
     guard context == owner else { reply(["version": 1, "status": "unsafe"]); return }
     let begun = report(7, owner, input, UInt64(cover), UInt64(selection), state.code)
     guard valid(begun, owner: owner), begun.status == 0 else {
-      context = nil
+      context = 0
       if begun.status != 15 { install() }
       reply(["version": 1, "status": "unsafe"]); return
     }
@@ -215,7 +218,7 @@ final class IOSAppPrivacyCover {
       guard self.context == owner else { reply(["version": 1, "status": "unsafe"]); return }
       let finished = self.report(8, owner, input, UInt64(cover), UInt64(selection), state.code)
       guard self.context == owner, finished.status != 15 else {
-        if self.context == owner { self.context = nil }
+        if self.context == owner { self.context = 0 }
         reply(["version": 1, "status": "unsafe"]); return
       }
       guard self.valid(finished, owner: owner), finished.status == 0,
@@ -223,7 +226,7 @@ final class IOSAppPrivacyCover {
               finished.cover_epoch == UInt64(cover) && finished.selection_epoch == UInt64(selection) &&
               finished.state == state.code) else {
         if removed { self.reprotect(owner) }
-        else { self.context = nil }
+        else { self.context = 0 }
         reply(["version": 1, "status": "unsafe"]); return
       }
       // Old contexts never reach these effects after attach rotates the binding.

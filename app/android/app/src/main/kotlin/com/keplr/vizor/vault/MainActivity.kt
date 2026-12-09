@@ -2519,10 +2519,19 @@ open class MainActivity : FlutterActivity() {
                                     else if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy || storageTicket == null ||
                                         !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket))
                                         result.error("vault_inactive", "Vault inventory was interrupted.", null)
-                                    else if (inventory.state == VaultInventoryState.LOCKED) {
-                                        pendingSetupInterruption = null
-                                        result.success(inventory.wire())
-                                    } else result.success(inventoryWithSetupInterruption(inventory))
+                                    else {
+                                        // Feed the verified OS observation before Dart can
+                                        // complete cold entry under an unknown privacy fact.
+                                        appPrivacyCover.observeInventory(when (inventory.state) {
+                                            VaultInventoryState.EMPTY -> PrivacyInventory.EMPTY
+                                            VaultInventoryState.LOCKED -> PrivacyInventory.OCCUPIED
+                                            else -> PrivacyInventory.UNAVAILABLE
+                                        })
+                                        if (inventory.state == VaultInventoryState.LOCKED) {
+                                            pendingSetupInterruption = null
+                                            result.success(inventory.wire())
+                                        } else result.success(inventoryWithSetupInterruption(inventory))
+                                    }
                                 }
                             }
                         }
