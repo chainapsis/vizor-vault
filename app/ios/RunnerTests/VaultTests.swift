@@ -877,8 +877,8 @@ final class VaultTests: XCTestCase {
         type: .none, canEvaluate: false, error: unknown), .unavailable)
     }
     XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
-      error(.biometryNotAvailable), current: true), .storage,
-      "Display-only capability checks must not weaken selected-vault authorization")
+      error(.biometryNotAvailable), current: true), .unavailable,
+      "Unavailable biometrics must retain enrollment without blocking storage")
   }
 
   func testBiometricPolicyAvailabilityClassifiesOnlyKnownNonStorageFailures() {
@@ -886,20 +886,20 @@ final class VaultTests: XCTestCase {
       NSError(domain: domain, code: code.rawValue)
     }
 
-    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
-      error(.biometryNotEnrolled), current: true), .retireEnrollment)
+    for code: LAError.Code in [.biometryNotEnrolled, .passcodeNotSet] {
+      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+        error(code), current: true), .retireEnrollment)
+    }
     for code: LAError.Code in [.appCancel, .systemCancel, .userCancel, .authenticationFailed] {
       XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
         error(code), current: true), .cancelled)
     }
-    for code: LAError.Code in [.biometryLockout, .notInteractive] {
+    for code: LAError.Code in [.biometryNotAvailable, .biometryLockout, .notInteractive] {
       XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
         error(code), current: true), .unavailable)
     }
-    for code: LAError.Code in [.biometryNotAvailable, .passcodeNotSet, .invalidContext] {
-      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
-        error(code), current: true), .storage)
-    }
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.invalidContext), current: true), .storage)
     XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
       error(.biometryNotEnrolled, domain: "unexpected"), current: true), .storage)
     XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(nil, current: true), .storage)

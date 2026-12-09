@@ -201,8 +201,10 @@ the operation-step decoder. Neither form of pre-admission error admits an owner.
 `purpose`: `unlock|current|set|confirm|delete|authorize`. `method`: `pin|password`;
 password confirmation is combined in `set`, never a separate `confirm` step.
 `remainingDelayMs` is integer 0..3,600,000. `feedback` is exactly
-`none|mismatch|confirmationMismatch|duplicate|biometricCancelled`; delay text is
-derived locally from the remaining delay. Native still enforces its clock.
+`none|mismatch|confirmationMismatch|duplicate|biometricCancelled|faceIDUnavailable|
+touchIDUnavailable|biometricsUnavailable|biometricsLockedOut`; the last four
+describe iOS biometric retry guidance without retiring enrollment. Delay text
+is derived locally from the remaining delay. Native still enforces its clock.
 Failed codes: `invalidRequest|staleOperation|denied|unavailable|cleanupUncertain|
 busy|inactive|expired`. Failed is terminal; a retryable rejection returns a fresh
 needCredential/token instead. Ambiguous transport never automatically resubmits.

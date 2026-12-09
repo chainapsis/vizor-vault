@@ -29,6 +29,10 @@ enum CredentialFeedback {
   confirmationMismatch,
   duplicate,
   biometricCancelled,
+  faceIDUnavailable,
+  touchIDUnavailable,
+  biometricsUnavailable,
+  biometricsLockedOut,
   delayed,
 }
 
