@@ -49,6 +49,18 @@ const _created = VaultSetupMetadata(
   network: PresentationNetwork.testnet,
 );
 
+/// The account's rows after the vault's name, in order.
+void _expectRows(List<(String, String)> rows) {
+  final shown = find.descendant(
+    of: find.byKey(const ValueKey('account-share-metadata')),
+    matching: find.byType(DetailRow),
+  );
+  expect([
+    for (final element in shown.evaluate().skip(1))
+      if (element.widget case final DetailRow row) (row.label, row.value),
+  ], rows);
+}
+
 void _expectCreated(String? month) {
   final row = find.byKey(const ValueKey('account-created'));
   expect(row, month == null ? findsNothing : findsOneWidget);
@@ -417,6 +429,7 @@ void main() {
     for (final viewport in [
       (size: const Size(375, 812), scale: 1.0),
       (size: const Size(412, 915), scale: 1.0),
+      (size: const Size(375, 812), scale: 2.0),
       (size: const Size(320, 740), scale: 2.0),
     ]) {
       testWidgets(
@@ -446,7 +459,10 @@ void main() {
           await rig.reveal();
           await tester.pumpWidget(_host(rig));
           await _pump(tester);
-          expect(find.text(ScreenCopy.networkLabel), findsNothing);
+          _expectRows([
+            (ScreenCopy.networkLabel, ScreenCopy.zcashMainnet),
+            if (!imported) (ScreenCopy.vaultCreated, 'May 2026'),
+          ]);
           _expectCreated(imported ? null : 'May 2026');
           final plate = find.byKey(const ValueKey('qr-plate-square'));
           final slot = find.byKey(const ValueKey('account-qr-controls-slot'));
@@ -585,7 +601,8 @@ void main() {
     final plate = tester.getRect(find.byType(QrFramePlayer).last);
     final time = tester.getRect(find.byType(QrTimeLeftPill));
     final qrCard = tester.getRect(find.byType(QrPresentationSurface));
-    expect(time.top - qrCard.bottom, closeTo(8, .01));
+    // The help control's tap area is the gap on a screen this short.
+    expect(time.top, closeTo(qrCard.bottom, .01));
     expect(time.top, greaterThanOrEqualTo(plate.bottom));
     expect(
       time.bottom,
@@ -821,6 +838,71 @@ void main() {
           await tester.pumpWidget(const SizedBox.shrink());
         },
       );
+    }
+  }
+
+  // The rows make room for themselves, not at the QR's expense.
+  for (final (kind, timed, side) in [
+    ('created', false, 327.0),
+    ('created', true, 302.0),
+    ('restored', false, 327.0),
+    ('restored', true, 327.0),
+    ('hidden', false, 327.0),
+    ('hidden', true, 327.0),
+  ]) {
+    for (final (nativeNetwork, label) in [
+      (1, ScreenCopy.zcashMainnet),
+      (2, ScreenCopy.zcashTestnet),
+    ]) {
+      testWidgets('a 375x812 QR keeps its size: $kind timed=$timed $label', (
+        tester,
+      ) async {
+        final previousNetwork = signerNetworkState.network;
+        await _observeNetwork(nativeNetwork);
+        addTearDown(() => _observeNetwork(previousNetwork));
+        configureCaptureViewport(tester, (
+          name: 'account-size',
+          size: const Size(375, 812),
+          textScale: 1.0,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        final rig = _Rig();
+        addTearDown(rig.dispose);
+        if (!timed) rig.lifetime = const UntimedQrLifetime();
+        if (kind == 'hidden') {
+          rig.passphrase.selected = WalletContextKind.passphrase;
+        }
+        await rig.open();
+        rig.app.setupMetadata = VaultSetupMetadata(
+          origin: kind == 'restored'
+              ? VaultSetupOrigin.restored
+              : VaultSetupOrigin.created,
+          month: '2026-05',
+          network: nativeNetwork == 1
+              ? PresentationNetwork.mainnet
+              : PresentationNetwork.testnet,
+          session: WalletSelectionController.latest,
+        );
+        rig.app.setupMetadataKnown = true;
+        await rig.reveal();
+        await tester.pumpWidget(_host(rig));
+        await _pump(tester);
+        _expectRows([
+          (ScreenCopy.networkLabel, label),
+          if (kind == 'created') (ScreenCopy.vaultCreated, 'May 2026'),
+        ]);
+        final plate = find.byKey(const ValueKey('qr-plate-square'));
+        expect(tester.getSize(plate).width, side);
+        expect(
+          tester
+              .state<ScrollableState>(find.byType(Scrollable))
+              .position
+              .maxScrollExtent,
+          0,
+        );
+        await tester.runAsync(rig.app.closeAccountReveal);
+        await tester.pumpWidget(const SizedBox());
+      });
     }
   }
 
@@ -1234,9 +1316,10 @@ void main() {
           final note = tester.widget<BadgeNote>(warning);
           expect(note.mark, isA<WarnMark>());
           expect(note.balanceText, isTrue);
+          // Three rows tighten on a screen this short.
           expect(
             tester.getTopLeft(warning).dy - tester.getBottomLeft(metadata).dy,
-            12,
+            6,
           );
           final mark = find.descendant(
             of: warning,

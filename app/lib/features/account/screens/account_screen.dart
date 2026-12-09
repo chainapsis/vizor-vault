@@ -99,6 +99,10 @@ class _AccountScreenState extends State<AccountScreen> {
       context,
       controller.accountSetupMetadata,
     );
+    final timed = controller.hasTimedAccountDisplay;
+    // The shortest viewport where these details leave the QR its full size.
+    final roomyHeight =
+        591 + (timed ? 40 : 0) + (createdMonth == null ? 0 : 41);
     final qr = displayId == null
         ? null
         : QrPresentationSurface(
@@ -161,62 +165,67 @@ class _AccountScreenState extends State<AccountScreen> {
           navigationTitle: ScreenCopy.vaultQrCode,
           animateContent: false,
           body: LayoutBuilder(
-            builder: (context, room) => SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
-              child: _AccountQrContent(
-                viewportHeight: math.max(0, room.maxHeight - 12),
-                controlsHeight: QrHelpPlayback.extentFor(
-                  context,
-                  math.max(1, room.maxWidth - 48),
-                ),
-                qr: qr ?? const SizedBox.shrink(),
-                details: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (controller.hasTimedAccountDisplay) ...[
-                      const SizedBox(height: 8),
-                      Center(child: _AccountQrTimeLeft(controller: controller)),
-                    ],
-                    const SizedBox(height: 8),
-                    GroupCard(
-                      key: const ValueKey('account-share-metadata'),
-                      dividerIndent: 18,
-                      children: [
-                        DetailRow(
-                          label: ScreenCopy.walletLabel,
-                          value: walletName,
-                          verticalPadding: 8,
+            builder: (context, room) {
+              // Below it, the details tighten instead of the QR shrinking.
+              final roomy = room.maxHeight >= roomyHeight;
+              final rowPadding = roomy ? 8.0 : 4.0;
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+                child: _AccountQrContent(
+                  viewportHeight: math.max(0, room.maxHeight - 12),
+                  controlsHeight: QrHelpPlayback.extentFor(
+                    context,
+                    math.max(1, room.maxWidth - 48),
+                  ),
+                  qr: qr ?? const SizedBox.shrink(),
+                  details: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (timed && roomy) const SizedBox(height: 8),
+                      if (timed)
+                        Center(
+                          child: _AccountQrTimeLeft(controller: controller),
                         ),
-                        if (kSignerNetwork != 'mainnet')
+                      SizedBox(height: timed && !roomy ? 4 : 8),
+                      GroupCard(
+                        key: const ValueKey('account-share-metadata'),
+                        dividerIndent: 18,
+                        children: [
+                          DetailRow(
+                            label: ScreenCopy.walletLabel,
+                            value: walletName,
+                            verticalPadding: rowPadding,
+                          ),
                           DetailRow(
                             label: ScreenCopy.networkLabel,
                             value: signerNetworkState.signerNetworkLabel,
-                            verticalPadding: 8,
+                            verticalPadding: rowPadding,
                             valueColor: kSignerNetwork == 'testnet'
                                 ? context.colors.warnInk
                                 : null,
                           ),
-                        if (createdMonth != null)
-                          DetailRow(
-                            key: const ValueKey('account-created'),
-                            label: ScreenCopy.vaultCreated,
-                            value: createdMonth,
-                            verticalPadding: 8,
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Semantics(
-                      liveRegion: true,
-                      child: const BadgeNote(
-                        mark: WarnMark(),
-                        text: ScreenCopy.accountQrAccessCaution,
+                          if (createdMonth != null)
+                            DetailRow(
+                              key: const ValueKey('account-created'),
+                              label: ScreenCopy.vaultCreated,
+                              value: createdMonth,
+                              verticalPadding: rowPadding,
+                            ),
+                        ],
                       ),
-                    ),
-                  ],
+                      SizedBox(height: roomy ? 12 : 6),
+                      Semantics(
+                        liveRegion: true,
+                        child: const BadgeNote(
+                          mark: WarnMark(),
+                          text: ScreenCopy.accountQrAccessCaution,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
           actions: [
             foundation.VaultButton(
