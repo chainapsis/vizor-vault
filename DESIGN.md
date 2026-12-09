@@ -622,8 +622,10 @@ mark and spacing compression. Reuse at most 52 points of empty top-bar space aft
 compression; setup progress keeps its occupied bar. Scroll only the remaining
 overflow to keep the focused full card and action visible on constrained windows
 or enlarged text. Fade the mark before it reaches the viewport clip.
-Reserve feedback space in both single and paired forms so an error appearing or
-clearing cannot move their cards or rules. Derive both endpoint layouts before
+Single-field forms reserve feedback space. Paired forms omit empty feedback,
+keeping confirmation close to the rules; an error inserts the existing full
+guidance and scrolls as needed. Clearing it retains the chosen reveal offset
+until focus or viewport geometry changes. Derive both endpoint layouts before
 motion, and interpolate from the engine's current inset. Reanchor a changed
 endpoint or reversal from the layout already painted, without a second clock,
 overshoot or a late correction. Keep a setup heading pinned only when both

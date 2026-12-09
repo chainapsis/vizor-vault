@@ -156,7 +156,8 @@ void main() {
                   if (purpose == CredentialPurpose.set) fields.last,
                 ];
                 final resting = tracked.map(tester.getRect).toList();
-                // The content sliver includes reserved feedback, rules and bottom padding.
+                // Single-field feedback is reserved; paired feedback is absent until an error.
+                // Blank paired trailing padding is spent before moving visible content.
                 final group = find
                     .descendant(
                       of: formScroll,
@@ -206,8 +207,20 @@ void main() {
                   samples.add(tracked.map(tester.getRect).toList());
                   if (fraction == 1) {
                     fits =
-                        groupBottom <=
+                        groupBottom -
+                            (purpose == CredentialPurpose.set ? 16 : 0) <=
                         tester.getRect(find.byType(VaultButton)).top - 4;
+                    if (platform == TargetPlatform.android &&
+                        size.width == 412 &&
+                        scale == 1 &&
+                        purpose == CredentialPurpose.set) {
+                      expect(
+                        fits,
+                        isTrue,
+                        reason:
+                            'A53 paired forms fit without blank error space',
+                      );
+                    }
                   }
                   final focusedCard = tester.getRect(fields.first);
                   final viewportNow = tester.getRect(formScroll);

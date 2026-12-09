@@ -114,7 +114,7 @@ void main() {
     CredentialFlow.change,
   ]) {
     testWidgets(
-      '${flow.name} reserves feedback without changing card size or gap',
+      '${flow.name} omits empty feedback without changing card size or gap',
       (tester) async {
         await mount(tester, TargetPlatform.iOS, flow, safeTop: 50);
         for (final inset in [0.0, 310.0, 337.0]) {
@@ -127,6 +127,12 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.getSize(_fields.first), const Size(327, 76));
           expect(tester.getSize(_fields.last), const Size(327, 76));
+          expect(
+            tester.getRect(find.text(_ruleLabels.first)).top -
+                tester.getRect(_fields.last).bottom,
+            inInclusiveRange(9.0, 13.0),
+            reason: 'Only the normal rule gap and rule padding separate confirmation from guidance.',
+          );
           expect(
             tester.getRect(_fields.last).top -
                 tester.getRect(_fields.first).bottom,

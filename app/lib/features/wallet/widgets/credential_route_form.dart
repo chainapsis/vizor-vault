@@ -90,6 +90,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   bool _setupHeadingPinned = true;
   late _PasswordSpacing _pairedCurrentSpacing, _pairedEndpointSpacing;
   bool _pairedSeenKeyboard = false;
+  bool _pairedHadFeedback = false, _pairedRetainingFeedback = false;
   double? _pairedLastDestination, _pairedLastInset, _pairedLastTarget;
   final _passwordFitMotion =
       _InsetLayoutValue<({double compression, double overlap})>(
@@ -849,10 +850,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         28 +
         field * (frame.combinedPassword ? 2 : 1) +
         (frame.combinedPassword ? 10 + 8 + rules : 0) +
-        (signing == null
+        (signing == null && !frame.combinedPassword
             ? (frame.isSetup ? 8 : 12) + _passwordStatusHeight(context, width)
             : 0) +
-        16;
+        // Paired forms spend their empty trailing padding before compression.
+        (frame.combinedPassword ? 0 : 16);
     final capacity =
         (frame.isSetup ? 8 : 36) + 16 + (frame.combinedPassword ? 24 : 0);
     final missing = math.max(0.0, required - endpoint);
@@ -1041,12 +1043,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         rules.bottom - markTravel - gapTravel - topTravel - ruleTravel;
     final openPrimaryTop = primary.top - markTravel - gapTravel - topTravel;
     final openFieldTop = field.top - markTravel - gapTravel - topTravel;
-    const clearance = 12.0;
+    var clearance = 12.0;
     final confirmation = _passwordContentRect(_confirmationField);
     final contentTravel = markTravel + gapTravel + topTravel;
     final pairBottom = (confirmation?.bottom ?? field.bottom) - contentTravel;
-    final message = _passwordContentRect(_passwordMessage);
-    final messageBottom = (message?.bottom ?? pairBottom) - contentTravel;
+    final message = _statusText.isNotEmpty
+        ? _passwordContentRect(_passwordMessage)
+        : null;
+    final messageBottom = message == null
+        ? pairBottom
+        : message.bottom - contentTravel;
     // Prefer the same complete pair for either focus. Guidance that cannot fit
     // with both cards stays scrollable instead of pushing a visible card away.
     var end = field.bottom - contentTravel;
@@ -1054,13 +1060,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     if (messageBottom - openPrimaryTop <= viewport - clearance) {
       end = messageBottom;
     }
-    if (openRulesBottom - openPrimaryTop <= viewport - clearance) {
+    if (openRulesBottom - openPrimaryTop <= viewport) {
       end = openRulesBottom;
+      // The dock already supplies 4pt above its action. Consume blank trailing
+      // space before moving a group whose visible rules still fit above it.
+      clearance = (viewport - openRulesBottom).clamp(0.0, 12.0);
     }
-    if (pairBottom - openPrimaryTop > viewport - clearance &&
-        message != null &&
-        messageBottom - openFieldTop <= viewport - clearance) {
+    if (message != null && messageBottom - openFieldTop <= viewport - 12) {
       end = math.max(end, messageBottom);
+      if (openRulesBottom - openFieldTop <= viewport - 12) {
+        end = math.max(end, openRulesBottom);
+      }
+      clearance = 12;
     }
     var destination = math.max(0.0, end - viewport + clearance);
     destination = math.min(destination, math.max(0.0, openFieldTop));
@@ -1087,6 +1098,21 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       );
       _restOffset = current.clamp(minimum, math.max(minimum, field.top));
     }
+    final hasFeedback = _statusText.isNotEmpty;
+    if (hasFeedback) {
+      _pairedRetainingFeedback = false;
+    } else if (_pairedHadFeedback) {
+      _pairedRetainingFeedback = true;
+    }
+    if (_revealRequested ||
+        resized ||
+        inset != _pairedLastInset ||
+        targetInset != _pairedLastTarget) {
+      _pairedRetainingFeedback = false;
+    }
+    if (_pairedRetainingFeedback && targetInset > 0) {
+      destination = math.max(destination, current);
+    }
     final stable =
         !_revealRequested &&
         !resized &&
@@ -1102,6 +1128,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     );
     _passwordScroll.layoutOffset = stable ? null : offset;
     if (stable) _pairedScrollMotion.retain(current, inset);
+    _pairedHadFeedback = hasFeedback;
     _pairedLastDestination = destination;
     _pairedLastInset = inset;
     _pairedLastTarget = targetInset;
@@ -1381,7 +1408,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                                   ],
                                 ],
 
-                                if (frame.signing == null) ...[
+                                if (frame.signing == null &&
+                                    (!frame.combinedPassword ||
+                                        _statusText.isNotEmpty)) ...[
                                   SizedBox(height: frame.isSetup ? 8 : 12),
                                   ConstrainedBox(
                                     key: _passwordMessage,
