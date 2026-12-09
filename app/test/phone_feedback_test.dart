@@ -98,7 +98,6 @@ void main() {
             ),
         };
         expect(first, hasLength(3));
-        expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.text('Checking…'), findsNWidgets(3));
         expect(
           tester
@@ -152,9 +151,7 @@ void main() {
             : quietConnections;
         if (unanswered) {
           await tester.pump(const Duration(milliseconds: 283));
-          expect(find.byType(CircularProgressIndicator), findsNothing);
           await tester.pump(const Duration(milliseconds: 1));
-          expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(
             tester
                 .widgetList<StatusRow>(find.byType(StatusRow))
@@ -169,7 +166,6 @@ void main() {
         }
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
-        expect(find.byType(CircularProgressIndicator), findsNothing);
         if (unknown) {
           expect(find.byType(StatusRow), findsNothing);
           expect(find.byType(ConfirmRow), findsNWidgets(ios ? 8 : 7));

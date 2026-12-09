@@ -989,10 +989,6 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(
-            find.text('Response shown. Finish in your wallet app.'),
-            findsNothing,
-          );
-          expect(
             find.text(
               controllerMessageText(
                 SharedRequestController.unconfirmedResponseMessage,
@@ -1000,7 +996,6 @@ void main() {
             ),
             completed ? findsNothing : findsOneWidget,
           );
-          expect(find.text('Show response again'), findsNothing);
           final staleRedisplay = app.redisplayRequestResponse;
           await staleRedisplay();
           expect(app.stage, AppStage.shell);

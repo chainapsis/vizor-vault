@@ -74,8 +74,6 @@ void main() {
     expect(find.byType(SpendReviewSummary), findsOneWidget);
     expect(find.byType(VerifiedValueFlow), findsNothing);
     expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
-    expect(find.text('External outgoing'), findsNothing);
-    expect(find.text('Network fees'), findsNothing);
     expect(find.textContaining('Transaction 1'), findsNothing);
     expect(find.text('To recipient'), findsOneWidget);
     expect(

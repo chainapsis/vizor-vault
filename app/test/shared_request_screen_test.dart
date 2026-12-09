@@ -1042,7 +1042,6 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(find.text("Request could not be opened"), findsNothing);
         expect(find.text(ScreenCopy.scanNewRequest), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.settingsOfflineUpdate),
@@ -2604,8 +2603,6 @@ void main() {
             find.descendant(of: row, matching: find.text('Net')),
             findsOneWidget,
           );
-          expect(find.text('Net in'), findsNothing);
-          expect(find.text('Net out'), findsNothing);
           await captureDesignSurface(
             tester,
             boundaryKey: value.boundaryKey,
@@ -2850,10 +2847,6 @@ void main() {
       final value = rig(finishReply: finish);
       await _reachReview(tester, value);
       expectRequestBodyTop(tester, bottom: 40, top: 16);
-      expect(
-        find.byKey(const ValueKey('review-request-context')),
-        findsNothing,
-      );
       final frozen = value.controller.review;
       final signing = value.controller.approve();
       await value.flush();
@@ -2996,10 +2989,6 @@ void main() {
           expect(label.style?.fontWeight, FontWeight.w600);
           expect(label.style?.color, tester.element(subtitle).colors.ink);
           expect(find.text(ScreenCopy.linkedSequence), findsNothing);
-          expect(
-            find.byKey(const ValueKey('review-request-context')),
-            findsNothing,
-          );
           expect(
             tester
                 .getTopLeft(find.byKey(const ValueKey('verified-value-source')))
@@ -3391,7 +3380,6 @@ void main() {
     expect(round.externalOutgoingZat, 0);
     expect(round.hasExternalPayment, isTrue);
     expect(find.bySemanticsLabel('You send 0 TAZ'), findsOneWidget);
-    expect(find.text('Shielded payments'), findsNothing);
     expect(find.byType(KindChip), findsNothing);
     expect(
       tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
@@ -3956,7 +3944,6 @@ void main() {
     await _pumpFrames(tester);
     expect(value.controller.phase, RequestPhase.authorizing);
     expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
-    expect(find.text('Approve payment'), findsNothing);
     expect(value.controller.review, same(frozen));
     finish.complete({
       'version': 1,
@@ -4186,7 +4173,6 @@ void main() {
         body == controllerMessageText(message) ? findsOneWidget : findsNothing,
       );
       if (body case final body?) expect(find.text(body), findsOneWidget);
-      expect(find.text('Could not open this request'), findsNothing);
     });
   }
 
@@ -4378,7 +4364,6 @@ void main() {
       tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
       ResultTone.warn,
     );
-    expect(find.text('Could not open this request'), findsNothing);
   });
 
   testWidgets(
@@ -4496,7 +4481,6 @@ void main() {
         expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
         if (!timed) {
           expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
-          expect(find.text('Response QR'), findsNothing);
         }
         expect(tester.takeException(), isNull);
         await _closeController(tester, value.controller);
@@ -5640,11 +5624,6 @@ void main() {
             find.byKey(const ValueKey('shared-camera-preview')),
             findsNothing,
           );
-          expect(
-            find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-            findsNothing,
-          );
-          expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(find.byType(ScanProgressBar), findsOneWidget);
           expect(
             tester

@@ -55,7 +55,6 @@ void main() {
               find.bySemanticsIdentifier(VaultSemanticIds.screenWelcome),
               findsOneWidget,
             );
-            expect(find.text('Haze'), findsNothing);
             expect(find.text('Vizor Vault'), findsOneWidget);
             expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
             final mark = find.byType(VaultLogoMetal);

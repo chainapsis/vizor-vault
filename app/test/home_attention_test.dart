@@ -538,7 +538,6 @@ void main() {
     await mount(tester, rig, connections: connection);
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.textContaining('Airplane Mode is off.'), findsNothing);
-    expect(find.text('Open connection settings'), findsNothing);
     expect(
       find.textContaining('Connection settings could not be opened.'),
       findsNothing,

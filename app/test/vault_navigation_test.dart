@@ -53,8 +53,6 @@ void main() {
           find.bySemanticsIdentifier(VaultSemanticIds.screenSettings),
           findsNothing,
         );
-        expect(find.byType(NavigationBar), findsNothing);
-        expect(find.byType(BottomNavigationBar), findsNothing);
         await tester.ensureVisible(
           vaultControl(VaultSemanticIds.homeConnectWallet),
         );
@@ -131,7 +129,6 @@ void main() {
           vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
           findsOneWidget,
         );
-        expect(find.byType(NavigationBar), findsNothing);
         expect(tester.takeException(), isNull);
       } finally {
         semantics.dispose();

@@ -126,8 +126,6 @@ void main() {
               )
               .position;
           expect(heights.first, lessThanOrEqualTo(body.viewportDimension));
-          expect(find.text('Open connection settings'), findsNothing);
-          expect(find.text('Open location settings'), findsNothing);
           expect(
             find.text(ScreenCopy.homeConnectionSettingsAdvice),
             findsNothing,

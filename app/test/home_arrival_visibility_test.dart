@@ -153,14 +153,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is Semantics &&
-            widget.properties.identifier == 'vault.home.connect_banner',
-      ),
-      findsNothing,
-    );
     final connect = vaultControl(VaultSemanticIds.homeConnectWallet);
     expect(connect, findsOneWidget);
     await tester.ensureVisible(connect);

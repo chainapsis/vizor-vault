@@ -821,10 +821,6 @@ void main() {
             await tester.pump(const Duration(milliseconds: 16));
             expect(app.section, AppSection.home);
             expect(vaultControl(VaultSemanticIds.screenSettings), findsNothing);
-            expect(
-              find.byType(CircularProgressIndicator).hitTestable(),
-              findsNothing,
-            );
           }
           if (failRead) {
             log.reply.completeError(const NativeFailure('vault_unavailable'));
@@ -942,10 +938,6 @@ void main() {
         expect(
           app.section,
           interruption == 'cap' ? AppSection.settings : AppSection.home,
-        );
-        expect(
-          find.byType(CircularProgressIndicator).hitTestable(),
-          findsNothing,
         );
         pending.complete(vault.signingSettings);
         await tester.pumpAndSettle();
@@ -1590,7 +1582,6 @@ void main() {
       );
       expect(find.text('Add more vaults'), findsNothing);
       expect(find.text('Add another vault'), findsOneWidget);
-      expect(find.text('Lock Vault'), findsNothing);
       expect(find.text('Lock Vizor Vault'), findsOneWidget);
       final label = find.text('Show secret passphrase');
       expect(

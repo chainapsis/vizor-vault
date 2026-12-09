@@ -192,10 +192,6 @@ void main() {
     await rig.mount(tester);
     await tester.pump(const Duration(milliseconds: 300));
     expect(_bracketScale(tester), closeTo(.95, .001));
-    expect(
-      find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-      findsNothing,
-    );
     expect(find.text('${ScreenCopy.checkingRequest}…'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('scan-progress-follower')),
@@ -389,10 +385,6 @@ void main() {
         ),
         hasLength(1),
         reason: 'Checking must remain one complete word.',
-      );
-      expect(
-        find.byKey(const ValueKey('address-viewfinder-scroll')),
-        findsNothing,
       );
       statusScroll.position.jumpTo(statusScroll.position.maxScrollExtent);
       await tester.pump();

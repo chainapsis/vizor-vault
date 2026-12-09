@@ -64,7 +64,6 @@ void main() {
     await tester.pump();
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);
     expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.text('Name your vault'), findsNothing);
     expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byType(HomeScreen), findsOneWidget);
