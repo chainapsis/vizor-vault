@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/grouped.dart';
-import '../../../core/design/widgets/pressable.dart';
 import '../presentation/device_check_projection.dart';
 
 String deviceCheckLabel(DeviceCheckId id, {bool preparing = false}) =>
@@ -53,7 +52,7 @@ class DeviceCheckGroups extends StatelessWidget {
     this.resolved = 3,
     this.groupGap = 24,
     this.currentUi = false,
-    this.onOpenConnectionSettings,
+    this.connectionFacts,
   });
 
   final DeviceCheckProjection checks;
@@ -63,22 +62,39 @@ class DeviceCheckGroups extends StatelessWidget {
   final int resolved;
   final double groupGap;
   final bool currentUi;
-  final VoidCallback? onOpenConnectionSettings;
+  final Widget? connectionFacts;
+
+  bool _radio(DeviceCheckId id) => const {
+    DeviceCheckId.airplaneMode,
+    DeviceCheckId.wifi,
+    DeviceCheckId.bluetooth,
+    DeviceCheckId.locationServices,
+  }.contains(id);
+
+  List<ObservedDeviceCheck> get _observed => checks.observed
+      .where((fact) => connectionFacts == null || !_radio(fact.id))
+      .toList();
 
   @override
   Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: sections);
 
   List<Widget> get sections => [
-    if (checks.observed.isNotEmpty) ...[
+    if (_observed.isNotEmpty || connectionFacts != null) ...[
       Align(
         alignment: AlignmentDirectional.centerStart,
         child: const SectionLabel('Vizor Vault checks'),
       ),
-      GroupCard(children: [for (final fact in checks.observed) _fact(fact)]),
+      if (_observed.isNotEmpty)
+        GroupCard(children: [for (final fact in _observed) _fact(fact)]),
+      if (connectionFacts != null) ...[
+        if (_observed.isNotEmpty) const SizedBox(height: 12),
+        connectionFacts!,
+      ],
     ],
     if (checks.manual.isNotEmpty) ...[
-      if (checks.observed.isNotEmpty) SizedBox(height: groupGap),
+      if (_observed.isNotEmpty || connectionFacts != null)
+        SizedBox(height: groupGap),
       const Align(
         alignment: AlignmentDirectional.centerStart,
         child: SectionLabel('You confirm'),
@@ -125,13 +141,6 @@ class DeviceCheckGroups extends StatelessWidget {
           ? CheckState.ok
           : CheckState.warn,
     );
-    return fact.id == DeviceCheckId.wifi && onOpenConnectionSettings != null
-        ? Pressable(
-            identifier: VaultSemanticIds.actionOpenSettings,
-            semanticLabel: 'Wi-Fi',
-            onPressed: onOpenConnectionSettings,
-            child: row,
-          )
-        : row;
+    return row;
   }
 }

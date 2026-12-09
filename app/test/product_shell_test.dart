@@ -2211,12 +2211,22 @@ void main() {
       return vault;
     }
 
-    StatusRow checkRow(WidgetTester tester, String label) =>
-        tester.widget<StatusRow>(
-          find.byWidgetPredicate(
-            (widget) => widget is StatusRow && widget.label == label,
-          ),
-        );
+    String checkValue(WidgetTester tester, String label) {
+      final target = switch (label) {
+        'Turn on Airplane Mode' => 'airplane',
+        'Turn off Wi-Fi' => 'wifi',
+        'Turn off Bluetooth' => 'bluetooth',
+        _ => 'location',
+      };
+      final row = find.byKey(ValueKey('vault.connection.setting.$target'));
+      final values = find.descendant(
+        of: row,
+        matching: find.byWidgetPredicate(
+          (w) => w is Text && ['On', 'Off', 'Check manually'].contains(w.data),
+        ),
+      );
+      return tester.widget<Text>(values).data!;
+    }
 
     void expectCompleteRadioLabels(WidgetTester tester) {
       for (final row in [
@@ -2297,7 +2307,7 @@ void main() {
         await mount(tester, service, locked: false, scale: 2);
         await _reachPreparation(tester);
         expectCompleteRadioLabels(tester);
-        expect(checkRow(tester, 'Turn off Wi-Fi').value, 'On');
+        expect(checkValue(tester, 'Turn off Wi-Fi'), 'On');
         expect(
           vaultControl(VaultSemanticIds.setupConfirmBluetooth),
           findsOneWidget,
@@ -2306,12 +2316,12 @@ void main() {
           vaultControl(VaultSemanticIds.setupConfirmLocation),
           findsOneWidget,
         );
-        final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
+        final settings = vaultControl('vault.connection.setting.wifi');
         await tester.ensureVisible(settings);
         await tester.pumpAndSettle();
         await tester.tap(settings);
         await tester.pumpAndSettle();
-        expect(service.targets, [ConnectionSettingsTarget.connections]);
+        expect(service.targets, [ConnectionSettingsTarget.wifi]);
         await _confirmAndCheck(tester);
         expect(find.text('Continue anyway'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -2377,12 +2387,22 @@ void main() {
                 } else {
                   expect(vaultControl(id), findsNothing);
                   expect(
-                    checkRow(tester, label).value,
+                    checkValue(tester, label),
                     value == ConnectionSetting.on ? 'On' : 'Off',
                   );
                 }
               }
-              expect(find.text('Check manually'), findsNothing);
+              expect(
+                find.text('Check manually'),
+                findsNWidgets(
+                  [
+                    observation.airplaneMode,
+                    observation.wifi,
+                    observation.bluetooth,
+                    observation.locationServices,
+                  ].where((s) => s == ConnectionSetting.unknown).length,
+                ),
+              );
               expect(
                 find.text('Turn off USB debugging before signing.'),
                 findsNothing,

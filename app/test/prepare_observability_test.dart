@@ -463,13 +463,7 @@ void main() {
           tester
               .widgetList<StatusRow>(find.byType(StatusRow))
               .map((row) => (row.label, row.value)),
-          ios
-              ? isEmpty
-              : equals([
-                  ('Set a phone passcode', 'On'),
-                  ('Turn off Wi-Fi', 'Off'),
-                  ('Turn off Location Services', 'Off'),
-                ]),
+          ios ? isEmpty : equals([('Set a phone passcode', 'On')]),
         );
         expect(
           tester

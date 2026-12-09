@@ -983,7 +983,13 @@ design and keep their recovery presentation.
   **Vault checks**, with their actual **On/Off** value. On iOS, a known **Network connection** uses
   **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
   switch value. Android reports its individual known switches and location,
-  not an all-network-path observation. Split each fact so an active setting
+  not an all-network-path observation. Android Prepare and its readiness result
+  reuse the connection sheet's four equal-height actionable rows. Only unsafe or
+  unreadable facts open their exact Airplane, Wi-Fi, Bluetooth or Location
+  settings; safe facts are inert. Keep unknowns' personal confirmation checkboxes
+  below and keep the passcode row unchanged. An explicit Settings visit preserves
+  this public setup stage and confirmations, refreshing observations on return.
+  Split each fact so an active setting
   cannot hide an unknown sibling. Known phone-passcode advice is observed;
   unavailable advice, missing replies and failed reads stay personal checks.
   Omit an empty observations group rather than inventing Off values.

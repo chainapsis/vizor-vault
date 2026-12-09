@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../connectivity/native/connection_state_client.dart';
 import '../../connectivity/presentation/device_check_projection.dart';
 import '../../connectivity/widgets/device_check_groups.dart';
+import '../../connectivity/widgets/android_connection_facts.dart';
 import '../native/recovery_client.dart';
 import '../native/screen_lock_advice_client.dart';
 import '../../../app/app_controller.dart';
@@ -157,6 +158,21 @@ class _PreparationState extends State<_Preparation>
 
   bool get _done => _resolved >= 3 && !controller.signer.busy;
 
+  Widget? get _connectionFacts {
+    final connections = widget.connections;
+    if (ios || connections == null) return null;
+    return AndroidConnectionFacts(
+      observation: connections.observation,
+      checking: controller.busy || !connections.hasObservation,
+      onOpenSettings: (target) => unawaited(
+        controller.openPreparationSettings(() async {
+          await connections.openSettings(target: target);
+          return connections.settingsFailure == null;
+        }),
+      ),
+    );
+  }
+
   bool get _needsManualConfirmation {
     final checks = _projection;
     return _done &&
@@ -300,18 +316,7 @@ class _PreparationState extends State<_Preparation>
               onToggle: controller.busy
                   ? null
                   : controller.toggleSetupConfirmation,
-              onOpenConnectionSettings:
-                  !ios && widget.connections != null && !controller.busy
-                  ? () => unawaited(
-                      controller.openPreparationSettings(() async {
-                        final connections = widget.connections!;
-                        await connections.openSettings(
-                          target: ConnectionSettingsTarget.connections,
-                        );
-                        return connections.settingsFailure == null;
-                      }),
-                    )
-                  : null,
+              connectionFacts: _connectionFacts,
             ).sections,
             if (!ios) ...[
               const SizedBox(height: 24),
@@ -420,6 +425,7 @@ class _PreparationState extends State<_Preparation>
                 : controller.toggleSetupConfirmation,
             pending: pending,
             resolved: _resolved,
+            connectionFacts: _connectionFacts,
           ).sections,
           AnimatedSize(
             duration: VaultMotion.base,
@@ -489,6 +495,7 @@ class _PreparationState extends State<_Preparation>
           setup: true,
           confirmed: controller.setupConfirmed,
           onToggle: controller.busy ? null : controller.toggleSetupConfirmation,
+          connectionFacts: _connectionFacts,
         ).sections,
       ],
     ),
