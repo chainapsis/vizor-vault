@@ -111,7 +111,9 @@ Wallet, which took it from the open-source no_screenshot plugin. It is
 undocumented and can break with any iOS release. Validate screenshots,
 recording, rotation and iPad geometry on each target device and OS before
 relying on it. A blank `simctl io screenshot` on the iOS 26.3 simulator is not
-device evidence, but screenshot-reading simulator UI gates must account for it.
+device evidence. The simulator E2E build (`DEBUG && VAULT_APP_E2E` on the
+simulator) never attaches the shield, because the signing UI gate reads response
+QRs from screenshots; its screenshots take the unconfirmed route.
 One native constant is its kill switch. It is not an air-gap or
 a recording guarantee and does not replace the capture policy: recording and
 mirroring (`sceneCaptureState`, or `UIScreen.isCaptured` before iOS 17) keep

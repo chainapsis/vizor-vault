@@ -36,8 +36,12 @@ class SceneDelegate: FlutterSceneDelegate {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     window?.backgroundColor = IOSRecoveryStyle.ground
     // App-wide from launch, like Android FLAG_SECURE. Until the window is
-    // hosted this reports pending and activation retries it.
+    // hosted this reports pending and activation retries it. The simulator
+    // E2E build never attaches it: the signing UI gate reads response QRs
+    // from screenshots, and screenshots then take the unconfirmed route.
+    #if !(DEBUG && VAULT_APP_E2E && targetEnvironment(simulator))
     screenshotShield.setEnabled(true)
+    #endif
   }
 
   override func sceneWillResignActive(_ scene: UIScene) {
@@ -54,7 +58,9 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
+    #if !(DEBUG && VAULT_APP_E2E && targetEnvironment(simulator))
     screenshotShield.reassert()
+    #endif
     installCaptureObserver()
     nativeBridge.didBecomeActive()
     if captureObserver?.isSafe != true, nativeBridge.hasPrivatePresentation {
