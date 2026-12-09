@@ -4,8 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../connectivity/native/connection_state_client.dart';
 import '../../connectivity/presentation/device_check_projection.dart';
-import '../../connectivity/widgets/device_check_groups.dart';
-import '../../connectivity/widgets/android_connection_facts.dart';
+import '../widgets/setup_device_check_groups.dart';
 import '../native/recovery_client.dart';
 import '../native/screen_lock_advice_client.dart';
 import '../../../app/app_controller.dart';
@@ -158,18 +157,14 @@ class _PreparationState extends State<_Preparation>
 
   bool get _done => _resolved >= 3 && !controller.signer.busy;
 
-  Widget? get _connectionFacts {
+  void _openSettings(ConnectionSettingsTarget target) {
     final connections = widget.connections;
-    if (ios || connections == null) return null;
-    return AndroidConnectionFacts(
-      observation: connections.observation,
-      checking: controller.busy || !connections.hasObservation,
-      onOpenSettings: (target) => unawaited(
-        controller.openPreparationSettings(() async {
-          await connections.openSettings(target: target);
-          return connections.settingsFailure == null;
-        }),
-      ),
+    if (connections == null || controller.busy) return;
+    unawaited(
+      controller.openPreparationSettings(() async {
+        await connections.openSettings(target: target);
+        return connections.settingsFailure == null;
+      }),
     );
   }
 
@@ -308,15 +303,14 @@ class _PreparationState extends State<_Preparation>
           onBack: () => unawaited(controller.goBack()),
           handlesSystemBack: false,
           content: [
-            ...DeviceCheckGroups(
+            ...SetupDeviceCheckGroups(
               checks: checks,
-              setup: true,
               preparing: true,
               confirmed: controller.setupConfirmed,
               onToggle: controller.busy
                   ? null
                   : controller.toggleSetupConfirmation,
-              connectionFacts: _connectionFacts,
+              onOpenSettings: ios || controller.busy ? null : _openSettings,
             ).sections,
             if (!ios) ...[
               const SizedBox(height: 24),
@@ -416,16 +410,16 @@ class _PreparationState extends State<_Preparation>
               ),
             const SizedBox(height: 24),
           ],
-          ...DeviceCheckGroups(
+          ...SetupDeviceCheckGroups(
             checks: checks,
-            setup: true,
+            preparing: false,
             confirmed: controller.setupConfirmed,
             onToggle: controller.busy
                 ? null
                 : controller.toggleSetupConfirmation,
             pending: pending,
             resolved: _resolved,
-            connectionFacts: _connectionFacts,
+            onOpenSettings: ios || controller.busy ? null : _openSettings,
           ).sections,
           AnimatedSize(
             duration: VaultMotion.base,
@@ -490,12 +484,12 @@ class _PreparationState extends State<_Preparation>
             ),
           const SizedBox(height: 24),
         ],
-        ...DeviceCheckGroups(
+        ...SetupDeviceCheckGroups(
           checks: checks,
-          setup: true,
+          preparing: true,
           confirmed: controller.setupConfirmed,
           onToggle: controller.busy ? null : controller.toggleSetupConfirmation,
-          connectionFacts: _connectionFacts,
+          onOpenSettings: ios || controller.busy ? null : _openSettings,
         ).sections,
       ],
     ),

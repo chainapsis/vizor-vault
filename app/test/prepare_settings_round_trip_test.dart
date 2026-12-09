@@ -48,12 +48,20 @@ void main() {
               }
               rig.app.continueSetupIntroduction();
               final service = ConnectionFake()
-                ..result = const ConnectionObservation(
+                ..result = ConnectionObservation(
                   support: ConnectionSupport.observed,
-                  airplaneMode: ConnectionSetting.off,
-                  wifi: ConnectionSetting.on,
-                  bluetooth: ConnectionSetting.on,
-                  locationServices: ConnectionSetting.on,
+                  airplaneMode: target == ConnectionSettingsTarget.airplane
+                      ? ConnectionSetting.off
+                      : ConnectionSetting.on,
+                  wifi: target == ConnectionSettingsTarget.wifi
+                      ? ConnectionSetting.on
+                      : ConnectionSetting.off,
+                  bluetooth: target == ConnectionSettingsTarget.bluetooth
+                      ? ConnectionSetting.on
+                      : ConnectionSetting.off,
+                  locationServices: target == ConnectionSettingsTarget.location
+                      ? ConnectionSetting.on
+                      : ConnectionSetting.off,
                   usbDebugging: UsbDebuggingSetting.unknown,
                 );
               final connections = ConnectionStateController(service)

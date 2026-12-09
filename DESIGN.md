@@ -1006,7 +1006,7 @@ design and keep their recovery presentation.
   that transition, including filled public PIN dots; do not insert waiting or
   logo pages. Preserve the existing entry-presentation timeout and failure UI.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
-  put **Vault checks** above **You confirm** and enable **Check this phone**
+  put **Vizor Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
   above the observations and completed checklist. Offer **Check again**
   after a result that needs attention. Observed connections and the phone
@@ -1014,20 +1014,28 @@ design and keep their recovery presentation.
   native setup.
 - Prepare and its readiness result separate actual observations from personal
   acknowledgments. Supported first readings keep their final status-row group
-  with a still clock and **Checking…** while pending. Bound public advice reads
+  with a still clock and **Checking…** while pending. Prepare and its result
+  retain this spinner-free treatment, including the hero, when restoring
+  the rest of the design composition. Bound public advice reads
   to 1500ms, then treat an unanswered reading
-  as unknown and require its manual confirmation. Put known observations in
-  **Vault checks**, with their actual **On/Off** value. On iOS, a known **Network connection** uses
-  **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
-  switch value. Android reports its individual known switches and location,
-  not an all-network-path observation. Android Prepare and its readiness result
-  reuse the connection sheet's four equal-height actionable rows. Only unsafe or
-  unreadable facts open their exact Airplane, Wi-Fi, Bluetooth or Location
-  settings; safe facts are inert. Keep unknowns' personal confirmation checkboxes
-  below and keep the passcode row unchanged. An explicit Settings visit preserves
-  this public setup stage and confirmations, refreshing observations on return.
-  Split each fact so an active setting
-  cannot hide an unknown sibling. Known phone-passcode advice is observed;
+  as unknown and require its manual confirmation. Keep the design's three
+  grouped categories: **Set a phone passcode**, **Disconnect from all networks**
+  and **Turn off Location Services & Bluetooth** on Prepare; **Phone passcode**,
+  **Network & Bluetooth** and **Location Services** on the result. Resolve result
+  categories 420 ms apart after the capability probe, retaining the badge,
+  heading and warning note. Completed personal checks become plain green-check
+  rows under **You confirmed**; new unconfirmed checks retain the existing
+  personal-confirmation return path. Android alone shows the screenshot note.
+  A category includes only facts actually read on that platform. On iOS the
+  network row is **Network connection**, with **Detected/Not detected**, never
+  inferred Wi-Fi, Bluetooth or Airplane values. A partial category names only
+  its observed members; unknown siblings remain personal checkboxes. Android
+  reads Airplane, Wi-Fi, Bluetooth and Location individually, not all network
+  paths. An unsafe Android category has a chevron and opens its first unsafe
+  system target: Airplane before Wi-Fi (then Bluetooth on the result), or
+  Location before Bluetooth in Prepare's combined row. Safe rows and all iOS
+  rows are inert. Explicit Settings visits preserve the stage and confirmations
+  and reread observations on return. Known phone-passcode advice is observed;
   unavailable advice, missing replies and failed reads stay personal checks.
   Omit an empty observations group rather than inventing Off values.
 - Put every unobserved item below in **You confirm** as an actual checkbox.
