@@ -124,9 +124,11 @@ caps, not measured device capacity; do not raise them from fixture success.
 | QR lifetime | Untimed | Untimed |
 
 Native scan results and one-member review are capped at 128 KiB; round review
-at 256 KiB. Reject oversized/non-ASCII input before Rust parsing and enforce
-allocation/nesting/action/metadata caps before allocation. No compression,
-alternate transport, protocol downgrade or blind signing.
+at 256 KiB. Reject oversized/non-ASCII input before Rust parsing. A bounded
+non-ASCII frame ends a signing scan; the unified scan shows unsupported-QR
+guidance and the receive-address scan skips the frame, and both keep
+scanning. Enforce allocation/nesting/action/metadata caps before allocation.
+No compression, alternate transport, protocol downgrade or blind signing.
 
 ### Intake and byte-boundary fixtures
 

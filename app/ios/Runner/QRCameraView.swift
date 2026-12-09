@@ -293,6 +293,8 @@ private final class IOSQrFrameRelease {
 }
 
 final class IOSQrFrameCoordinator {
+  /// What a bounded non-ASCII frame does for the current camera purpose.
+  enum NonASCIIFrame { case fail, submit, ignore }
   typealias Submit = (String, @escaping (Data) -> Void) -> Void
   typealias Emit = (Data, @escaping () -> Void) -> Void
   typealias Stop = () -> Void
@@ -308,6 +310,7 @@ final class IOSQrFrameCoordinator {
   private let stopSharedSpend: StopSharedSpend
   private let stopUnified: StopUnified
   private let onResourceLimit: ResourceLimit
+  private let nonASCIIFrame: () -> NonASCIIFrame
   private var active = true
   private var inFlight = false
   private var generation: UInt64 = 0
@@ -322,8 +325,10 @@ final class IOSQrFrameCoordinator {
     stop: @escaping Stop,
     stopAddress: @escaping StopAddress,
     stopSharedSpend: @escaping StopSharedSpend = { _ in },
-    stopUnified: @escaping StopUnified = { _ in }
+    stopUnified: @escaping StopUnified = { _ in },
+    nonASCIIFrame: @escaping () -> NonASCIIFrame = { .fail }
   ) {
+    self.nonASCIIFrame = nonASCIIFrame
     self.submit = submit
     self.emit = emit
     self.onResourceLimit = onResourceLimit
@@ -340,7 +345,18 @@ final class IOSQrFrameCoordinator {
     }
     let fragment = IOSQrFrameValidator.lowercaseUr(scanned)
     let bytes = fragment.utf8
-    guard !bytes.isEmpty, bytes.allSatisfy({ $0 < 128 }) else {
+    // Unified scans show unsupported-QR guidance and keep scanning; address
+    // scans skip the frame. Signing scans still fail the whole capture.
+    var unifiedText = false
+    if !bytes.isEmpty, bytes.count <= IOSQrFrameValidator.maximumFragmentBytes,
+       !bytes.allSatisfy({ $0 < 128 }) {
+      switch nonASCIIFrame() {
+      case .fail: break
+      case .ignore: release(); return
+      case .submit: unifiedText = true
+      }
+    }
+    guard !bytes.isEmpty, unifiedText || bytes.allSatisfy({ $0 < 128 }) else {
       fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
       return
     }
@@ -349,7 +365,7 @@ final class IOSQrFrameCoordinator {
       fail("camera_resource_limit", release: IOSQrFrameRelease(release))
       return
     }
-    guard IOSQrFrameValidator.isValidFragment(fragment) else {
+    guard unifiedText || IOSQrFrameValidator.isValidFragment(fragment) else {
       fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
       return
     }
@@ -802,6 +818,13 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
         self.closeUnifiedCandidate(stopped)
       } else {
         self.fenceUnifiedCandidate(stopped)
+      }
+    },
+    nonASCIIFrame: { [weak self] in
+      switch self?.cameraAdmission?.purpose {
+      case .unified?: return .submit
+      case .receiveAddress?: return .ignore
+      default: return .fail
       }
     }
   )

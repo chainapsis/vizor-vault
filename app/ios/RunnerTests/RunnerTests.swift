@@ -308,6 +308,49 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(object["error"] as? String, "camera_invalid_frame")
   }
 
+  func testQrCoordinatorKeepsUnifiedAndAddressScansAliveAfterNonASCIIFrame() {
+    let handle = String(repeating: "b", count: 64)
+    let unsupported = try! JSONSerialization.data(
+      withJSONObject: ["ok": true, "handle": handle, "status": "unifiedUnsupported"])
+    var submitted: [String] = []
+    var emitted: [Data] = []
+    var stops = 0
+    var releases = 0
+    let unified = IOSQrFrameCoordinator(
+      submit: { fragment, done in submitted.append(fragment); done(unsupported) },
+      emit: { response, delivered in emitted.append(response); delivered() },
+      stop: { stops += 1 }, stopAddress: { $0() },
+      nonASCIIFrame: { .submit })
+    unified.receive("한글 QR", release: { releases += 1 })
+    unified.receive("ur:bytes/next", release: { releases += 1 })
+    XCTAssertEqual(submitted, ["한글 QR", "ur:bytes/next"],
+      "Unified intake owns the unsupported-QR guidance and keeps scanning")
+    XCTAssertEqual(stops, 0)
+    XCTAssertEqual(releases, 2)
+    XCTAssertEqual(emitted.map(IOSQrCameraResponse.classify), [.progress, .progress])
+
+    var addressSubmissions: [String] = []
+    var addressEmits = 0
+    var addressReleases = 0
+    let address = IOSQrFrameCoordinator(
+      submit: { fragment, done in
+        addressSubmissions.append(fragment)
+        done(try! JSONSerialization.data(
+          withJSONObject: ["ok": true, "handle": handle, "status": "addressInvalid"]))
+      },
+      emit: { _, delivered in addressEmits += 1; delivered() },
+      stop: { XCTFail("A non-ASCII address frame must not stop scanning") },
+      stopAddress: { $0() },
+      nonASCIIFrame: { .ignore })
+    address.receive("zs1é", release: { addressReleases += 1 })
+    XCTAssertTrue(addressSubmissions.isEmpty)
+    XCTAssertEqual(addressEmits, 0, "The ignored frame publishes nothing")
+    XCTAssertEqual(addressReleases, 1)
+    address.receive("zs1next", release: { addressReleases += 1 })
+    XCTAssertEqual(addressSubmissions, ["zs1next"])
+    XCTAssertEqual(addressReleases, 2)
+  }
+
   func testQrCoordinatorTypesOversizedDecodedFrameAsResourceLimit() {
     var submissions = 0
     var emitted: [Data] = []
