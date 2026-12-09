@@ -102,6 +102,9 @@ internal interface VaultProtectedStore {
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+    /** A fresh purpose-5 read whose commit returns only the Quantum-Safe address display. */
+    fun preparePqReceiveAddress(operation: ByteArray): VaultSelectedAuthorization =
+        throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead
     fun prepareRoundSigning(
         lease: ByteArray,

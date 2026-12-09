@@ -44,10 +44,13 @@ class CredentialWorkCompletionTest {
         activity.configureFlutterEngine(uninitialized(FlutterEngine::class.java))
     }
 
-    internal fun start(arguments: Any? = mapOf("operation" to operation, "version" to 1)): MutableList<Any?> {
+    internal fun start(arguments: Any? = mapOf("operation" to operation, "version" to 1)): MutableList<Any?> =
+        send("configureVaultBiometrics", arguments)
+
+    private fun send(method: String, arguments: Any?): MutableList<Any?> {
         val replies = mutableListOf<Any?>()
         WorkDartExecutor.messenger.handlers.getValue("com.keplr.vizor.vault/native").onMessage(
-            codec.encodeMethodCall(MethodCall("configureVaultBiometrics", arguments)).apply { flip() },
+            codec.encodeMethodCall(MethodCall(method, arguments)).apply { flip() },
         ) { encoded ->
             val copy = checkNotNull(encoded).duplicate().apply { flip() }
             replies += try { codec.decodeEnvelope(copy) }
@@ -81,6 +84,16 @@ class CredentialWorkCompletionTest {
             assertEquals(listOf("invalid_argument"), start(arguments))
             assertNull(WorkActivity.pending)
         }
+    }
+
+    @Test fun quantumSafeAddressReachesTheAccountRevealStartOnlyAsACredentialOperation() {
+        // Routed to the account reveal parser: a malformed id is refused before admission.
+        assertEquals(listOf("invalid_argument"), send("revealQuantumSafeAddress",
+            mapOf("operation" to operation, "version" to 1, "id" to "zz")))
+        // Without its credential operation it is never admitted.
+        assertEquals(listOf("invalid_argument"), send("revealQuantumSafeAddress",
+            mapOf("version" to 1, "id" to "a".repeat(64))))
+        assertTrue(WorkLogObserver.observed.isEmpty())
     }
 
     @Test fun directPurposeCompletionIsObservedBeforeItsDoneEnvelope() {

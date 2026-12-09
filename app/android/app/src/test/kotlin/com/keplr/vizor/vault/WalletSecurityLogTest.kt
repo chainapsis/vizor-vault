@@ -128,6 +128,14 @@ class WalletSecurityLogTest {
 }
 
 class SecurityLogSourceTest {
+    @Test fun showingTheQuantumSafeAddressLeavesNoSecurityLogEntry() {
+        // The observer wraps only these methods; every other result passes through unlogged.
+        assertFalse("revealQuantumSafeAddress" in SecurityLogSource.methods)
+        assertNull(SecurityLogSource.event("revealQuantumSafeAddress", mapOf("version" to 1, "id" to "a".repeat(64)), null))
+        assertNull(SecurityLogSource.event("revealQuantumSafeAddress", mapOf("version" to 1, "id" to "a".repeat(64)),
+            mapOf("version" to 1, "id" to "a".repeat(64), "status" to "completed")))
+    }
+
     @Test fun onlyAuthoritativeCompletionsGenerateProtectedActionEvents() {
         fun event(method: String, status: String) = SecurityLogSource.event(method, mapOf("mode" to "create"), mapOf("status" to status))
         assertNull(event("launchRecovery", "completed"))

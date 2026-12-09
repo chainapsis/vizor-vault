@@ -17,6 +17,12 @@ private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
 internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 } +
     ByteBuffer.allocate(8).putInt(AndroidQrLifetime.TIMED_TAG).putInt(60_000).array()
 
+/** Rust's display shape for a Quantum-Safe address; the address is a placeholder, not derived. */
+internal fun syntheticPqAddressDisplay(): ByteArray = (
+    "{\"ok\":true,\"kind\":\"pqReceiveAddress\",\"network\":\"testnet\",\"address\":\"tutest1${"q".repeat(40)}\"," +
+        "\"frame\":{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}}"
+    ).encodeToByteArray()
+
 
 private fun ByteBuffer.zeroedDirectBuffer(): Boolean {
     if (!isDirect) return false
@@ -374,6 +380,19 @@ internal class SyntheticVaultNative : VaultNativeAccess {
             .putInt(AndroidQrLifetime.TIMED_TAG)
             .putInt(120_000)
             .array()
+    }
+    var pqAddressCalls = 0
+    var pqAddressRecordsMatched = true
+    var pqAddressPacketOverride: ByteArray? = null
+    val pqAddressPackets = mutableListOf<ByteArray>()
+    val pqAddressBuffers = mutableListOf<ByteBuffer>()
+    override fun pqReceiveAddress(payload: ByteBuffer): ByteArray {
+        pqAddressCalls++
+        val bytes = ByteArray(payload.remaining()).also(payload.duplicate()::get)
+        pqAddressRecordsMatched = pqAddressRecordsMatched && payload.isDirect && bytes.contentEquals(expected)
+        bytes.fill(0)
+        pqAddressBuffers.add(payload)
+        return (pqAddressPacketOverride?.copyOf() ?: packet(syntheticPqAddressDisplay())).also(pqAddressPackets::add)
     }
     var viewingReady = false
     var viewingPrepares = 0
