@@ -104,6 +104,13 @@ class ProductNative implements CapabilityClient {
 
 VaultController _controller(ProductNative native) => VaultController(native);
 
+Future<void> _openHomeConnectionAdvice(WidgetTester tester) async {
+  final warning = vaultControl(VaultSemanticIds.homeConnectionWarning);
+  await tester.ensureVisible(warning);
+  await tester.tap(warning);
+  await tester.pumpAndSettle();
+}
+
 Future<void> _reachPreparation(
   WidgetTester tester, {
   bool restoring = false,
@@ -230,9 +237,26 @@ void main() {
   }
 
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  setUp(
-    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
-  );
+  setUp(() {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    // These shell scenarios use unknown public lock advice. Resolve that OS
+    // query explicitly instead of relying on a spinner to advance its timeout.
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformCapabilityClient.channel,
+      (call) async {
+        if (call.method == 'readScreenLockAdvice') {
+          return {'version': 1, 'state': 'unknown'};
+        }
+        throw MissingPluginException();
+      },
+    );
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformCapabilityClient.channel,
+        null,
+      ),
+    );
+  });
   testWidgets('setup screens hint at more content at narrow large text', (
     tester,
   ) async {
@@ -2219,6 +2243,7 @@ void main() {
           'usbDebugging': 'unknown',
         });
         await mount(tester, ConnectionFake()..result = warning);
+        await _openHomeConnectionAdvice(tester);
         final app = tester
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
@@ -2522,6 +2547,7 @@ void main() {
           }
           final action = home ? 'Scan request' : 'Check this phone';
           if (home) {
+            await _openHomeConnectionAdvice(tester);
             final app = tester
                 .widget<ProductShell>(find.byType(ProductShell))
                 .controller;
