@@ -84,7 +84,9 @@ Request scanning, response QR and account QR keep the screen awake for their
 visible presentation ownership, independently of user input or elapsed idle
 time. Scan adoption transfers that grant only to a still-scanning request;
 rendered-hidden review handoff releases it. Dismissal, Lock and background
-release the exact presentation grants. This does not renew the protected approval-to-signing action deadline.
+release the exact presentation grants. Any inactivity revokes them;
+[transient inactivity](SECURITY.md#transient-inactivity) reacquires them on
+return only for retained live work. This does not renew the protected approval-to-signing action deadline.
 
 ## Plain receive-address scan
 
@@ -124,9 +126,11 @@ caps, not measured device capacity; do not raise them from fixture success.
 | QR lifetime | Untimed | Untimed |
 
 Native scan results and one-member review are capped at 128 KiB; round review
-at 256 KiB. Reject oversized/non-ASCII input before Rust parsing and enforce
-allocation/nesting/action/metadata caps before allocation. No compression,
-alternate transport, protocol downgrade or blind signing.
+at 256 KiB. Reject oversized/non-ASCII input before Rust parsing. A bounded
+non-ASCII frame ends a signing scan; the unified scan shows unsupported-QR
+guidance and the receive-address scan skips the frame, and both keep
+scanning. Enforce allocation/nesting/action/metadata caps before allocation.
+No compression, alternate transport, protocol downgrade or blind signing.
 
 ### Intake and byte-boundary fixtures
 

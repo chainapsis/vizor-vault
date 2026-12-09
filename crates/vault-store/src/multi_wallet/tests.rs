@@ -904,7 +904,10 @@ mod robustness {
             bytes[32..34].copy_from_slice(&length.to_be_bytes());
             bytes[163] = 1;
             if length <= 128 {
-                bytes[34..34 + usize::from(length)].fill(b'a');
+                // Three-byte scalars keep every byte length within the character cap.
+                let name = "\u{AC00}".repeat(usize::from(length) / 3)
+                    + &"a".repeat(usize::from(length) % 3);
+                bytes[34..34 + usize::from(length)].copy_from_slice(name.as_bytes());
                 let parsed = WalletPlaintext::parse(&bytes).unwrap();
                 assert_eq!(parsed.name().len(), usize::from(length));
             } else {

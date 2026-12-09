@@ -5622,6 +5622,54 @@ final class VaultTests: XCTestCase {
     try reproduceSelectedCameraFailure(firstFramePresented: true)
   }
 
+  func testActualUnifiedCameraShowsUnsupportedGuidanceForNonASCIIFrameAndKeepsScanning() throws {
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      admission: admission, storageGate: gate)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    create(coordinator)
+    let id = String(repeating: "c", count: 64)
+    let started = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
+      ["version": 2, "id": id, "purpose": "any"]) as? [String: Any])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    var platform: IOSQrCameraPlatformView!
+    onMain {
+      platform = IOSQrCameraPlatformView(
+        frame: CGRect(x: 0, y: 0, width: 160, height: 160), viewId: 4192,
+        arguments: ["handle": handle], messenger: messenger, bridge: bridge)
+      platform.view().layoutIfNeeded()
+    }
+    let record = try XCTUnwrap(platform.testCaptureRecord)
+    let guidance = expectation(description: "unsupported-QR guidance")
+    var cameraResults: [FlutterMethodCall] = []
+    onMain {
+      messenger.outbound = { call in
+        if call.method == "result" { cameraResults.append(call) }
+        guard call.method == "unifiedScanEvent",
+              let value = call.arguments as? [String: Any], value["id"] as? String == id,
+              value["phase"] as? String == "unsupported",
+              (value["result"] as? [String: Any])?["code"] as? String == "unsupported_qr" else { return }
+        guidance.fulfill()
+      }
+      platform.testReceiveDecodedFragment("한글 QR 코드")
+    }
+    wait(for: [guidance], timeout: 8)
+    onMain {
+      messenger.outbound = nil
+      XCTAssertTrue(cameraResults.isEmpty, "A non-ASCII frame must not end the unified camera")
+      XCTAssertFalse(record.isClosing)
+    }
+    let command: [String: Any] = ["version": 1, "id": id, "handle": handle,
+      "generation": try XCTUnwrap(started["generation"])]
+    _ = bridgeCall(messenger, "cancelUnifiedScan", command)
+    _ = bridgeCall(messenger, "acknowledgeUnifiedScanCancelledHidden", command)
+    XCTAssertFalse(gate.hasCleanupFault)
+  }
+
   func testActualUnifiedCameraTerminationWaitsForMetadataQueueBeforeSelectionAck() throws {
     // Public RoundRequest first-fragment setup, not an optical/sensor test.
     // Cleanup uses the actual platform view, capture record, storage child and
@@ -7860,6 +7908,61 @@ final class VaultTests: XCTestCase {
       _ = bridgeCall(peer, "cancelVaultPasscodeChange", ["version": 1, "id": id])
       XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
     }
+  }
+
+  func testPasscodeChangeDeadlineRevokesIdleSetPhaseAsExpiredWithoutInput() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    var now: TimeInterval = 1_000
+    var timers: [(TimeInterval, () -> Void)] = []
+    bridge.testPasscodeChangeNow = { now }
+    bridge.testPasscodeChangeSchedule = { delay, fire in timers.append((delay, fire)); return {} }
+    let peer = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, peer)
+    defer { onMain { context.close() } }
+    let id = String(repeating: "e", count: 64)
+    var revocations: [String] = []
+    let finished = expectation(description: "Flutter receives the expiry without another submission")
+    var outcome: Any?
+    onMain {
+      peer.outbound = { call in
+        if call.method == "operationRevoked" {
+          revocations.append((call.arguments as? [String: Any])?["reason"] as? String ?? "")
+        }
+      }
+      peer.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": id]) {
+        outcome = $0; finished.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.root)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    let set = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "set" }
+    }, evaluatedWith: nil)
+    wait(for: [set], timeout: 8)
+    onMain {
+      XCTAssertEqual(timers.map { $0.0 }, [120])
+      now += 120
+      timers[0].1()
+    }
+    wait(for: [finished], timeout: 8)
+    onMain {
+      XCTAssertEqual(revocations, ["expired"])
+      XCTAssertEqual((outcome as? FlutterError)?.code, "vault_expired",
+        "Expiry must reach Flutter as a terminal failure that shows the change-failed message")
+      XCTAssertNil(bridge.testCredentialPrompt)
+      peer.outbound = nil
+    }
+    let drained = expectation(for: NSPredicate { _, _ in
+      guard let removal = try? coordinator.storageGate.reserveRemoval() else { return false }
+      removal.close(); return true
+    }, evaluatedWith: nil)
+    wait(for: [drained], timeout: 3)
   }
 
   func testEngineReplacementRetiresIdleSetupParentBeforeReleasingStorage() throws {

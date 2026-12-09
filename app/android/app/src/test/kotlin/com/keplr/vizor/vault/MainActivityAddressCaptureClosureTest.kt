@@ -33,6 +33,22 @@ class MainActivityAddressCaptureClosureTest {
         assertEquals(listOf(false), expired.revocations)
     }
 
+    @Test fun transientPauseStillDiscardsAStandaloneAddressScan() {
+        val f = Fixture()
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        assertTrue(AndroidAutoLock.deviceSafe(f.activity))
+        val idle = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(), f.scheduler,
+            Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, _, _ ->
+                error("No native session")
+            } as VaultNativeSessions, { f.owner }, {})
+        MainActivity::class.java.getDeclaredField("nativeVault\$delegate").apply { isAccessible = true }.set(f.activity, lazyOf(idle))
+        MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true }.set(f.activity, true)
+        MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(f.activity)
+        f.scheduler.drain()
+        assertEquals(listOf(false), f.revocations)
+    }
+
     private class Reply : MethodChannel.Result {
         var value: Any? = null; var error: String? = null
         var onSuccess: () -> Unit = {}

@@ -101,6 +101,9 @@ internal class SetupFlowOwner(
     private var publicNotice = "none"
     private var actionInFlight = false
     private var credentialChoices: Pair<WalletCredentialMethod, Boolean>? = null
+    // The last admitted public choice survives a return to lockChoice, as on iOS.
+    private var chosenMethod = WalletCredentialMethod.PIN
+    private var chosenBiometrics = false
     private var credentialRewound = false
     private var credentialConfirmed = false
     var quizProtected = false
@@ -126,7 +129,11 @@ internal class SetupFlowOwner(
     fun snapshot(): Map<String, Any> = buildMap {
         put("version", 1); put("id", id); put("generation", generation); put("revision", revision); put("phase", phase)
         if (phase == "lockChoice") {
-            put("method", "pin"); put("useBiometrics", false); put("biometricName", biometricName)
+            put("method", when (chosenMethod) {
+                WalletCredentialMethod.PIN -> "pin"
+                WalletCredentialMethod.PASSWORD -> "password"
+            })
+            put("useBiometrics", chosenBiometrics); put("biometricName", biometricName)
             put("biometricAvailability", when (biometricAvailability) {
                 AndroidVaultBiometrics.Availability.AVAILABLE -> "available"
                 AndroidVaultBiometrics.Availability.NOT_ENROLLED -> "notEnrolled"
@@ -226,6 +233,8 @@ internal class SetupFlowOwner(
             val method = request.method ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
             admitted()
             credentialChoices = method to request.useBiometrics
+            chosenMethod = method
+            chosenBiometrics = request.useBiometrics
             credentialConfirmed = false
             continuation = completion
             phase = "nativeFlow"

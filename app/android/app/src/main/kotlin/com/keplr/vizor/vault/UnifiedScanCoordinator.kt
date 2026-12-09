@@ -332,6 +332,13 @@ internal class AndroidUnifiedScanCoordinator(
     }
     fun presentationFailure(id: String) { operation?.takeIf { it.key.id == id }?.let { retire(it, VaultFailureCode.UNAVAILABLE) } }
     fun interrupt() { scheduler.requireMain(); operation?.let { retire(it, VaultFailureCode.CANCELLED) } }
+    /** Reacquire keep-awake after transient inactivity for a still-live scanning operation only. */
+    fun restoreKeepAwake() {
+        scheduler.requireMain()
+        val current = operation ?: return
+        if (!fault && current.phase == Phase.SCANNING && !current.wakeReleased && foreground() &&
+            current.lifetime.failure(scheduler.now()) == null) beginKeepAwake(current.key.id)
+    }
     fun cameraFailure(handle: String, code: VaultFailureCode) { operation?.takeIf { it.key.handle == handle }?.let { retire(it, code) } }
     fun unsupported(handle: String) { operation?.takeIf { it.key.handle == handle && it.phase == Phase.SCANNING }?.let { guidance(it, "unsupported_qr" to null) } }
     fun unpublished(id: String) { operation?.takeIf { it.key.id == id }?.let { it.unpublished = true; retire(it, VaultFailureCode.CANCELLED) } }

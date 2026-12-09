@@ -117,14 +117,35 @@ final class PresentationPreferencesTests: XCTestCase {
     return DispatchQueue.main.sync(execute: body)
   }
 
-  func testAccountNameRejectsControlsBidiNonNFCAndBounds() {
-    XCTAssertEqual(IOSVaultAccountName.canonical("Vault One"), "Vault One")
-    XCTAssertEqual(IOSVaultAccountName.canonical(""), "")
-    XCTAssertNil(IOSVaultAccountName.canonical(" padded "))
-    XCTAssertNil(IOSVaultAccountName.canonical("line\nbreak"))
-    XCTAssertNil(IOSVaultAccountName.canonical("left\u{202E}right"))
-    XCTAssertNil(IOSVaultAccountName.canonical("e\u{0301}"))
-    XCTAssertNil(IOSVaultAccountName.canonical(String(repeating: "a", count: 129)))
+  func testAccountNameChecksOnlyTransportBoundsAndLeavesContentToRust() {
+    for name in [
+      "Vault One", "", "\u{1F600}", "\u{2764}\u{FE0F}",
+      "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}",
+      "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947}", " padded ", "e\u{0301}",
+      String(repeating: "a", count: 128),
+    ] {
+      XCTAssertEqual(IOSVaultAccountName.withinTransportBounds(name), name)
+      XCTAssertEqual(IOSPresentationRequest.selectedWrite(
+        ["version": 2, "name": name, "session": "0807060504030201"])?.0, name)
+    }
+    XCTAssertNil(IOSVaultAccountName.withinTransportBounds(String(repeating: "a", count: 129)))
+    XCTAssertNil(IOSVaultAccountName.withinTransportBounds(String(repeating: "\u{1F600}", count: 33)))
+  }
+
+  func testStoredPresentationNamesThatRustAcceptedDecodeOnIOS() throws {
+    for name in ["\u{2764}\u{FE0F}", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}", "\u{1F600}"] {
+      let encoded = Data(name.utf8)
+      var bytes = Data(repeating: 0, count: 149)
+      bytes[1] = UInt8(encoded.count)
+      bytes.replaceSubrange(2..<(2 + encoded.count), with: encoded)
+      bytes[130] = 3
+      bytes[131] = 1
+      bytes.replaceSubrange(141..<149, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
+      let presentation = try bytes.withUnsafeBytes {
+        try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
+      }
+      XCTAssertEqual(presentation.name, name)
+    }
   }
 
   func testSetupMonthIsLocalCanonicalAndRejectsInvalidValues() {
@@ -151,7 +172,7 @@ final class PresentationPreferencesTests: XCTestCase {
       XCTAssertNil(IOSPresentationRequest.selectedWrite(invalid))
     }
     let invalidFields: [(String, Any)] = [
-      ("version", true), ("session", "stale"), ("name", " Local "), ("extra", 1),
+      ("version", true), ("session", "stale"), ("name", String(repeating: "a", count: 129)), ("extra", 1),
     ]
     for (key, value) in invalidFields {
       var invalid = request; invalid[key] = value

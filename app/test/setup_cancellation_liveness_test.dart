@@ -9,6 +9,8 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
     as foundation;
+import 'package:vizor_vault/core/native/quiz_display_contract.dart'
+    show QuizFeedback;
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
@@ -268,4 +270,70 @@ void main() {
       },
     );
   }
+
+  testWidgets('system Back on the exhausted backup page keeps setup like iOS', (
+    tester,
+  ) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final native = BackupClient();
+    final rig = RetirementRig(recoveryClient: native)..empty();
+    final words = QuizDisplayActor()..feedback = QuizFeedback.wrong;
+    addTearDown(() async {
+      rig.dispose();
+      words.delivered?.dispose();
+      if (!words.terminal.isCompleted) words.end(WordDisplayEnd.cancelled);
+      await words.dispose();
+    });
+    await rig.app.refreshInventory();
+    await rig.app.begin();
+    rig.app.continueSetupIntroduction();
+    await rig.app.inspectProtection();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app, wordClient: words),
+      ),
+    );
+    unawaited(rig.app.launchRecovery(RecoveryMode.create));
+    await paint(tester);
+    native.next = native.receipt(SetupFlowPhase.backupIntroduction, 3);
+    await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
+    await paint(tester);
+    native.next = native.receipt(SetupFlowPhase.wordsReady, 4);
+    await tester.tap(vaultControl(VaultSemanticIds.setupBackupRevealWords));
+    await paint(tester);
+    native.next = SetupFlowSnapshot(
+      id: native.owner.id,
+      generation: native.owner.generation,
+      revision: 5,
+      phase: SetupFlowPhase.quizReady,
+      round: 1,
+      triesLeft: 1,
+    );
+    await tester.tap(vaultControl('vault.wordDisplay.continue'));
+    await paint(tester);
+    await tester.tap(vaultControl('vault.quizDisplay.option.1'));
+    await paint(tester);
+    await tester.pump(const Duration(milliseconds: 600));
+    await paint(tester);
+    final exhausted = rig.app.setupFlow.publicFrame;
+    expect(exhausted?.phase, SetupFlowPhase.backupExhausted);
+    expect(
+      vaultControl(VaultSemanticIds.setupBackupShowWordsAgain),
+      findsOneWidget,
+    );
+
+    await binding.handlePopRoute();
+    await paint(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('Discard this setup?'), findsNothing);
+    expect(native.cancellations, 0);
+    expect(identical(rig.app.setupFlow.publicFrame, exhausted), isTrue);
+    expect(
+      vaultControl(VaultSemanticIds.setupBackupShowWordsAgain),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

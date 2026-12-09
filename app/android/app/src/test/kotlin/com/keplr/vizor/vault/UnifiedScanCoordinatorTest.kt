@@ -270,6 +270,24 @@ class UnifiedScanCoordinatorTest {
         f.hidden {}
     }
 
+    @Test fun transientInactivityKeepsAScanningOperationAndRestoresOnlyItsLiveGrant() {
+        val f = Fixture(timed = true)
+        f.start()
+        assertTrue(f.awake)
+        // MainActivity revokes keep-awake on transient inactivity and does not interrupt the scan.
+        f.foreground = false; f.keepAwake.revokeAll(); assertFalse(f.awake)
+        f.coordinator.restoreKeepAwake(); assertFalse(f.awake)
+        assertFalse(f.coordinator.allowsCamera(f.alias))
+        f.foreground = true
+        f.coordinator.restoreKeepAwake(); assertTrue(f.awake)
+        assertTrue(f.coordinator.hasOwner); assertTrue(f.coordinator.allowsCamera(f.alias))
+        assertTrue(f.revocations.isEmpty())
+        f.keepAwake.revokeAll()
+        f.scheduler.clock += 600_000
+        f.coordinator.restoreKeepAwake()
+        assertFalse("An expired scan never reacquires its grant", f.awake)
+    }
+
     @Test fun scannerBackgroundReleasesWakeGrantBeforeCaptureDrain() {
         val f = Fixture()
         f.start(); f.scheduler.advance(121_000)

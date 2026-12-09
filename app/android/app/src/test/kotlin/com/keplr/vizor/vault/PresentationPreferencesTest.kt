@@ -30,14 +30,30 @@ class PresentationPreferencesTest {
 
 
 
-    @Test fun accountNameAcceptsBoundedVisibleNfcAndEmptyClear() {
-        assertEquals("Vault One", VaultAccountName.canonical("Vault One"))
-        assertEquals("", VaultAccountName.canonical(""))
-        assertNull(VaultAccountName.canonical(" padded "))
-        assertNull(VaultAccountName.canonical("line\nbreak"))
-        assertNull(VaultAccountName.canonical("left\u202Eright"))
-        assertNull(VaultAccountName.canonical("e\u0301"))
-        assertNull(VaultAccountName.canonical("a".repeat(129)))
+    @Test fun accountNameChecksOnlyTransportBoundsAndLeavesContentToRust() {
+        for (name in listOf("Vault One", "", "\uD83D\uDE00", "\u2764\uFE0F",
+            "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67", "\u0E2A\u0E27\u0E31\u0E2A\u0E14\u0E35",
+            "\u0928\u092E\u0938\u094D\u0924\u0947", " padded ", "e\u0301", "a".repeat(128))) {
+            assertEquals(name, VaultAccountName.withinTransportBounds(name))
+            assertEquals(Triple(name, "0807060504030201", null), PresentationRequest.slotWrite(
+                mapOf("version" to 2, "name" to name, "session" to "0807060504030201")))
+        }
+        assertNull(VaultAccountName.withinTransportBounds("a".repeat(129)))
+        assertNull(VaultAccountName.withinTransportBounds("\uD83D\uDE00".repeat(33)))
+        assertNull(VaultAccountName.withinTransportBounds("lone\uD83D"))
+    }
+
+    @Test fun storedPresentationNamesThatRustAcceptedDecodeOnAndroid() {
+        for (name in listOf("\uD83D\uDE00", "\u2764\uFE0F", "\u0E2A\u0E27\u0E31\u0E2A\u0E14\u0E35")) {
+            val encoded = name.encodeToByteArray()
+            val bytes = ByteArray(149)
+            bytes[1] = encoded.size.toByte()
+            encoded.copyInto(bytes, 2)
+            bytes[130] = 3
+            bytes[131] = 1
+            byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1).copyInto(bytes, 141)
+            assertEquals(name, WalletPresentation.decode(bytes).name)
+        }
     }
 
     @Test fun channelRequestsRequireExactKeysAndRuntimeTypes() {
@@ -92,7 +108,7 @@ class PresentationPreferencesTest {
         }
         assertNull(PresentationRequest.slotWrite(request + ("version" to true)))
         assertNull(PresentationRequest.slotWrite(request + ("session" to "stale")))
-        assertNull(PresentationRequest.slotWrite(request + ("name" to " Local ")))
+        assertNull(PresentationRequest.slotWrite(request + ("name" to "a".repeat(129))))
         assertNull(PresentationRequest.slotWrite(request + ("extra" to 1)))
     }
 

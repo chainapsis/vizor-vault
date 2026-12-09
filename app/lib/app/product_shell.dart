@@ -294,9 +294,14 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     }
   }
 
+  /// The exhausted backup page offers only Show my words, so Android Back
+  /// matches the absent iOS Back control there.
+  bool get _setupBackAvailable =>
+      controller.setupFlowCanGoBack &&
+      controller.setupFlow.publicFrame?.phase != SetupFlowPhase.backupExhausted;
+
   Future<void> _goBack() async {
-    if (_backRunning ||
-        (controller.setupFlow.active && !controller.setupFlowCanGoBack)) {
+    if (_backRunning || (controller.setupFlow.active && !_setupBackAvailable)) {
       return;
     }
     _backRunning = true;
@@ -641,9 +646,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   bool get _allowsIosEdgeBack => controller.extraWords.presented
       ? controller.extraWords.inputEnabled
       : controller.setupFlow.publicFrame != null
-      ? controller.setupFlowCanGoBack &&
-            controller.setupFlow.publicFrame!.phase !=
-                SetupFlowPhase.backupExhausted
+      ? _setupBackAvailable
       : switch (controller.stage) {
           AppStage.retirement => !controller.retirementBusy,
           AppStage.welcome => controller.hasWalletAdditionRoute,
