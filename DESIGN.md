@@ -528,7 +528,7 @@ duration, and the Remove footer fades in within reserved space. Private profile
 or setting values are replaced immediately under their current bindings;
 never crossfade retained hidden data. Credential page entry fades
 the complete opaque canvas and header over the still-painted current page in
-320 ms with ease-in-out and a 24-point rise. The emptied outgoing page sinks
+280 ms with ease-in-out and a 24-point rise. The emptied outgoing page sinks
 24 points while fading out on the same gentle curve. Do not fade the destination underneath on entry
 or return. After input retirement, fade an empty public CredentialMethodShape
 page out over the fully painted destination: no live form, input, count, focus,

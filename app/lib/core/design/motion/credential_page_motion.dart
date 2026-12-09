@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// Public presentation only; this clock never admits or retains credential input.
 abstract final class CredentialPageMotion {
-  static const duration = Duration(milliseconds: 320);
+  static const duration = Duration(milliseconds: 280);
   static const curve = Curves.easeInOut;
   static const travel = 24.0;
 }

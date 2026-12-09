@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/core/design/motion/reveal.dart';
+import 'package:vizor_vault/core/design/motion/credential_page_motion.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
@@ -191,7 +192,11 @@ Future<void> _frames(
       );
     }
     if (ms == 160) {
-      expect(alpha, closeTo(leaving ? startingAlpha * .5 : .5, .02));
+      final progress = Curves.easeInOut.transform(160 / 280);
+      expect(
+        alpha,
+        closeTo(leaving ? startingAlpha * (1 - progress) : progress, .02),
+      );
     }
     if (leaving) {
       expect(form, findsNothing);
@@ -305,6 +310,11 @@ Future<void> _frames(
 }
 
 void main() {
+  test('credential page entry and exit keep the 280ms motion contract', () {
+    expect(CredentialPageMotion.duration, const Duration(milliseconds: 280));
+    expect(CredentialPageMotion.curve, Curves.easeInOut);
+    expect(CredentialPageMotion.travel, 24);
+  });
   setUpAll(() async {
     await loadCaptureFonts();
     await loadIosCaptureFonts(useSdkTestFont: true);
