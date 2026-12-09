@@ -21,7 +21,7 @@ import '../../../core/design/widgets/step_scaffold.dart'
     show BackChevron, StepScaffold;
 import '../../../core/design/widgets/slide_to_approve.dart';
 import '../../../core/design/widgets/task_components.dart'
-    show VaultListRow, VaultSupportDetails;
+    show VaultListRow, VaultSupportActions;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
@@ -113,27 +113,31 @@ class _RetirementScreenState extends State<RetirementScreen> {
                     confirmation: false,
                   ),
                   actions: [
-                    if (support != null) VaultSupportDetails(details: support),
-                    if (_presentation.canCheck)
-                      foundation.VaultButton(
-                        label: ScreenCopy.checkRemovalAgain,
-                        identifier: VaultSemanticIds.retirementRecheck,
-                        onPressed: busy
-                            ? null
-                            : controller.checkRetirementAgain,
-                      ),
-                    if (_presentation.canCheck)
-                      ResultAction(
-                        label: ScreenCopy.close,
-                        identifier: VaultSemanticIds.actionClose,
-                        onPressed: busy ? null : controller.closeRetirement,
-                      )
-                    else
-                      foundation.VaultButton(
-                        label: ScreenCopy.close,
-                        identifier: VaultSemanticIds.actionClose,
-                        onPressed: busy ? null : controller.closeRetirement,
-                      ),
+                    VaultSupportActions(
+                      details: support,
+                      actions: [
+                        if (_presentation.canCheck)
+                          foundation.VaultButton(
+                            label: ScreenCopy.checkRemovalAgain,
+                            identifier: VaultSemanticIds.retirementRecheck,
+                            onPressed: busy
+                                ? null
+                                : controller.checkRetirementAgain,
+                          ),
+                        if (_presentation.canCheck)
+                          ResultAction(
+                            label: ScreenCopy.close,
+                            identifier: VaultSemanticIds.actionClose,
+                            onPressed: busy ? null : controller.closeRetirement,
+                          )
+                        else
+                          foundation.VaultButton(
+                            label: ScreenCopy.close,
+                            identifier: VaultSemanticIds.actionClose,
+                            onPressed: busy ? null : controller.closeRetirement,
+                          ),
+                      ],
+                    ),
                   ],
                 )
               : _confirmation(context, walletName, support),
@@ -264,9 +268,6 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   ),
                   const SizedBox(height: 28),
                   _accountCard(context, walletName, confirmation: true),
-                  // Confirmed cancellation returns quietly; any retained
-                  // native diagnostic still has its support disclosure.
-                  if (support != null) VaultSupportDetails(details: support),
                 ],
               ),
             ),
@@ -280,6 +281,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
             liveRegion: controller.retirementBusy,
             child: ReviewApprovalDock(
               key: const ValueKey('retirement-primary-action-dock'),
+              supportDetails: support,
               showCancel: false,
               binding:
                   'wallet-removal-$_attempt-${controller.retirementBusy ? 'pending' : 'ready'}',

@@ -509,23 +509,29 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           onClose: () => unawaited(widget.onExit()),
           handlesSystemBack: false,
           actions: [
-            if (support != null) VaultSupportDetails(details: support),
-            if (controller.canStart && !_needsNewPreparation(controller))
-              ResultAction(
-                label:
-                    controller.message == SharedRequestController.expiredMessage
-                    ? ScreenCopy.scanNewRequest
-                    : ScreenCopy.tryAgain,
-                identifier:
-                    controller.message == SharedRequestController.expiredMessage
-                    ? VaultSemanticIds.actionScanNewRequest
-                    : VaultSemanticIds.actionRetry,
-                onPressed: controller.start,
-              ),
-            foundation.VaultButton.secondary(
-              label: ScreenCopy.close,
-              identifier: VaultSemanticIds.actionCloseRequest,
-              onPressed: widget.onExit,
+            VaultSupportActions(
+              details: support,
+              actions: [
+                if (controller.canStart && !_needsNewPreparation(controller))
+                  ResultAction(
+                    label:
+                        controller.message ==
+                            SharedRequestController.expiredMessage
+                        ? ScreenCopy.scanNewRequest
+                        : ScreenCopy.tryAgain,
+                    identifier:
+                        controller.message ==
+                            SharedRequestController.expiredMessage
+                        ? VaultSemanticIds.actionScanNewRequest
+                        : VaultSemanticIds.actionRetry,
+                    onPressed: controller.start,
+                  ),
+                foundation.VaultButton.secondary(
+                  label: ScreenCopy.close,
+                  identifier: VaultSemanticIds.actionCloseRequest,
+                  onPressed: widget.onExit,
+                ),
+              ],
             ),
           ],
         ),

@@ -190,8 +190,9 @@ class RecoveryGuide extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (controller.guideProblem case final problem?)
-                    VaultProblemDetails(problem: problem),
+                  if (!controller.guideFromStorage)
+                    if (controller.guideProblem case final problem?)
+                      VaultProblemDetails(problem: problem),
                 ],
               ),
             ),
@@ -199,10 +200,17 @@ class RecoveryGuide extends StatelessWidget {
         ),
         bottomNavigationBar: controller.guideFromStorage
             ? VaultActionDock(
-                child: VaultButton(
-                  label: ScreenCopy.backToWalletCheck,
-                  onPressed: controller.closeRecoveryGuide,
-                  semanticsIdentifier: VaultSemanticIds.setupBackToCheck,
+                child: VaultSupportActions(
+                  details: controller.guideProblem == null
+                      ? null
+                      : VaultProblemDetails.content(controller.guideProblem!),
+                  actions: [
+                    VaultButton(
+                      label: ScreenCopy.backToWalletCheck,
+                      onPressed: controller.closeRecoveryGuide,
+                      semanticsIdentifier: VaultSemanticIds.setupBackToCheck,
+                    ),
+                  ],
                 ),
               )
             : null,

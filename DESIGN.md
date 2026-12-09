@@ -336,8 +336,11 @@ radius and a 3-point stroke.
   retains the ordinary result layout. System Back keeps the same exit owner.
   Elsewhere, show Back only for a real previous step. Quiet result actions use
   16/22 semibold text and at least 44-point targets, growing when words wrap.
-  VaultSupportDetails supplies the one support entry: a surface row with the
-  Details for support label and chevron. It opens the existing floating sheet,
+  VaultSupportDetails supplies the one support entry: a centered text link with
+  the Details for support label and chevron, without a surface.
+  VaultSupportActions keeps this link VaultSpacing.md (16 points) above the
+  first action, with VaultSpacing.sm between actions. Keep support and actions
+  in this same group rather than separating them across the scroll body and dock. It opens the existing floating sheet,
   whose fixed header X is the only Close. Use ScreenCopy.detailsForSupport for
   both labels. A caller may observe its exact sheet route to retain dismissal
   and retirement ownership. Keep typed causes, retry admission

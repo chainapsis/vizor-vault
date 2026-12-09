@@ -157,16 +157,18 @@ class SharedScanPresentation extends StatelessWidget {
                   subtitle: requestViewfinder
                       ? ScreenCopy.cameraSettingsGuidance
                       : message,
-                  content: [
-                    if (permissionSupport case final support?)
-                      VaultSupportDetails(details: support),
-                  ],
+                  content: const [],
                   actions: [
-                    ?bottomNavigationBar,
-                    foundation.VaultButton.plain(
-                      label: ScreenCopy.backToHomeAfterScan,
-                      identifier: cancelIdentifier,
-                      onPressed: cancelEnabled ? onCancel : null,
+                    VaultSupportActions(
+                      details: permissionSupport,
+                      actions: [
+                        ?bottomNavigationBar,
+                        foundation.VaultButton.plain(
+                          label: ScreenCopy.backToHomeAfterScan,
+                          identifier: cancelIdentifier,
+                          onPressed: cancelEnabled ? onCancel : null,
+                        ),
+                      ],
                     ),
                   ],
                 )
@@ -1304,12 +1306,13 @@ class _PermissionCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (actions case final actions?) ...[
+                            if (actions != null || support != null) ...[
                               const SizedBox(height: 16),
-                              actions,
+                              VaultSupportActions(
+                                details: support,
+                                actions: [?actions],
+                              ),
                             ],
-                            if (support case final support?)
-                              VaultSupportDetails(details: support),
                           ],
                         ),
                       ),

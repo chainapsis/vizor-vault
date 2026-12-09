@@ -1164,31 +1164,35 @@ class StorageScreen extends StatelessWidget {
       title: problem.title,
       detail: problem.description,
       actions: [
-        if (support != null) VaultSupportDetails(details: support),
-        foundation.VaultButton(
-          key: const ValueKey('storage-primary-action-dock'),
-          label: recoveryPrimary
-              ? ShellCopy.reviewRecoverySteps
-              : ShellCopy.checkAgain,
-          identifier: recoveryPrimary
-              ? VaultSemanticIds.recoverySteps
-              : VaultSemanticIds.settingsRecheck,
-          onPressed: recoveryPrimary
-              ? controller.canOpenRecoveryGuide
+        VaultSupportActions(
+          details: support,
+          actions: [
+            foundation.VaultButton(
+              key: const ValueKey('storage-primary-action-dock'),
+              label: recoveryPrimary
+                  ? ShellCopy.reviewRecoverySteps
+                  : ShellCopy.checkAgain,
+              identifier: recoveryPrimary
+                  ? VaultSemanticIds.recoverySteps
+                  : VaultSemanticIds.settingsRecheck,
+              onPressed: recoveryPrimary
+                  ? controller.canOpenRecoveryGuide
+                        ? controller.openRecoveryGuide
+                        : null
+                  : controller.busy
+                  ? null
+                  : controller.inspectStorage,
+            ),
+            if (!recoveryPrimary)
+              foundation.VaultButton.plain(
+                label: ShellCopy.reviewRecoverySteps,
+                identifier: VaultSemanticIds.recoverySteps,
+                onPressed: controller.canOpenRecoveryGuide
                     ? controller.openRecoveryGuide
-                    : null
-              : controller.busy
-              ? null
-              : controller.inspectStorage,
+                    : null,
+              ),
+          ],
         ),
-        if (!recoveryPrimary)
-          foundation.VaultButton.plain(
-            label: ShellCopy.reviewRecoverySteps,
-            identifier: VaultSemanticIds.recoverySteps,
-            onPressed: controller.canOpenRecoveryGuide
-                ? controller.openRecoveryGuide
-                : null,
-          ),
       ],
     );
   }

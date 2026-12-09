@@ -18,7 +18,7 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/task_components.dart'
-    show VaultSupportDetails;
+    show VaultSupportActions;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
@@ -147,11 +147,15 @@ class _PhraseScreenState extends State<PhraseScreen> {
               : AppCopy.message(message),
           handlesSystemBack: false,
           actions: [
-            if (support != null) VaultSupportDetails(details: support),
-            foundation.VaultButton.secondary(
-              label: ScreenCopy.close,
-              identifier: VaultSemanticIds.phraseClose,
-              onPressed: controller.closePhraseView,
+            VaultSupportActions(
+              details: support,
+              actions: [
+                foundation.VaultButton.secondary(
+                  label: ScreenCopy.close,
+                  identifier: VaultSemanticIds.phraseClose,
+                  onPressed: controller.closePhraseView,
+                ),
+              ],
             ),
           ],
         ),
