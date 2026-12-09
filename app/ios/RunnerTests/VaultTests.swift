@@ -3604,6 +3604,10 @@ final class VaultTests: XCTestCase {
     }
     drain.signal()
     wait(for: [finished, cancelled], timeout: 8)
+    let idle = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !coordinator.isBusy }
+    }, evaluatedWith: nil)
+    wait(for: [idle], timeout: 8)
     onMain { XCTAssertFalse(coordinator.isBusy) }
     XCTAssertFalse(marker.present)
     XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
@@ -5354,7 +5358,11 @@ final class VaultTests: XCTestCase {
     }
     resume.signal(); wait(for: [cancelled, drained], timeout: 8)
     XCTAssertEqual(sessions.phraseWrites, 0); XCTAssertEqual(sessions.resets, 0)
-    // The expectation may wake its waiter before main-queue retirement returns.
+    // Background also queues a distinct hidden-context close after phrase cleanup.
+    let idle = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !coordinator.isBusy }
+    }, evaluatedWith: nil)
+    wait(for: [idle], timeout: 8)
     onMain { XCTAssertFalse(coordinator.isBusy) }
   }
 
