@@ -3190,6 +3190,14 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> _refreshContextAfterRefusal() async {
+    _walletIdentity = const WalletContextIdentity.unavailable();
+    _walletContext = WalletContextKind.unavailable;
+    if (_disposed || !_active) return;
+    await _refreshWalletContext();
+    if (!_disposed) notifyListeners();
+  }
+
   Future<void> openPassphraseWallet() => _changePassphraseWallet(close: false);
 
   Future<void> closePassphraseWallet() => _changePassphraseWallet(close: true);
@@ -3935,12 +3943,6 @@ class AppController extends ChangeNotifier {
 
   bool get _nativeModalOwnsPresentation =>
       _inventoryAuthenticating ||
-      (_privateOwner.isKind(PrivateOperationKind.account) &&
-          _privateOwner.current!.phase == PrivateOperationPhase.nativeOwned &&
-          !_showReceiveAddress &&
-          _accountId != null &&
-          accountDisplay == null &&
-          _pendingAccountDisplay == null) ||
       // Native wallet-selection retirement remains authoritative for actual
       // background/lock. A full-screen native controller can hide or pause its
       // Flutter host without surrendering the operation it is presenting.
@@ -4526,6 +4528,14 @@ class AppController extends ChangeNotifier {
       _accountDisplayDeadline = deadline;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
+        if (const {
+          'vault_cancelled',
+          'vault_inactive',
+          'vault_context_changed',
+        }.contains(failure.code)) {
+          await _refreshContextAfterRefusal();
+          if (_disposed || epoch != _accountEpoch) return;
+        }
         if (NativeFailureInfo(failure).deferred) {
           accountMessage = null;
           return;
@@ -5411,6 +5421,13 @@ class AppController extends ChangeNotifier {
       } else if (outcome == PrivateCloseOutcome.released &&
           stage == AppStage.unifiedScan) {
         _unifiedScanFailureNotice = unified.terminalFailure;
+        if (const {
+          'cancelled',
+          'inactive',
+          'unavailable',
+        }.contains(unified.terminalFailure?.supportCode)) {
+          unawaited(_refreshContextAfterRefusal());
+        }
         if (_scanExitPresentationRoute != route) {
           _dispatch(AppEvent.closeUnifiedScan, from: route);
         }

@@ -24,7 +24,7 @@ internal data class WalletContext(val kind: AndroidPassphraseContextKind, val ge
 internal class WalletContextRead(val expected: WalletContext, private val current: () -> WalletContext?) {
     fun wrap(result: MethodChannel.Result, published: (Any?) -> Unit = {}): MethodChannel.Result = object : MethodChannel.Result {
         override fun success(value: Any?) {
-            if (current() != expected) { error("vault_cancelled", "Wallet context changed.", null); return }
+            if (current() != expected) { error("vault_context_changed", "Wallet context changed.", null); return }
             published(value)
             result.success(if (value is Map<*, *>) value + ("context" to expected.fields()) else value)
         }

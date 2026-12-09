@@ -3016,7 +3016,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         guard let self else { return }
         if value is FlutterError || value as AnyObject === FlutterMethodNotImplemented as AnyObject { reply(value); return }
         guard self.vault.walletContext() == context else {
-          reply(Self.flutterError(code: "vault_cancelled", message: "Wallet context changed.")); return
+          reply(Self.flutterError(code: "vault_context_changed", message: "Wallet context changed.")); return
         }
         if Self.walletContextStarts.contains(call.method), let contextID { self.walletDataContext = (contextID, context) }
         else if call.method == "acknowledgeSigningScanHidden", let contextID,
