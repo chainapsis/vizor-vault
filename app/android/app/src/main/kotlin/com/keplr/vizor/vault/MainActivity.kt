@@ -2879,7 +2879,7 @@ open class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         homePresentationEffects?.resume()
-        AndroidAutoLock.checkBeforeAdmission()
+        autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE)
         if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
         isForeground = true
         appPrivacyCover.safeReturn()
@@ -2905,6 +2905,7 @@ open class MainActivity : FlutterActivity() {
     override fun onPause() {
         launchDrawHold?.close()
         homePresentationEffects?.pause()
+        autoLockOwner?.pause()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
         retirePrivateForInactivity(cameraPermissionTransition, stopped = false)

@@ -16,6 +16,7 @@ internal object NativeBridge {
     external fun qrLifetimePolicy(): ByteArray
     external fun qrLifetimePolicySet(kind: Int): ByteArray
     external fun oneTimeAddressVerificationPolicySet(enabled: Int): Int
+    external fun autoLockEvent(event: Int, nowMs: Long, deviceSafe: Int, delaySeconds: Int, timerEpoch: Long): ByteArray?
     external fun networkState(): ByteArray
     external fun networkWalletRemoved(): Int
     external fun networkBindCurrent(generation: ByteArray): Int
