@@ -56,6 +56,7 @@ Widget reviewTitleWithExperimental(
           textAlign: TextAlign.center,
           softWrap: true,
           overflow: TextOverflow.visible,
+          textScaler: scaler,
           style: heading,
         ),
         DecoratedBox(
@@ -69,6 +70,7 @@ Widget reviewTitleWithExperimental(
               'Experimental',
               softWrap: true,
               overflow: TextOverflow.visible,
+              textScaler: scaler,
               style: tagStyle,
             ),
           ),

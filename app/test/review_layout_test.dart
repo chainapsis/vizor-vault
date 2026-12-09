@@ -165,6 +165,7 @@ void main() {
           ),
         );
         expect(paragraph.didExceedMaxLines, isFalse);
+        expect(paragraph.textScaler.scale(16), closeTo(scale * 16, .01));
         for (final box in paragraph.getBoxesForSelection(
           TextSelection(baseOffset: 0, extentOffset: label.length),
         )) {

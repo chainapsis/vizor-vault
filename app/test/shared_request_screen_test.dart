@@ -2460,6 +2460,10 @@ void main() {
           ),
         );
         expect(titleParagraph.didExceedMaxLines, isFalse);
+        expect(
+          titleParagraph.textScaler.scale(16),
+          closeTo(viewport.textScale * 16, .01),
+        );
         final titleBoxes = titleParagraph.getBoxesForSelection(
           TextSelection(baseOffset: 0, extentOffset: title.length),
         );
