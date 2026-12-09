@@ -11,7 +11,8 @@
 use super::owner;
 use crate::native_api::VaultNativeStatus;
 
-/// Receive-address verification, from its one-use owner to the hidden ACK.
+/// Native receive-address verification work, ending at its exact cleanup.
+/// Camera/callback debt and the hidden presentation root have separate owners.
 pub const VAULT_WORK_ADDRESS_SCAN: u32 = 1;
 
 /// Fault bit for a cleanup result that names no known work.
