@@ -24,6 +24,9 @@ import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/design/widgets/vault_components.dart'
+    show VaultCautionCard;
+import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 class ReceiveAddressScreen extends StatefulWidget {
@@ -138,6 +141,17 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
         animateContent: false,
         title: ScreenCopy.myAddress,
         content: [
+          if (controller.quantumSafeReceiveAvailable) ...[
+            _AddressKindSwitch(
+              quantumSafe: controller.receiveQuantumSafe,
+              onChanged: blocked || controller.busy
+                  ? null
+                  : (quantumSafe) => unawaited(
+                      controller.selectReceiveAddress(quantumSafe: quantumSafe),
+                    ),
+            ),
+            const SizedBox(height: 20),
+          ],
           if (id != null && display != null)
             KeyedSubtree(
               key: _bodyKey,
@@ -189,7 +203,9 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
         actions: [
           if (showRetry)
             VaultButton.secondary(
-              label: ScreenCopy.showMyAddress,
+              label: controller.receiveQuantumSafe
+                  ? ScreenCopy.showQuantumSafeAddress
+                  : ScreenCopy.showMyAddress,
               onPressed: controller.busy ? null : controller.revealAccount,
             ),
           VaultButton.plain(
@@ -227,11 +243,16 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const PoolIcon(shielded: true),
+              if (display.quantumSafe)
+                Icon(VaultIcons.shield, size: 16, color: context.secondaryText)
+              else
+                const PoolIcon(shielded: true),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  ScreenCopy.shieldedReceiveWallet(wallet),
+                  display.quantumSafe
+                      ? ScreenCopy.quantumSafeReceiveWallet(wallet)
+                      : ScreenCopy.shieldedReceiveWallet(wallet),
                   textAlign: TextAlign.center,
                   style: context.type.callout.copyWith(
                     color: context.secondaryText,
@@ -278,11 +299,16 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          _RotateAddressButton(
-            turns: _turns,
-            onPressed: blocked || controller.busy ? null : _rotate,
-          ),
+          if (display.quantumSafe) ...[
+            const SizedBox(height: 16),
+            const VaultCautionCard(text: ScreenCopy.quantumSafeAddressLinked),
+          ] else ...[
+            const SizedBox(height: 8),
+            _RotateAddressButton(
+              turns: _turns,
+              onPressed: blocked || controller.busy ? null : _rotate,
+            ),
+          ],
         ],
       );
 
@@ -295,6 +321,113 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
     platePadding: 12,
     semanticsIdentifierForPosition: (_) => VaultSemanticIds.receiveAddressQr,
   );
+}
+
+/// Two equal choices; the selected one sits on the raised surface. When a
+/// label cannot fit on one line beside the other, the choices stack instead.
+class _AddressKindSwitch extends StatelessWidget {
+  const _AddressKindSwitch({
+    required this.quantumSafe,
+    required this.onChanged,
+  });
+
+  final bool quantumSafe;
+  final ValueChanged<bool>? onChanged;
+
+  static const _labels = [
+    ScreenCopy.shieldedAddressKind,
+    ScreenCopy.quantumSafeAddressKind,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    TextStyle styleFor(bool selected) => context.type.callout.copyWith(
+      color: selected ? colors.ink : colors.inkSecondary,
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    );
+    Widget option(bool value, String identifier) {
+      final selected = value == quantumSafe;
+      final label = _labels[value ? 1 : 0];
+      return Pressable(
+        identifier: identifier,
+        semanticLabel: label,
+        selected: selected,
+        onPressed: onChanged == null || selected
+            ? null
+            : () => onChanged!(value),
+        child: AnimatedContainer(
+          duration: VaultMotion.reduced(context)
+              ? Duration.zero
+              : VaultMotion.base,
+          curve: VaultMotion.easeOut,
+          constraints: const BoxConstraints(minHeight: 40),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? colors.surface : null,
+            borderRadius: BorderRadius.circular(10),
+            border: selected ? Border.all(color: colors.hairline) : null,
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: styleFor(selected),
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceSunken,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scaler = MediaQuery.textScalerOf(context);
+            final widest = _labels
+                .map((label) {
+                  final painter = TextPainter(
+                    text: TextSpan(text: label, style: styleFor(true)),
+                    textScaler: scaler,
+                    textDirection: Directionality.of(context),
+                    maxLines: 1,
+                  )..layout();
+                  final width = painter.width;
+                  painter.dispose();
+                  return width;
+                })
+                .reduce(math.max);
+            final side = (constraints.maxWidth - 4) / 2;
+            final shielded = option(
+              false,
+              VaultSemanticIds.receiveAddressShielded,
+            );
+            final quantum = option(
+              true,
+              VaultSemanticIds.receiveAddressQuantumSafe,
+            );
+            if (widest + 24 > side) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [shielded, const SizedBox(height: 4), quantum],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: shielded),
+                const SizedBox(width: 4),
+                Expanded(child: quantum),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
 
 class _RotateAddressButton extends StatelessWidget {
