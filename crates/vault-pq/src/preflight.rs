@@ -2,15 +2,19 @@
 //!
 //! A short `postcard` input can claim very long collections. Upstream's wire
 //! types are private, so this reader walks the same fields in the same order
-//! over borrowed bytes. It admits only the two shapes this crate reviews, which
-//! differ in their inputs; every other collection, option and bundle must be absent.
+//! over borrowed bytes. It admits only the shapes this crate reviews; every other
+//! collection, option and bundle must be absent.
 
 use transparent::sighash::SIGHASH_ALL;
 use vault_protocol::pq_transparent::MAX_PQ_TRANSPARENT_INPUTS;
+use zcash_note_encryption::{ENC_CIPHERTEXT_SIZE, OUT_CIPHERTEXT_SIZE};
 
-use crate::PqError;
+use crate::{
+    PqError,
+    shielding::{ACTIONS, SealedNote},
+};
 
-/// Transparent and post-quantum outputs together.
+/// Outputs to review: transparent, post-quantum, and one for each Ironwood action.
 pub(crate) const MAX_OUTPUTS: usize = 16;
 // Standard P2PKH and P2SH scripts are 25 and 23 bytes.
 const MAX_SCRIPT_BYTES: usize = 25;
@@ -27,13 +31,25 @@ const TESTNET_COIN_TYPE: u64 = 1;
 const PCZT_VERSION: u32 = 4;
 // The only key scope upstream derives.
 const EXTERNAL_SCOPE: u8 = 0;
+const ORCHARD_ADDRESS_BYTES: usize = 43;
+const ORCHARD_VIEWING_KEY_BYTES: usize = 96;
+// A Merkle path of 32 hashes.
+const WITNESS_BYTES: usize = 32 * 32;
+// The wire's first kind of ciphertext: already encrypted.
+const ENCRYPTED: u64 = 0;
+// Spends, outputs and cross-address transfers enabled, as upstream builds it.
+const IRONWOOD_FLAGS: u8 = 0b111;
+// The wire's second note version, which is 3.
+const NOTE_VERSION_3: u64 = 1;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Preflight {
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) struct Preflight<'a> {
     pub(crate) expiry_height: u64,
+    /// The outputs of the Ironwood bundle, if there is one.
+    pub(crate) ironwood: Option<[SealedNote<'a>; ACTIONS]>,
 }
 
-pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight, PqError> {
+pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight<'_>, PqError> {
     let mut r = Reader { bytes };
     if r.take(4)? != b"PCZT" {
         return Err(PqError::Malformed);
@@ -67,7 +83,12 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight, PqError> {
         r.varint()?; // value
         r.blob(MAX_SCRIPT_BYTES)?; // script_pubkey
         r.absent_option()?; // redeem_script
-        r.absent_collection()?; // bip32_derivation
+        match r.varint()? {
+            0 => (),
+            // A move-in proves its change by its inputs instead.
+            1 if transparent_inputs == 0 => r.bip32_derivation()?,
+            _ => return Err(PqError::Unsupported),
+        }
         if r.option()? {
             r.blob(MAX_USER_ADDRESS_BYTES)?; // user_address
         }
@@ -94,15 +115,23 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight, PqError> {
     if transparent_inputs > 0 && pq_outputs == 0 {
         return Err(PqError::Unsupported);
     }
-    if transparent_outputs + pq_outputs == 0 {
-        return Err(PqError::Amounts);
-    }
 
-    r.absent_option()?; // Ironwood bundle
+    // Ironwood bundle. A move-in shields nothing.
+    let outputs = transparent_outputs + pq_outputs;
+    let ironwood = match r.option()? {
+        false if outputs == 0 => return Err(PqError::Amounts),
+        false => None,
+        true if transparent_inputs > 0 => return Err(PqError::Unsupported),
+        true if outputs + ACTIONS > MAX_OUTPUTS => return Err(PqError::ResourceLimit),
+        true => Some(r.ironwood()?),
+    };
     if !r.bytes.is_empty() {
         return Err(PqError::Malformed);
     }
-    Ok(Preflight { expiry_height })
+    Ok(Preflight {
+        expiry_height,
+        ironwood,
+    })
 }
 
 struct Reader<'a> {
@@ -115,6 +144,12 @@ impl<'a> Reader<'a> {
             .bytes
             .split_at_checked(length)
             .ok_or(PqError::Malformed)?;
+        self.bytes = tail;
+        Ok(head)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<&'a [u8; N], PqError> {
+        let (head, tail) = self.bytes.split_first_chunk().ok_or(PqError::Malformed)?;
         self.bytes = tail;
         Ok(head)
     }
@@ -152,6 +187,18 @@ impl<'a> Reader<'a> {
             return Err(PqError::Unsupported);
         }
         Ok(())
+    }
+
+    fn required(&mut self) -> Result<(), PqError> {
+        if !self.option()? {
+            return Err(PqError::Unsupported);
+        }
+        Ok(())
+    }
+
+    fn required_array<const N: usize>(&mut self) -> Result<&'a [u8; N], PqError> {
+        self.required()?;
+        self.array()
     }
 
     fn absent_collection(&mut self) -> Result<(), PqError> {
@@ -201,8 +248,18 @@ impl<'a> Reader<'a> {
             return Err(PqError::Unsupported);
         }
         if self.varint()? != 1 {
-            return Err(PqError::KeyOrigin); // bip32_derivation
+            return Err(PqError::KeyOrigin);
         }
+        self.bip32_derivation()?;
+        self.absent_collection()?; // ripemd160_preimages
+        self.absent_collection()?; // sha256_preimages
+        self.absent_collection()?; // hash160_preimages
+        self.absent_collection()?; // hash256_preimages
+        self.absent_collection() // proprietary
+    }
+
+    /// Skips a transparent key and its path.
+    fn bip32_derivation(&mut self) -> Result<(), PqError> {
         self.take(PUBLIC_KEY_BYTES)?;
         self.take(32)?; // seed_fingerprint
         if self.varint()? != BIP44_PATH_STEPS {
@@ -211,11 +268,7 @@ impl<'a> Reader<'a> {
         for _ in 0..BIP44_PATH_STEPS {
             self.varint()?;
         }
-        self.absent_collection()?; // ripemd160_preimages
-        self.absent_collection()?; // sha256_preimages
-        self.absent_collection()?; // hash160_preimages
-        self.absent_collection()?; // hash256_preimages
-        self.absent_collection() // proprietary
+        Ok(())
     }
 
     /// Skips one unsigned post-quantum coin.
@@ -236,6 +289,77 @@ impl<'a> Reader<'a> {
         self.absent_option()?; // signature
         self.absent_option()?; // script_sig
         self.absent_collection() // proprietary
+    }
+
+    /// Reads a bundle that the wallet built and whose dummy spends it signed, which
+    /// removes their keys. It has no proof yet.
+    fn ironwood(&mut self) -> Result<[SealedNote<'a>; ACTIONS], PqError> {
+        if self.varint()? != ACTIONS as u64 {
+            return Err(PqError::ResourceLimit);
+        }
+        let notes = [self.ironwood_action()?, self.ironwood_action()?];
+        if self.byte()? != IRONWOOD_FLAGS {
+            return Err(PqError::Unsupported);
+        }
+        self.varint()?; // value_sum magnitude
+        self.option()?; // value_sum sign
+        self.required_array::<32>()?; // anchor
+        if self.varint()? != NOTE_VERSION_3 {
+            return Err(PqError::Unsupported);
+        }
+        self.absent_option()?; // zkproof
+        self.required_array::<32>()?; // bsk
+        Ok(notes)
+    }
+
+    fn ironwood_action(&mut self) -> Result<SealedNote<'a>, PqError> {
+        self.required_array::<32>()?; // cv_net
+
+        // Spend. Nothing here relies on it.
+        let nullifier = self.required_array()?;
+        self.required_array::<32>()?; // rk
+        self.required_array::<64>()?; // spend_auth_sig
+        self.required_array::<ORCHARD_ADDRESS_BYTES>()?; // recipient
+        self.required()?;
+        self.varint()?; // value
+        self.required_array::<32>()?; // rho
+        self.required_array::<32>()?; // rseed
+        self.required_array::<ORCHARD_VIEWING_KEY_BYTES>()?; // fvk
+        self.required()?;
+        self.varint()?; // witness position
+        self.take(WITNESS_BYTES)?;
+        self.required_array::<32>()?; // alpha
+        self.absent_option()?; // zip32_derivation
+        self.absent_option()?; // dummy_sk, which upstream tells signers to refuse
+        self.absent_collection()?; // proprietary
+
+        // Output.
+        let cmx = self.required_array()?;
+        let ephemeral_key = self.array()?;
+        if self.varint()? != ENCRYPTED || self.varint()? != ENC_CIPHERTEXT_SIZE as u64 {
+            return Err(PqError::Unsupported);
+        }
+        let enc_ciphertext = self.array()?;
+        if self.varint()? != OUT_CIPHERTEXT_SIZE as u64 {
+            return Err(PqError::Unsupported);
+        }
+        self.take(OUT_CIPHERTEXT_SIZE)?;
+        self.required_array::<ORCHARD_ADDRESS_BYTES>()?; // recipient
+        self.required()?;
+        self.varint()?; // value
+        self.required_array::<32>()?; // rseed
+        self.absent_option()?; // ock
+        self.absent_option()?; // zip32_derivation
+        self.absent_option()?; // user_address
+        self.absent_collection()?; // proprietary
+
+        self.required_array::<32>()?; // rcv
+        Ok(SealedNote {
+            nullifier,
+            cmx,
+            ephemeral_key,
+            enc_ciphertext,
+        })
     }
 
     fn key_origin(&mut self) -> Result<(), PqError> {
@@ -316,10 +440,11 @@ mod tests {
         let rest = [&[0, 0, 1, 5][..], &[0; 34], &[0, 0, 0]].concat();
         let with = |count: usize| {
             let inputs = one.repeat(count);
-            pczt(&testnet(&[&[count as u8][..], &inputs, &rest].concat()))
+            let bytes = testnet(&[&[count as u8][..], &inputs, &rest].concat());
+            pczt(&bytes).map(|preflight| preflight.expiry_height)
         };
         for count in [1, 20] {
-            assert_eq!(with(count), Ok(Preflight { expiry_height: 9 }));
+            assert_eq!(with(count), Ok(9));
         }
         assert_eq!(with(21), Err(PqError::ResourceLimit));
         assert_eq!(with(0), Err(PqError::InputCount));
@@ -358,6 +483,29 @@ mod tests {
     }
 
     #[test]
+    fn a_transparent_output_has_at_most_one_path() {
+        // No PQ input follows, which is refused only once the output is read.
+        let read = |inputs: &[u8], paths: &[u8]| {
+            let output = [&[1, 5, 1, 0x51, 0][..], paths, &[0, 0]].concat();
+            pczt(&testnet(&[inputs, &output, &[0]].concat())).map(|_| ())
+        };
+        let path = |steps: u8| [&[1][..], &[2; 65], &[steps], &[0; 5]].concat();
+        for paths in [vec![0], path(5)] {
+            assert_eq!(read(&[0], &paths), Err(PqError::InputCount));
+        }
+        for paths in [vec![2], HUGE.to_vec()] {
+            assert_eq!(read(&[0], &paths), Err(PqError::Unsupported));
+        }
+        let long = [&[1][..], &[2; 65], &HUGE].concat();
+        for paths in [path(4), path(6), long] {
+            assert_eq!(read(&[0], &paths), Err(PqError::KeyOrigin));
+        }
+        // Not beside ordinary inputs.
+        let input = [&[1][..], &bytes_of(&transparent_input())].concat();
+        assert_eq!(read(&input, &path(5)), Err(PqError::Unsupported));
+    }
+
+    #[test]
     fn one_request_spends_one_kind_of_coin() {
         let one = bytes_of(&transparent_input());
         // An ordinary input, no transparent output, then this many PQ inputs.
@@ -368,6 +516,115 @@ mod tests {
         // An ordinary input and no PQ output.
         let bytes = [&[1][..], &one, &[0, 0, 0, 0]].concat();
         assert_eq!(pczt(&testnet(&bytes)), Err(PqError::Unsupported));
+    }
+
+    /// No transparent part, one post-quantum input and no such output.
+    fn one_pq_input() -> Vec<u8> {
+        [
+            &[0, 0, 1][..],
+            &[7; 32],         // prevout_txid
+            &[1, 0, 9, 0, 0], // prevout_index, sequence, value, format, scheme
+            &[7; 32],         // commitment
+            &[42],            // body length
+            &[7; 42],         // body
+            &[1],             // key origin
+            &[7; 32],         // seed_fingerprint
+            &[0, 0, 0, 0, 1], // account, scope, key_index, profile, version
+            &[0, 0, 0],       // signature, script_sig, proprietary
+            &[0],             // outputs
+        ]
+        .concat()
+    }
+
+    /// The fields of one Ironwood action, in wire order.
+    fn ironwood_action() -> Vec<(&'static str, Vec<u8>)> {
+        let absent = |name| (name, vec![0]);
+        let present = |name, bytes: usize| (name, [vec![1], vec![3; bytes]].concat());
+        vec![
+            present("cv_net", 32),
+            present("nullifier", 32),
+            present("rk", 32),
+            present("spend signature", 64),
+            present("spend recipient", 43),
+            ("spend value", vec![1, 0]),
+            present("rho", 32),
+            present("spend rseed", 32),
+            present("viewing key", 96),
+            ("witness", [vec![1, 5], vec![3; 32 * 32]].concat()),
+            present("alpha", 32),
+            absent("spend path"),
+            absent("dummy key"),
+            absent("spend proprietary"),
+            present("cmx", 32),
+            ("ephemeral key", vec![4; 32]),
+            ("ciphertext", [vec![0, 0xc4, 0x04], vec![5; 580]].concat()),
+            ("outgoing ciphertext", [vec![80], vec![3; 80]].concat()),
+            present("recipient", 43),
+            ("value", vec![1, 9]),
+            present("rseed", 32),
+            absent("outgoing key"),
+            absent("path"),
+            absent("user address"),
+            absent("proprietary"),
+            present("rcv", 32),
+        ]
+    }
+
+    #[test]
+    fn an_ironwood_bundle_is_walked_field_by_field() {
+        let first = bytes_of(&ironwood_action());
+        let head = [&one_pq_input()[..], &[1, 2], &first].concat();
+        let mut fields = ironwood_action();
+        fields.extend([
+            ("flags", vec![7]),
+            ("value sum", vec![9, 1]),
+            ("anchor", [vec![1], vec![3; 32]].concat()),
+            ("note version", vec![1]),
+            ("proof", vec![0]),
+            ("binding key", [vec![1], vec![3; 32]].concat()),
+        ]);
+        let whole = testnet(&[&head[..], &bytes_of(&fields)].concat());
+        for note in pczt(&whole).unwrap().ironwood.unwrap() {
+            assert_eq!((note.nullifier, note.cmx), (&[3; 32], &[3; 32]));
+            assert_eq!(note.ephemeral_key, &[4; 32]);
+            assert_eq!(note.enc_ciphertext, &[5; 580]);
+        }
+        let longer = [&whole[..], &[0]].concat();
+        assert_eq!(pczt(&longer), Err(PqError::Malformed));
+
+        // Any other number of actions, none of which follow.
+        for count in [vec![0], vec![1], vec![3], HUGE.to_vec()] {
+            let bytes = [&one_pq_input()[..], &[1], &count].concat();
+            assert_eq!(pczt(&testnet(&bytes)), Err(PqError::ResourceLimit));
+        }
+        // Each field up to one that claims something else, and nothing after it.
+        let until = |name: &str, claim: &[u8]| {
+            let at = fields.iter().position(|(field, _)| *field == name).unwrap();
+            let bytes = [&head[..], &bytes_of(&fields[..at]), claim].concat();
+            pczt(&testnet(&bytes)).map(|_| ())
+        };
+        for &(name, ref bytes) in &fields {
+            // Present where it must be absent, or absent where it must be present.
+            let claim = match bytes[0] {
+                0 => 1,
+                1 => 0,
+                _ => continue,
+            };
+            assert_eq!(until(name, &[claim]), Err(PqError::Unsupported), "{name}");
+        }
+        for (name, claim) in [
+            ("spend proprietary", HUGE.to_vec()),
+            ("proprietary", HUGE.to_vec()),
+            ("ciphertext", [&[0][..], &HUGE].concat()),
+            ("ciphertext", vec![0, 52]),
+            ("outgoing ciphertext", HUGE.to_vec()),
+            ("outgoing ciphertext", vec![0]),
+            ("flags", vec![3]),
+            ("flags", vec![6]),
+            ("flags", vec![0x87]),
+        ] {
+            assert_eq!(until(name, &claim), Err(PqError::Unsupported), "{name}");
+        }
     }
 
     #[test]

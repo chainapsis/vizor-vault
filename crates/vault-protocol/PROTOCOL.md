@@ -322,8 +322,9 @@ unreviewed extra operation.
 
 One experimental post-quantum transparent transaction, behind its own
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
-A *payment* spends one post-quantum coin. A *move-in* spends 1 to 20 ordinary
-transparent coins of the account and pays only the account itself.
+A *payment* spends one post-quantum coin, and may shield value to the account itself.
+A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
+account itself.
 These families are separate from signing rounds and change none of their types
 or limits. A scanned header is classified for native code as the round message
 in the same role, so a request takes the round's native route and a response is
@@ -354,9 +355,11 @@ fragment geometry for the entire scan.
 Review refuses, without the seed, and signing refuses again:
 
 - Mainnet, in the envelope, the selected account or the PCZT; any other account;
-- any other input or funding count, inputs of both kinds, an Ironwood or other
-  bundle, a proprietary or unknown field, an existing signature, a lock time, a
-  non-final sequence, a nonstandard script, more than 16 outputs, or a zero output;
+- any other input or funding count, inputs of both kinds, any bundle but a payment's
+  Ironwood bundle, a proprietary or unknown field, a transparent or post-quantum
+  signature, a lock time, a non-final sequence, a nonstandard script, more than 16
+  outputs counting two for an Ironwood bundle, or a zero transparent or post-quantum
+  output;
 - an encoding that differs from upstream's own encoding of the parsed PCZT;
 - a null or repeated outpoint, or a post-quantum coin that the funding transaction
   does not contain;
@@ -364,7 +367,21 @@ Review refuses, without the seed, and signing refuses again:
   key scope other than 0, another profile or a derivation version other than 1;
 - an output whose key origin fails the same checks, or whose key index is above
   the spent key's;
+- a transparent output with BIP 32 derivations, unless the request is a payment and
+  the output has exactly one, which proves the address the account's own as a
+  move-in's input is proven below;
 - expiry 0, above 499,999,999, or below Testnet's NU7 height.
+
+An Ironwood bundle must only shield value to the account. A payment is also refused
+for a bundle:
+
+- in any form but the one upstream leaves after IO finalization and before proving:
+  two actions, each with a signed dummy spend and without its key; flags `7`; note
+  version 3; an anchor and a binding key; no proof, address text or derivation;
+- that spends a note with value, or states a value that its commitments contradict;
+- with no output of value, or with one that the account's external or internal Orchard
+  incoming viewing key does not open, from its ciphertext, as a version 3 note;
+- with a memo in any note that those keys open, whatever its value.
 
 A move-in is also refused for:
 
@@ -379,11 +396,11 @@ A move-in is also refused for:
 
 A key origin claims that the account owns the coin or output it is on. Signing
 also re-derives each claimed key and refuses if one does not own what it is on.
-Every output is reviewed with its address and amount, and a claimed one as
-returning to the account; see
+Every output is reviewed with its address and amount, and a claimed or proven one
+as staying in the account; see
 [why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing). A
-post-quantum output is shown as the unified address of its one receiver. The
-fee is the spent value less every output.
+post-quantum or shielded output is shown as the unified address of its one receiver.
+The fee is the spent value less every output.
 
 ### `vv-pq-keys-request` and `vv-pq-keys-response`
 
@@ -457,8 +474,8 @@ information keys are never hash inputs.
   payment or `2` for a move-in, with one 32-byte signature digest per input, in
   input order. Each output is
   `kind_u8 || claimed_u8 || value_u64_be || address_length_u32_be || address`,
-  with kind `1` transparent, `2` post-quantum or `3` transparent change of a
-  move-in. This hash stays on the device.
+  with kind `1` transparent, `2` post-quantum, `3` a transparent address proven
+  the account's own or `4` shielded to the account. This hash stays on the device.
 - **Post-quantum keys request hash**:
   `SHA256("zcash-offline-signer/pq-keys-request/v1" || NUL ||
   dcbor([request_id, network, account_id, start_index, count]))`.

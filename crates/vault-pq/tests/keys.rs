@@ -22,6 +22,7 @@ fn account() -> PqAccount {
         commitment: COMMITMENT,
         seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
         transparent_account: wallet().account_public_key().unwrap(),
+        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
     }
 }
 

@@ -9,12 +9,8 @@
 //! that misstates one gets signatures that the network refuses.
 
 use pczt::v3::Pczt;
-use secp256k1::{Message, PublicKey, ecdsa};
-use transparent::{
-    address::{Script, TransparentAddress},
-    bundle::EffectsOnly,
-    keys::{AccountPrivKey, AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
-};
+use secp256k1::{Message, ecdsa};
+use transparent::{address::Script, bundle::EffectsOnly, keys::AccountPrivKey};
 use vault_protocol::{
     ActionSignature, PoolId,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
@@ -30,6 +26,7 @@ use zip32::AccountId;
 
 use crate::{
     Nu8Testnet, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
+    transparent_key::{self, Key},
 };
 
 /// The only key a move-in pays. A restored wallet always watches it, and might not
@@ -46,12 +43,6 @@ impl Input {
     pub(crate) fn digest(&self) -> [u8; 32] {
         self.digest
     }
-}
-
-struct Key {
-    scope: TransparentKeyScope,
-    child: NonHardenedChildIndex,
-    public_key: PublicKey,
 }
 
 pub(crate) fn check(
@@ -85,10 +76,8 @@ pub(crate) fn check(
     })
 }
 
-/// Proves every input ours: the account's key at its path owns the coin.
+/// Proves every input ours.
 fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
-    let account_key = AccountPubKey::deserialize(&account.transparent_account)
-        .map_err(|_| PqError::WrongAccount)?;
     let mut keys = Vec::new();
     for input in pczt.transparent().inputs() {
         if input.prevout_txid().is_null() {
@@ -97,40 +86,12 @@ fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
         if input.value().into_u64() == 0 {
             return Err(PqError::Amounts);
         }
-        // Preflight requires exactly one.
-        let (listed, derivation) = input
-            .bip32_derivation()
-            .first_key_value()
-            .ok_or(PqError::KeyOrigin)?;
-        let path = derivation.derivation_path().as_slice();
-        let &[_, _, _, scope, child] = path else {
-            return Err(PqError::KeyOrigin);
-        };
-        if *derivation.seed_fingerprint() != account.seed_fingerprint {
-            return Err(PqError::KeyOrigin);
-        }
-        let scope = match u32::from(scope) {
-            0 => TransparentKeyScope::EXTERNAL,
-            1 => TransparentKeyScope::INTERNAL,
-            2 => TransparentKeyScope::EPHEMERAL,
-            _ => return Err(PqError::KeyOrigin),
-        };
-        let child = NonHardenedChildIndex::from_index(child.into()).ok_or(PqError::KeyOrigin)?;
-        // Checks the purpose, coin type and account as well.
-        let public_key = account_key
-            .derive_pubkey_at_bip32_path(&Nu8Testnet, AccountId::ZERO, path)
-            .map_err(|_| PqError::KeyOrigin)?;
-        let owned = TransparentAddress::from_pubkey(&public_key).script();
-        if *listed != public_key.serialize()
-            || Script::from(input.script_pubkey()) != Script::from(&owned)
-        {
-            return Err(PqError::NotOwned);
-        }
-        keys.push(Key {
-            scope,
-            child,
-            public_key,
-        });
+        let script = Script::from(input.script_pubkey());
+        keys.push(transparent_key::prove(
+            account,
+            input.bip32_derivation(),
+            &script,
+        )?);
     }
     Ok(keys)
 }

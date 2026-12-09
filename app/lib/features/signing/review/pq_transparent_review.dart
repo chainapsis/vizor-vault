@@ -47,14 +47,23 @@ class PqTransparentReview extends StatelessWidget {
   final bool isPassphraseWallet;
   final Widget? connectionWarning;
 
-  /// Only a move-in has two kinds of address of ours to tell apart.
+  /// Only a move between balances has kinds of address of ours to tell apart.
   String _kind(NativePqTransparentOutput output) => !output.isOurs
       ? ScreenCopy.transparentAddress
-      : !review.isMoveIn
-      ? ScreenCopy.thisAccount
-      : output.isQuantumSafe
+      : output.isShielded
+      ? ScreenCopy.thisAccountShielded
+      : !output.isQuantumSafe
+      ? ScreenCopy.thisAccountTransparent
+      : review.isMoveIn || review.isMoveOut
       ? ScreenCopy.thisAccountQuantumSafe
-      : ScreenCopy.thisAccountTransparent;
+      : ScreenCopy.thisAccount;
+
+  /// Says that an output is verified as ours only where that tells it from a claim.
+  String _amountLabel(NativePqTransparentOutput output) => !output.isOurs
+      ? ScreenCopy.toRecipient
+      : review.isMoveOut && !output.isQuantumSafe
+      ? ScreenCopy.verifiedThisAccount
+      : ScreenCopy.backToYou;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -64,7 +73,11 @@ class PqTransparentReview extends StatelessWidget {
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewSource,
         child: ReviewActionAmount(
-          action: review.isMove ? ScreenCopy.youMove : ScreenCopy.youSend,
+          action: review.isShielding
+              ? ScreenCopy.youShield
+              : review.isMove
+              ? ScreenCopy.youMove
+              : ScreenCopy.youSend,
           amountZat: review.amountZat,
           centered: true,
         ),
@@ -87,12 +100,10 @@ class PqTransparentReview extends StatelessWidget {
           child: PayeeCard(
             kind: _kind(output),
             address: output.address,
-            transparent: true,
+            transparent: !output.isShielded,
             addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
             amount: DetailRow(
-              label: output.isOurs
-                  ? ScreenCopy.backToYou
-                  : ScreenCopy.toRecipient,
+              label: _amountLabel(output),
               value: formatZat(output.amountZat),
             ),
           ),
@@ -131,6 +142,7 @@ class PqTransparentReview extends StatelessWidget {
           ),
         ],
       ),
+      if (review.changeIndexUnusual) const ChangeIndexUnusualWarning(),
     ],
   );
 }
