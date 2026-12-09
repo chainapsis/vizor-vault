@@ -7912,6 +7912,57 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testPasscodeChangeDeadlineReleasesRewoundParentAndReportsExpiryOnResume() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    var now: TimeInterval = 1_000
+    var timers: [(TimeInterval, () -> Void)] = []
+    bridge.testPasscodeChangeNow = { now }
+    bridge.testPasscodeChangeSchedule = { delay, fire in timers.append((delay, fire)); return {} }
+    let peer = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, peer)
+    defer { onMain { context.close() } }
+    let id = String(repeating: "f", count: 64)
+    let rewound = expectation(description: "Confirm Back retains the parent")
+    onMain {
+      peer.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": id]) {
+        XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "rewound")
+        rewound.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.root)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    let set = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "set" }
+    }, evaluatedWith: nil)
+    wait(for: [set], timeout: 8)
+    onMain { enterWalletPIN([6, 5, 4, 3, 2, 1], in: context.root) }
+    let confirm = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "confirm" }
+    }, evaluatedWith: nil)
+    wait(for: [confirm], timeout: 3)
+    onMain { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
+    wait(for: [rewound], timeout: 3)
+    expectRemovalBlocked(coordinator.storageGate, by: .busy)
+    onMain {
+      XCTAssertEqual(timers.count, 1)
+      now += 120
+      timers[0].1()
+    }
+    let drained = expectation(for: NSPredicate { _, _ in
+      guard let removal = try? coordinator.storageGate.reserveRemoval() else { return false }
+      removal.close(); return true
+    }, evaluatedWith: nil)
+    wait(for: [drained], timeout: 3)
+    XCTAssertEqual((bridgeCall(peer, "launchVaultPasscodeChange", ["version": 1, "id": id]) as? FlutterError)?.code,
+      "vault_expired", "Resuming the expired parent reports the change failure")
+  }
+
   func testPasscodeChangeDeadlineRevokesIdleSetPhaseAsExpiredWithoutInput() throws {
     let (store, _, directory) = try actualMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }

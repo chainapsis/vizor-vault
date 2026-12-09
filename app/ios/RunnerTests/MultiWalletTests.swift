@@ -2922,6 +2922,52 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testPasscodeChangeDeadlineReleasesGrantAfterConfirmBackWithoutResume() throws {
+    var now: TimeInterval = 10
+    var timers: [(TimeInterval, () -> Void)] = []
+    var prompt: IOSCredentialPrompt!
+    var released: [Data] = []
+    var outcome: Result<Void, IOSVaultFailure>?
+    let grant = Data(repeating: 0x5e, count: 32)
+    let set = expectation(description: "Set")
+    let confirm = expectation(description: "Confirm")
+    let finished = expectation(description: "idle rewound parent expires")
+    let flow = IOSWalletPasscodeChangeFlow(
+      worker: DispatchQueue(label: "credential.rewind.deadline"),
+      monotonicNow: { now },
+      schedule: { delay, fire in timers.append((delay, fire)); return {} },
+      presenter: { value in
+        prompt = value
+        value.testPhaseChanged = { purpose, _ in
+          if purpose == .set { set.fulfill() } else if purpose == .confirm { confirm.fulfill() }
+        }
+      },
+      oldAttempt: { _, _, _ in
+        IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: grant)
+      },
+      newAttempt: { _, _, _ in XCTFail("No new credential is submitted"); throw IOSVaultFailure.storage },
+      release: { released.append($0) })
+    flow.start { outcome = $0; finished.fulfill() }
+    enter([1, 2, 3, 4, 5, 6], in: prompt)
+    wait(for: [set], timeout: 2)
+    enter([6, 5, 4, 3, 2, 1], in: prompt)
+    wait(for: [confirm], timeout: 2)
+    XCTAssertTrue(flow.rewindConfirmation())
+    XCTAssertTrue(flow.awaitsSetAdvance)
+    XCTAssertEqual(timers.count, 1)
+    now = 130
+    timers[0].1()
+    wait(for: [finished], timeout: 2)
+    guard case .failure(.expired)? = outcome else {
+      return XCTFail("The rewound parent must expire, got \(String(describing: outcome))")
+    }
+    XCTAssertEqual(released, [grant], "Expiry releases the retained grant without a resume")
+    XCTAssertFalse(flow.awaitsSetAdvance)
+    XCTAssertThrowsError(try flow.resumeSetAdvance()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .expired)
+    }
+  }
+
   func testPasscodeConfirmBackKeepsOriginalAuthorizationDeadlineAndErasesOldCandidate() throws {
     var now: TimeInterval = 10
     let grant = Data(repeating: 0x4a, count: 32)

@@ -354,7 +354,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var walletPasscodeChange: IOSWalletPasscodeChangeFlow?
   private var walletPasscodeChangeRequestId: String?
   private var walletPasscodeChangeReply: ((Result<Void, IOSVaultFailure>) -> Void)?
-  private var completedPasscodeChangeParents: [String] = []
+  private var completedPasscodeChangeParents: [(id: String, expired: Bool)] = []
   private var credentialChannel: IOSCredentialChannel?
   private var credentialPrompt: IOSCredentialPrompt?
   private var credentialMessenger: FlutterBinaryMessenger?
@@ -1712,7 +1712,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       catch { flow.failSetAdvance((error as? IOSVaultFailure) ?? .storage) }
       return
     }
-    guard !completedPasscodeChangeParents.contains(requestId) else { completion(.failure(.cancelled)); return }
+    if let completed = completedPasscodeChangeParents.first(where: { $0.id == requestId }) {
+      completion(.failure(completed.expired ? .expired : .cancelled)); return
+    }
     guard walletAttempt == nil, walletPasscodeChange == nil,
           !credentialOperations.hasPrivateWork,
           lifecycleGate.ticketIfActive() != nil,
@@ -1775,7 +1777,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       let reply = self.walletPasscodeChangeReply
       self.walletPasscodeChangeReply = nil
-      self.completedPasscodeChangeParents.append(requestId)
+      var expired = false
+      if case .failure(.expired) = outcome { expired = true }
+      self.completedPasscodeChangeParents.append((requestId, expired))
       if self.completedPasscodeChangeParents.count > 8 { self.completedPasscodeChangeParents.removeFirst() }
       use.close(); owner.close(); reply?(outcome)
     }
