@@ -104,7 +104,7 @@ class WalletSecurityLogTest {
         val dir = temporary.newFolder().toPath(); val store = store(dir)
         store.record(a, SecurityEventKind.CREATED, session) { true }
         val file = Files.list(dir).use { it.findFirst().get() }; val before = Files.readAllBytes(file)
-        for (method in listOf("finishSharedSpend", "qrAutoCloseSet", "vaultPresentationWrite", "configureVaultBiometrics")) {
+        for (method in listOf("finishSharedSpend", "vaultPresentationWrite", "configureVaultBiometrics")) {
             val result = mapOf("phase" to "response", "status" to "configured", "version" to 2,
                 "session" to session, "outcome" to "committed", "enabled" to true, "retryRequired" to false)
             val kind = SecurityLogSource.event(method, mapOf("enabled" to true), result, eligibleAtStart = false)
@@ -145,9 +145,6 @@ class SecurityLogSourceTest {
         assertNull(event("configureVaultBiometrics", "cancelled"))
         assertEquals(SecurityEventKind.SETTINGS, event("launchVaultPasscodeChange", "changed"))
         assertNull(event("launchVaultPasscodeChange", "cancelled"))
-        for (outcome in listOf("committed", "cancelled", "unresolved", "unchanged"))
-            assertEquals(if (outcome == "committed") SecurityEventKind.SETTINGS else null,
-                SecurityLogSource.event("qrAutoCloseSet", mapOf("enabled" to true), mapOf("outcome" to outcome, "enabled" to true, "retryRequired" to false)))
         assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
         assertNull(SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
     }

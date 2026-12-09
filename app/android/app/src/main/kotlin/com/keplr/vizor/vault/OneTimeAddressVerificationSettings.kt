@@ -4,7 +4,7 @@ internal interface OneTimeAddressVerificationPreferenceStore {
     fun read(): Boolean
     fun begin()
     fun write(enabled: Boolean): Boolean
-    fun commit(): QrAutoCloseCommitDurability
+    fun commit(): PresentationCommitDurability
 }
 
 /** No custody access: serialize preference publication with native admission. */

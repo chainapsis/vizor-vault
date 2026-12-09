@@ -82,14 +82,6 @@ Future<Object?> _catalogMetadataCall(MethodCall call) async {
   if (call.method == 'oneTimeAddressVerificationRead') {
     return {'version': 1, 'enabled': false};
   }
-  if (call.method == 'qrAutoCloseRead') {
-    return {
-      'version': 1,
-      'enabled': false,
-      'revision': 1,
-      'retryRequired': false,
-    };
-  }
   if (call.method == 'networkState' && call.arguments == null) {
     return {
       'version': 1,

@@ -1444,10 +1444,7 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
     };
     let next = later_request(&rounds);
 
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1497,10 +1494,7 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
 
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2752,10 +2746,7 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
 fn final_replacement_promotes_untimed_policy_captured_at_scan_admission() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -2766,10 +2757,7 @@ fn final_replacement_promotes_untimed_policy_captured_at_scan_admission() {
     assert_eq!(first.lifetime_kind(), qr_lifetime::QR_LIFETIME_TIMED);
     let _response = sign_response(first, &selection);
 
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(false);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2777,10 +2765,7 @@ fn final_replacement_promotes_untimed_policy_captured_at_scan_admission() {
     .unwrap();
     assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
     assert!(staged.staged_final_candidate);
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     let ready = feed_ready(staged.scan, &replacement);
     assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
@@ -2815,10 +2800,7 @@ fn final_replacement_promotes_timed_policy_captured_at_scan_admission() {
     assert_eq!(first.lifetime_kind(), qr_lifetime::QR_LIFETIME_UNTIMED);
     let _response = sign_response(first, &selection);
 
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2826,10 +2808,7 @@ fn final_replacement_promotes_timed_policy_captured_at_scan_admission() {
     .unwrap();
     assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
     assert!(staged.staged_final_candidate);
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(false);
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     let ready = feed_ready(staged.scan, &replacement);
     assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
@@ -2851,10 +2830,7 @@ fn final_replacement_promotes_timed_policy_captured_at_scan_admission() {
 fn final_candidate_both_timed_uses_the_later_admission_and_fresh_replacement() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -2909,10 +2885,7 @@ fn final_candidate_replay_survives_expired_fresh_timed_policy() {
     let first = complete_intake(first_scan.scan, &request);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2945,10 +2918,7 @@ fn final_candidate_replay_survives_expired_fresh_timed_policy() {
 fn final_candidate_replay_reports_the_predecessor_lifetime_after_classification() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -2959,10 +2929,7 @@ fn final_candidate_replay_reports_the_predecessor_lifetime_after_classification(
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
 
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(false);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2999,10 +2966,7 @@ fn expired_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
     let first = complete_intake(first_scan.scan, &first_request);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -3032,10 +2996,7 @@ fn expired_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
 fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -3045,10 +3006,7 @@ fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() 
     let first = complete_intake(first_scan.scan, &first_request);
     let old_response = sign_response(first, &selection);
 
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(false);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -3103,10 +3061,7 @@ fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() 
 fn final_replacement_scan_survives_expired_timed_predecessor_with_untimed_admission() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(true);
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -3116,10 +3071,7 @@ fn final_replacement_scan_survives_expired_timed_predecessor_with_untimed_admiss
     let first = complete_intake(first_scan.scan, &first_request);
     let old_response = sign_response(first, &selection);
 
-    assert_eq!(
-        qr_lifetime::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
-        VaultNativeStatus::Ok
-    );
+    qr_lifetime::finite_captures_for_test(false);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),

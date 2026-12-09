@@ -91,19 +91,9 @@ typedef struct VaultNativeLeaseResult {
   VaultNativeToken lease;
 } VaultNativeLeaseResult;
 
-/* Authoritative process policy for newly admitted QR exchanges. Kinds:
- * 1 timed, 2 untimed. Revision starts at 1 and changes only when the kind
- * changes. Existing exchanges retain their captured lifetime. */
-typedef struct VaultQrLifetimePolicyResult {
-  uint32_t status;
-  uint32_t lifetime_kind;
-  uint64_t revision;
-} VaultQrLifetimePolicyResult;
 // enabled must be 0 or 1; returns the existing native status code.
 uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
 
-VaultQrLifetimePolicyResult vault_qr_lifetime_policy(void);
-VaultQrLifetimePolicyResult vault_qr_lifetime_policy_set(uint32_t lifetime_kind);
 
 typedef struct VaultQrLifetimeLeaseResult {
   uint32_t status;

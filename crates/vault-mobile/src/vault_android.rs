@@ -49,13 +49,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_walletCall<'local
     .unwrap_or(ptr::null_mut())
 }
 
-fn qr_lifetime_policy_packet(env: &JNIEnv<'_>, result: VaultQrLifetimePolicyResult) -> jbyteArray {
-    let mut payload = [0_u8; 12];
-    payload[..4].copy_from_slice(&result.lifetime_kind.to_be_bytes());
-    payload[4..].copy_from_slice(&result.revision.to_be_bytes());
-    native_packet(env, result.status, &payload).unwrap_or(ptr::null_mut())
-}
-
 fn qr_lifetime_lease_packet(
     env: &JNIEnv<'_>,
     result: VaultQrLifetimeLeaseResult,
@@ -96,38 +89,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_oneTimeAddressVer
     } else {
         vault_one_time_address_verification_policy_set(enabled as u32) as jint
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_qrLifetimePolicy<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        qr_lifetime_policy_packet(&env, vault_qr_lifetime_policy())
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_qrLifetimePolicySet<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    lifetime_kind: jint,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let result = if lifetime_kind < 0 {
-            VaultQrLifetimePolicyResult {
-                status: VaultNativeStatus::InvalidInput,
-                lifetime_kind: 0,
-                revision: 0,
-            }
-        } else {
-            vault_qr_lifetime_policy_set(lifetime_kind as u32)
-        };
-        qr_lifetime_policy_packet(&env, result)
-    }))
-    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]

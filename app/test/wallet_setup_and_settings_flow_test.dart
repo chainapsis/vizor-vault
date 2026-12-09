@@ -55,12 +55,6 @@ void main() {
             'session': '0500000000000000',
           },
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-          'qrAutoCloseRead' => {
-            'version': 1,
-            'enabled': false,
-            'revision': 0,
-            'retryRequired': false,
-          },
           'oneTimeAddressVerificationRead' => {'version': 1, 'enabled': false},
           'readScreenLockAdvice' => {'version': 1, 'state': 'set'},
           'appVersion' => {
@@ -204,7 +198,6 @@ void main() {
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsEntry);
       expect(find.text('Name and picture'), findsOneWidget);
-      expect(controller.qrAutoClose.available, isTrue);
       expect(controller.oneTimeAddressVerification.available, isTrue);
       expect(find.text('Vault'), findsOneWidget);
       expect(find.text('Security'), findsOneWidget);

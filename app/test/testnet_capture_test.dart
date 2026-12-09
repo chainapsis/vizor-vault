@@ -54,14 +54,6 @@ void main() {
               'supportedNetworkUpgrade': 'public fixture',
             };
           }
-          if (call.method == 'qrAutoCloseRead') {
-            return {
-              'version': 1,
-              'enabled': true,
-              'revision': 0,
-              'retryRequired': false,
-            };
-          }
           if (call.method == 'autoLockRead') {
             return {'version': 1, 'delaySeconds': 0};
           }

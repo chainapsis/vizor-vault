@@ -527,28 +527,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
                           message: "The experimental setting could not be saved or checked.")
     }
   }
-  private var qrPreferenceEpoch: UInt64 = 1
-  private var qrPreferenceRequestId: String?
-  private var qrPreferencePolicyReady = false
-  private lazy var qrAutoClose = IOSQrAutoClosePreferenceTransactionCoordinator(
-    store: presentationStore,
-    mainExecutor: IOSQrAutoCloseMainExecutor(),
-    isIntentCurrent: { [unowned self] intent in
-      self.qrPreferenceRequestId == intent.id && self.qrPreferenceEpoch == intent.foregroundEpoch
-    },
-    publish: { [unowned self] publication in
-      let result = self.rustAdmission.transition {
-        vault_qr_lifetime_policy_set(publication.enabled ? 1 : 2)
-      }
-      self.qrPreferencePolicyReady = result.status == 0 &&
-        result.lifetime_kind == (publication.enabled ? 1 : 2)
-    })
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
   private let idlePreferences = IOSIdlePreferenceController.shared
   private lazy var requestKeepAwake = IOSRequestKeepAwakeController(idle: idlePreferences)
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
-  private var accountDisplayExpiry: DispatchWorkItem?
   private lazy var signingRounds = IOSSigningRoundCoordinator(
     foreground: { [unowned self] in
       self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
@@ -1943,7 +1926,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   func retryPrivacyCoverIfSafe() { privacyCover.retryIfSafe() }
 
-
   func submitScanFrame(
     admission: IOSCameraAdmission,
     fragment: String,
@@ -2356,7 +2338,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     channel?.setMethodCallHandler(nil)
     credentialMessenger = messenger
     privacyWindow = nil
-    _ = qrAutoClose.read()
     bootstrapOneTimeAddressVerification()
     recoveryPresentationSource = presenter
     credentialChannel = IOSCredentialChannel(messenger: messenger,
@@ -2713,8 +2694,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     retireWalletCredentialWork()
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
-    qrPreferenceEpoch &+= 1
-    qrAutoClose.cancelAll()
     // Close the admission gate before waiting on the Rust queue. Native work
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
@@ -2925,16 +2904,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       self.accountCleanup.finish(id, cleanup)
       self.notifyPrivacyCoverMayBeRemovedIfSafe()
     }
-  }
-
-  private func expireAccountDisplay(_ id: String, deadline: TimeInterval) {
-    let expiry = DispatchWorkItem { [weak self] in
-      guard let self, self.accountDisplayId == id else { return }
-      NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-      self.revokeAccountDisplay(cancelPending: false)
-    }
-    accountDisplayExpiry = expiry
-    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - IOSMonotonicClock.now()), execute: expiry)
   }
 
   private var accountDisplayIsSafe: Bool {
@@ -3166,15 +3135,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if IOSApplicationSettingsLauncher.route(call, open: { url, completion in
       UIApplication.shared.open(url, options: [:], completionHandler: completion)
     }, result: result) { return }
-    if !qrPreferencePolicyReady && [
-      "startSigningScan", "startVaultAddressScan", "startUnifiedScan", "revealAccount", "revealReceiveAddress",
-    ].contains(call.method) {
-      result(Self.flutterError(code: "qr_preference_unavailable", message: "Check the QR setting before trying again.")); return
-    }
-    if qrPreferenceRequestId != nil &&
-        !["qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion"].contains(call.method) {
-      result(Self.flutterError(code: "vault_busy", message: "Finish changing the QR setting first.")); return
-    }
     if handleSelectedWalletAvatar(call, result: result) { return }
     switch call.method {
     case "readScreenLockAdvice":
@@ -3319,56 +3279,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard lifecycleGate.ticketIfActive() != nil else {
         result(Self.flutterError(code: "vault_inactive", message: "Return to the app before changing this setting.")); return
       }
-      guard !custodyUnavailable, !cameraAdmissions.hasOwner,
-            qrPreferenceRequestId == nil else {
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
         result(Self.flutterError(code: "vault_busy", message: "Finish the current task before changing this setting.")); return
       }
       // Main-thread owners cannot enter while this synchronous transaction holds
       // the same Rust admission barrier used by disclosure and signing work.
       let observation = rustAdmission.withPolicyBarrier { oneTimeAddressVerification.set(enabled) }
       result(Self.oneTimeAddressVerificationResponse(observation))
-    case "qrAutoCloseRead":
-      guard IOSPresentationRequest.read(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid QR setting read.")); return
-      }
-      result(Self.qrPreferenceResponse(qrAutoClose.read()))
-    case "qrAutoCloseSet":
-      guard let value = call.arguments as? [String: Any],
-            Set(value.keys) == ["version", "id", "enabled", "expectedRevision"],
-            value["version"] as? Int == 1,
-            let id = value["id"] as? String,
-            let enabled = value["enabled"] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID(),
-            let revision = value["expectedRevision"] as? NSNumber,
-            CFGetTypeID(revision) != CFBooleanGetTypeID(), revision.int64Value >= 0,
-            revision.doubleValue == Double(revision.int64Value),
-            lifecycleGate.ticketIfActive() != nil,
-            qrPreferenceRequestId == nil || qrPreferenceRequestId == id,
-            !hasPrivatePresentation, !cameraAdmissions.hasOwner, !vault.isBusy else {
-        result(Self.flutterError(code: "qr_preference_unavailable", message: "The QR setting is unavailable now.")); return
-      }
-      do {
-        _ = try IOSQrAutoCloseDisableIntent(id: id, expectedRevision: revision.uint64Value,
-                                          foregroundEpoch: qrPreferenceEpoch)
-        qrPreferenceRequestId = id
-        try qrAutoClose.set(id: id, enabled: enabled.boolValue, expectedRevision: revision.uint64Value,
-                            foregroundEpoch: qrPreferenceEpoch) { [weak self] outcome in
-          guard let self else { return }
-          if self.qrPreferenceRequestId == id { self.qrPreferenceRequestId = nil }
-          var reply = Self.qrPreferenceResponse(outcome.publication)
-          reply["id"] = id
-          reply["outcome"] = String(describing: outcome.outcome)
-          result(reply)
-        }
-      } catch {
-        if qrPreferenceRequestId == id { qrPreferenceRequestId = nil }
-        result(Self.flutterError(code: "qr_preference_unavailable", message: "The QR setting could not be changed."))
-      }
-    case "qrAutoCloseCancel":
-      guard let id = IOSAccountReveal.parse(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid QR setting cancellation.")); return
-      }
-      let outcome = qrAutoClose.cancel(id: id)
-      result(["version": 1, "status": outcome == .closed ? "closed" : "absent"])
     case "appVersion":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "App version takes no arguments.")); return
@@ -3927,8 +3844,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         let root = accountStorageOwner
         accountDisplayId = nil
         accountRevealObservation = nil
-        accountDisplayExpiry?.cancel()
-        accountDisplayExpiry = nil
         NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
         if accountStorageOwner === root { accountStorageOwner = nil }
         root?.close()
@@ -4623,7 +4538,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         guard let lifetimeValue = qrLifetime.channelValue(now: IOSMonotonicClock.now()) else { failed(.expired); return }
         self.accountRevealId = nil
         self.accountDisplayId = id
-        if case .timed(let deadline) = qrLifetime { self.expireAccountDisplay(id, deadline: deadline) }
         result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display),
                 "lifetime": lifetimeValue])
       }
@@ -4633,11 +4547,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func networkStateResponse() -> [String: Any] {
     let value = vault_network_state()
     return ["version": 1, "network": Int(value.network), "epoch": value.epoch]
-  }
-
-  private static func qrPreferenceResponse(_ value: IOSQrAutoClosePolicyPublication) -> [String: Any] {
-    ["version": 1, "enabled": value.enabled, "revision": value.revision,
-     "retryRequired": value.retryRequired]
   }
 
   func captureSecurityLogTicket(session expected: String? = nil) -> IOSSecurityLogTicket? {

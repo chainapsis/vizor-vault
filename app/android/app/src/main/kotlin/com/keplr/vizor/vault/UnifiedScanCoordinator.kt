@@ -72,7 +72,6 @@ internal class AndroidUnifiedScanCoordinator(
         var unpublished = false
         var userCancellation = false
         var hiddenRunning = false
-        var timer: AutoCloseable? = null
         val cancels = mutableListOf<(Result<Map<String, Any?>>) -> Unit>()
         val hiddenWaiters = mutableListOf<(Result<Map<String, Any?>>) -> Unit>()
     }
@@ -109,9 +108,6 @@ internal class AndroidUnifiedScanCoordinator(
         val current = Operation(key, begun.lease, begun.lifetime, network, purpose).also { operation = it }
         try {
             if (!registerCamera(alias) || !beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
-            current.lifetime.remainingMilliseconds(scheduler.now())?.let { remaining ->
-                current.timer = scheduler.timeout(remaining.toLong()) { if (operation === current) retire(current, VaultFailureCode.EXPIRED) }
-            }
             live(current)
             current.key.base() + mapOf("phase" to "scanning", "lifetime" to lifetime(current))
         } catch (failure: Exception) { current.unpublished = true; retire(current, code(failure)); throw failure }
@@ -299,7 +295,7 @@ internal class AndroidUnifiedScanCoordinator(
         val kind = current.selection ?: fail(VaultFailureCode.CANCELLED)
         if (current.phase != Phase.HANDOFF || command.selection != kind || command.selectedHandle != handle ||
             !target.current(current.key.id, kind, handle) || !capture.acknowledgeSelection(capture.source, handle, kind)) fail(VaultFailureCode.CANCELLED)
-        current.timer?.close(); current.token.fill(0)
+        current.token.fill(0)
         // A partial request transfers the same grant to its selected scanner.
         // Ready requests and addresses have already left the scan surface.
         if (kind == "address" || current.selectedRequestReady) endKeepAwake(current.key.id)
@@ -346,7 +342,7 @@ internal class AndroidUnifiedScanCoordinator(
         val userCancellation = userCancelled && !fault && current.lifetime.failure(scheduler.now()) == null
         if (current.phase == Phase.CLOSING) { if (!userCancellation) { current.userCancellation = false; protect() }; return }
         current.userCancellation = userCancellation
-        current.phase = Phase.CLOSING; current.timer?.close()
+        current.phase = Phase.CLOSING
         scheduler.main {
             if (operation !== current) return@main
             endKeepAwake(current.key.id); current.wakeReleased = true
@@ -400,7 +396,7 @@ internal class AndroidUnifiedScanCoordinator(
             releaseRoot(current.key.id, false)
             return@main
         }
-        current.frame?.fill(0); current.token.fill(0); current.timer?.close()
+        current.frame?.fill(0); current.token.fill(0)
         endKeepAwake(current.key.id)
         lastClosed = current.key; operation = null
         releaseRoot(current.key.id, !fault)
