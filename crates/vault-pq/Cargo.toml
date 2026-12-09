@@ -14,9 +14,9 @@ license.workspace = true
 # The account's Orchard viewing key, which opens Ironwood notes. zakura-core/common; MIT OR Apache-2.0.
 orchard = { package = "zakura-orchard", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "84530b7b9f5d14aafdb775e038dbb0d97a9a72d9", default-features = false, features = ["backend-halo2", "wallet"] }
 # PCZT version 4 parsing and PQ signature digests. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "cf1caba6abddebebaca56a72e9ceda3cd615dc9d", default-features = false, features = ["v3"] }
+pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "38955207f0d505c482272be95d296b748a24f94a", default-features = false, features = ["v3"] }
 # Provisional Bonsai key derivation and signing. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "cf1caba6abddebebaca56a72e9ceda3cd615dc9d", default-features = false }
+zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "38955207f0d505c482272be95d296b748a24f94a", default-features = false }
 # ECDSA signing of ordinary inputs, with the key types that upstream derives. rust-bitcoin; CC0-1.0.
 secp256k1 = "=0.33.1"
 # Seed owner required by the signer's interface; clears on drop. Apache-2.0 OR MIT.

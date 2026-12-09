@@ -540,7 +540,12 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
         | Error::InvalidPq(ParseError::NullPrevout | ParseError::DuplicatePrevout(_)) => {
             PqError::Outpoint
         }
-        Error::InvalidPq(ParseError::InvalidKeyOrigin) => PqError::KeyOrigin,
+        // Preflight refuses any other scope first, with the same error.
+        Error::InvalidPq(ParseError::InvalidKeyOrigin) | Error::UnsupportedKeyScope => {
+            PqError::KeyOrigin
+        }
+        // Raised by `verify_spent_coins`, whose every refusal is a funding error.
+        Error::CoinbaseTransparentOutput => PqError::Funding,
         Error::InvalidAmounts => PqError::Amounts,
         Error::InvalidVersion
         | Error::UnsupportedLockTime
