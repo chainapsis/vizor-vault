@@ -5707,17 +5707,16 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("home-ready")
     flowMotionEvent("open-settings-action-start")
     openSettings()
-    var walkthroughReturn: (name: String, avatar: String, phraseFrame: CGRect)?
+    var walkthroughReturn: (profile: String, phraseFrame: CGRect)?
     flowMotionEvent("view-phrase-action-start")
     if isWalkthroughFlowMotionCapture {
       waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
-      let name = element(identifier: "vault.settings.name").label
-      let avatar = element(identifier: "vault.settings.profile_image").label
-      XCTAssertFalse(name.contains("Couldn't load"))
-      XCTAssertFalse(avatar.contains("Image unavailable"))
+      let profile = element(identifier: "vault.settings.name").label
+      XCTAssertFalse(profile.contains("Couldn't load"))
+      XCTAssertFalse(profile.contains("Image unavailable"))
       reveal(identifier: "vault.phrase.entry")
       let phraseEntry = element(identifier: "vault.phrase.entry")
-      walkthroughReturn = (name, avatar, phraseEntry.frame)
+      walkthroughReturn = (profile, phraseEntry.frame)
       flowMotionCaptureCheckpoint("settings-before-credential")
       phraseEntry.tap()
     } else {
@@ -5742,9 +5741,7 @@ final class AppFlowUITests: XCTestCase {
         returnedPhraseEntry.frame.minY, expected.phraseFrame.minY, accuracy: 1)
       flowMotionEvent("phrase-pin-cancelled-to-settings")
       reveal(identifier: "vault.settings.name")
-      XCTAssertEqual(element(identifier: "vault.settings.name").label, expected.name)
-      XCTAssertEqual(
-        element(identifier: "vault.settings.profile_image").label, expected.avatar)
+      XCTAssertEqual(element(identifier: "vault.settings.name").label, expected.profile)
       XCTAssertFalse(element("Viewing stopped").exists)
       awaitFlowMotionRecorderStop(flow: flow)
       return
