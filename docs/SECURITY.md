@@ -1021,7 +1021,11 @@ correlatable request/review hashes as private. Exclude them from production
 logs, exceptions, diagnostics, analytics, remote crash reports, state
 restoration and unneeded persistence. Fixtures use synthetic data only.
 Production failure text is fixed and value-free; debug output does not justify
-release leakage. Voting contexts, padding and blinding follow the same rule:
+release leakage. Request-account mismatch refusals say only that this vault
+cannot sign, nothing was signed, and the account should be checked in the wallet
+app. They must not imply another vault exists or offer credential switching or
+Lock; normal dismissal stays available.
+Voting contexts, padding and blinding follow the same rule:
 clear directly owned fields, partial decoders, parser scratch, canonical
 encoding/digest buffers and retained payloads on rejection and cancellation.
 Explicit ownership transfer makes the receiver responsible for cleanup.

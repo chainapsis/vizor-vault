@@ -559,12 +559,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     return false;
   }
 
-  Future<void> _lockAfterRequestRefusal() async {
-    final exited = await _requestRequestExit(controller.closeRequestReview);
-    if (!exited || !mounted || controller.stage != AppStage.shell) return;
-    await controller.lockWallet();
-  }
-
   Future<void> _openRequestVaultSettings() async {
     final exitAccepted = await _requestRequestExit(
       controller.closeRequestReview,
@@ -1104,7 +1098,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               onResponseDone: _completeResponse,
               responsePlateKey: _responsePlateKey,
               onOpenVaultSettings: _openRequestVaultSettings,
-              onLockWallet: _lockAfterRequestRefusal,
               onOpenApplicationSettings: _openRequestApplicationSettings,
             ),
             AppStage.addressCheck => AddressScreen(
@@ -1590,8 +1583,6 @@ class _HomeScreenState extends State<HomeScreen> {
       switch (nextAction) {
         case RefusalAction.scanAgain:
           unawaited(controller.openUnifiedScan(purpose: scanPurpose));
-        case RefusalAction.lock:
-          unawaited(controller.lockWallet());
         case RefusalAction.settings:
           unawaited(controller.openSettings());
         case RefusalAction.update || null:

@@ -1180,9 +1180,11 @@ design and keep their recovery presentation.
   that the amount moving out of Sapling is visible on the blockchain.
   Report the verified pool direction and keep the applicable warning with
   the response QR.
-- Pair each typed refusal with its own heading, detail and action. A request
-  for another vault offers Lock, a wrong network offers Scan again, a disabled
-  one-time setting offers Settings, an update requirement offers the offline
+- Pair each typed refusal with its own heading, detail and action. An account
+  mismatch says **This vault can't sign this request.**, **Nothing was signed.**,
+  and **Check the account in your wallet app.** It offers only normal dismissal
+  and never suggests another vault or credential. A wrong network offers Scan
+  again, a disabled one-time setting offers Settings, an update requirement offers the offline
   guide, and unreadable QR input offers **Scan again**. Keep **Details for
   support** when available,
   **Back to Home**, and **Nothing was signed.** for unsigned refusals.

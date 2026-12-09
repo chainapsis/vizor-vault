@@ -15,7 +15,7 @@ import '../../../core/design/widgets/task_components.dart'
     show VaultDetailsRow, VaultListRow, VaultInlineDetails;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
-enum RefusalAction { lock, settings, update, scanAgain }
+enum RefusalAction { settings, update, scanAgain }
 
 typedef RequestRefusalPresentation = ({
   String title,
@@ -52,7 +52,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ScreenCopy.otherWalletRefusal,
     ResultTone.danger,
     detail: ScreenCopy.otherWalletRefusalDetail,
-    action: RefusalAction.lock,
     homeActions: true,
     showSupport: false,
   ),
@@ -171,14 +170,12 @@ class RequestRefusalPage extends StatelessWidget {
         ? onUpdate ?? () => _showUpdateGuide(context)
         : onPrimary;
     final primaryLabel = switch (action) {
-      RefusalAction.lock => ScreenCopy.lockVault,
       RefusalAction.settings => ScreenCopy.refusalOpenSettings,
       RefusalAction.update => ScreenCopy.howToUpdate,
       RefusalAction.scanAgain => ScreenCopy.scanAgain,
       null => '',
     };
     final primaryIdentifier = switch (action) {
-      RefusalAction.lock => VaultSemanticIds.settingsLockWallet,
       RefusalAction.settings => VaultSemanticIds.settingsEntry,
       RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
       RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
@@ -268,13 +265,11 @@ class RequestRefusalPage extends StatelessWidget {
         if (action != null && primary != null)
           VaultButton(
             label: switch (action) {
-              RefusalAction.lock => ScreenCopy.lockVault,
               RefusalAction.settings => ScreenCopy.refusalOpenSettings,
               RefusalAction.update => ScreenCopy.howToUpdate,
               RefusalAction.scanAgain => ScreenCopy.scanAgain,
             },
             identifier: switch (action) {
-              RefusalAction.lock => VaultSemanticIds.settingsLockWallet,
               RefusalAction.settings => VaultSemanticIds.settingsEntry,
               RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
               RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
