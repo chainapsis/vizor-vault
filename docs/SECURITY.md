@@ -733,16 +733,27 @@ has no key, deletion, migration, network or retirement authority.
 
 ## One custody record and derived networks
 
-Build one production app without a network build flag. It is Mainnet and has no
-network selector. Only isolated Android/iOS E2E builds may activate Testnet for
-public fixtures. One canonical Mainnet custody record derives both networks by
+Build one production app without a network build flag. It starts on Mainnet;
+Settings > Experimental may explicitly select Testnet for the same open vault.
+Enabling Testnet requires fresh authorization with that vault's PIN/password and
+the biometric factor required by its signing policy. Native code owns the prompt
+and Rust verifies a one-use challenge bound to the selected wallet/session,
+custody generation and source activation. Network-switch begin consumes this
+proof even when the target is already cached. Neither a Dart toggle, an unlocked
+phone nor earlier signing authorization can supply it. Cancellation, failure,
+expiry and selection replacement leave the previous network selected. Returning
+from Testnet to Mainnet needs no credential or biometric prompt.
+The choice is process-only and is never persisted. Disable the switch while a
+hidden vault is open: the current iOS selection gate refuses that context.
+The switch also requires an open, idle viewing session with no live request,
+address or scan owner. One canonical Mainnet custody record derives both networks by
 explicit native ZIP32 intent; QR bytes never select a network or custody
 namespace. Do not inspect, migrate or adopt old Testnet or single-record
 identities. An empty store cannot switch.
 
 Cold entry installs Mainnet viewing data. Same-process Lock preserves the
 process network. The first uncached switch reads the same selected slot once
-under the network-switch token without a vault credential or OS prompt,
+under the network-switch token after the required Testnet authorization,
 validates source identity and generation, derives the target and erases owned
 spending material. At most two base viewing contexts remain in memory; no UFVK
 is persisted or exposed to Dart. Cached switches perform no protected read.

@@ -8,6 +8,7 @@ import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
@@ -78,6 +79,7 @@ class HomeContent extends StatefulWidget {
     this.onArrivalComplete,
     this.effects,
     this.isHidden = false,
+    this.isTestnet = false,
     this.scrollStorageKey,
     this.warning,
     this.admittedWithRisk = false,
@@ -96,7 +98,7 @@ class HomeContent extends StatefulWidget {
   final bool admittedWithRisk;
   final bool scanBusy;
 
-  final bool firstRun, isHidden;
+  final bool firstRun, isHidden, isTestnet;
   final VoidCallback? onArrivalComplete;
   final HomePresentationClient? effects;
   static const hintText = 'Slide up\nto unlock Vizor Vault';
@@ -1430,13 +1432,24 @@ class _HomeContentState extends State<HomeContent>
         children: [
           header,
           Visibility(
-            visible: passphrase,
+            visible: passphrase || widget.isTestnet,
             maintainState: true,
             maintainAnimation: true,
             maintainSize: true,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
-              child: const Center(child: PassphraseWalletBadge()),
+              child: Center(
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (widget.isTestnet) const TestnetBadge(),
+                    if (passphrase) const PassphraseWalletBadge(),
+                  ],
+                ),
+              ),
             ),
           ),
         ],

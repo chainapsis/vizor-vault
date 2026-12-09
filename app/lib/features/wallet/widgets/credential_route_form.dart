@@ -467,6 +467,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         frame.context.hiddenVault
             ? "To show the hidden vault's account QR."
             : 'To show the account QR for $_vaultName.',
+      CredentialFlow.networkSwitch => 'To turn on Testnet for $_vaultName.',
       _ => null,
     },
   };

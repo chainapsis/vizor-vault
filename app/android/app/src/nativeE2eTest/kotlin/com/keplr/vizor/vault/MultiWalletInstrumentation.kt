@@ -735,6 +735,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                 step = "actual-keystore-product-network-entry"
                 var activated: Boolean? = null
                 runOnMainSync { activity.activateFixtureNetwork(2) { activated = it } }
+                CredentialUi(this).awaitPrompt("Enter your PIN")
+                submitPasscode()
                 awaitCondition("actual-keystore-testnet-entry") { activated != null }
                 check(activated == true && NativeBridge.signerNetwork() == 2)
                 val signing = actualKeystoreFlutterSigning(activity)

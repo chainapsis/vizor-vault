@@ -2407,9 +2407,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard let self else { completion(.failure(.cancelled)); return }
       self.selectedAuthorizationPresenter.authorize(request, completion: completion)
     }
-    vault.installAccountRevealAuthorization { [weak self] request, completion in
+    vault.installSelectedVerification { [weak self] request, completion in
       guard let self else { completion(.failure(.cancelled)); return }
-      self.selectedAuthorizationPresenter.authorizeAccountReveal(request, completion: completion)
+      self.selectedAuthorizationPresenter.authorizeVerification(request, completion: completion)
     }
     let window: () -> UIWindow? = { [weak self] in
       self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
@@ -2705,7 +2705,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private func retireSensitiveState() {
     installCredentialCover()
+    multiWalletMutationLock.lock()
     credentialBackgroundEpoch &+= 1
+    multiWalletMutationLock.unlock()
     credentialOperations.revoke(reason: "background")
     revokeQrKeepAwake()
     retireWalletCredentialWork()
@@ -2969,7 +2971,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private static let credentialStartMethods: Set<String> = [
     "vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
     "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView",
-    "revealAccount", "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow",
+    "revealAccount", "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow", "networkSwitch",
   ]
 
   private func handle(_ incoming: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -3096,6 +3098,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       if walletAttemptRequestId == parentID { walletAttempt?.cancel() }
     case "configureVaultBiometrics", "configureVaultSigningSettings":
       walletAttempt?.cancel(); biometricSettings?.revoke()
+    case "networkSwitch":
+      selectedAuthorizationPresenter.cancel()
     case "continueSetupFlow":
       let failure: IOSVaultFailure
       switch reason {
@@ -4311,7 +4315,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "invalid_argument", message: "Network inspection takes no arguments.")); return
       }
       result(networkStateResponse())
-    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     case "networkSwitch":
       guard let args = call.arguments as? [String: Any], args.count == 3,
             args["version"] as? Int == 2, let value = args["target"] as? UInt32,
@@ -4327,14 +4330,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             self.responseDisplayId == nil else {
         result(Self.flutterError(code: "vault_busy", message: "Finish the current step before switching networks.")); return
       }
-      let foreground = lifecycleGate.ticketIfActive()
+      let backgroundEpoch = credentialBackgroundEpoch
       let mutation: UInt64
       multiWalletMutationLock.lock(); mutation = multiWalletMutationEpoch
       multiWalletMutationLock.unlock()
       let current = { [weak self] in
-        guard let self, let foreground, self.lifecycleGate.isCurrent(foreground) else { return false }
+        // An admitted Face ID / Touch ID check may make the scene inactive.
+        // Actual background, Lock and capture still revoke the credential owner.
+        guard let self, !self.credentialOperations.isRevoked else { return false }
         self.multiWalletMutationLock.lock(); defer { self.multiWalletMutationLock.unlock() }
-        return self.multiWalletMutationEpoch == mutation
+        return self.multiWalletMutationEpoch == mutation && self.credentialBackgroundEpoch == backgroundEpoch
       }
       do {
         guard current(), try multiWallet.selectedPresentation().session == expectedSession else {
@@ -4355,7 +4360,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           result(Self.flutterError(code: failure.channelCode, message: "The network could not be changed.", diagnostic: diagnostics.wire))
         }
       }
-    #endif
     case "vaultInspect":
       let diagnostics = IOSPhraseDiagnosticTrace()
       diagnostics.mark("inventory")

@@ -27,6 +27,7 @@ import 'account_name_app_controller_test.dart'
     show RecordingAccountDisplayNameStore;
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/credential_terminal_fixture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/visual_capture_helpers.dart';
 
@@ -70,7 +71,7 @@ class _Rig {
     const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       if (call.method == 'networkState') {
         return {
           'version': 1,
@@ -103,6 +104,7 @@ class _Rig {
     signer = VaultController(CustodyObservationNative());
     app = AppController(
       signer,
+      credentialOperations: const TerminalCredentialRunner(),
       vaultService: vault,
       passphraseService: passphrase,
       accountDisplayNameStore: names,

@@ -1504,10 +1504,11 @@ final class IOSMultiWalletStore {
       verificationOnly: false, willPromptBiometrics: willPromptBiometrics, current: current)
   }
 
-  /// Verifies only the existing account-export lease. It returns no read grant.
-  func verifyAccountReveal(
+  /// Verifies the exact protected operation without returning a read grant.
+  func verifySelectedOperation(
     pin: IOSWalletPIN,
     lease: Data,
+    purpose: IOSSelectedWalletVerificationPurpose = .account,
     selectedSession: IOSWalletSelectionSession,
     policy: IOSSigningAuthorizationPolicy,
     deadline: TimeInterval,
@@ -1518,7 +1519,7 @@ final class IOSMultiWalletStore {
       throw IOSVaultFailure.cancelled
     }
     return try authorizeSelectedCredential(
-      pin: pin, material: lease, reservationKind: 8,
+      pin: pin, material: lease, reservationKind: purpose.rawValue,
       selectedSession: selectedSession, deadline: deadline,
       requiresBiometrics: policy == .credentialThenBiometrics,
       rejectRetiredEnrollment: policy == .credentialThenBiometrics,

@@ -1583,7 +1583,8 @@ String? _requestStatusMessage(SharedRequestController controller) {
   if (message == SharedRequestController.signingFailedMessage) {
     return ScreenCopy.prepareNewRequest;
   }
-  if (message == SharedRequestController.wrongNetworkMessage) {
+  if (message == SharedRequestController.wrongNetworkMessage ||
+      message == SharedRequestController.requestNetworkMismatchMessage) {
     return controllerMessageText(message);
   }
   if (message.code == ControllerMessageCode.requestClosed) {
@@ -1656,6 +1657,9 @@ Widget? _supportDetails(SharedRequestController controller) {
 
 bool _needsNewPreparation(SharedRequestController controller) =>
     isBiometricPolicyChangeControllerMessage(controller.message) ||
+    (controller.message ==
+            SharedRequestController.requestNetworkMismatchMessage &&
+        controller.hasOwner) ||
     {
       SharedRequestController.wrongNetworkMessage,
       SharedRequestController.bindingMismatchMessage,
@@ -1697,6 +1701,9 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       icon: VaultGlyph.shieldAlert,
       title: ScreenCopy.requestVerificationFailed,
     );
+  }
+  if (message == SharedRequestController.requestNetworkMismatchMessage) {
+    return (icon: VaultGlyph.shieldAlert, title: ScreenCopy.wrongNetwork);
   }
   if (message ==
       SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
@@ -1775,6 +1782,7 @@ ResultTone _requestStatusTone(SharedRequestController controller) {
     ControllerMessageCode.requestCleanupUnconfirmed ||
     ControllerMessageCode.walletAccessFailed ||
     ControllerMessageCode.signingNetworkUnverified ||
+    ControllerMessageCode.unifiedScanNetworkMismatch ||
     ControllerMessageCode.unsupportedRequest ||
     ControllerMessageCode.unsupportedRequestVersion ||
     ControllerMessageCode.roundContinuationUnavailable ||
@@ -1792,6 +1800,7 @@ bool _requestStatusShowsSupport(SharedRequestController controller) {
     ControllerMessageCode.requestCleanupUnconfirmed,
     ControllerMessageCode.walletAccessFailed,
     ControllerMessageCode.signingNetworkUnverified,
+    ControllerMessageCode.unifiedScanNetworkMismatch,
     ControllerMessageCode.qrRequestRejected,
     ControllerMessageCode.requestVerificationRetry,
     ControllerMessageCode.signedResponseUnavailable,

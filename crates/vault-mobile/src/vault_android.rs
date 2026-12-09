@@ -1804,11 +1804,39 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkBindCurren
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkAuthorizationBegin(
+    env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    generation: JByteArray<'_>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = fixed_bytes::<32>(&env, &generation).map(|bytes| {
+            // SAFETY: The owned fixed-size binding remains readable for the call.
+            unsafe { vault_network_authorization_begin(bytes.as_ptr(), bytes.len()) }
+        });
+        let (status, mut token) = match result {
+            Ok(value) => (value.status, value.token),
+            Err(status) => (status, VaultNativeToken { bytes: [0; 32] }),
+        };
+        let reply = native_packet(&env, status, &token.bytes).unwrap_or_else(|_| {
+            if status == VaultNativeStatus::Ok {
+                let _ = vault_network_switch_cancel(token);
+            }
+            ptr::null_mut()
+        });
+        token.bytes.zeroize();
+        reply
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkSwitchBegin(
     env: JNIEnv<'_>,
     _object: JObject<'_>,
     target: jint,
     generation: JByteArray<'_>,
+    authorization: JByteArray<'_>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = (|| {
@@ -1816,7 +1844,27 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkSwitchBegi
                 return Err(VaultNativeStatus::InvalidInput);
             }
             let bytes = fixed_bytes::<32>(&env, &generation)?;
-            Ok(unsafe { vault_network_switch_begin(target as u32, bytes.as_ptr(), bytes.len()) })
+            let mut authorization = match env.get_array_length(&authorization) {
+                Ok(0) => None,
+                Ok(32) => Some(fixed_bytes::<32>(&env, &authorization)?),
+                _ => return Err(VaultNativeStatus::InvalidInput),
+            };
+            // SAFETY: These fixed-size owned regions remain valid for the call.
+            let result = unsafe {
+                vault_network_switch_begin(
+                    target as u32,
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    authorization
+                        .as_ref()
+                        .map_or(ptr::null(), |value| value.as_ptr()),
+                    authorization.as_ref().map_or(0, |value| value.len()),
+                )
+            };
+            if let Some(value) = authorization.as_mut() {
+                value.zeroize();
+            }
+            Ok(result)
         })();
         let (status, token, requires_read) = match result {
             Ok(value) => (value.status, value.token, value.requires_read),
