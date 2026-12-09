@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -74,6 +75,7 @@ final class _Rig {
     mockCredentialMethods(messenger, _channel, _handleCall);
     controller = SharedRequestController(
       PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       ),
       waitForHiddenFrame: () async {

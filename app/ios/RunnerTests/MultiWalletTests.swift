@@ -1366,6 +1366,26 @@ final class MultiWalletTests: XCTestCase {
   }
 
   func testUnlockBiometricCancellationReturnsToFreshCredentialsWithoutCompletingFlow() {
+    checkUnlockBiometricRetry(.cancelled)
+  }
+
+  func testUnlockBiometricUnavailabilityReturnsToFreshCredentialsWithoutCompletingFlow() {
+    checkUnlockBiometricRetry(.unavailable)
+    for (type, availability, feedback): (LABiometryType, IOSVaultBiometrics.SetupAvailability, IOSWalletPINFeedback) in [
+      (.faceID, .unavailable, .faceIDUnavailable),
+      (.touchID, .unavailable, .touchIDUnavailable),
+      (.none, .unavailable, .biometricsUnavailable),
+      (.faceID, .lockedOut, .biometricsLockedOut),
+    ] {
+      var presentation = IOSVaultBiometrics.presentation(for: type)
+      presentation.availability = availability
+      checkUnlockBiometricRetry(.unavailable, presentation: presentation, feedback: feedback)
+    }
+  }
+
+  private func checkUnlockBiometricRetry(_ failure: IOSVaultFailure,
+    presentation: IOSVaultBiometrics.Presentation? = nil,
+    feedback: IOSWalletPINFeedback = .biometricCancelled) {
     let retried = expectation(description: "biometric cancellation restores entry")
     let delivered = expectation(description: "only a fresh authenticated attempt completes")
     var controller: IOSCredentialPrompt!
@@ -1380,13 +1400,13 @@ final class MultiWalletTests: XCTestCase {
         XCTAssertTrue(current())
         if attempts == 1 {
           try DispatchQueue.main.sync {
-            controller.testPhaseChanged = { _, feedback in
-              XCTAssertEqual(feedback, .biometricCancelled)
+            controller.testPhaseChanged = { _, actualFeedback in
+              XCTAssertEqual(actualFeedback, feedback)
               retried.fulfill()
             }
           }
-          try DispatchQueue.main.sync { try controller.beginBiometrics() }
-          throw IOSVaultFailure.cancelled
+          try DispatchQueue.main.sync { try controller.beginBiometrics(presentation) }
+          throw failure
         }
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
       })
@@ -1400,11 +1420,44 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertFalse(controller.isAwaitingUnlockBiometrics)
     XCTAssertEqual(attempts, 1)
     XCTAssertEqual(completions, 0)
+    let peer = try! CredentialProtocolTestClient.forPrompt(controller)
+    XCTAssertEqual(peer.lastChallenge?["feedback"] as? String, String(describing: feedback))
     controller.testPhaseChanged = nil
     enter([1, 2, 3, 4, 5, 6], in: controller)
     wait(for: [delivered], timeout: 2)
     XCTAssertEqual(attempts, 2)
     XCTAssertEqual(completions, 1)
+  }
+
+  func testCorrectUnlockCredentialDoesNotSpendMismatchBudgetWhenBiometricsAreUnavailable() throws {
+    var unavailable = false
+    var checks = 0
+    let (store, walletFiles, directory) = try selectedReauthorizationStore(
+      pins: [[1, 2, 3, 4, 5, 6]], authenticate: { _, current in
+        XCTAssertTrue(current())
+        checks += 1
+        if unavailable { throw IOSVaultFailure.unavailable }
+        return false
+      })
+    defer { try? store.lock(); try? FileManager.default.removeItem(at: directory) }
+    try store.lock()
+    checks = 0
+    unavailable = true
+    let document = try walletFiles.snapshot().document
+    for _ in 0..<8 {
+      XCTAssertThrowsError(try store.perform(kind: .unlock,
+        pin: pin([1, 2, 3, 4, 5, 6]), current: { true })) {
+          XCTAssertEqual($0 as? IOSVaultFailure, .unavailable)
+        }
+      XCTAssertEqual(try walletFiles.snapshot().document, document)
+    }
+    XCTAssertEqual(checks, 8, "Correct credentials must reach the second factor without a mismatch delay")
+    unavailable = false
+    let result = try store.perform(kind: .unlock,
+      pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    assertOK(result)
+    XCTAssertEqual(result.delayMilliseconds, 0)
+    XCTAssertEqual(checks, 9)
   }
 
   func testPINAttemptKeepsUnavailableAuthenticationTerminal() {
@@ -1422,6 +1475,26 @@ final class MultiWalletTests: XCTestCase {
     enter([1, 2, 3, 4, 5, 6], in: presented[0])
     wait(for: [delivered], timeout: 2)
     XCTAssertEqual(presented.count, 1)
+  }
+
+  func testNonUnlockBiometricUnavailabilityDoesNotOfferCredentialRetry() {
+    for purpose: IOSWalletPINPurpose in [.authorize, .current, .delete] {
+      let delivered = expectation(description: "non-unlock unavailability remains terminal")
+      var prompt: IOSCredentialPrompt!
+      let flow = IOSWalletPINAttemptFlow(
+        purpose: purpose, worker: DispatchQueue(label: "multi-wallet-test-non-unlock-unavailable"),
+        presenter: { prompt = $0 },
+        attempt: { _, _ in
+          try DispatchQueue.main.sync { try prompt.beginBiometrics() }
+          throw IOSVaultFailure.unavailable
+        })
+      flow.start { result in
+        guard case .failure(.unavailable) = result else { return XCTFail("Only unlock may retry") }
+        delivered.fulfill()
+      }
+      enter([1, 2, 3, 4, 5, 6], in: prompt)
+      wait(for: [delivered], timeout: 2)
+    }
   }
 
   func testPINAttemptDelayDisablesKeypadWithoutRetryingKDF() {

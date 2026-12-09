@@ -391,6 +391,7 @@ typedef struct VaultPassphraseContextCloseResult {
 typedef struct VaultPassphraseContextStateResult {
   uint32_t status;
   uint32_t kind; /* 0 unavailable, 1 base, 2 passphrase-derived */
+  uint64_t generation; /* process-local viewing identity, not authorization */
 } VaultPassphraseContextStateResult;
 VaultPassphraseContextBeginResult vault_passphrase_context_begin(void);
 uint32_t vault_passphrase_context_submit(VaultNativeToken context,

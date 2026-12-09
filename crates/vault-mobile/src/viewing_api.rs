@@ -51,6 +51,8 @@ pub struct VaultPassphraseContextStateResult {
     pub status: VaultNativeStatus,
     /// Zero unavailable, one base, two passphrase-derived.
     pub kind: u32,
+    /// Process-local viewing generation, never an authorization token.
+    pub generation: u64,
 }
 
 fn zero_token() -> VaultNativeToken {
@@ -88,7 +90,11 @@ impl VaultPassphraseContextCloseResult {
 
 impl VaultPassphraseContextStateResult {
     fn failure(status: VaultNativeStatus) -> Self {
-        Self { status, kind: 0 }
+        Self {
+            status,
+            kind: 0,
+            generation: 0,
+        }
     }
 }
 

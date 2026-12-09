@@ -346,14 +346,39 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
-  Verified payment, internal-move and ordered reviews use the same figure,
-  recipient card, grouped facts and quiet details entry. Keep arbitrary memo
-  data as a data marker, with exact bytes in the bound technical disclosure.
-  Request subtitles use the centered header-subtitle role; active connection
-  warnings and linked-sequence context retain their conditions before the figure.
+  Verified payments and ordered reviews with external destinations retain the
+  figure, recipient cards, grouped facts and quiet details entry. When every
+  output is explicitly native-verified as owned by this vault, with no opaque
+  outputs, internal and pool moves instead use one card below the figure:
+  Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
+  show any owned transparent destination. Type, mainnet Network, full addresses
+  and per-transaction amounts move into the one-tap Transaction details page;
+  testnet Network remains on the review. Omit empty Message rows. Preserve
+  non-empty messages, linked-request context, connection
+  status, public/cross-pool warnings, high-fee, no-expiry and unusual-change
+  warnings, and the existing approval control. Any external or unverified output,
+  and voting, keeps its existing presentation. Privacy warnings take precedence
+  over a generic within-vault reassurance. Keep arbitrary memo
+  data as a data marker, with exact bytes in plain Transaction details rows.
+  Keep hidden-vault badges in Details under Signing with, not on review pages.
+  Request m of n uses the response Signed label's centered headline size and
+  weight, with ordinary ink and no check icon. Omit the linked-sequence sentence;
+  leave voting labels unchanged. Internal-move figures use 24-point vertical
+  padding, keep Total leaving above the normal phone's approval dock, and use
+  one 24-point gap between their card and Details link. Moves labels and tags
+  share a vertically centered line until their scaled content cannot fit.
+  Separate connection and pool warnings by the normal section gap. Fee and
+  unusual-change warnings align to the rows' 16-point content inset and have
+  space above and below.
+  Review Moves and Details Pools share native per-member input/output values.
+  One pool retains its name without a tap. Several pools on one side use one
+  Shielded tag, or a warning-tinted Mixed tag if transparent is present. The
+  chevron tag has a 44-point target and an independent screen-reader action;
+  it opens the existing floating sheet with From/To pool amounts, without
+  computing new totals. Retire that sheet with its bound review.
   Transparent batch-member pages retain their full native facts and exact
   address-prefix grouping. Human-readable block heights use grouped decimal
-  formatting; technical bytes and hashes retain their exact source values.
+  formatting; displayed memo bytes retain their exact source values.
   Approval appearance variants share the same binding and lifecycle logic.
   All signing responses use the canonical QR layout with one catalog title
   and caption. Mark them **Signed**, or **Signed n of N** for continuing
@@ -362,10 +387,22 @@ radius and a 3-point stroke.
 - **Round details.** The shared read-only page groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
-  provenance. Original complete native facts stay in the existing technical
-  disclosure. Its caller owns the immutable review, child lifetime and Back;
+  provenance. Its caller owns the immutable review, child lifetime and Back;
   return wording names the actual review or batch-summary parent. This page
   grants no approval and owns no native request or transaction policy.
+  For the compact all-owned move presentation, keep aggregate totals on the
+  review, not repeated above the member facts in Details. Show signing
+  vault, Network, full owned addresses, per-member amounts, fees and expiry;
+  show the offline-height limitation once after the last member. Present verified
+  dependency pool, parent and amount directly as Spent from an earlier
+  transaction, also for external payments. Keep Type on single-transaction
+  Details only. Give each output its own amount, full address and normal row
+  divider; show native shielded-value increase separately from output values.
+  Omit zero Change/padding and the Details for support disclosure on these
+  pages. Preserve nonempty text/data memos, scheduled/target heights,
+  nonstandard input sources, opaque-output count/caveat and voting facts as
+  ordinary rows. Remove duplicate summaries and hashes. Error-screen support
+  details and all native review/approval facts remain unchanged.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. Account and response QR use a 327pt white square when space
   permits, shrinking toward the canonical compact plate on constrained layouts.
@@ -1054,15 +1091,14 @@ design and keep their recovery presentation.
   context. Present ordinary payments, multiple recipients, batches,
   votes, shielding and pool moves with their matching review sections.
   Keep the fee, recipient amounts, change and external debit distinct.
-  Use the complete verified address in details and keep exact technical
-  facts under the applicable disclosure. Exclude zero padding from
+  Use the complete verified address and decision facts in Details. Exclude zero padding from
   recipient lists and summaries.
 - Payment review shows the serif amount and a recipient card with the pool sign,
   address-type label and full grouped address. For multiple recipients
   and independent transactions, show the aggregate first and open each row's
   own amount, address, message and applicable fee. Return to the same
-  summary. Details group Pools, Inputs, Outputs and Expiry, with exact
-  technical facts in the disclosure. Voting shows delegated voting power,
+  summary. Details group Pools, Inputs, Outputs and Expiry as plain rows.
+  Voting shows delegated voting power,
   the voting key and the no-funds notice. Attribute the round name and
   snapshot to Vizor Wallet. A pool move shows the verified source and
   destination before fee and expiry.

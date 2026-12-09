@@ -1,3 +1,5 @@
+import '../../../core/wallet/wallet_context.dart';
+
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -340,7 +342,9 @@ abstract interface class AddressCheckClient {
 }
 
 class PlatformAddressCheckClient implements AddressCheckClient {
-  PlatformAddressCheckClient() : _privacy = PlatformPrivacyEventClient.instance;
+  PlatformAddressCheckClient({required this.selectedContext})
+    : _privacy = PlatformPrivacyEventClient.instance;
+  final WalletContextIdentity? Function() selectedContext;
   static const _channel = PlatformCapabilityClient.channel;
   final PlatformPrivacyEventClient _privacy;
   @override
@@ -378,10 +382,16 @@ class PlatformAddressCheckClient implements AddressCheckClient {
       throw const NativeFailure('invalid_address_session');
     }
     try {
-      return await _channel.invokeMapMethod<String, dynamic>(method, {
-        'version': 1,
-        'id': id,
-      });
+      final context =
+          const {'startVaultAddressScan', 'verifyVaultAddress'}.contains(method)
+          ? WalletContextCall(selectedContext)
+          : null;
+      final arguments = {'version': 1, 'id': id};
+      final value = await _channel.invokeMapMethod<String, dynamic>(
+        method,
+        context?.arguments(arguments) ?? arguments,
+      );
+      return context?.unwrap(value) ?? value;
     } on PlatformException catch (failure) {
       final diagnostic = NativeSupportDiagnostic.tryParse(failure.details);
       throw CustodyFault.fromCode(failure.code, diagnostic: diagnostic) ??
@@ -401,6 +411,8 @@ class PlatformAddressCheckClient implements AddressCheckClient {
                 : 'address_unavailable',
             diagnostic: diagnostic,
           );
+    } on NativeFailure {
+      rethrow;
     } catch (_) {
       throw const NativeFailure('address_unavailable');
     }

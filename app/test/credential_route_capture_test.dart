@@ -198,6 +198,10 @@ void main() {
           'delayedCancel',
           'checking',
           'invalidFormat',
+          'faceIDUnavailable',
+          'touchIDUnavailable',
+          'biometricsUnavailable',
+          'biometricsLockedOut',
         ]) {
           if (variant != 'none' && layout.name != '393') continue;
           for (final scenario in _scenarios) {

@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -36,6 +37,7 @@ void main() {
     'binding': '77' * 32,
   });
   final service = PlatformSigningRoundClient(
+    selectedContext: fixtureWalletContext,
     credentialOperations: const TerminalCredentialRunner(),
   );
   Completer<Object?>? heldFrame;

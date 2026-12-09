@@ -1097,6 +1097,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testGenericReset: (() -> Bool)? = nil,
        testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
        testSigningRounds: IOSSigningRoundCoordinator? = nil,
+       testWalletDataContext: (id: String, context: IOSWalletContext)? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
     multiWallet = testMultiWallet
@@ -1113,6 +1114,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testGenericReset = testGenericReset
     self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
     if let testSigningRounds { signingRounds = testSigningRounds }
+    walletDataContext = testWalletDataContext
     installAutoLockProtection()
   }
   #endif
@@ -1625,8 +1627,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         credentialAttemptStarted?()
         return try store.perform(
           kind: kind, pin: pin,
-          willPromptBiometrics: { _ in
-            try self.beginCredentialBiometrics(current: { use.isCurrent && current() })
+          willPromptBiometrics: { presentation in
+            try self.beginCredentialBiometrics(presentation, current: { use.isCurrent && current() })
           },
           current: { use.isCurrent && current() })
       },
@@ -1707,11 +1709,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func beginCredentialBiometrics(current: @escaping () -> Bool) throws {
+    try beginCredentialBiometrics(nil, current: current)
+  }
+
+  func beginCredentialBiometrics(_ presentation: IOSVaultBiometrics.Presentation?,
+                                current: @escaping () -> Bool) throws {
     precondition(!Thread.isMainThread)
     guard current() else { throw IOSVaultFailure.cancelled }
     try DispatchQueue.main.sync {
       guard let prompt = credentialPrompt else { throw IOSVaultFailure.cancelled }
-      try prompt.beginBiometrics()
+      try prompt.beginBiometrics(presentation)
     }
     guard current() else { throw IOSVaultFailure.cancelled }
   }
@@ -2965,15 +2972,55 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     privacyCover.require(republish: true)
   }
 
+  private var walletDataContext: (id: String, context: IOSWalletContext)?
+  private static let walletContextStarts: Set<String> = [
+    "revealAccount", "revealReceiveAddress", "startUnifiedScan", "startSigningScan", "startVaultAddressScan",
+  ]
+  private static let walletContextMethods = walletContextStarts.union([
+    "readAccountReveal", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState",
+    "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "verifyVaultAddress",
+  ])
+
   private static let credentialStartMethods: Set<String> = [
     "vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
     "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView",
     "revealAccount", "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow",
   ]
 
-  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  private func handle(_ incoming: FlutterMethodCall, result: @escaping FlutterResult) {
+    let contextual = Self.walletContextMethods.contains(incoming.method)
+    var fields = incoming.arguments as? [String: Any]
+    let context = contextual ? vault.walletContext() : nil
+    let contextID = fields?["id"] as? String
+    if contextual {
+      guard let context, context.matches(["kind": fields?.removeValue(forKey: "contextKind") as Any,
+              "generation": fields?.removeValue(forKey: "contextGeneration") as Any]),
+            Self.walletContextStarts.contains(incoming.method) ||
+              (walletDataContext?.id == contextID && walletDataContext?.context == context) else {
+        result(Self.flutterError(code: "vault_cancelled", message: "Wallet context changed.")); return
+      }
+    }
+    let call = contextual ? FlutterMethodCall(methodName: incoming.method, arguments: fields) : incoming
+    func observeContext(_ reply: @escaping FlutterResult) -> FlutterResult {
+      guard let context else { return reply }
+      return { [weak self] value in
+        guard let self else { return }
+        if value is FlutterError || value as AnyObject === FlutterMethodNotImplemented as AnyObject { reply(value); return }
+        guard self.vault.walletContext() == context else {
+          reply(Self.flutterError(code: "vault_cancelled", message: "Wallet context changed.")); return
+        }
+        if Self.walletContextStarts.contains(call.method), let contextID { self.walletDataContext = (contextID, context) }
+        else if call.method == "acknowledgeSigningScanHidden", let contextID,
+                self.walletDataContext?.id == contextID,
+                let owner = IOSWalletContext.successorOwner(id: contextID, value: value) {
+          self.walletDataContext = (owner, context)
+        }
+        if var payload = value as? [String: Any] { payload["context"] = context.fields; reply(payload) }
+        else { reply(value) }
+      }
+    }
     guard Self.credentialStartMethods.contains(call.method) else {
-      handlePurpose(call, result: result); return
+      handlePurpose(call, result: observeContext(result)); return
     }
     guard var fields = call.arguments as? [String: Any],
           let operation = fields.removeValue(forKey: "operation") as? String,
@@ -3008,7 +3055,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard let self, self.credentialOperations.operationID == operation else { return false }
       return self.cancelCredentialOperation(method: method, parentID: parentID, allowRewind: allowRewind, reason: reason)
     }, reply: result) else { return }
-    handlePurpose(FlutterMethodCall(methodName: method, arguments: arguments)) { [weak self] value in
+    let purposeResult: FlutterResult = { [weak self] value in
       guard let self else { return }
       if ["revealAccount", "revealReceiveAddress"].contains(method),
          let payload = value as? [String: Any], let id = payload["id"] as? String {
@@ -3034,6 +3081,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       self.privacyCover.observeOperationSettlement()
     }
+    handlePurpose(FlutterMethodCall(methodName: method, arguments: arguments), result: observeContext(purposeResult))
   }
 
   private func cancelCredentialOperation(method: String, parentID: String?, allowRewind: Bool, reason: String?) -> Bool {
@@ -3914,7 +3962,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard IOSPassphraseRequest.parsesStatus(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid hidden vault status request.")); return
       }
-      result(["version": 1, "kind": vault.passphraseContextKind().rawValue])
+      result((["version": 1] as [String: Any]).merging(vault.walletContext()?.fields ?? ["kind": "unavailable", "generation": "0"]) { _, value in value })
     case "closePassphraseWallet":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid hidden vault closure.")); return

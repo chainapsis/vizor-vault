@@ -1,0 +1,97 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/widgets/review_parts.dart';
+import '../../../core/design/widgets/vault_components.dart';
+import '../../../core/review/review_format.dart';
+import '../../../core/review/review_memo.dart';
+import '../../../core/review/spend_review.dart';
+import 'review_pool_flow.dart';
+import 'review_presentation.dart'
+    show memoDirectionalText, compactReviewAddress;
+
+/// Decision facts are plain rows over the frozen native review, not a second
+/// technical rendering of that review or a source of approval authority.
+List<Widget> reviewOutputRows(
+  SpendReview review, {
+  required bool move,
+  bool Function(SpendOutput)? isIntermediate,
+}) => [
+  for (final (index, output) in review.outputs.indexed) ...[
+    if (output.amountZat > 0 ||
+        output.role == SpendOutputRole.externalPayment ||
+        (output.memo?.kind == ReviewMemoKind.text &&
+            (output.memo?.decodedText?.isNotEmpty ?? false)) ||
+        output.memo?.kind == ReviewMemoKind.arbitrary)
+      DetailRow(
+        label: isIntermediate?.call(output) == true
+            ? 'To a later transaction'
+            : output.role == SpendOutputRole.externalPayment
+            ? 'To ${compactReviewAddress(output.address)}'
+            : move || output.role == SpendOutputRole.ownedExternalPayment
+            ? 'To this vault'
+            : 'Change · yours',
+        value: formatZat(output.amountZat),
+        below: AddressBlock(output.address),
+      ),
+    if (output.memo case final memo? when memo.kind == ReviewMemoKind.text)
+      if (memo.decodedText?.isNotEmpty ?? false)
+        DetailRow(
+          label: 'Message · ${ScreenCopy.outputOrdinal(index + 1)}',
+          below: Text(memoDirectionalText(memo.decodedText!)),
+        ),
+    if (output.memo case final memo? when memo.kind == ReviewMemoKind.arbitrary)
+      DetailRow(
+        label:
+            '${ScreenCopy.rawMemoBytes} · ${ScreenCopy.outputOrdinal(index + 1)}',
+        below: VaultChunkedValue(memo.hex),
+      ),
+  ],
+  for (final output in review.opaqueZeroOutputs)
+    DetailRow(
+      label: ScreenCopy.zeroValueShieldedOutput,
+      value: '${output.count} · ${reviewPoolName(output.pool)}',
+      below: const Text(ScreenCopy.opaqueZeroOutputDetail),
+    ),
+];
+
+List<Widget> reviewScheduleRows(SpendReview review) => [
+  if (review.scope case final DependentSpendScope scope) ...[
+    DetailRow(
+      label: 'Stage and part',
+      value: ScreenCopy.stageAndPart(scope.stageIndex + 1, scope.partIndex + 1),
+    ),
+    DetailRow(
+      label: ScreenCopy.scheduledAtBlock,
+      value: formatBlockHeight(scope.scheduledHeight),
+    ),
+    DetailRow(
+      label: ScreenCopy.targetBlock,
+      value: formatBlockHeight(scope.targetHeight),
+    ),
+  ],
+];
+
+List<Widget> reviewNonstandardInputRows(SpendReview review) => [
+  for (final (index, input) in review.inputs.indexed)
+    if (input.authorization == SpendInputAuthorization.required &&
+        input.addressSource != SpendInputAddressSource.standard)
+      DetailRow(
+        label:
+            '${ScreenCopy.inputOrdinal(index + 1)} · ${reviewPoolName(input.pool)}',
+        value: formatZat(input.valueZat),
+        below: Text(
+          input.addressSource == SpendInputAddressSource.oneTime
+              ? ScreenCopy.oneTimeAddress
+              : 'Refund address',
+        ),
+      ),
+  for (final (index, input) in review.transparentInputs.indexed)
+    if (input.scope == SpendTransparentInputScope.ephemeral)
+      DetailRow(
+        label:
+            '${ScreenCopy.inputOrdinal(index + 1)} · ${ScreenCopy.transparent}',
+        value: formatZat(input.valueZat),
+        below: const Text(ScreenCopy.oneTimeAddress),
+      ),
+];
