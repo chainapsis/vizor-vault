@@ -136,11 +136,7 @@ void main() {
           );
           await tester.pumpAndSettle();
         }
-        final title = find.text(
-          ios
-              ? 'This phone is connected to a network'
-              : ScreenCopy.setPhoneOffline,
-        );
+        final title = find.text('This phone is connected to a network');
         await capture(tester, boundary, 'connection', [
           'Check again',
           'Ignore',

@@ -436,7 +436,9 @@ void main() {
         find.ancestor(
           of: row,
           matching: find.byWidgetPredicate(
-            (w) => w is Opacity && w.opacity == .4,
+            (w) =>
+                (w is AnimatedOpacity && w.opacity == .4) ||
+                (w is Opacity && w.opacity == .4),
           ),
         ),
         findsOneWidget,
@@ -614,7 +616,9 @@ void main() {
                 final dim = find.descendant(
                   of: row,
                   matching: find.byWidgetPredicate(
-                    (w) => w is Opacity && w.opacity == .4,
+                    (w) =>
+                        (w is AnimatedOpacity && w.opacity == .4) ||
+                        (w is Opacity && w.opacity == .4),
                   ),
                 );
                 expect(dim, findsOneWidget, reason: '$id must look disabled');
@@ -641,7 +645,15 @@ void main() {
             }
             expect(find.textContaining('Restarts on Mainnet'), findsNothing);
             if (hidden) {
-              expect(find.textContaining('Removes only'), findsNothing);
+              expect(
+                find.ancestor(
+                  of: find.textContaining('Removes only'),
+                  matching: find.byWidgetPredicate(
+                    (w) => w is AnimatedOpacity && w.opacity == 0,
+                  ),
+                ),
+                findsOneWidget,
+              );
               expect(reads, (0, 0, 0));
               expect(app.canViewRecoveryWords, isFalse);
               app.openPhraseView();
