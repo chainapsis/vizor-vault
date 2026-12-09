@@ -102,6 +102,41 @@ publishes changed selection or key state. Inventory may remove only abandoned
 regular files within the record cap while holding the writer lock. Never treat
 a committed name as temporary or claim forensic erasure from unlinking.
 
+### iOS screenshot shield
+
+iOS has no documented API that excludes an app window from screenshots. From
+scene connection, native code grafts the scene window's layer into the private
+canvas of a hidden secure-text field. The technique is ported from Vizor
+Wallet, which took it from the open-source no_screenshot plugin. It is
+undocumented and can break with any iOS release. Validate screenshots,
+recording, rotation and iPad geometry on each target device and OS before
+relying on it. A blank `simctl io screenshot` on the iOS 26.3 simulator is not
+device evidence, but screenshot-reading simulator UI gates must account for it.
+One native constant is its kill switch. It is not an air-gap or
+a recording guarantee and does not replace the capture policy: recording and
+mirroring (`sceneCaptureState`, or `UIScreen.isCaptured` before iOS 17) keep
+the global cover and revocation above.
+
+`userDidTakeScreenshotNotification` arrives after the image exists. Native then
+checks the live layer structure, not a remembered status: the current scene
+window must still sit under the secure canvas with secure entry enabled. With a
+confirmed shield:
+
+- Recovery-word display, the backup quiz, restore input, extra-word entry and
+  PIN/password entry or change still terminate (defense in depth for short,
+  restartable secret surfaces).
+- Every other surface, including setup steps, review, response QR, Home,
+  Settings and scans, keeps its flow, owners, deadlines and cover state. Native
+  sends only a value-free `screenshotBlocked {version:1}` event. Flutter shows
+  one informational sheet unless the privacy cover or credential route is up.
+
+A pending, failed, disabled or detached shield fails closed to the termination
+that predates it: private presentation is retired and an idle screen is
+unchanged. Termination by screenshot reports `vault_screenshot_taken` (and the
+`screenshot` credential revocation reason), or the existing exposure cause where
+words may be visible, so copy never describes a screenshot as recording or
+mirroring. Android keeps `FLAG_SECURE`.
+
 ## Platform design principle and protection floor
 
 Android wraps the root with a nonexportable AES-256-GCM Keystore key created
@@ -347,8 +382,10 @@ draft before awaiting native and keeps constant, inert page paint until the
 existing setup termination exchange settles. The existing app-wide privacy
 cover gates admission. New cover, inactivity, lock, cancellation, expiry or
 owner replacement retires input immediately and joins exact native cleanup.
-An iOS screenshot interrupts with generic wording: native cannot distinguish
-empty from partial Flutter input before submission. Do not add an input-progress
+An iOS screenshot interrupts restore input even with a confirmed
+[screenshot shield](#ios-screenshot-shield), with screenshot wording that does
+not claim words were captured: native cannot distinguish empty from partial
+Flutter input before submission. Do not add an input-progress
 RPC or per-route rendering acknowledgment to make that distinction.
 
 This approach leaves Dart/framework/IME memory residue that cannot be
@@ -972,8 +1009,9 @@ remain residual risks.
 
 iOS shows a black shield until active safe presentation, rechecks scene/window
 capture before disclosure, hides words/accessibility content before dismissal
-and terminates on unknown/captured state, screenshot notification, inactivity
-or disappearance. Screenshot notification is post-capture. Trusted VoiceOver
+and terminates on unknown/captured state, screenshot notification (even with a
+confirmed [screenshot shield](#ios-screenshot-shield)), inactivity or
+disappearance. Screenshot notification is post-capture. Trusted VoiceOver
 services may read individual words.
 
 A hidden passphrase vault is memory-only and retains the base recovery profile.

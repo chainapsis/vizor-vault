@@ -613,6 +613,9 @@ entry native. Extra-word entry uses the
 [bounded Flutter input contract](docs/SECURITY.md#flutter-extra-word-entry).
 Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
+An iOS screenshot that the [screenshot shield](docs/SECURITY.md#ios-screenshot-shield)
+lets an ordinary flow keep opens the existing details sheet with one info
+`Note` and Close; it adds no component, action or replay.
 
 The shared PIN/password components render through the global credential route;
 native code owns admission and authorization. `VaultPinKeypad` emits
