@@ -92,6 +92,13 @@ pub(super) struct SessionControl {
 }
 
 impl SessionControl {
+    pub(super) fn recovery_admitted(&mut self) {
+        // A fresh recovery owner supersedes an undelivered old Lock receipt.
+        if self.lock_receipt.take().is_some() {
+            self.touch();
+        }
+    }
+
     fn next_id(&mut self) -> Result<u64, VaultNativeStatus> {
         let id = self
             .serial
@@ -303,7 +310,7 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
-        let retired_gate = gate.invalidate_pending();
+        let retired_gate = gate.invalidate_for_lock();
         let bump_epoch = !owner.session_control.lock_bumped_epoch;
         let retired = begin_invalidation(&mut owner, &mut session, None, true, bump_epoch);
         if retired.is_ok() {
@@ -585,7 +592,6 @@ pub(super) fn lock_once() -> VaultNativeStatus {
             .session_control
             .release_executor(id, status != VaultNativeStatus::Pending);
     }
-    crate::vault_api::reset_draft();
     status
 }
 

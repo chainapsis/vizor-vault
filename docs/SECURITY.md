@@ -76,9 +76,11 @@ own resources; a session receipt does not attest that asynchronous OS callbacks
 have drained. Trusted one-shot custody cleanup joins an existing managed Lock,
 but does not create an orphaned OS executor from its own counted worker.
 
-Transition mutation follows Gate, Viewing, then Session lock order. Detach
+Transition mutation follows the [Rust lock order](../crates/AGENTS.md). Detach
 owned payloads under those guards, destroy them outside the guards, and
-revalidate the exact executor before the final receipt. A bounded Rust permit
+revalidate the exact executor before the final receipt. Recovery drafts and
+their confirming leases retire in that exact executor's counted payload owner;
+fresh draft admission waits for the session fence. A bounded Rust permit
 protects Android's short native storage-use acquisition from concurrent Lock;
 no OS call runs while a Rust guard is held.
 

@@ -151,6 +151,15 @@ fn an_abandoned_executor_cannot_invalidate_or_finish_its_successor() {
 
 #[test]
 fn late_final_fence_cannot_publish_lock_after_a_new_viewing_context() {
+    check_late_lock_preserves_successor(false);
+}
+
+#[test]
+fn late_trusted_lock_joiner_preserves_the_successor_recovery_draft() {
+    check_late_lock_preserves_successor(true);
+}
+
+fn check_late_lock_preserves_successor(trusted: bool) {
     let _global = crate::global_c_abi_test_guard();
     let payload = payload();
     crate::install_viewing_for_test(&payload);
@@ -160,7 +169,13 @@ fn late_final_fence_cannot_publish_lock_after_a_new_viewing_context() {
         armed: true,
         ..Pause::default()
     };
-    let worker = std::thread::spawn(move || call(SESSION_LOCK_STEP, 1, stale).status);
+    let worker = std::thread::spawn(move || {
+        if trusted {
+            wallet_selection::lock()
+        } else {
+            call(SESSION_LOCK_STEP, 1, stale).status
+        }
+    });
     let observed = state.lock().unwrap();
     let (observed, timed) = wake
         .wait_timeout_while(observed, Duration::from_secs(3), |state| !state.reached)
@@ -177,6 +192,8 @@ fn late_final_fence_cannot_publish_lock_after_a_new_viewing_context() {
     crate::install_viewing_for_test(&payload);
     open_hidden(&payload);
     let generation = owner().lock().unwrap().generation;
+    let fresh = crate::vault_custody_create();
+    assert_eq!(fresh.status, VaultNativeStatus::Ok);
     state.lock().unwrap().released = true;
     wake.notify_all();
     assert_eq!(worker.join().unwrap(), VaultNativeStatus::ViewingStale);
@@ -184,6 +201,16 @@ fn late_final_fence_cannot_publish_lock_after_a_new_viewing_context() {
     assert_eq!(owner.generation, generation);
     assert!(owner.active_hidden.is_some());
     assert!(!owner.session_control.lock_pending);
+    drop(owner);
+    let words = crate::vault_custody_words(fresh.lease);
+    let status = words.status;
+    // SAFETY: This exact native result owns the allocation and it is released once.
+    unsafe { crate::vault_mobile_free(words.response) };
+    assert_eq!(status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_custody_abort(fresh.lease),
+        VaultNativeStatus::Ok
+    );
 }
 
 #[test]

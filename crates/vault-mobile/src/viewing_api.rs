@@ -456,6 +456,23 @@ pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcess
         .or_else(|| owner.base_ready.as_ref().map(Arc::clone))
 }
 
+/// Keep recovery admission serialized with the session fence until its draft
+/// is installed. The body acquires Session, then Draft; it performs no derivation.
+pub(super) fn with_recovery_admission<T>(
+    body: impl FnOnce() -> Result<T, VaultNativeStatus>,
+) -> Result<T, VaultNativeStatus> {
+    let mut owner = healthy_lock()?;
+    if owner.session_control.admission_blocked() {
+        return Err(VaultNativeStatus::Pending);
+    }
+    let result = body();
+    if result.is_ok() {
+        owner.session_control.recovery_admitted();
+    }
+    drop(owner);
+    result
+}
+
 pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
     selection_transition_pending(owner) || network::mutation_pending(owner)
 }
