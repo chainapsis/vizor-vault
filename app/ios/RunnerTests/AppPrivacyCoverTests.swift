@@ -142,7 +142,8 @@ final class AppPrivacyCoverTests: XCTestCase {
   func testExpandedMalformedAndBooleanEpochPacketsNeverRelease() throws {
     let h = PrivacyHarness(); h.bind()
     for key in ["version", "coverEpoch", "selectionEpoch", "state", "extra"] {
-      var fields = h.owner.fields; fields[key] = key == "state" ? "home" : true
+      var fields = h.owner.fields
+      if key == "state" { fields[key] = "home" } else { fields[key] = true }
       XCTAssertEqual(try h.ready(fields)["status"] as? String, "unsafe")
     }
     XCTAssertEqual(h.releases, 0)
@@ -458,7 +459,7 @@ private final class PrivacyHarness {
     current = answer.2 ?? answer.1
     return answer.1
   }
-  lazy var owner = IOSAppPrivacyCover(safe: { [unowned self] in safe },
+  lazy var owner: IOSAppPrivacyCover = IOSAppPrivacyCover(safe: { [unowned self] in safe },
     facts: { 6 }, report: { [unowned self] in report($0, $1, $2, $3, $4, $5) },
     install: { [unowned self] in installs += 1; nativeCoverPresent = true },
     release: { [unowned self] permissionIsCurrent, done in
