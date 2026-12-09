@@ -3590,7 +3590,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       coordinator.removeConfirmedVault { result in
-        XCTAssertNil(result.failure); XCTAssertFalse(coordinator.isBusy); finished.fulfill()
+        XCTAssertNil(result.failure); finished.fulfill()
       }
     }
     wait(for: [entered], timeout: 8)
@@ -3604,6 +3604,7 @@ final class VaultTests: XCTestCase {
     }
     drain.signal()
     wait(for: [finished, cancelled], timeout: 8)
+    onMain { XCTAssertFalse(coordinator.isBusy) }
     XCTAssertFalse(marker.present)
     XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
     onMain { coordinator.didBecomeActive() }
@@ -5352,7 +5353,9 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(acknowledged); XCTAssertTrue(coordinator.isBusy)
     }
     resume.signal(); wait(for: [cancelled, drained], timeout: 8)
-    XCTAssertEqual(sessions.phraseWrites, 0); XCTAssertEqual(sessions.resets, 0); XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.phraseWrites, 0); XCTAssertEqual(sessions.resets, 0)
+    // The expectation may wake its waiter before main-queue retirement returns.
+    onMain { XCTAssertFalse(coordinator.isBusy) }
   }
 
   func testPhraseCancellationDuringNativeWriteErasesLateBufferBeforeDrain() throws {
