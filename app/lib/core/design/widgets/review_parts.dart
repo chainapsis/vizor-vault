@@ -88,6 +88,7 @@ class AmountHero extends StatelessWidget {
     this.chip,
     this.eyebrow,
     this.caption,
+    this.verticalPadding = 44,
   });
 
   /// As sent by Vizor, e.g. "1.25".
@@ -96,6 +97,7 @@ class AmountHero extends StatelessWidget {
   final Widget? chip;
   final String? eyebrow;
   final String? caption;
+  final double verticalPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +119,7 @@ class AmountHero extends StatelessWidget {
 
     // Full width, so the heading is centred on the page whatever its parts.
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 44),
+      padding: EdgeInsets.symmetric(vertical: verticalPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -174,6 +176,7 @@ class DetailRow extends StatelessWidget {
     this.valueColor,
     this.below,
     this.verticalPadding,
+    this.crossAxisAlignment = WrapCrossAlignment.end,
   }) : assert(value == null || valueContent == null);
 
   final String label;
@@ -188,6 +191,7 @@ class DetailRow extends StatelessWidget {
   /// Shown under the line, full width (an address).
   final Widget? below;
   final double? verticalPadding;
+  final WrapCrossAlignment crossAxisAlignment;
 
   @override
   Widget build(BuildContext context) {
@@ -214,7 +218,7 @@ class DetailRow extends StatelessWidget {
           children: [
             Wrap(
               alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.end,
+              crossAxisAlignment: crossAxisAlignment,
               spacing: 16,
               runSpacing: 2,
               children: [

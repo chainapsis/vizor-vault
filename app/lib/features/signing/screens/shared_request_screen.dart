@@ -1192,39 +1192,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 'review-request-subtitle',
                                               ),
                                               textAlign: TextAlign.center,
-                                              style: context.type.footnote
+                                              style: context.type.headline
                                                   .copyWith(
-                                                    fontWeight: FontWeight.w600,
+                                                    fontWeight:
+                                                        MediaQuery.boldTextOf(
+                                                          context,
+                                                        )
+                                                        ? FontWeight.bold
+                                                        : FontWeight.w600,
+                                                    color: context.colors.ink,
                                                   ),
                                             ),
-                                            const SizedBox(height: 8),
-                                          ],
-                                          if (roundReview?.isPayment == true &&
-                                              roundReview!
-                                                  .intermediates
-                                                  .isNotEmpty) ...[
-                                            Column(
-                                              key: const ValueKey(
-                                                'review-request-context',
-                                              ),
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                Text(
-                                                  ScreenCopy.linkedSequence,
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .bodySmall
-                                                      ?.copyWith(
-                                                        color: context
-                                                            .secondaryText,
-                                                        fontSize: 16,
-                                                        height: 21 / 16,
-                                                      ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 16),
+                                            const SizedBox(height: 12),
                                           ],
                                           if (controller.hasTimedBudget &&
                                               controller.remaining <=

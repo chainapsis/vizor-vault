@@ -1,0 +1,131 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/pool_badge.dart';
+import '../../../core/design/widgets/review_parts.dart';
+import '../../../core/design/widgets/task_components.dart';
+import '../../../core/design/widgets/vault_sheet.dart';
+import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/review/review_format.dart';
+import '../../../core/review/spend_review.dart';
+
+String reviewPoolName(SpendPool pool) => switch (pool) {
+  SpendPool.transparent => ScreenCopy.transparent,
+  SpendPool.sapling => ScreenCopy.sapling,
+  SpendPool.orchard => ScreenCopy.orchard,
+  SpendPool.ironwood => ScreenCopy.ironwood,
+};
+
+/// The two sides use the same native per-member pool values on both pages.
+/// Repeated pools retain each member's value; this widget computes no totals.
+class ReviewPoolFlow extends StatelessWidget {
+  const ReviewPoolFlow({super.key, required this.reviews});
+  final List<SpendReview> reviews;
+
+  @override
+  Widget build(BuildContext context) {
+    final from = {
+      for (final review in reviews)
+        for (final pool in review.poolBalances)
+          if (pool.inputZat > 0) pool.pool,
+    };
+    final to = {
+      for (final review in reviews)
+        for (final pool in review.poolBalances)
+          if (pool.outputZat > 0) pool.pool,
+    };
+    void open() => showVaultDetailsSheet<void>(
+      context,
+      title: 'Pools',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final input in [true, false]) ...[
+            Section(
+              label: input ? 'From' : ScreenCopy.to,
+              children: [
+                for (final (index, review) in reviews.indexed)
+                  for (final pool in review.poolBalances)
+                    if ((input ? pool.inputZat : pool.outputZat) > 0)
+                      DetailRow(
+                        label: reviews.length > 1
+                            ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · ${reviewPoolName(pool.pool)}'
+                            : reviewPoolName(pool.pool),
+                        value: formatZat(
+                          input ? pool.inputZat : pool.outputZat,
+                        ),
+                      ),
+              ],
+            ),
+            if (input) sectionGap,
+          ],
+        ],
+      ),
+    );
+    Widget side(Set<SpendPool> pools, String direction) {
+      final multiple = pools.length > 1;
+      final transparent = pools.contains(SpendPool.transparent);
+      final label = multiple
+          ? transparent
+                ? 'Mixed'
+                : 'Shielded'
+          : pools.isEmpty
+          ? '—'
+          : reviewPoolName(pools.single);
+      final tag = DecoratedBox(
+        decoration: ShapeDecoration(
+          color: transparent
+              ? context.colors.warnSoft
+              : context.colors.surfaceSunken,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PoolBadge(shielded: !transparent, label: label),
+              if (multiple) ...[
+                const SizedBox(width: 4),
+                VaultIcon(
+                  VaultGlyph.chevronDown,
+                  size: 16,
+                  color: context.colors.inkSecondary,
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+      if (!multiple) return tag;
+      return Semantics(
+        label: '$direction pools, $label. Show pool amounts',
+        button: true,
+        excludeSemantics: true,
+        child: VaultRowPress(
+          onTap: open,
+          excludeFromSemantics: true,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+            child: Center(widthFactor: 1, heightFactor: 1, child: tag),
+          ),
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        side(from, 'From'),
+        Icon(VaultIcons.arrowForward, size: 20, semanticLabel: ScreenCopy.to),
+        side(to, ScreenCopy.to),
+      ],
+    );
+  }
+}

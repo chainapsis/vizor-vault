@@ -25,7 +25,6 @@ import '../../../core/design/widgets/review_parts.dart'
         Section,
         sectionGap;
 import '../../../core/design/widgets/vault_components.dart';
-import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import 'review_route.dart';
 import 'sapling_payment_chip.dart';
 import 'review_presentation.dart' show memoDirectionalText;
@@ -34,7 +33,7 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import 'verified_value_flow.dart';
 import '../../../core/design/widgets/vault_icon.dart';
-import '../../../core/design/widgets/pool_badge.dart';
+import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
 
 // Owned zero-value padding remains in the frozen facts and details, but is
@@ -242,21 +241,6 @@ class SigningIntentReview extends StatelessWidget {
           destinationPools.contains(SpendPool.transparent) ||
           sourcePools.length != destinationPools.length ||
           sourcePools.any((pool) => !destinationPools.contains(pool));
-      Widget poolTag(SpendPool pool) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: pool == SpendPool.transparent
-              ? context.colors.warnSoft
-              : context.colors.surfaceSunken,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: PoolBadge(
-            shielded: pool != SpendPool.transparent,
-            label: _poolLabel(pool),
-          ),
-        ),
-      );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -267,13 +251,13 @@ class SigningIntentReview extends StatelessWidget {
               action: action,
               amountZat: amountZat,
               centered: true,
+              verticalPadding: 24,
               caption: round != null && round.members.length > 1
                   ? ScreenCopy.transactionCount(round.members.length)
                   : null,
             ),
           ),
           ?connectionWarning,
-          if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
           if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
             Note(recipientPrivacyCaution ?? privacy, tone: NoteTone.warn),
             sectionGap,
@@ -284,20 +268,8 @@ class SigningIntentReview extends StatelessWidget {
               if (showMoves)
                 DetailRow(
                   label: 'Moves',
-                  valueContent: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      for (final pool in sourcePools) poolTag(pool),
-                      Icon(
-                        VaultIcons.arrowForward,
-                        size: 20,
-                        semanticLabel: ScreenCopy.to,
-                      ),
-                      for (final pool in destinationPools) poolTag(pool),
-                    ],
-                  ),
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  valueContent: ReviewPoolFlow(reviews: spends.toList()),
                 ),
               DetailRow(
                 label: 'Stays in',
@@ -348,8 +320,12 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
-          const SizedBox(height: 8),
+          if (changeIndexUnusual)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: ChangeIndexUnusualWarning(),
+            ),
+          const SizedBox(height: 24),
           DetailsLink(
             label: ScreenCopy.transactionDetails,
             identifier: VaultSemanticIds.reviewTransactionDetails,
@@ -400,7 +376,6 @@ class SigningIntentReview extends StatelessWidget {
               ],
             ),
           ),
-          if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
           ?connectionWarning,
           if (connectionWarning == null) const SizedBox(height: 24),
           if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
@@ -452,7 +427,11 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
+          if (changeIndexUnusual)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: ChangeIndexUnusualWarning(),
+            ),
           const SizedBox(height: 8),
           DetailsLink(
             label: ScreenCopy.transactionDetails,
@@ -479,7 +458,6 @@ class SigningIntentReview extends StatelessWidget {
             ),
           ),
           ?connectionWarning,
-          if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
           if (recipientPrivacyCaution != null ||
               internalOnly ||
               publicInput ||
@@ -561,7 +539,11 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
+          if (changeIndexUnusual)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: ChangeIndexUnusualWarning(),
+            ),
           sectionGap,
           DetailsLink(
             label: ScreenCopy.transactionDetails,
@@ -661,15 +643,8 @@ class SigningIntentReview extends StatelessWidget {
                         color: context.secondaryText,
                       ),
                     ),
-                  if (isPassphraseWallet && voting == null)
-                    const PassphraseWalletBadge(),
                 ],
               ),
-              if (isPassphraseWallet && voting != null)
-                const Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: PassphraseWalletBadge(),
-                ),
               if (paymentCollection &&
                   round != null &&
                   round.members.length > 1)
@@ -695,10 +670,6 @@ class SigningIntentReview extends StatelessWidget {
             builder: (context, bounds) {
               if (centeredReview != null) return centeredReview;
               const markGap = 14.0;
-              final badgeBelow =
-                  isPassphraseWallet &&
-                  PassphraseWalletBadge.naturalWidth(context) >
-                      bounds.maxWidth - _IntentMark.diameter - markGap;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -808,8 +779,6 @@ class SigningIntentReview extends StatelessWidget {
                                       ),
                                   ],
                                 ),
-                                if (isPassphraseWallet && !badgeBelow)
-                                  const PassphraseWalletBadge(),
                               ],
                             ),
                             if (round?.isPayment == true &&
@@ -826,14 +795,6 @@ class SigningIntentReview extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (badgeBelow)
-                    const Padding(
-                      padding: EdgeInsets.only(top: VaultSpacing.xxs),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: PassphraseWalletBadge(),
-                      ),
-                    ),
                 ],
               );
             },
