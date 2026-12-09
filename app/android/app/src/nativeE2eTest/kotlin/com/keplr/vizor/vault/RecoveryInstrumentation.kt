@@ -5025,8 +5025,9 @@ class RecoveryInstrumentation : Instrumentation() {
                     put("amountZat", output.getLong("amount_zat"))
                 })
             }
-            revealFlutter("Account")
-            revealFlutter("Account 0 · ${if (review.getString("network") == "testnet") "Testnet" else "Mainnet"}")
+            revealFlutter("Signing with")
+            revealFlutter("Account 0")
+            revealFlutter(if (review.getString("network") == "testnet") "Zcash testnet" else "Zcash mainnet")
             clickFlutterLabel("Back to review")
             revealFlutter("Stays in")
             report.putString("currentPairedOwnedAddressChecks", addressEvidence.toString())

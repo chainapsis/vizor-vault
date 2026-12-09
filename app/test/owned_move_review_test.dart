@@ -69,7 +69,8 @@ void main() {
                                 ? PaymentDetailsScreen(
                                     review: round.members.single.review.review,
                                     account: 'Public vault',
-                                    moreDetails: facts,
+                                    isPassphraseWallet: hidden,
+
                                     moveZat: round.internalOutputZat,
                                     kindLabel: ScreenCopy.move,
                                     onBack: () => Navigator.of(context).pop(),
@@ -77,7 +78,8 @@ void main() {
                                 : RoundDetailsScreen(
                                     round: round,
                                     walletName: 'Public vault',
-                                    technicalDetails: facts,
+                                    isPassphraseWallet: hidden,
+
                                     onBack: () => Navigator.of(context).pop(),
                                   ),
                           ),
@@ -96,10 +98,7 @@ void main() {
           expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
           expect(find.text('Network'), findsOneWidget);
           expect(find.text('None'), findsNothing);
-          expect(
-            find.text('Hidden vault'),
-            hidden ? findsOneWidget : findsNothing,
-          );
+          expect(find.text('Hidden vault'), findsNothing);
           expect(find.text('Type'), findsNothing);
           final amounts = [
             for (final m in round.members)
@@ -110,6 +109,12 @@ void main() {
           await tester.ensureVisible(find.text(ScreenCopy.transactionDetails));
           await tester.tap(find.text(ScreenCopy.transactionDetails));
           await tester.pumpAndSettle();
+          expect(
+            find.text('Hidden vault'),
+            hidden ? findsOneWidget : findsNothing,
+          );
+          expect(find.text('Type'), count == 1 ? findsOneWidget : findsNothing);
+          expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
           final addresses = tester
               .widgetList<AddressBlock>(find.byType(AddressBlock))
               .map((w) => w.address)

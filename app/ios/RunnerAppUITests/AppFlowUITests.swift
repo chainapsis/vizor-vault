@@ -2785,8 +2785,9 @@ final class AppFlowUITests: XCTestCase {
           NSPredicate(format: "label CONTAINS %@", spokenAddress(output.address)))
           .firstMatch.isHittable, "Owned address must be visible after one Details tap")
       }
-      reveal("Account")
-      reveal("\(display.accountName) · \(expected.network == "testnet" ? "Testnet" : "Mainnet")")
+      reveal("Signing with")
+      reveal(display.accountName)
+      reveal(expected.network == "testnet" ? "Zcash testnet" : "Zcash mainnet")
       reveal("Back to review")
       element("Back to review").tap()
       revealCurrentSharedReview("Stays in")

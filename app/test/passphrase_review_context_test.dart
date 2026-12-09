@@ -64,82 +64,12 @@ void main() {
               from.textSpan!.toPlainText(),
               hidden ? 'From Account 0' : 'From Hidden vault',
             );
-            expect(
-              find.byType(PassphraseWalletBadge),
-              hidden ? findsOneWidget : findsNothing,
-            );
+            expect(find.byType(PassphraseWalletBadge), findsNothing);
             if (hidden) {
               expect(
                 find.textContaining('Daily spending', findRichText: true),
                 findsNothing,
               );
-              final badge = tester.getRect(find.byType(PassphraseWalletBadge));
-              final review = tester.getRect(find.byType(SigningIntentReview));
-              expect(badge.left, greaterThanOrEqualTo(review.left));
-              expect(badge.right, lessThanOrEqualTo(review.right));
-              expect(badge.height, greaterThanOrEqualTo(24));
-              final badgeText = find.descendant(
-                of: find.byType(PassphraseWalletBadge),
-                matching: find.text('Hidden vault'),
-              );
-              expect(
-                tester.getSize(badgeText).height,
-                closeTo(16 * view.textScale, .01),
-                reason: 'The full scaled badge label stays on one line',
-              );
-              final textBounds = tester.getRect(badgeText);
-              expect(textBounds.left, greaterThanOrEqualTo(badge.left));
-              expect(textBounds.right, lessThanOrEqualTo(badge.right));
-              if (view.textScale == 2) {
-                final source = tester.getRect(
-                  find.byKey(const ValueKey('verified-value-source')),
-                );
-                if (voting) {
-                  expect(badge.left, source.left);
-                } else {
-                  expect(badge.center.dx, closeTo(source.center.dx, .01));
-                }
-                expect(
-                  badge.top,
-                  greaterThanOrEqualTo(
-                    tester
-                        .getRect(
-                          find.byKey(const ValueKey('intent-from-alias')),
-                        )
-                        .bottom,
-                  ),
-                  reason: 'The source moves the entire badge to its next line',
-                );
-              } else {
-                final aliasBounds = tester.getRect(
-                  find.byKey(const ValueKey('intent-from-alias')),
-                );
-                if (badge.top >= aliasBounds.bottom) {
-                  expect(
-                    badge.left,
-                    greaterThanOrEqualTo(
-                      tester
-                          .getRect(
-                            find.byKey(const ValueKey('verified-value-source')),
-                          )
-                          .left,
-                    ),
-                  );
-                  expect(
-                    badge.right,
-                    lessThanOrEqualTo(
-                      tester
-                          .getRect(
-                            find.byKey(const ValueKey('verified-value-source')),
-                          )
-                          .right,
-                    ),
-                  );
-                } else {
-                  expect(badge.center.dy, closeTo(aliasBounds.center.dy, .01));
-                  expect(badge.left, greaterThanOrEqualTo(aliasBounds.right));
-                }
-              }
             }
             expect(tester.takeException(), isNull);
           }
