@@ -137,7 +137,7 @@ void main() {
           // MergeSemantics embeds the LTR message within the RTL page.
           expect(
             tester.getSemantics(field).label,
-            sourceMessage ? 'Message\n\u202a$memo\u202c' : memo,
+            sourceMessage ? 'Memo\n\u202a$memo\u202c' : memo,
           );
           expect(tester.takeException(), isNull);
         } finally {

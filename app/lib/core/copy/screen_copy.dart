@@ -468,7 +468,7 @@ abstract final class ScreenCopy {
       'Full address, ${reviewAddressGroups(address).join(' ')}';
   static const rawMemoBytes = 'Raw memo bytes';
   static const amount = 'Amount';
-  static String messageSemantics(String message) => 'Message, $message';
+  static String messageSemantics(String message) => '$memo, $message';
   static String rawMemoBytesSemantics(String rawHex) =>
       'Raw memo bytes, $rawHex';
   static String rawZeroMemoBytes(int count) =>

@@ -5559,7 +5559,7 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyTransactionValueFlow(expectedReview, listOf(expectedReview.getJSONObject("external")))
             scrollFlutterToTop()
             revealFlutter("Zcash testnet")
-            revealFlutter("Message, Seal G1 synthetic external memo")
+            revealFlutter("Memo, Seal G1 synthetic external memo")
             revealFlutter("Transaction details")
             clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
             revealFlutter("Request digest")

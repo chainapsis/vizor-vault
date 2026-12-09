@@ -350,11 +350,12 @@ radius and a 3-point stroke.
   a new recovery-word view starts from Settings.
   Review leads with the amount, its unit on a separate line and 44 points of
   vertical room. Use a separate recipient card, then a 20-point gap before
-  message, fee and total facts. Put caveated types among those facts; ordinary
+  memo, fee and total facts. Put caveated types among those facts; ordinary
   shielded payments need no type chip. Pool signs use the approved shield-Z
   and dashed-circle-Z geometry. Collection rows place the pool below the amount.
   Transaction details is a clear, centered text-and-chevron target of at least
-  44 points. Keep disclosure rows and a fixed approval area. The shared
+  44 points. Keep disclosure rows and a fixed approval area. Memo disclosures
+  inherit the same 16-point card inset as their short rows, in both states. The shared
   `SlideToApprove` control is a deliberate action and has an accessible
   alternative. Its normal track and metal knob are 64 points high, edge
   aligned, with the caption centered on the full track. Keep native approval
@@ -370,8 +371,8 @@ radius and a 3-point stroke.
   Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
   show any owned transparent destination. Type, mainnet Network, full addresses
   and per-transaction amounts move into the one-tap Transaction details page;
-  testnet Network remains on the review. Omit empty Message rows. Preserve
-  non-empty messages, linked-request context, connection
+  testnet Network remains on the review. Omit empty Memo rows. Preserve
+  non-empty memos, linked-request context, connection
   status, public/cross-pool warnings, high-fee, no-expiry and unusual-change
   warnings, and the existing approval control. Any external or unverified output,
   and voting, keeps its existing presentation. Privacy warnings take precedence
@@ -1188,7 +1189,7 @@ design and keep their recovery presentation.
 - Payment review shows the serif amount and a recipient card with the pool sign,
   address-type label and full grouped address. For multiple recipients
   and independent transactions, show the aggregate first and open each row's
-  own amount, address, message and applicable fee. Return to the same
+  own amount, address, memo and applicable fee. Return to the same
   summary. Details group Pools, Inputs, Outputs and Expiry as plain rows.
   Voting shows delegated voting power,
   the voting key and the no-funds notice. Attribute the round name and

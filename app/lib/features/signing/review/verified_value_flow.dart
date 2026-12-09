@@ -756,21 +756,26 @@ class VerifiedRecipient extends StatelessWidget {
 
 /// Reuses the shared disclosure only when the existing memo needs more than
 /// two lines. The full escaped text remains available to accessibility.
+/// The caller supplies [disclosurePadding] when its short row owns its inset.
 Widget reviewMemoDisclosure({
   required String text,
   required TextStyle style,
   required Widget shortContent,
   String label = ScreenCopy.memo,
   bool summaryRow = false,
+  EdgeInsetsGeometry disclosurePadding = EdgeInsets.zero,
 }) => LayoutBuilder(
   builder: (context, bounds) {
     if (text == ScreenCopy.intentNone || text == ScreenCopy.memoDataDetails) {
       return shortContent;
     }
-    final stacked = summaryRow && VaultFactRow.stacks(context, bounds.maxWidth);
+    final contentWidth =
+        bounds.maxWidth -
+        disclosurePadding.resolve(Directionality.of(context)).horizontal;
+    final stacked = summaryRow && VaultFactRow.stacks(context, contentWidth);
     final valueWidth = summaryRow && !stacked
-        ? (bounds.maxWidth - 12) * 2 / 3
-        : bounds.maxWidth;
+        ? (contentWidth - 12) * 2 / 3
+        : contentWidth;
     final visibleText = memoDirectionalText(text);
     final painter = TextPainter(
       text: TextSpan(text: visibleText, style: style),
@@ -796,6 +801,10 @@ Widget reviewMemoDisclosure({
       overflow: TextOverflow.ellipsis,
     );
     return VaultDisclosureRow(
+      tilePadding: disclosurePadding,
+      childrenPadding: disclosurePadding.add(
+        const EdgeInsetsDirectional.only(end: 28, bottom: 14),
+      ),
       title: title,
       collapsedTitle: stacked
           ? Column(

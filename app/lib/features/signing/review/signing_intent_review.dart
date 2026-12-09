@@ -1322,7 +1322,7 @@ class _VotingFactRow extends StatelessWidget {
 }
 
 /// A shared review/response card row with a stable right edge and exact value.
-/// The source message row with the existing full-text disclosure boundary.
+/// The memo row with the existing full-text disclosure boundary.
 class ReviewMessageRow extends StatelessWidget {
   const ReviewMessageRow({super.key, required this.value});
   final String value;
@@ -1330,11 +1330,12 @@ class ReviewMessageRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => reviewMemoDisclosure(
     text: value,
-    label: 'Message',
+    label: ScreenCopy.memo,
     summaryRow: true,
+    disclosurePadding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
     style: context.type.body,
     shortContent: DetailRow(
-      label: 'Message',
+      label: ScreenCopy.memo,
       valueContent: Text(
         memoDirectionalText(value),
         semanticsLabel: value,

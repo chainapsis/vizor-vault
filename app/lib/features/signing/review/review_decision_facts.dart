@@ -37,7 +37,7 @@ List<Widget> reviewOutputRows(
     if (output.memo case final memo? when memo.kind == ReviewMemoKind.text)
       if (memo.decodedText?.isNotEmpty ?? false)
         DetailRow(
-          label: 'Message · ${ScreenCopy.outputOrdinal(index + 1)}',
+          label: '${ScreenCopy.memo} · ${ScreenCopy.outputOrdinal(index + 1)}',
           below: Text(memoDirectionalText(memo.decodedText!)),
         ),
     if (output.memo case final memo? when memo.kind == ReviewMemoKind.arbitrary)

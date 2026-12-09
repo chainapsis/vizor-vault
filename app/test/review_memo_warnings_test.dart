@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
@@ -28,6 +31,103 @@ Widget host(Widget child, {double scale = 1}) => MaterialApp(
 
 void main() {
   setUpAll(loadCaptureFonts);
+  for (final width in [320.0, 390.0]) {
+    for (final scale in [1.0, 2.0]) {
+      for (final brightness in Brightness.values) {
+        for (final long in [false, true]) {
+          testWidgets('card memo inset $width/$scale/$brightness long=$long', (
+            tester,
+          ) async {
+            tester.view
+              ..physicalSize = Size(width, 844)
+              ..devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+            final memo = long ? 'X' * 512 : 'Thanks';
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(brightness),
+                home: MediaQuery(
+                  data: MediaQueryData(
+                    size: Size(width, 844),
+                    textScaler: TextScaler.linear(scale),
+                  ),
+                  child: Scaffold(
+                    body: SingleChildScrollView(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Section(
+                          children: [
+                            ReviewMessageRow(value: memo),
+                            const DetailRow(
+                              label: 'Tx fee',
+                              value: '0.0001 TAZ',
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            final card = find.byType(GroupCard);
+            final label = find.text('Memo');
+            final fee = find.text('Tx fee');
+            void expectInset() {
+              expect(
+                tester.getTopLeft(label).dx - tester.getTopLeft(card).dx,
+                16,
+              );
+              expect(tester.getTopLeft(label).dx, tester.getTopLeft(fee).dx);
+            }
+
+            expectInset();
+            expect(
+              find.byType(VaultDisclosureRow),
+              long ? findsOneWidget : findsNothing,
+            );
+            if (long) {
+              final arrow = find.byKey(
+                const ValueKey('vault-disclosure-chevron'),
+              );
+              expect(
+                tester.getTopRight(card).dx - tester.getTopRight(arrow).dx,
+                greaterThanOrEqualTo(16),
+              );
+              await tester.tap(label);
+              await tester.pumpAndSettle();
+              expectInset();
+              final full = find.byWidgetPredicate(
+                (w) =>
+                    w is Text && w.semanticsLabel == memo && w.maxLines == null,
+              );
+              expect(full, findsOneWidget);
+              final paragraph = tester.renderObject<RenderParagraph>(
+                find.descendant(of: full, matching: find.byType(RichText)),
+              );
+              expect(paragraph.didExceedMaxLines, isFalse);
+              expect(
+                tester.getTopLeft(full).dx - tester.getTopLeft(card).dx,
+                16,
+              );
+              expect(
+                tester.getTopRight(full).dx,
+                lessThanOrEqualTo(tester.getTopRight(card).dx - 16),
+              );
+              await tester.scrollUntilVisible(fee, 250);
+              expect(fee.hitTestable(), findsOneWidget);
+              await tester.ensureVisible(label);
+              await tester.tap(label);
+              await tester.pumpAndSettle();
+              expectInset();
+            }
+            expect(tester.takeException(), isNull);
+          });
+        }
+      }
+    }
+  }
   for (final scale in [1.0, 2.0]) {
     for (final card in [false, true]) {
       testWidgets(
