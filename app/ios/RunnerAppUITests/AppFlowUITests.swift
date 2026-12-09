@@ -6230,6 +6230,9 @@ final class AppFlowUITests: XCTestCase {
   func testTestnetSwitchRequiresCredentialAndCancelRetainsMainnet() {
     func toggleTestnet() {
       reveal(identifier: "vault.settings.testnet")
+      // Hittable semantics can be published while the preceding swipe is still
+      // decelerating. A tap then only stops scrolling instead of toggling.
+      RunLoop.current.run(until: Date().addingTimeInterval(1))
       let deadline = Date().addingTimeInterval(10)
       var resolved = identifiedSettingsSwitch(identifier: "vault.settings.testnet")
       while resolved == nil && Date() < deadline {
