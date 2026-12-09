@@ -71,6 +71,15 @@ void main() {
         final profileBounds = tester.getRect(
           vaultControl(VaultSemanticIds.settingsName),
         );
+        // Develop sizes the card from its visible content and 56pt avatar,
+        // without reserving the unavailable-image message's second line.
+        expect(profileBounds.height, 56 + 18 * 2);
+        final title = tester.getRect(find.text('Public vault'));
+        final detail = tester.getRect(find.text('Name and picture'));
+        expect(
+          (title.top + detail.bottom) / 2,
+          closeTo(profileBounds.center.dy, .01),
+        );
 
         Future<void> frames(String phase, {bool hidden = false}) async {
           final pictures = <ui.Image>[];

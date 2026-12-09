@@ -1192,40 +1192,16 @@ class _ProfileCard extends StatelessWidget {
                     style: t.title2.copyWith(color: c.ink),
                   ),
                   const SizedBox(height: 2),
-                  LayoutBuilder(
-                    builder: (context, bounds) {
-                      var height = 0.0;
-                      for (final label in [
-                        'Hidden vault',
-                        'Name and picture',
-                        ShellCopy.imageUnavailableTapToRetry,
-                      ]) {
-                        final text = TextPainter(
-                          textDirection: Directionality.of(context),
-                          textScaler: MediaQuery.textScalerOf(context),
-                          text: TextSpan(text: label, style: t.callout),
-                        )..layout(maxWidth: bounds.maxWidth);
-                        if (text.height > height) height = text.height;
-                        text.dispose();
-                      }
-                      return SizedBox(
-                        height: height,
-                        child: Align(
-                          alignment: AlignmentDirectional.topStart,
-                          child: Swap(
-                            duration: VaultMotion.reduced(context)
-                                ? Duration.zero
-                                : VaultMotion.disclosure,
-                            alignment: AlignmentDirectional.topStart,
-                            child: Text(
-                              isHidden ? 'Hidden vault' : detail,
-                              key: ValueKey(isHidden ? 'Hidden vault' : detail),
-                              style: t.callout.copyWith(color: c.inkSecondary),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
+                  Swap(
+                    duration: VaultMotion.reduced(context)
+                        ? Duration.zero
+                        : VaultMotion.disclosure,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      isHidden ? 'Hidden vault' : detail,
+                      key: ValueKey(isHidden ? 'Hidden vault' : detail),
+                      style: t.callout.copyWith(color: c.inkSecondary),
+                    ),
                   ),
                 ],
               ),
