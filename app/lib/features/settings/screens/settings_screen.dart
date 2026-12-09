@@ -281,9 +281,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (controller.closingPassphrasePresentation &&
         controller.homeShowsPassphraseBadge) {
       return (
-        name: 'Hidden vault',
+        name: controller.hiddenBaseProfile?.name ?? 'Hidden vault',
         detail: 'Name and picture',
-        avatar: null,
+        avatar: controller.hiddenBaseProfile?.avatar,
         nameIsNotice: false,
       );
     }
@@ -554,7 +554,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final signal = connections?.observation;
       final activeConnections = signal?.homeBlockingCauses.isNotEmpty ?? false;
       final connectionBlocked = controller.homeConnectionBlocked;
-      final hidden = controller.hasPassphraseWallet;
+      final hidden = hiddenPresentation;
       final hiddenReason = hidden
           ? AppCopy.message(AppMessage.closeHiddenVaultFirst)
           : null;
@@ -610,7 +610,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 avatar: profile.avatar,
                 avatarSize: _avatarSize,
                 nameIsNotice: profile.nameIsNotice,
-                isHidden: controller.hasPassphraseWallet,
+                isHidden: hiddenPresentation,
                 onPressed:
                     controller.canManageWallet &&
                         controller.hasViewingContext &&
@@ -652,6 +652,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _Row(
                     leading: Swap(
+                      duration: VaultMotion.disclosure,
                       child: VaultIcon(
                         hiddenPresentation
                             ? VaultGlyph.hiddenVaultOpen
@@ -662,6 +663,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: hiddenPresentation
                         ? ShellCopy.closePassphraseWallet
                         : ShellCopy.openAPassphraseWallet,
+                    animatePublicTitle: true,
                     identifier: VaultSemanticIds.passphraseEntry,
                     disabledReason: !hidden && connectionBlocked
                         ? ScreenCopy.connectedToNetwork
@@ -711,7 +713,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: 'Security',
                 children: [
                   _Row(
-                    key: ValueKey((
+                    valueIdentity: ValueKey((
                       VaultSemanticIds.settingsUnlockMethod,
                       _metadataGeneration,
                     )),
@@ -732,7 +734,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _SettingsLayout(
                     current: false,
                     child: _Row(
-                      key: ValueKey((
+                      valueIdentity: ValueKey((
                         VaultSemanticIds.settingsSigning,
                         _metadataGeneration,
                       )),
@@ -754,7 +756,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   _Row(
-                    key: ValueKey((
+                    valueIdentity: ValueKey((
                       VaultSemanticIds.settingsSecurityLog,
                       _metadataGeneration,
                     )),
@@ -929,9 +931,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               gap,
               _Section(
-                footer: controller.hasPassphraseWallet
-                    ? null
-                    : 'Removes only $walletName. Other vaults stay.',
+                footer: 'Removes only $walletName. Other vaults stay.',
+                footerVisible: !hiddenPresentation,
                 children: [
                   _Row(
                     icon: VaultIcons.delete,
@@ -952,13 +953,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       );
-      return VaultBodyReveal(
-        identity: (
-          hiddenPresentation,
-          controller.closingPassphrasePresentation,
-        ),
-        child: page,
-      );
+      return page;
     },
   );
 }
@@ -1056,10 +1051,16 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
 }
 
 class _Section extends StatelessWidget {
-  const _Section({required this.children, this.label, this.footer});
+  const _Section({
+    required this.children,
+    this.label,
+    this.footer,
+    this.footerVisible = true,
+  });
   final List<Widget> children;
   final String? label;
   final String? footer;
+  final bool footerVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -1113,11 +1114,21 @@ class _Section extends StatelessWidget {
           ),
         ),
         if (footer != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
-            child: BalancedText(
-              footer!,
-              style: t.callout.copyWith(color: c.inkSecondary),
+          ExcludeSemantics(
+            excluding: !footerVisible,
+            child: AnimatedOpacity(
+              opacity: footerVisible ? 1 : 0,
+              duration: VaultMotion.reduced(context)
+                  ? Duration.zero
+                  : VaultMotion.disclosure,
+              curve: VaultMotion.easeOut,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
+                child: BalancedText(
+                  footer!,
+                  style: t.callout.copyWith(color: c.inkSecondary),
+                ),
+              ),
             ),
           ),
       ],
@@ -1181,9 +1192,40 @@ class _ProfileCard extends StatelessWidget {
                     style: t.title2.copyWith(color: c.ink),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    isHidden ? 'Hidden vault' : detail,
-                    style: t.callout.copyWith(color: c.inkSecondary),
+                  LayoutBuilder(
+                    builder: (context, bounds) {
+                      var height = 0.0;
+                      for (final label in [
+                        'Hidden vault',
+                        'Name and picture',
+                        ShellCopy.imageUnavailableTapToRetry,
+                      ]) {
+                        final text = TextPainter(
+                          textDirection: Directionality.of(context),
+                          textScaler: MediaQuery.textScalerOf(context),
+                          text: TextSpan(text: label, style: t.callout),
+                        )..layout(maxWidth: bounds.maxWidth);
+                        if (text.height > height) height = text.height;
+                        text.dispose();
+                      }
+                      return SizedBox(
+                        height: height,
+                        child: Align(
+                          alignment: AlignmentDirectional.topStart,
+                          child: Swap(
+                            duration: VaultMotion.reduced(context)
+                                ? Duration.zero
+                                : VaultMotion.disclosure,
+                            alignment: AlignmentDirectional.topStart,
+                            child: Text(
+                              isHidden ? 'Hidden vault' : detail,
+                              key: ValueKey(isHidden ? 'Hidden vault' : detail),
+                              style: t.callout.copyWith(color: c.inkSecondary),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -1226,6 +1268,8 @@ class _Row extends StatelessWidget {
     this.onPressed,
     this.onDisabledPressed,
     this.disabledReason,
+    this.valueIdentity,
+    this.animatePublicTitle = false,
   });
   final String title;
   final String? identifier;
@@ -1245,12 +1289,21 @@ class _Row extends StatelessWidget {
   final VoidCallback? onPressed;
   final VoidCallback? onDisabledPressed;
   final String? disabledReason;
+  final Object? valueIdentity;
+  final bool animatePublicTitle;
 
   @override
   Widget build(BuildContext context) {
-    final row = Opacity(
+    final row = AnimatedOpacity(
       opacity: onPressed == null && disabledReason != null ? .4 : 1,
-      child: _buildRow(context),
+      duration: VaultMotion.reduced(context)
+          ? Duration.zero
+          : VaultMotion.disclosure,
+      curve: VaultMotion.easeOut,
+      child: KeyedSubtree(
+        key: ValueKey(valueIdentity),
+        child: _buildRow(context),
+      ),
     );
     if (onPressed != null || onDisabledPressed == null) return row;
     return Semantics(
@@ -1379,7 +1432,20 @@ class _Row extends StatelessWidget {
                   return width;
                 }
 
-                final label = Text(title, style: titleStyle);
+                final titleText = Text(
+                  title,
+                  key: ValueKey(title),
+                  style: titleStyle,
+                );
+                final Widget label = animatePublicTitle
+                    ? Swap(
+                        duration: VaultMotion.reduced(context)
+                            ? Duration.zero
+                            : VaultMotion.disclosure,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: titleText,
+                      )
+                    : titleText;
                 final text = value;
                 if (text == null) return label;
                 final markWidth = valueMark == null ? 0.0 : 26.0;

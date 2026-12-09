@@ -368,7 +368,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       CredentialFlow.phrase => 'To show the secret passphrase for $_vaultName.',
       CredentialFlow.account =>
         frame.context.hiddenVault
-            ? "To show the hidden vault's QR."
+            ? "To show the hidden vault's account QR."
             : 'To show the account QR for $_vaultName.',
       _ => null,
     },

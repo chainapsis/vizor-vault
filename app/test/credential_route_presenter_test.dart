@@ -134,7 +134,7 @@ void main() {
   Future<void> activate(WidgetTester tester) => _paint(tester);
 
   for (final (flow, purpose, copy) in [
-    ('account', 'authorize', "To show the hidden vault's QR."),
+    ('account', 'authorize', "To show the hidden vault's account QR."),
     (
       'phrase',
       'authorize',
@@ -171,7 +171,7 @@ void main() {
       hiddenVault: true,
       vault: CredentialVaultLabel('Public base vault', 1),
     );
-    const detail = "To show the hidden vault's QR.";
+    const detail = "To show the hidden vault's account QR.";
     final paragraph = tester.renderObject<RenderParagraph>(find.text(detail));
     final boxes = paragraph.getBoxesForSelection(
       const TextSelection(baseOffset: 0, extentOffset: detail.length),

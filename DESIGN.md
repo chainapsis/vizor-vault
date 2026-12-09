@@ -483,8 +483,12 @@ Failure guidance and the app-wide protection handshake keep their precedence.
 Closing a hidden vault retains its confirmed public identity with actions
 disabled until the base context and presentation have been checked. Bound
 post-close adoption to 15 seconds and reject late results after expiry.
-Reveal the current Settings paint with `VaultBodyReveal` as closing begins and
-when the base presentation is adopted. Replace outgoing content immediately;
+Settings remains fully painted at its current scroll offset through hidden
+context opening and closure. Closing keeps its public hidden labels until base
+adoption, then changes once: the profile detail and Open/Close label use a
+200 ms public-label Swap, disabled rows return to full opacity over the same
+duration, and the Remove footer fades in within reserved space. Private profile
+or setting values are replaced immediately under their current bindings;
 never crossfade retained hidden data. Credential page entry fades
 the complete opaque canvas and header over the still-painted current page in
 200 ms with the shared ease-out. Do not fade the destination underneath on entry
