@@ -32,9 +32,21 @@ const FORMAT: &[(u32, u32)] = &[
     (0xE0020, 0xE007F),
 ];
 
+/// Unassigned Default_Ignorable_Code_Point ranges (Unicode 16.0). Renderers
+/// hide them if they are ever assigned. Other unassigned scalars stay visible.
+const RESERVED_IGNORABLE: &[(u32, u32)] = &[
+    (0x2065, 0x2065),
+    (0xFFF0, 0xFFF8),
+    (0xE0000, 0xE0000),
+    (0xE0002, 0xE001F),
+    (0xE0080, 0xE00FF),
+    (0xE01F0, 0xE0FFF),
+];
+
 /// Empty selects the default name. Otherwise the name is NFC, has no leading
 /// or trailing whitespace and contains no control, format (except ZWJ), line
-/// or paragraph separator, private-use or noncharacter scalar.
+/// or paragraph separator, private-use, noncharacter or reserved
+/// default-ignorable scalar.
 pub fn is_valid_wallet_name(name: &str) -> bool {
     name.is_empty()
         || (name.len() <= WALLET_NAME_MAX_BYTES
@@ -48,6 +60,9 @@ fn hidden(c: char) -> bool {
     let v = u32::from(c);
     c.is_control()
         || (c != '\u{200D}' && FORMAT.iter().any(|&(lo, hi)| (lo..=hi).contains(&v)))
+        || RESERVED_IGNORABLE
+            .iter()
+            .any(|&(lo, hi)| (lo..=hi).contains(&v))
         || matches!(c, '\u{2028}' | '\u{2029}')
         || matches!(v, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)
         || matches!(v, 0xFDD0..=0xFDEF)
@@ -103,6 +118,8 @@ mod tests {
             "plane\u{F0000}",
             "non\u{FDD0}char",
             "non\u{FFFE}char",
+            "reserved\u{2065}",
+            "reserved\u{E0080}",
             "e\u{0301}",
             &"a".repeat(WALLET_NAME_MAX_CHARS + 1),
             &"\u{AC00}".repeat(WALLET_NAME_MAX_BYTES / 3 + 1),
