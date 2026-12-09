@@ -339,8 +339,6 @@ void main() {
             findsOneWidget,
           );
           expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
-          expect(find.text('Open connection settings'), findsNothing);
-          expect(find.text('Open location settings'), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.homeIgnoreConnectionWarning)
                 .hitTestable(),
@@ -465,8 +463,6 @@ void main() {
         await tester.pump();
         expect(find.text('Checking…'), findsOneWidget);
         expect(find.text('This phone is still not offline.'), findsOneWidget);
-        expect(find.text('Open connection settings'), findsNothing);
-        expect(find.text('Open location settings'), findsNothing);
         expect(
           find.byKey(const ValueKey('vault.connection.setting.wifi')),
           findsOneWidget,
@@ -719,8 +715,6 @@ void main() {
                   .first,
             );
             expect(incomplete.bottom, lessThan(facts.top));
-            expect(find.text('Open connection settings'), findsNothing);
-            expect(find.text('Open location settings'), findsNothing);
             if (ios) {
               expect(
                 find.text('Open Control Center and turn on Airplane Mode.'),

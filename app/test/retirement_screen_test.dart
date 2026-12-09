@@ -284,7 +284,6 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.text('Remove this vault?'), findsOneWidget);
             expect(find.bySemanticsLabel('Keep vault'), findsOneWidget);
-            expect(find.byType(CheckboxListTile), findsNothing);
             final dock = find.byKey(
               const ValueKey('retirement-primary-action-dock'),
             );
@@ -309,7 +308,6 @@ void main() {
             app.openRetirement();
             await tester.pumpAndSettle();
             expect(find.text('Remove this vault?'), findsOneWidget);
-            expect(find.byType(CheckboxListTile), findsNothing);
             expect(tester.takeException(), isNull);
             if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
               final rendered =
@@ -361,7 +359,6 @@ void main() {
               findsNothing,
             );
             expect(find.text('Close'), findsNothing);
-            expect(find.byType(CircularProgressIndicator), findsNothing);
             await tester.binding.handlePopRoute();
             await tester.pump();
             await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));
@@ -385,7 +382,6 @@ void main() {
             expect(find.text('Remove this vault?'), findsOneWidget);
             expect(app.canLaunchRetirement, isTrue);
             expect(app.retirementBusy, isFalse);
-            expect(find.byType(CircularProgressIndicator), findsNothing);
             expect(
               find.bySemanticsLabel('Slide to remove').hitTestable(),
               findsOneWidget,

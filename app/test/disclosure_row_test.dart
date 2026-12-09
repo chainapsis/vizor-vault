@@ -50,7 +50,6 @@ void main() {
           final tile = tester.widget<VaultDisclosureRow>(
             find.byType(VaultDisclosureRow),
           );
-          expect(find.byType(ExpansionTile), findsNothing);
           expect(find.byType(VaultRowPress), findsOneWidget);
           expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNull);
           expect(

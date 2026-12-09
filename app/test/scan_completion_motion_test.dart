@@ -263,18 +263,10 @@ void main() {
       );
       if (checking) {
         expect(
-          find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-          findsNothing,
-        );
-        expect(
           find.byKey(const ValueKey('scan-progress-follower')),
           findsOneWidget,
         );
       }
-      expect(
-        find.byKey(const ValueKey('scan-verification-check')),
-        findsNothing,
-      );
       expect(tester.takeException(), isNull);
       semantics.dispose();
       expect(

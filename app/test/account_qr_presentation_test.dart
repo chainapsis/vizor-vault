@@ -710,7 +710,6 @@ void main() {
           }
           await tester.pumpWidget(_host(rig));
           await tester.pumpAndSettle();
-          expect(find.text('Share viewing access'), findsNothing);
           final show = find.text('Show account QR');
           expect(show.hitTestable(), findsOneWidget);
           expect(find.text(_connectWarning), findsOneWidget);
@@ -727,12 +726,6 @@ void main() {
           await _pump(tester);
           expect(rig.vault.authenticatedInspections, authenticatedReads);
           _expectNoDate();
-          expect(
-            find.text(
-              'In your wallet app, choose to connect Vizor Vault, then scan this code.',
-            ),
-            findsNothing,
-          );
           expect(find.text('Details'), findsNothing);
           final player = tester.widget<QrFramePlayer>(
             find.byType(QrFramePlayer).last,

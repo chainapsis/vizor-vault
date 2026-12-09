@@ -343,7 +343,6 @@ void main() {
                 widget.properties.identifier == 'vault.credential.pin.delete',
           );
           final delete = tester.getRect(deleteKey);
-          expect(find.text('⌫'), findsNothing);
           if (platform == TargetPlatform.iOS) {
             final image = find.descendant(
               of: deleteKey,

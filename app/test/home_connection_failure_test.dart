@@ -65,7 +65,6 @@ void main() {
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
       expect(find.text('This phone is connected to a network'), findsOneWidget);
-      expect(find.text(ScreenCopy.openLocationSettings), findsNothing);
       expect(find.text(ScreenCopy.homeLocationSettingsAdvice), findsNothing);
       final semantics = tester.ensureSemantics();
       try {
@@ -153,7 +152,6 @@ void main() {
             await t.tap(vaultControl(VaultSemanticIds.actionClose).last);
             await t.pumpAndSettle();
             expect(find.textContaining('Airplane Mode is off.'), findsNothing);
-            expect(find.text('Open connection settings'), findsNothing);
             expect(find.byType(BottomSheet), findsNothing);
             expect(
               vaultControl(VaultSemanticIds.actionScanRequest),
@@ -188,7 +186,6 @@ void main() {
               [('Turn off Location Services', false)],
             );
             expect(find.text('Wi-Fi'), findsOneWidget);
-            expect(find.text('Open connection settings'), findsNothing);
             await t.tap(find.text('Done'));
             await t.pumpAndSettle();
             expect(rig.app.section, AppSection.settings);

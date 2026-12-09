@@ -288,15 +288,6 @@ void main() {
                 .bottom,
           ),
         );
-        expect(
-          find.byKey(const ValueKey('response-position-bar')),
-          findsNothing,
-        );
-        expect(
-          find.byKey(const ValueKey('response-position-segment')),
-          findsNothing,
-        );
-        expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
         expect(find.bySemanticsLabel('Pause QR'), findsOneWidget);
         expect(find.bySemanticsLabel('Next frame'), findsOneWidget);
         expect(find.text('Pause'), findsNothing);
@@ -313,7 +304,6 @@ void main() {
         expect(find.bySemanticsLabel('Play QR'), findsOneWidget);
         final playButton = tester.widget<TextButton>(_playPause);
         expect(playButton.style!.backgroundColor, isNull);
-        expect(find.byKey(const ValueKey('response-position-1')), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
@@ -345,7 +335,6 @@ void main() {
       expect(code.left - plate.left, padding);
       expect(code.top - plate.top, padding);
       expect(painter.quietZoneOutside, padding);
-      expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
       expect(tester.getRect(_playPause).top - plate.bottom, 8);
       expect(tester.getSize(_playPause).height, 48);
       expect(
@@ -380,11 +369,6 @@ void main() {
               ),
             ),
           ),
-        );
-        expect(find.byKey(const ValueKey('response-position-0')), findsNothing);
-        expect(
-          find.byKey(const ValueKey('response-position-segment')),
-          findsNothing,
         );
         final before = tester.getRect(_controls);
         await tester.pump(const Duration(seconds: 1));

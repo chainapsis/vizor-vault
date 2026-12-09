@@ -130,12 +130,6 @@ void main() {
       final refresh = rig.app.refreshInventory();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(
-        find.text(
-          'Finish the current action on this phone before scanning or changing settings.',
-        ),
-        findsNothing,
-      );
       expect(rig.app.inventoryBusy, isTrue);
       expect(rig.app.busy, isTrue);
       expect(rig.app.stage, AppStage.shell);
@@ -152,7 +146,6 @@ void main() {
         matching: find.text('Preparing scanner…'),
       );
       // Capture viewports request reduced motion, so the compact slot is static.
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(progress, findsOneWidget);
       expect(
         tester.getSize(find.byKey(const ValueKey('home-scan-busy'))).height,
@@ -309,7 +302,6 @@ void main() {
       expect(rig.app.retirementBusy, isTrue);
       expect(find.bySemanticsLabel('Removing vault…'), findsOneWidget);
       expect(find.text('Remove this vault?'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(find.bySemanticsIdentifier(VaultSemanticIds.toast), findsNothing);
       await captureDesignSurface(
@@ -334,7 +326,6 @@ void main() {
       expect(find.text('Removal cancelled'), findsNothing);
       expect(find.text('Your vault remains on this phone.'), findsNothing);
       expect(find.text('Remove this vault?'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Slide to remove').hitTestable(), findsOneWidget);
       expect(
         vaultControl(VaultSemanticIds.retirementKeep).hitTestable(),

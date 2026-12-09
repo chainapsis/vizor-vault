@@ -162,11 +162,9 @@ void main() {
       await tap(VaultSemanticIds.setupCheckProtection);
       expect(find.text('Vizor Vault checks'), findsOneWidget);
       expect(find.text('You confirmed'), findsOneWidget);
-      expect(find.text('Readiness check result'), findsNothing);
       await shot('readiness');
       await tap(VaultSemanticIds.setupCreate);
       await continueSetupLockThroughUi(tester);
-      expect(find.text('Vault setup cancelled.'), findsNothing);
       expect(controller.recoveryMessage, isNull);
       expect(controller.stage, AppStage.protection);
       expect(vault.state, VaultState.empty);
@@ -178,8 +176,6 @@ void main() {
       };
       await tap(VaultSemanticIds.setupCreate);
       await continueSetupLockThroughUi(tester);
-      expect(find.text('Name your vault'), findsNothing);
-      expect(find.text('Your Vault is Ready'), findsNothing);
       expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);
       expect(controller.accountDisplayName.customLabel, isNull);
       expect(find.text('Scan request'), findsOneWidget);

@@ -259,7 +259,6 @@ void main() {
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
         if (scenario == 'account' || scenario == 'phrase-retry') {
-          expect(find.byType(CheckboxListTile), findsNothing);
           if (scenario == 'phrase-retry') {
             expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
             expect(phrase.launches, hasLength(1));

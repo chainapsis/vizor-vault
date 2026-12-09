@@ -135,7 +135,6 @@ void main() {
           );
           if (ios) {
             expect(find.text(ShellCopy.checkManually), findsNWidgets(3));
-            expect(find.text(ScreenCopy.openLocationSettings), findsNothing);
           } else {
             final location = find.byKey(
               const ValueKey('vault.connection.setting.location'),

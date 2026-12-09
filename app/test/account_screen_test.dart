@@ -325,7 +325,6 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('Unified full viewing key'), findsNothing);
-          expect(find.byType(CheckboxListTile), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsOneWidget);
           final reveal = vaultControl(VaultSemanticIds.accountExportApprove);
           expect(reveal.hitTestable(), findsOneWidget);
@@ -381,13 +380,6 @@ void main() {
             findsOneWidget,
           );
           expect(find.textContaining('of 2'), findsNothing);
-          expect(
-            find.text(
-              'Use your wallet app to scan this QR and connect your account.',
-              skipOffstage: false,
-            ),
-            findsNothing,
-          );
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, 1000),

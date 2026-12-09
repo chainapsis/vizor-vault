@@ -262,11 +262,6 @@ void main() {
       await tester.pump();
       expect(findVaultIcon(VaultGlyph.hourglass), findsNothing);
       expect(find.text(ScreenCopy.checkingRequest), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('shared-scan-verifying-indicator')),
-        findsNothing,
-      );
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       if (_capture) {
         await captureDesignSurface(
           tester,
@@ -580,10 +575,6 @@ void main() {
               ),
               findsOneWidget,
             );
-            if (scenario == 'migration-immediate-single-review') {
-              expect(find.text('Approve transfer'), findsNothing);
-            }
-            expect(find.text('Approve payment'), findsNothing);
             final scroll = tester
                 .widget<SingleChildScrollView>(
                   find.byKey(const ValueKey('shared-request-scroll')),

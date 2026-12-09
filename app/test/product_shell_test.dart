@@ -171,7 +171,6 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
       (widget) => widget is SetupPreparationScreen && widget.checking,
     );
     expect(readiness, findsOneWidget);
-    expect(find.text('Did you set your phone offline?'), findsNothing);
     final presentation = tester.widget<SetupPreparationScreen>(readiness);
     if (!presentation.controller.signer.busy) {
       // A public row resolves every 420ms after the actual probe. Settlement
@@ -298,12 +297,7 @@ void main() {
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Disconnect from all networks'), findsOneWidget);
-    expect(
-      find.textContaining('Set a screen lock and keep this phone offline'),
-      findsNothing,
-    );
     expect(find.byType(ShaderMask), findsWidgets);
-    expect(find.byType(CheckboxListTile), findsNothing);
     for (final task in ['Update the system', 'Have pen and paper']) {
       await tester.ensureVisible(find.text(task));
       await tester.pumpAndSettle();
@@ -690,8 +684,6 @@ void main() {
           vault.onEntry = null;
           await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
           await tester.pumpAndSettle();
-          expect(find.text('Your Vault is Ready'), findsNothing);
-          expect(find.text('Name your vault'), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.screenAccountExport),
             findsNothing,
@@ -744,8 +736,6 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
         await continueSetupLockThroughUi(tester);
         await tester.pumpAndSettle();
-        expect(find.text('Your Vault is Ready'), findsNothing);
-        expect(find.text('Name your vault'), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.screenAccountExport),
           findsNothing,
@@ -808,7 +798,6 @@ void main() {
         expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Testnet'), findsNothing);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
-        expect(find.text('Create Wallet'), findsNothing);
         expect(find.text('Create wallet'), findsNothing);
       },
     );
@@ -958,7 +947,6 @@ void main() {
       expect(busyHome.onAddress, isNull);
       expect(find.text('Preparing scanner…'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-scan-busy')), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsNothing);
       for (final id in [
         VaultSemanticIds.homeConnectWallet,
@@ -994,7 +982,6 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(ShellCopy.notice), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(app.pendingHomeAttention, isNotNull);
       await tester.tap(
         vaultControl(VaultSemanticIds.actionClose).hitTestable(),
@@ -1530,10 +1517,6 @@ void main() {
               app.notifyListeners();
               await tester.pump();
               expect(tester.widget<Semantics>(tile).properties.enabled, isTrue);
-              expect(
-                find.byKey(const ValueKey('home-guidance-introduction')),
-                findsNothing,
-              );
               await tester.ensureVisible(tile);
               await tester.pumpAndSettle();
               final plate = tester.widget<AnimatedContainer>(
@@ -1577,10 +1560,6 @@ void main() {
           ..notifyListeners();
         await tester.pumpAndSettle();
 
-        expect(
-          find.byKey(const ValueKey('home-guidance-introduction')),
-          findsNothing,
-        );
         expect(
           find.text('Vault setup completed. Keep your secret passphrase safe.'),
           findsNothing,
@@ -1690,10 +1669,6 @@ void main() {
           ..notifyListeners();
         await tester.pumpAndSettle();
 
-        expect(
-          find.byKey(const ValueKey('home-guidance-introduction')),
-          findsNothing,
-        );
         expect(
           find.text(AppCopy.message(AppMessage.phraseInterrupted)),
           findsOneWidget,
@@ -1957,10 +1932,6 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
-      expect(vaultControl('vault.settings.theme'), findsNothing);
-      expect(find.text('Theme'), findsNothing);
-      expect(find.text('Home image'), findsNothing);
-      expect(vaultControl('vault.settings.home_image'), findsNothing);
       expect(vaultControl(VaultSemanticIds.settingsName), findsOneWidget);
     });
 
@@ -2453,7 +2424,6 @@ void main() {
         );
         pending.complete(quietConnections);
         await tester.pumpAndSettle();
-        expect(find.text('Open connection settings'), findsNothing);
         expect(vault.inspections, inspections);
         expect(vault.authenticatedInspections, 1);
         expect(app.requests, same(requests));

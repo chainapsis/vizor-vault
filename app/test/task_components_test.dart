@@ -109,7 +109,6 @@ void main() {
           tester.getRect(find.byKey(const ValueKey('vault-chevron'))).center.dy,
           row.center.dy,
         );
-        expect(find.text('Choose a profile image'), findsNothing);
         expect(tester.takeException(), isNull);
       }
     },

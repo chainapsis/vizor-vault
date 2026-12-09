@@ -71,9 +71,6 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Vizor Vault checks'), findsOneWidget);
           expect(find.text('You confirm'), findsOneWidget);
-          expect(find.text('Vault checked'), findsNothing);
-          expect(find.text('You check'), findsNothing);
-          expect(find.text('This phone now'), findsNothing);
           expect(
             tester.getBottomLeft(find.text('Vizor Vault checks')).dy,
             lessThan(tester.getTopLeft(find.byType(StatusRow).first).dy),

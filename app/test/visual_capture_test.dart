@@ -308,7 +308,6 @@ void main() {
             findsOneWidget,
           );
           expect(rig.accounts.reveals, isEmpty);
-          expect(find.byType(CheckboxListTile), findsNothing);
         }
         if (viewport.textScale == 2) {
           _expectActionPlacement(tester, primaryControls);

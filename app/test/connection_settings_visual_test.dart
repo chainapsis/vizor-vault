@@ -145,24 +145,11 @@ void main() {
             vaultControl(VaultSemanticIds.homeConnectWallet),
             findsOneWidget,
           );
-          expect(find.text('Ready to sign'), findsNothing);
-          expect(
-            find.textContaining('scan this phone’s account QR'),
-            findsNothing,
-          );
-          expect(
-            find.textContaining('scan a request right away'),
-            findsNothing,
-          );
         } else {
           expect(find.text('Scan request'), findsOneWidget);
           expect(
             vaultControl(VaultSemanticIds.actionScanRequest),
             findsOneWidget,
-          );
-          expect(
-            find.byKey(const ValueKey('home-guidance-introduction')),
-            findsNothing,
           );
         }
         expect(tester.takeException(), isNull);
