@@ -172,11 +172,11 @@ class WorkNativeBridge {
     @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
         var outcome = 0
         val extra = when (command) {
-            11 -> ByteArray(154).apply {
+            11 -> ByteArray(149).apply {
                 val name = "Public fixture".encodeToByteArray()
                 ByteBuffer.wrap(this).putShort(name.size.toShort()).put(name)
                 this[131] = 1
-                this[146] = session
+                this[141] = session
             }
             22 -> byteArrayOf(1) + ByteArray(16) { wallet }
             25 -> ByteArray(0).also {

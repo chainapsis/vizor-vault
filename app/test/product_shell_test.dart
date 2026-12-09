@@ -42,7 +42,6 @@ import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/scanning/widgets/scan_permission_page.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -1496,9 +1495,9 @@ void main() {
 
     for (final brightness in Brightness.values) {
       for (final compact in [false, true]) {
-        for (final origin in VaultSetupOrigin.values) {
+        for (final origin in const ['created', 'restored']) {
           testWidgets(
-            'draft Home replaces the introductory card and ring: ${brightness.name} $compact ${origin.name}',
+            'draft Home replaces the introductory card and ring: ${brightness.name} $compact $origin',
             (tester) async {
               tester.platformDispatcher.accessibilityFeaturesTestValue =
                   const FakeAccessibilityFeatures(disableAnimations: true);
@@ -1518,12 +1517,7 @@ void main() {
                   .widget<ProductShell>(find.byType(ProductShell))
                   .controller;
               final tile = vaultControl(VaultSemanticIds.homeConnectWallet);
-              app
-                ..connectionIntroductionPending = true
-                ..setupMetadata = VaultSetupMetadata(
-                  origin: origin,
-                  month: '2026-10',
-                );
+              app.connectionIntroductionPending = true;
               app.notifyListeners();
               await tester.pump();
               expect(tester.widget<Semantics>(tile).properties.enabled, isTrue);

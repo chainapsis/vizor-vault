@@ -958,8 +958,7 @@ checksum and commit. Submission immediately removes the live card along with
 the erased draft, preserving only inert public layout. If
 the checksum fails, show the invalid-phrase message in the reserved review row and
 replace Continue with **Start over**, which returns to word 1 under a fresh
-input capability after both drafts have been erased. Restoring does not collect
-a wallet start.
+input capability after both drafts have been erased.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its Flutter entry has two obscured fields and a leading Back

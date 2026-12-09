@@ -220,16 +220,12 @@ pub(super) enum SelectedOrigin {
 /// A disclosure holds viewing data only, including for a hidden context.
 /// It cannot keep a passphrase or acquire spending authorization.
 pub(super) struct SelectedDisclosureClaim {
-    wallet_start_height: Option<u32>,
     snapshot: ViewingSnapshot,
     network: NetworkId,
     activation_epoch: u64,
 }
 
 impl SelectedDisclosureClaim {
-    pub(super) fn wallet_start_height(&self) -> Option<u32> {
-        self.wallet_start_height
-    }
     pub(super) fn generation(&self) -> u64 {
         self.snapshot.generation
     }
@@ -547,25 +543,6 @@ pub(super) fn with_one_time_policy_update(
     }
 }
 
-/// Only the exact base/Mainnet public selection can supply this hint. Hidden
-/// contexts never inherit the base slot's origin, month, or explicit height.
-fn selected_wallet_start_height(owner: &ViewingOwner) -> Option<u32> {
-    if crate::selected_network() != NetworkId::Mainnet
-        || selected_origin(owner) != Some(SelectedOrigin::Base)
-    {
-        return None;
-    }
-    let identity = selected_identity(owner)?;
-    if !owner
-        .wallet_identity
-        .as_ref()
-        .is_some_and(|selected| selected.matches(&identity))
-    {
-        return None;
-    }
-    owner.wallet.as_ref()?.wallet_start_height()
-}
-
 /// Captures the selected public identity without borrowing hidden credentials.
 pub(super) fn begin_selected_disclosure<T>(
     begin: impl FnOnce(&mut SessionOwner, SelectedDisclosureClaim) -> T,
@@ -577,7 +554,6 @@ pub(super) fn begin_selected_disclosure<T>(
     }
     let identity = selected_identity(&viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
     let claim = SelectedDisclosureClaim {
-        wallet_start_height: selected_wallet_start_height(&viewing),
         snapshot: ViewingSnapshot {
             generation: viewing.generation,
             identity,
@@ -825,11 +801,6 @@ pub(super) fn reset_for_test() {
     drop(viewing);
     drop(retired);
     owner().clear_poison();
-}
-
-#[cfg(test)]
-pub(super) fn inject_wallet_identity_for_test(identity: Arc<VaultProcessViewingIdentity>) {
-    owner().lock().unwrap().wallet_identity = Some(identity);
 }
 
 #[cfg(test)]

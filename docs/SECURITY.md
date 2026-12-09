@@ -794,15 +794,10 @@ hidden-vault spending authority. No UFVK or raw account payload reaches Dart or
 storage; only bounded QR matrices do. Account QR presentation is private wallet
 data and uses the same revocation, hidden-frame ACK and cleanup barriers.
 
-The current creation flow stores local `YYYY-MM`; restore records no wallet-start
-choice. Mainnet account
-QR key 22 is informational and outside identity/hash, derived only for the
-selected base vault. Hidden contexts and Testnet omit it. Use the pinned public
-header table and Sapling floor described in
-[PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md); do not
-extrapolate beyond its last entry. A start height is a scan hint, not proof of
-creation time or chain tip, and a too-late value can miss funds. Birthday data
-is private wallet data.
+Creation and restore store the local `YYYY-MM` of setup. No screen shows it, and no
+date or start height leaves the Vault: an offline clock and a fixed table cannot be
+trusted to find every payment, so the importing wallet asks. Birthday data is private
+wallet data.
 
 ## Review, signing and QR presentation
 

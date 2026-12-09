@@ -7998,7 +7998,6 @@ class RecoveryInstrumentation : Instrumentation() {
                     "restore-entry", "restore-checksum-error", "restore-all-entered", "privacy-cover")) return
             if (polishNativeFollowup && !polishReleased2075 && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-confirm-done", "create-save", "create-protecting", "passphrase-space",
                     "restore-entry", "restore-checksum-error", "restore-all-entered", "restore-protecting",
-                    "restore-wallet-start-none", "restore-wallet-start-month", "restore-wallet-start-back-review", "restore-wallet-start-height",
                     "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
                     "remove-native-pending", "passphrase-empty-error", "privacy-cover")) return
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "recovery-words")) return
