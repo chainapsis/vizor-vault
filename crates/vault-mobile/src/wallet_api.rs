@@ -232,6 +232,7 @@ pub(crate) struct RetiredWalletAdmissions {
     change: Option<([u8; 32], Authorization)>,
     addition: Option<([u8; 32], AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
+    worker: Option<Worker>,
 }
 
 impl WalletTransitionGate {
@@ -255,6 +256,13 @@ impl WalletTransitionGate {
             token.zeroize();
         }
         RetiredWalletAdmissions {
+            // Claim before detaching under Gate. A replacement Lock executor
+            // must still drain these owners after their original executor exits.
+            worker: (gate.entry.is_some()
+                || gate.change.is_some()
+                || gate.addition.is_some()
+                || gate.read.is_some())
+            .then(Worker::begin),
             entry: gate.entry.take(),
             change: gate.change.take(),
             addition: gate.addition.take(),
@@ -265,10 +273,16 @@ impl WalletTransitionGate {
 
 impl Drop for RetiredWalletAdmissions {
     fn drop(&mut self) {
+        #[cfg(test)]
+        if self.worker.is_some() {
+            tests::pause_retired_admissions_drop();
+        }
         drop(self.entry.take());
         let _ = self.change.take();
         drop(self.addition.take());
         drop(self.read.take());
+        // Release the drain claim only after every detached payload is gone.
+        drop(self.worker.take());
     }
 }
 
@@ -1685,6 +1699,29 @@ pub unsafe extern "C" fn vault_wallet_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(Default)]
+    struct RetirementPause {
+        armed: bool,
+        reached: bool,
+        released: bool,
+    }
+    static RETIREMENT_PAUSE: OnceLock<(Mutex<RetirementPause>, std::sync::Condvar)> =
+        OnceLock::new();
+
+    pub(super) fn pause_retired_admissions_drop() {
+        let (state, wake) = RETIREMENT_PAUSE.get_or_init(Default::default);
+        let mut state = state.lock().unwrap();
+        if !state.armed {
+            return;
+        }
+        state.armed = false;
+        state.reached = true;
+        wake.notify_all();
+        while !state.released {
+            state = wake.wait(state).unwrap();
+        }
+        *state = RetirementPause::default();
+    }
     struct Reply {
         code: u32,
         wait: u64,
@@ -3896,6 +3933,76 @@ mod tests {
             }
         }
         call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn replacement_lock_waits_for_detached_staged_unlock_payload() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let _prepared = staged_action(&root, &added.doc, &added.counter, b"012345", 1, &[]);
+        assert!(matches!(
+            gate().unwrap().entry.as_ref(),
+            Some((
+                _,
+                Entry::Prepared(Prepared {
+                    publication: Publication::Open(..),
+                    ..
+                })
+            ))
+        ));
+        assert!(!workers_pending());
+        let transition = crate::viewing_api::vault_session_transition;
+        let original = transition(2, 0, 0);
+        assert_eq!(original.status, VaultNativeStatus::Ok);
+        let (state, wake) = RETIREMENT_PAUSE.get_or_init(Default::default);
+        *state.lock().unwrap() = RetirementPause {
+            armed: true,
+            ..RetirementPause::default()
+        };
+        let original_id = original.ticket;
+        let worker = std::thread::spawn(move || transition(3, 1, original_id).status);
+        let paused = state.lock().unwrap();
+        let (paused, timeout) = wake
+            .wait_timeout_while(paused, Duration::from_secs(10), |state| !state.reached)
+            .unwrap();
+        let reached = !timeout.timed_out();
+        drop(paused);
+        // Do not strand the paused worker if an assertion fails.
+        let observed = std::panic::catch_unwind(|| {
+            assert!(reached);
+            assert!(gate().unwrap().entry.is_none());
+            assert!(
+                workers_pending(),
+                "detached opened wallet still owns a drain claim"
+            );
+            assert_eq!(transition(4, 2, original_id).status, VaultNativeStatus::Ok);
+            let replacement = transition(2, 3, 0);
+            assert_eq!(replacement.status, VaultNativeStatus::Ok);
+            assert_ne!(replacement.ticket, original_id);
+            assert_eq!(
+                transition(3, 4, replacement.ticket).status,
+                VaultNativeStatus::Pending
+            );
+            assert_eq!(
+                transition(12, 4, replacement.ticket).status,
+                VaultNativeStatus::ViewingStale
+            );
+            replacement.ticket
+        });
+        state.lock().unwrap().released = true;
+        wake.notify_all();
+        let old_status = worker.join().unwrap();
+        let replacement = observed.unwrap();
+        assert_eq!(old_status, VaultNativeStatus::ViewingStale);
+        assert!(!workers_pending());
+        assert_eq!(transition(3, 5, replacement).status, VaultNativeStatus::Ok);
+        assert_eq!(transition(12, 6, replacement).status, VaultNativeStatus::Ok);
+        assert!(gate().unwrap().entry.is_none());
     }
 
     #[test]
