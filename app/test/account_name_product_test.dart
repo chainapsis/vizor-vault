@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -61,6 +63,26 @@ Future<void> pumpLockedProduct(
   ProductAccountDisplayNameStore names, {
   PassphraseFake? passphrase,
 }) async {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(PlatformCapabilityClient.channel, (
+    call,
+  ) async {
+    if (call.method == 'vaultAvatarRead') {
+      return {
+        'version': 2,
+        'network': kSignerNetwork == 'mainnet' ? 0 : 1,
+        'avatar': null,
+        'session': '0100000000000000',
+      };
+    }
+    throw MissingPluginException();
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(
+      PlatformCapabilityClient.channel,
+      null,
+    ),
+  );
   final signer = VaultController(CustodyObservationNative());
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
@@ -102,6 +124,10 @@ Future<void> openAccountNameEditor(WidgetTester tester) async {
   await tester.tap(vaultControl(VaultSemanticIds.settingsName));
   await pumpProductFrames(tester);
   expect(find.byType(WalletNamePage), findsOneWidget);
+  final app = tester
+      .widget<WalletNamePage>(find.byType(WalletNamePage))
+      .controller;
+  expect(app.accountAvatars.available, isTrue);
 }
 
 Future<void> closeEditorAndReturnHome(WidgetTester tester) async {
@@ -199,7 +225,13 @@ void main() {
       expect(find.text('Main'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);
-      expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _settingsProfile,
+          matching: find.text('Couldn’t load. Tap to retry.'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Main'), findsNothing);
 
       names.failLoads = false;
@@ -238,7 +270,13 @@ void main() {
 
       await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await pumpProductFrames(tester);
-      expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _settingsProfile,
+          matching: find.text('Couldn’t load. Tap to retry.'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await pumpProductFrames(tester);
       expect(
@@ -337,7 +375,10 @@ void main() {
           await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
           await pumpProductFrames(tester);
 
-          final retry = find.text('Couldn’t load. Tap to retry.');
+          final retry = find.descendant(
+            of: _settingsProfile,
+            matching: find.text('Couldn’t load. Tap to retry.'),
+          );
           expect(retry, findsOneWidget);
           final paragraph = tester.renderObject<RenderParagraph>(retry);
           expect(

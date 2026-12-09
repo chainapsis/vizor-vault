@@ -19,6 +19,7 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
@@ -361,7 +362,7 @@ void main() {
         if (!timed) expect(metadataRect.top - slotRect.bottom, 8);
         final helpButton = find.ancestor(
           of: find.text(ScreenCopy.scanNotWorking),
-          matching: find.byType(TextButton),
+          matching: find.byType(Pressable),
         );
         expect(tester.getRect(helpButton).height, greaterThanOrEqualTo(44));
         expect(plateRect.width, inInclusiveRange(272, 327));
@@ -1145,7 +1146,7 @@ void main() {
           await tester.pumpWidget(_host(rig));
           await _pump(tester);
           final controls = find.widgetWithText(
-            TextButton,
+            Pressable,
             ScreenCopy.scanNotWorking,
           );
           final metadata = find.byKey(const ValueKey('account-share-metadata'));

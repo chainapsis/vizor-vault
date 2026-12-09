@@ -231,7 +231,9 @@ void main() {
           find.descendant(
             of: row,
             matching: find.byWidgetPredicate(
-              (widget) => widget is Opacity && widget.opacity == .4,
+              (widget) =>
+                  (widget is Opacity && widget.opacity == .4) ||
+                  (widget is AnimatedOpacity && widget.opacity == .4),
             ),
           ),
           findsOneWidget,

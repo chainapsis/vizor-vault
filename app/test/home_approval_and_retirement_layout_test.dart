@@ -7,7 +7,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
-import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter/services.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -25,7 +24,6 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/vault_semantic_finders.dart';
-import 'support/vault_icon_finders.dart';
 
 const _surfaceViewports = <CaptureViewport>[
   (
@@ -151,13 +149,15 @@ void main() {
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsNothing);
       final progress = find.descendant(
         of: find.byKey(const ValueKey('home-scan-busy')),
-        matching: findVaultIcon(VaultGlyph.hourglass),
+        matching: find.text('Preparing scanner…'),
       );
       // Capture viewports request reduced motion, so the compact slot is static.
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(progress, findsOneWidget);
-      expect(tester.getSize(progress), const Size(16, 16));
-      expect(find.text(ShellCopy.loading), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('home-scan-busy'))).height,
+        54,
+      );
       await rig.app.openUnifiedScan();
       expect(rig.app.stage, AppStage.shell);
       await captureDesignSurface(
@@ -177,7 +177,7 @@ void main() {
       expect(tester.state(homeFinder), same(homeState));
       expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
       expect(tester.widget<HomeContent>(homeFinder).onScan, isNotNull);
-      expect(find.text(ShellCopy.loading), findsNothing);
+      expect(find.text('Preparing scanner…'), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
     });
 
