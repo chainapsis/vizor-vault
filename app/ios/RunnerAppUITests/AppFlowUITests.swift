@@ -5061,25 +5061,6 @@ final class AppFlowUITests: XCTestCase {
     unlockAfterBackground()
     waitForLockedHome()
     openHidden()
-    if ProcessInfo.processInfo.environment["VAULT_HIDDEN_CLOSE_SCREEN_OFF"] == "1" {
-      let background = DarwinSignal(test: self,
-        name: "com.keplr.vizor.vault.hidden-close-screen-off.background", oneShot: true)
-      let resumed = DarwinSignal(test: self,
-        name: "com.keplr.vizor.vault.hidden-close-screen-off.resume", oneShot: true)
-      print("VAULT_HIDDEN_CLOSE_SCREEN_OFF_READY")
-      fflush(stdout)
-      wait(for: [background.expectation], timeout: 45)
-      print("VAULT_HIDDEN_CLOSE_SCREEN_OFF_BACKGROUND")
-      fflush(stdout)
-      wait(for: [resumed.expectation], timeout: 120)
-      XCUIDevice.shared.press(.home)
-      XCUIApplication(bundleIdentifier: "com.apple.springboard").swipeUp()
-      app.activate()
-      unlockAfterBackground()
-      waitForLockedHome()
-      XCTAssertFalse(element("Hidden vault").exists)
-      openHidden()
-    }
   }
 
   func testPassphraseWalletNativeFlowAccountViewingOnly() throws {
