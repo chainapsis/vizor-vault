@@ -925,18 +925,23 @@ final class IOSTestPrivateWork: IOSPrivateWork {
 
 final class VaultTests: XCTestCase {
   static func syntheticSessionSnapshot() -> IOSSessionSnapshot {
-    IOSSessionSnapshot(read: { _ in
-      VaultSessionSnapshotResult(status: 0, selection: 2, hidden: 0, fault: 0,
-        revision: 1, generation: 9, kind: 1, flags: 0)
+    var revision: UInt64 = 0
+    var faulted = false
+    return IOSSessionSnapshot(read: { nativeFault in
+      // Synthetic owners keep the same process-sticky fault contract, scoped to this fixture.
+      faulted = faulted || nativeFault != 0
+      revision += 1
+      return VaultSessionSnapshotResult(status: 0, selection: 2, hidden: 0, fault: faulted ? 1 : 0,
+        revision: revision, generation: faulted ? 0 : 9, kind: faulted ? 0 : 1, flags: 0)
     }, check: { _, bytes in
       let fields = (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any]
       guard let kind = fields?["contextKind"] as? String,
             let generation = fields?["contextGeneration"] as? String else {
         return VaultWalletContextCheckResult(status: 0, required: 0, kind: 0, reserved: 0, generation: 0)
       }
-      return VaultWalletContextCheckResult(status: kind == "base" && generation == "9" ? 0 : 15,
-        required: 1, kind: kind == "base" && generation == "9" ? 1 : 0,
-        reserved: 0, generation: kind == "base" && generation == "9" ? 9 : 0)
+      return VaultWalletContextCheckResult(status: faulted ? 9 : kind == "base" && generation == "9" ? 0 : 15,
+        required: 1, kind: !faulted && kind == "base" && generation == "9" ? 1 : 0,
+        reserved: 0, generation: !faulted && kind == "base" && generation == "9" ? 9 : 0)
     })
   }
 
@@ -1430,7 +1435,7 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testNativeFirstVideoFramePublishesOnlyOnceForCurrentViewOnMainWithoutProtectedRead() {
+  func testNativeFirstVideoFramePublishesOnlyOnceForCurrentViewOnMainWithoutProtectedRead() throws {
     let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
@@ -1441,7 +1446,10 @@ final class VaultTests: XCTestCase {
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
-    let handle = (bridgeCall(messenger, "startVaultAddressScan", arguments) as! [String: Any])["handle"] as! String
+    // Creation bypasses this bridge; observe its native context before wallet data admission.
+    _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
+    let started = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])
+    let handle = try XCTUnwrap(started["handle"] as? String)
     var preview: IOSQrPreviewView!, platform: IOSQrCameraPlatformView!, layer: FirstFramePreviewLayer!
     var events = 0
     onMain {
@@ -1478,7 +1486,7 @@ final class VaultTests: XCTestCase {
     _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments)
   }
 
-  func testNativeCameraCloseRetiresFlashlightWithoutAnAppLifecycleChange() {
+  func testNativeCameraCloseRetiresFlashlightWithoutAnAppLifecycleChange() throws {
     let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
@@ -1488,7 +1496,10 @@ final class VaultTests: XCTestCase {
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "ce", count: 32)]
-    let handle = (bridgeCall(messenger, "startVaultAddressScan", arguments) as! [String: Any])["handle"] as! String
+    // Creation bypasses this bridge; observe its native context before wallet data admission.
+    _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
+    let started = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])
+    let handle = try XCTUnwrap(started["handle"] as? String)
     let bound = expectation(description: "Torch bound to exact camera")
     let available = expectation(description: "Native capability published")
     let retired = expectation(description: "Native close clears toggle without lifecycle/dispose")
@@ -1604,6 +1615,10 @@ final class VaultTests: XCTestCase {
     _ = nativeJSON(["op": "reset"])
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     XCTAssertTrue(IOSNativeOwner.reset())
+    #if targetEnvironment(simulator) && DEBUG
+    // Deliberately faulted cases must not retain Rust's process latch in the next case.
+    XCTAssertEqual(vault_test_reset_session_state(), 0)
+    #endif
     Self.foregroundSharedAutoLock()
   }
 
@@ -1612,6 +1627,21 @@ final class VaultTests: XCTestCase {
   static func foregroundSharedAutoLock() {
     _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
   }
+
+  #if targetEnvironment(simulator) && DEBUG
+  func testNativeTestIsolationRefusesAnOutstandingAdmission() {
+    let admission = vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_BEGIN), 0, 0)
+    XCTAssertEqual(admission.status, 0)
+    XCTAssertNotEqual(admission.ticket, 0)
+    XCTAssertEqual(vault_test_reset_session_state(), 4, "Isolation cannot erase a live borrow")
+    XCTAssertEqual(vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_END), 0, admission.ticket).status, 0)
+    XCTAssertEqual(vault_test_reset_session_state(), 0)
+    let successor = vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_BEGIN), 0, 0)
+    XCTAssertEqual(successor.status, 0)
+    XCTAssertGreaterThan(successor.ticket, admission.ticket, "A previous test's late callback cannot reuse a fresh ticket")
+    XCTAssertEqual(vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_END), 0, successor.ticket).status, 0)
+  }
+  #endif
 
   override func tearDown() {
     // A fixture's queued background Lock must not race the next test's Rust reset.
@@ -1623,6 +1653,9 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     XCTAssertTrue(IOSNativeOwner.reset())
+    #if targetEnvironment(simulator) && DEBUG
+    XCTAssertEqual(vault_test_reset_session_state(), 0)
+    #endif
     Self.foregroundSharedAutoLock()
     _ = nativeJSON(["op": "reset"])
     super.tearDown()
@@ -1896,6 +1929,8 @@ final class VaultTests: XCTestCase {
       onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
       create(coordinator)
       let arguments: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
+      // Creation bypasses this bridge; observe its native context before wallet data admission.
+      _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
       XCTAssertNotNil((bridgeCall(messenger, "startVault\(purpose)Scan", arguments) as? [String: Any])?["handle"])
       _ = bridgeCall(messenger, "cancelVault\(purpose)Scan", arguments)
       let replied = expectation(description: "\(purpose) hidden ACK reply")
@@ -1972,7 +2007,8 @@ final class VaultTests: XCTestCase {
       let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
         admission: admission, storageGate: gate)
       let bridge = NativeBridge(testVault: coordinator, admission: admission,
-        testGenericResult: { _ in nil }, testGenericReset: { verified && IOSNativeOwner.reset() })
+        testGenericResult: { _ in nil }, testGenericReset: { verified && IOSNativeOwner.reset() },
+        testSessionSnapshot: Self.syntheticSessionSnapshot())
       let messenger = NativeBridgeTestMessenger()
       onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
       let reply = genericCall(messenger, ["op": "reset"])
@@ -3003,6 +3039,8 @@ final class VaultTests: XCTestCase {
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "b", count: 64)]
+    // Creation bypasses this bridge; observe its native context before wallet data admission.
+    _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     XCTAssertNotNil((bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])?["handle"])
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     _ = bridgeCall(messenger, "cancelVaultAddressScan", arguments)
@@ -6021,7 +6059,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() {
+  func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() throws {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
     let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true },
@@ -6030,8 +6068,10 @@ final class VaultTests: XCTestCase {
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
     let id = String(repeating: "cd", count: 32), arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
-    let start = bridgeCall(messenger, "startVaultAddressScan", arguments) as! [String: Any]
-    let handle = start["handle"] as! String
+    // Creation bypasses this bridge; observe its native context before wallet data admission.
+    _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
+    let start = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])
+    let handle = try XCTUnwrap(start["handle"] as? String)
     XCTAssertTrue(keychain.readPolicies.isEmpty)
     XCTAssertEqual((bridgeCall(messenger, "verifyVaultAddress", ["version": 1, "id": id, "address": "forbidden"]) as? FlutterError)?.code, "invalid_argument")
     var camera: IOSCameraAdmission!
@@ -6119,6 +6159,8 @@ final class VaultTests: XCTestCase {
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
     let id = String(repeating: "cd", count: 32), args: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
+    // Creation bypasses this bridge; observe its native context before wallet data admission.
+    _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let start = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", args) as? [String: Any])
     let alias = try XCTUnwrap(start["handle"] as? String)
     let lazy = try XCTUnwrap(Mirror(reflecting: bridge).children.first { $0.label?.contains("addressScans") == true })
@@ -6174,6 +6216,8 @@ final class VaultTests: XCTestCase {
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
     let id = String(repeating: "c", count: 64)
+    // Creation bypasses this bridge; observe its native context before wallet data admission.
+    _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let started = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
       ["version": 2, "id": id, "purpose": "any"]) as? [String: Any])
     let handle = try XCTUnwrap(started["handle"] as? String)
@@ -6226,6 +6270,8 @@ final class VaultTests: XCTestCase {
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
     let reads = keys.readPolicies.count
+    // Creation bypasses this bridge; observe its native context before wallet data admission.
+    _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let id = String(repeating: "d", count: 64)
     for invalid: [String: Any] in [
       ["version": 1, "id": id],
@@ -8382,7 +8428,8 @@ final class VaultTests: XCTestCase {
       defer { onMain { window?.isHidden = true; window?.rootViewController = nil } }
       keychain.onCopy = nil; release.signal()
       wait(for: [ended], timeout: 8)
-      XCTAssertEqual((original as? [String: Any])?["status"] as? String, "cancelled")
+      // The old engine's terminal callback keeps its drain, but cannot publish to its successor.
+      XCTAssertEqual((original as? FlutterError)?.code, "vault_inactive")
       XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
       XCTAssertEqual(store.observation().state, .locked)
       let freshEnded = expectation(description: "successor requires a fresh credential and can cancel")

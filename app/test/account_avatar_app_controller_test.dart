@@ -36,6 +36,8 @@ void main() {
     app = AppController(
       signer,
       vaultService: MemoryVaultService(
+        // Both fake operations publish the app's single native session stream.
+        sessions: passphrase.sessions,
         state: VaultState.locked,
         profile: RecoveryProfile.androidStrongBox.wireId,
       ),

@@ -332,7 +332,8 @@ void main() {
       binding.scheduleForcedFrame();
       await tester.pump();
       expect(find.byKey(const ValueKey('request-camera')), findsNothing);
-      expect(find.byType(SharedRequestScreen), findsNothing);
+      // The inert route joins exact hidden-frame cleanup before returning Home on resume.
+      expect(find.byType(SharedRequestScreen), findsOneWidget);
       expect(find.text('Review payment'), findsNothing);
       expect(service.terminated, [scanningId]);
       expect(service.cancellations, isEmpty);

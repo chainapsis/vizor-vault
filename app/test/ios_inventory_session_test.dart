@@ -455,14 +455,15 @@ void main() {
       app.onLifecycle(AppLifecycleState.resumed);
       await Future<void>.delayed(Duration.zero);
       expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 2);
+      // Transient inactivity preserves the verified selection without a second read.
+      expect(vault.inspections, 1);
       app.onLifecycle(AppLifecycleState.hidden);
       retireWalletSelection();
       app.onLifecycle(AppLifecycleState.paused);
       app.onLifecycle(AppLifecycleState.resumed);
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
-      expect(vault.inspections, 3);
+      expect(vault.inspections, 2);
       expect(app.stage, AppStage.shell);
       expect(app.hasLockedVault, isTrue);
       expect(vault.walletLocks, 0);

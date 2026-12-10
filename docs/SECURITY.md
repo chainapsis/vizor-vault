@@ -154,6 +154,9 @@ multi-frame signing scan progress with frame intake paused. On return,
 keep-awake and brightness are reacquired only for retained work that is still
 live, and capture resumes. Android keeps a retained camera bound until `onStop`
 but admits no frames while paused; iOS stops and restarts its capture session.
+Both platforms turn a lit flashlight off during transient inactivity, including
+an Android window-focus loss without `onPause`, and show only the torch state
+native reports after return.
 
 Nothing continues automatically. Approval needs a fresh gesture after the
 cover is released. Every original monotonic deadline, including the 120-second
