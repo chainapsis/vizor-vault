@@ -63,7 +63,7 @@ private class ClaimedRecoveryFailureActivity : MainActivity() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35])
+@Config(manifest = Config.NONE, sdk = [35], shadows = [LifecycleResetTestBridge::class])
 class MainActivityWalletAdditionTest {
     private class Reply(
         private val deliveredAction: (() -> Unit)? = null,

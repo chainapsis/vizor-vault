@@ -10,6 +10,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
 /**
@@ -18,8 +20,13 @@ import org.robolectric.util.ReflectionHelpers
  * device lock still retire them. Real Activity callbacks, without JNI or a device.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35])
+@Config(manifest = Config.NONE, sdk = [35], shadows = [LifecycleResetTestBridge::class])
 class MainActivityTransientInactivityTest {
+    @org.junit.Before fun bindCurrentNativeBridgeShadow() {
+        LifecycleResetTestBridge.__staticInitializer__()
+        LifecycleResetTestBridge.resets = 0
+        assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is LifecycleResetTestBridge)
+    }
     private class Fixture {
         val id = "ab".repeat(32)
         val activity = testMainActivityController().get()
@@ -240,7 +247,6 @@ class MainActivityTransientInactivityTest {
     @Test fun transientPauseKeepsTheExtraWordEntryAndStopClosesIt() {
         val f = Fixture()
         f.set("nativeScope", null)
-        f.set("phraseStarting", true) // No unrelated generic Rust session exists in this fixture.
         val entry = ExtraWordInputOwner("cd".repeat(32), f.vault, { true }) {}
         f.work.bind(RustPrivateWork.CREDENTIAL, f.owner) { entry.close() }
         f.set("extraWordInput", entry)
@@ -254,5 +260,24 @@ class MainActivityTransientInactivityTest {
         f.lifecycle("onPause")
         f.lifecycle("onStop")
         assertFalse(entry.hasWork)
+        assertEquals("Idle cleanup uses the exact native reset once", 1, LifecycleResetTestBridge.resets)
+        assertFalse("The idle reset must not poison process custody", AndroidVaultStorageGate.process.hasCleanupFault)
+    }
+}
+
+/** Exact idle-reset reply for the no-JNI lifecycle and following addition fixtures. */
+@Implements(value = NativeBridge::class, isInAndroidSdk = false)
+class LifecycleResetTestBridge {
+    @Implementation fun call(payload: ByteArray): ByteArray {
+        check(payload.contentEquals("{\"op\":\"reset\"}".encodeToByteArray()))
+        resets++
+        return "{\"ok\":true}".encodeToByteArray()
+    }
+    companion object {
+        var resets = 0
+        @JvmStatic @Implementation fun __staticInitializer__() {
+            val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
+            ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())
+        }
     }
 }
