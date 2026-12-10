@@ -8,8 +8,7 @@ use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
     Message, NetworkId, RequestDigest, RequestId, ReviewHash, UrFragmentEncoder, UrMessageType,
-    pq_keys::PqKeysResponse, pq_transparent::PqTransparentResponse,
-    signing_round::SigningRoundResponse,
+    pq_transparent::PqTransparentResponse, signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -290,19 +289,6 @@ pub(crate) fn pq_transparent_response_geometry(
     })
 }
 
-/// Geometry of a response with public keys, under the same limits.
-pub(crate) fn pq_keys_response_geometry(
-    response: &PqKeysResponse,
-) -> Result<SigningRoundResponseGeometry, StableError> {
-    let canonical_bytes = response
-        .encode()
-        .map_err(|_| StableError::TransportLimit)?
-        .len();
-    response_geometry(canonical_bytes, &|size| {
-        UrFragmentEncoder::for_pq_keys_response(response, size)
-    })
-}
-
 fn response_geometry(
     canonical_bytes: usize,
     encoder: ResponseEncoder<'_>,
@@ -453,16 +439,6 @@ pub(crate) fn pq_transparent_response_frame(
 ) -> Result<SigningRoundQrFrame, StableError> {
     response_frame(expected, index, &|size| {
         UrFragmentEncoder::for_pq_transparent_response(response, size)
-    })
-}
-
-pub(crate) fn pq_keys_response_frame(
-    response: &PqKeysResponse,
-    expected: SigningRoundResponseGeometry,
-    index: usize,
-) -> Result<SigningRoundQrFrame, StableError> {
-    response_frame(expected, index, &|size| {
-        UrFragmentEncoder::for_pq_keys_response(response, size)
     })
 }
 
