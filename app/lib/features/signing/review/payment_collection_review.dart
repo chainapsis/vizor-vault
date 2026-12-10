@@ -307,7 +307,7 @@ class _PaymentCollectionItem extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: IntentSummaryRow(
-              label: 'Message',
+              label: ScreenCopy.memo,
               memo: true,
               value: output.pool == SpendPool.transparent
                   ? ScreenCopy.noTransparentMemo

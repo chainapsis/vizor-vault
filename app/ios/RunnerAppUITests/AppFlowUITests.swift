@@ -3503,7 +3503,7 @@ final class AppFlowUITests: XCTestCase {
       reveal(spokenAddress(output.address))
       if output.role == "owned_external_payment" { reveal("This address belongs to \(nativeCorpusAccountLabel)") }
       XCTAssertEqual(output.memoKind, "empty")
-      reveal("Message, Empty memo")
+      reveal("Memo, Empty memo")
     }
     verifyNativeCorpusGlobalFact("Network fee, \(corpusZec(review.feeZat))")
     if retained.isEmpty { reveal("Back to you\n0 ZEC") }
