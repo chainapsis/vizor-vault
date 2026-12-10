@@ -203,7 +203,7 @@ class PaymentCollectionReview extends StatelessWidget {
             if (!batch)
               ReviewFactWithWarning(
                 fact: DetailRow(
-                  label: 'Change · yours',
+                  label: 'Change (this vault)',
                   value: formatZat(change),
                 ),
                 warning: round.changeIndexUnusual

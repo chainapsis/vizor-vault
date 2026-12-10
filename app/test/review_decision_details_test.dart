@@ -127,7 +127,9 @@ void main() {
           final fact = find
               .descendant(
                 of: find.byType(PaymentDetailsScreen),
-                matching: find.text(kind == 'fee' ? 'Fee' : 'Change · yours'),
+                matching: find.text(
+                  kind == 'fee' ? 'Fee' : 'Change (this vault)',
+                ),
               )
               .first;
           await tester.ensureVisible(fact);

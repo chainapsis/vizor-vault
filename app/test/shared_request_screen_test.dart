@@ -1553,7 +1553,7 @@ void main() {
             .map((row) => row.value),
         outputs.map((output) => formatZat(output.amountZat)),
       );
-      expect(find.text('Change · yours'), findsNothing);
+      expect(find.text('Change (this vault)'), findsNothing);
       if (isShielding) {
         expect(
           tester
@@ -1968,7 +1968,10 @@ void main() {
               primaryControls: const [ScreenCopy.slideToSign],
             );
             if (!transactions) {
-              final change = find.widgetWithText(DetailRow, 'Change · yours');
+              final change = find.widgetWithText(
+                DetailRow,
+                'Change (this vault)',
+              );
               final total = find.widgetWithText(DetailRow, 'Total leaving');
               expect(tester.widget<DetailRow>(change).value, '0 TAZ');
               expect(
@@ -2273,7 +2276,7 @@ void main() {
             expectDetail('2 notes · Sapling', '0.02 TAZ');
             expectDetail('To this vault', '$amount TAZ');
             expect(
-              find.widgetWithText(DetailRow, 'Change · yours'),
+              find.widgetWithText(DetailRow, 'Change (this vault)'),
               findsNothing,
             );
             for (final output
@@ -2717,7 +2720,7 @@ void main() {
               find.descendant(of: close, matching: find.byType(IconButton)),
             )
             .getSemanticsData()
-            .tooltip,
+            .label,
         ScreenCopy.close,
       );
       final button = close;
@@ -3085,7 +3088,7 @@ void main() {
               .round,
           same((frozen! as SharedRoundReviewReady).review),
         );
-        expect(find.text('Change · yours'), findsNothing);
+        expect(find.text('Change (this vault)'), findsNothing);
         expect(service.approvals, isEmpty);
         await tester.tap(find.text('Back to review'));
         await tester.pumpAndSettle();

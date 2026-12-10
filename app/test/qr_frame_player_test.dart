@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
@@ -133,6 +134,32 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 }
 
 void main() {
+  for (final playing in [false, true]) {
+    testWidgets(
+      'named QR controls have no long-press tooltip; playing=$playing',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(_responseHost(playing: playing));
+          await tester.pumpAndSettle();
+          final label = playing ? ScreenCopy.pauseQr : ScreenCopy.playQr;
+          expect(find.bySemanticsLabel(label), findsOneWidget);
+          final pointer = await tester.startGesture(
+            tester.getCenter(_playPause),
+          );
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(Tooltip), findsNothing);
+          expect(find.bySemanticsLabel(label), findsOneWidget);
+          await pointer.cancel();
+          if (!playing) {
+            expect(find.bySemanticsLabel(ScreenCopy.nextFrame), findsOneWidget);
+          }
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
   testWidgets(
     'account control group stays fixed across digit and play changes',
     (tester) async {

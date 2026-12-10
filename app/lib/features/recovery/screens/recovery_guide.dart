@@ -62,9 +62,8 @@ class RecoveryGuide extends StatelessWidget {
           leading: VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.actionBack,
             child: IconButton(
-              tooltip: ScreenCopy.back,
               onPressed: controller.closeRecoveryGuide,
-              icon: const VaultIcon.headerBack(),
+              icon: const VaultIcon.headerBack(semanticLabel: ScreenCopy.back),
             ),
           ),
           title: const Text(ScreenCopy.recovery),

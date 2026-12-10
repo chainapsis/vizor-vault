@@ -1365,7 +1365,9 @@ class _Row extends StatelessWidget {
       scale: 1,
       onPressed: onPressed,
       builder: (context, pressed) => AnimatedContainer(
-        duration: VaultMotion.press,
+        duration: TickerMode.valuesOf(context).enabled
+            ? VaultMotion.press
+            : Duration.zero,
         curve: VaultMotion.easeOut,
         color: pressed ? c.surfaceSunken : c.surface,
         constraints: const BoxConstraints(minHeight: 60),

@@ -32,7 +32,7 @@ List<Widget> reviewOutputRows(
             ? 'To ${compactReviewAddress(output.address)}'
             : move || output.role == SpendOutputRole.ownedExternalPayment
             ? 'To this vault'
-            : 'Change · yours',
+            : 'Change (this vault)',
         value: formatZat(output.amountZat),
         below: AddressBlock(output.address),
       ),

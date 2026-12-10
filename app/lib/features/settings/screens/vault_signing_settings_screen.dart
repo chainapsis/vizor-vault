@@ -152,6 +152,7 @@ class _VaultSigningSettingsScreenState
         _saving ||
         _openingUnlockMethod ||
         policy == null ||
+        policy == _settings?.policy ||
         !widget.controller.canManageWalletSecurity) {
       return;
     }
@@ -369,7 +370,7 @@ class _VaultSigningSettingsScreenState
           VaultButton(
             identifier: VaultSemanticIds.settingsSigningSave,
             label: 'Save',
-            onPressed: settings != null && active
+            onPressed: settings != null && active && _draft != settings.policy
                 ? () => unawaited(_save())
                 : null,
           ),

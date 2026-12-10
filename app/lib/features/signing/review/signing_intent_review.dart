@@ -422,7 +422,7 @@ class SigningIntentReview extends StatelessWidget {
               ),
               ReviewFactWithWarning(
                 fact: DetailRow(
-                  label: 'Change · yours',
+                  label: 'Change (this vault)',
                   value: formatZat(change),
                 ),
                 warning: changeIndexUnusual
