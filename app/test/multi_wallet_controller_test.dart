@@ -781,16 +781,38 @@ void main() {
       await rig.app.refreshInventory();
       await rig.app.addWallet();
       rig.recovery.onLaunch = () async => RecoveryOutcome.capacityReached;
-      await restoreThroughPreparation(rig.app);
+      final lock = Completer<void>();
+      rig.vault.onLock = () => lock.future;
+      final starting = restoreThroughPreparation(rig.app);
+      await settle();
+      expect(rig.vault.walletLocks, 1);
+      expect(rig.app.stage, AppStage.walletFull);
+      expect(rig.vault.authenticatedInspections, 1);
+      expect(rig.app.hasLockedVault, isFalse);
+      lock.complete();
+      await starting;
       expect(rig.app.stage, AppStage.walletFull);
       expect(rig.app.hasLockedVault, isFalse);
+      expect(rig.vault.authenticatedInspections, 1);
       rig.vault.onEntry = () async => const VaultEntryCancelled();
       await rig.app.closeWalletFull();
       expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.vault.walletLocks, 0);
+      expect(rig.vault.walletLocks, 1);
       expect(rig.vault.authenticatedInspections, 2);
     },
   );
+
+  test('capacity refusal cannot hide failed addition cleanup', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    rig.recovery.onLaunch = () async => RecoveryOutcome.capacityReached;
+    rig.vault.onLock = () async => throw const NativeFailure('vault_storage');
+    await restoreThroughPreparation(rig.app);
+    expect(rig.vault.walletLocks, 1);
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.hasLockedVault, isFalse);
+    expect(rig.vault.authenticatedInspections, 1);
+  });
 
   test(
     'temporary inactivity retains pending entry; actual retirement does not',

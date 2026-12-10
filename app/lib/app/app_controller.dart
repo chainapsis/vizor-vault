@@ -954,6 +954,11 @@ class AppController extends ChangeNotifier {
       if (_preservesPreparationSettings) {
         _preparationSettingsVisit!.selectionRetired = true;
         _finishPreparationSettingsVisit();
+      } else if (command == PrivateOperationKind.recovery &&
+          stage == AppStage.walletFull) {
+        // Cleanup revokes the addition before its public refusal can close.
+        // Keep that result until Done; it alone may start fresh credential entry.
+        _retireWalletPresentation();
       } else {
         final owner = _privateOwner.current;
         if (owner != null) _sessionRetiredOwners.add(owner);

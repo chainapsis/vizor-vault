@@ -51,7 +51,8 @@ void main() {
           );
           expect(
             vaultControl(
-              terminal == RetirementStatus.absent
+              terminal == RetirementStatus.absent ||
+                      terminal == RetirementStatus.cancelled
                   ? VaultSemanticIds.screenRetirement
                   : VaultSemanticIds.screenHome,
             ),
