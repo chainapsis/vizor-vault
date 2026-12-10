@@ -244,7 +244,7 @@ def authorize_public_testnet_fixture(library):
         draft = library.vault_custody_restore(words, len(words))
         assert draft.status == 0
         staged = call(14, (root, document, counter, b"", bytes(draft.lease.bytes), b"",
-                           authorized["token"], b"\x022026-11" + bytes(5)))
+                           authorized["token"], b"\x022026-11"))
         assert staged["outcome"] == 7
         counter[:] = staged["counter"]
         document[:] = staged["document"]
@@ -687,7 +687,7 @@ def main():
     staged_wallet = wallet_call(14, root=wallet_root, document=wallet_document,
                                counter=wallet_counter, material=bytes(setup_draft.lease.bytes),
                                token=checked_ack["token"],
-                               kind=b"\x02" + b"2026-11" + bytes(5))
+                               kind=b"\x02" + b"2026-11")
     assert staged_wallet["outcome"] == 7 and any(staged_wallet["token"])
     assert len(staged_wallet["extra"]) == 17
     persist_wallet_reply(staged_wallet)
