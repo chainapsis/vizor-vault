@@ -1,247 +1,391 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show Tristate;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/features/scanning/widgets/qr_camera.dart';
-
-import 'support/design_capture.dart';
-
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 
+import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
+
 const _codec = StandardMethodCodec();
+final _flashlight = find.bySemanticsLabel(ScreenCopy.flashlight);
+final _window = find.byKey(const ValueKey('scan-viewport-square'));
+final _frameTap = find.byKey(const ValueKey('scan-torch-frame-tap'));
+final _hintLabel = find.byKey(const ValueKey('scan-torch-hint-label'));
+final _glow = find.byKey(const ValueKey('scan-torch-bracket-glow'));
+
+/// The production fullscreen viewfinder with a mocked native camera channel.
+final class _Scan {
+  _Scan(this.tester);
+  final WidgetTester tester;
+  final ids = <int>[];
+  final calls = <MethodCall>[];
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  Future<void> mount(Widget Function(Widget camera) presentation) async {
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      call,
+    ) async {
+      if (call.method == 'create') {
+        final id = (call.arguments as Map)['id'] as int;
+        ids.add(id);
+        messenger.setMockMethodCallHandler(
+          MethodChannel('com.keplr.vizor.vault/qr-camera/$id'),
+          (call) async {
+            calls.add(call);
+            return null;
+          },
+        );
+      }
+      return null;
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      for (final id in ids) {
+        messenger.setMockMethodCallHandler(
+          MethodChannel('com.keplr.vizor.vault/qr-camera/$id'),
+          null,
+        );
+      }
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(Brightness.dark),
+        home: presentation(QrCameraSurface(handle: 'a' * 64, onResult: (_) {})),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(ids, hasLength(1));
+  }
+
+  Future<void> state({
+    required bool available,
+    required bool enabled,
+    int? viewId,
+  }) async {
+    await messenger.handlePlatformMessage(
+      'com.keplr.vizor.vault/qr-camera/${ids.single}',
+      _codec.encodeMethodCall(
+        MethodCall('torchState', {
+          'version': 1,
+          'viewId': viewId ?? ids.single,
+          'available': available,
+          'enabled': enabled,
+        }),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+  }
+
+  List<bool> get writes => [
+    for (final call in calls)
+      if (call.method == 'setTorch') call.arguments as bool,
+  ];
+
+  Tristate get toggled =>
+      tester.getSemantics(_flashlight).flagsCollection.isToggled;
+}
+
+void _viewport(WidgetTester tester, Size size, {double textScale = 1}) =>
+    configureCaptureViewport(tester, (
+      name: 'scan-torch',
+      size: size,
+      textScale: textScale,
+      brightness: Brightness.dark,
+    ), safeArea: true);
 
 void main() {
-  setUpAll(loadCaptureFonts);
-  for (final brightness in Brightness.values) {
-    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+  setUpAll(() async {
+    await loadCaptureFonts();
+    // Real glyph metrics decide whether the label fits; the SDK Roboto stands
+    // in for SF on iOS and is the Android family itself.
+    await loadIosCaptureFonts(useSdkTestFont: true);
+    final artifacts = File(Platform.resolvedExecutable).parent.parent.parent;
+    final roboto = await File(
+      '${artifacts.path}/material_fonts/Roboto-Regular.ttf',
+    ).readAsBytes();
+    await (FontLoader(
+      'Roboto',
+    )..addFont(Future.value(ByteData.sublistView(roboto)))).load();
+  });
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final address in [false, true]) {
+      final kind = address ? 'address' : 'request';
       testWidgets(
-        '$platform ${brightness.name} exposes a native-confirmed Flashlight toggle',
+        '$kind viewfinder shows a native-confirmed flashlight hint in the frame',
         (tester) async {
-          final viewport = (
-            name: '${platform.name}-${brightness.name}',
-            size: const Size(393, 852),
-            textScale: 1.0,
-            brightness: brightness,
-          );
-          configureCaptureViewport(tester, viewport, safeArea: true);
-          final boundary = GlobalKey();
+          _viewport(tester, const Size(375, 812));
           final semantics = tester.ensureSemantics();
-          final messenger =
-              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-          final ids = <int>[];
-          final calls = <MethodCall>[];
-          final decoded = <Map<String, dynamic>>[];
-          messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
-            call,
-          ) async {
-            if (call.method == 'create') {
-              final id = (call.arguments as Map)['id'] as int;
-              ids.add(id);
-              messenger.setMockMethodCallHandler(
-                MethodChannel('com.keplr.vizor.vault/qr-camera/$id'),
-                (call) async {
-                  calls.add(call);
-                  return null;
-                },
-              );
-            }
-            return null;
-          });
-          addTearDown(() async {
-            await tester.pumpWidget(const SizedBox.shrink());
-            await tester.pump();
-            for (final id in ids) {
-              messenger.setMockMethodCallHandler(
-                MethodChannel('com.keplr.vizor.vault/qr-camera/$id'),
-                null,
-              );
-            }
-            messenger.setMockMethodCallHandler(
-              SystemChannels.platform_views,
-              null,
-            );
-          });
-          await tester.pumpWidget(
-            RepaintBoundary(
-              key: boundary,
-              child: MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: buildAppTheme(brightness),
-                home: SharedScanPresentation(
-                  camera: QrCameraSurface(
-                    handle: 'a' * 64,
-                    onResult: decoded.add,
-                  ),
-                  message: 'Receiving request',
-                  onCancel: () async {},
-                ),
-              ),
+          final scan = _Scan(tester);
+          await scan.mount(
+            (camera) => SharedScanPresentation(
+              requestViewfinder: !address,
+              addressViewfinder: address,
+              camera: camera,
+              message: ScreenCopy.scanARequest,
+              onCancel: () async {},
             ),
           );
-          await tester.pumpAndSettle();
-          expect(ids, hasLength(1));
-          expect(find.bySemanticsLabel('Flashlight'), findsNothing);
-          Future<void> state({
-            required bool available,
-            required bool enabled,
-            int? viewId,
-          }) async {
-            await messenger.handlePlatformMessage(
-              'com.keplr.vizor.vault/qr-camera/${ids.single}',
-              _codec.encodeMethodCall(
-                MethodCall('torchState', {
-                  'version': 1,
-                  'viewId': viewId ?? ids.single,
-                  'available': available,
-                  'enabled': enabled,
-                }),
-              ),
-              (_) {},
-            );
-            await tester.pump();
-          }
+          // Nothing until native state confirms an available torch.
+          expect(_flashlight, findsNothing);
+          expect(_frameTap, findsNothing);
+          await scan.state(available: true, enabled: false, viewId: 999);
+          expect(_flashlight, findsNothing);
+          await scan.state(available: false, enabled: false);
+          expect(_flashlight, findsNothing);
+          expect(find.text(ScreenCopy.scanFlashlightHint), findsNothing);
 
-          await state(available: true, enabled: false, viewId: ids.single + 1);
-          expect(find.bySemanticsLabel('Flashlight'), findsNothing);
-          await state(available: true, enabled: false);
+          await scan.state(available: true, enabled: false);
+          await tester.pumpAndSettle();
+          expect(_flashlight.hitTestable(), findsOneWidget);
           expect(
-            find.bySemanticsLabel('Flashlight').hitTestable(),
+            find.text(ScreenCopy.scanFlashlightHint).hitTestable(),
             findsOneWidget,
           );
+          expect(scan.toggled, Tristate.isFalse);
+          final node = tester.getSemantics(_flashlight);
+          expect(node.flagsCollection.isButton, isTrue);
+          expect(node.identifier, VaultSemanticIds.scanFlashlight);
+          // The frame-wide tap layer adds no second accessible control.
           expect(
-            tester.getSize(find.bySemanticsLabel('Flashlight')),
-            const Size(48, 48),
+            find.semantics.byPredicate(
+              (node) => node.label == ScreenCopy.flashlight,
+            ),
+            findsOneWidget,
           );
+
+          // The row sits centered at the frame's inside bottom, clear of the
+          // title and above the bottom brackets.
+          final window = tester.getRect(_window);
+          final row = tester.getRect(_flashlight);
+          final title = tester.getRect(
+            find.text(
+              address
+                  ? ScreenCopy.scanReceiveAddressInVizor
+                  : ScreenCopy.scanARequest,
+            ),
+          );
+          expect(row.height, greaterThanOrEqualTo(48));
+          expect(row.center.dx, closeTo(window.center.dx, .5));
+          expect(row.bottom, closeTo(window.bottom - 12, .5));
+          expect(row.top, greaterThan(title.bottom));
+          expect(window.contains(row.topLeft), isTrue);
+          expect(tester.getRect(_frameTap), window);
+
+          // Tapping the hint asks native; only the native state selects it.
+          await tester.tap(_flashlight);
+          await tester.pump();
+          expect(scan.writes, [true]);
+          expect(scan.toggled, Tristate.isFalse);
+          expect(
+            _glow,
+            isNot(paints..path(color: Colors.white.withValues(alpha: .3))),
+          );
+          await scan.state(available: true, enabled: true);
+          await tester.pumpAndSettle();
+          expect(scan.toggled, Tristate.isTrue);
+          expect(find.text(ScreenCopy.scanFlashlightHint), findsNothing);
+          expect(
+            find.text(ScreenCopy.scanFlashlightHintOn).hitTestable(),
+            findsOneWidget,
+          );
+          // Lit: a dark glyph on a solid white circle, and glowing brackets.
           final glyph = find.byWidgetPredicate(
             (widget) =>
-                widget is VaultIcon && widget.glyph == VaultGlyph.flashlight,
+                widget is VaultIcon &&
+                widget.glyph == VaultGlyph.flashlight &&
+                widget.color == Colors.black,
           );
-          expect(tester.getSize(glyph), const Size.square(30));
+          expect(glyph, findsOneWidget);
           expect(
-            find.descendant(of: glyph, matching: find.byType(CustomPaint)),
-            paints..path(color: Colors.white),
+            find.ancestor(of: glyph, matching: find.byType(DecoratedBox)),
+            findsWidgets,
           );
           expect(
-            tester
-                .getSemantics(find.bySemanticsLabel('Flashlight'))
-                .flagsCollection
-                .isToggled,
-            Tristate.isFalse,
+            _glow,
+            paints..path(color: Colors.white.withValues(alpha: .3)),
           );
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: 'flashlight-off',
-            viewport: viewport,
-            primaryControls: ['Flashlight', 'Cancel scan'],
-            evidence: {
-              'nativeTorchMetadataFixture': true,
-              'physicalLedVerified': false,
-            },
-          );
-          await tester.tap(find.bySemanticsLabel('Flashlight'));
+
+          // A tap anywhere else in the frame toggles too, including the title.
+          await tester.tapAt(window.topLeft + const Offset(24, 24));
           await tester.pump();
-          expect(
-            calls.where((c) => c.method == 'setTorch').single.arguments,
-            true,
-          );
-          // An ACK alone must not optimistically select the control.
-          expect(
-            tester
-                .getSemantics(find.bySemanticsLabel('Flashlight'))
-                .flagsCollection
-                .isToggled,
-            Tristate.isFalse,
-          );
-          await state(available: true, enabled: true);
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: 'flashlight-on',
-            viewport: viewport,
-            primaryControls: ['Flashlight', 'Cancel scan'],
-            evidence: {
-              'nativeTorchMetadataFixture': true,
-              'physicalLedVerified': false,
-            },
-          );
-          expect(
-            tester
-                .getSemantics(find.bySemanticsLabel('Flashlight'))
-                .flagsCollection
-                .isToggled,
-            Tristate.isTrue,
-          );
-          // A focus-only interval (Android notification shade) hides the
-          // toggle. Android restores the lit torch's control on return
-          // without a new native message; iOS waits for its native republish.
-          tester.binding.handleAppLifecycleStateChanged(
-            AppLifecycleState.inactive,
-          );
+          await tester.tapAt(title.center);
           await tester.pump();
-          expect(find.bySemanticsLabel('Flashlight'), findsNothing);
-          tester.binding.handleAppLifecycleStateChanged(
-            AppLifecycleState.resumed,
-          );
-          await tester.pump();
-          if (platform == TargetPlatform.android) {
-            expect(
-              tester
-                  .getSemantics(
-                    find.bySemanticsLabel('Flashlight').hitTestable(),
-                  )
-                  .flagsCollection
-                  .isToggled,
-              Tristate.isTrue,
-            );
-          } else {
-            expect(find.bySemanticsLabel('Flashlight'), findsNothing);
-            await state(available: true, enabled: true);
-          }
-          await tester.tap(find.bySemanticsLabel('Flashlight'));
-          await tester.pump();
+          expect(scan.writes, [true, false, false]);
+          await scan.state(available: true, enabled: false);
+          await tester.pumpAndSettle();
+          expect(scan.toggled, Tristate.isFalse);
           expect(
-            calls.where((c) => c.method == 'setTorch').last.arguments,
-            false,
-          );
-          tester.binding.handleAppLifecycleStateChanged(
-            AppLifecycleState.inactive,
-          );
-          await tester.pump();
-          expect(find.bySemanticsLabel('Flashlight'), findsNothing);
-          tester.binding.handleAppLifecycleStateChanged(
-            AppLifecycleState.resumed,
-          );
-          await state(available: true, enabled: false);
-          expect(
-            find.bySemanticsLabel('Flashlight').hitTestable(),
+            find.text(ScreenCopy.scanFlashlightHint).hitTestable(),
             findsOneWidget,
           );
-          await state(available: false, enabled: false);
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: 'flashlight-unavailable',
-            viewport: viewport,
-            primaryControls: ['Cancel scan'],
-            evidence: {
-              'nativeTorchMetadataFixture': true,
-              'physicalLedVerified': false,
-            },
-          );
-          expect(find.bySemanticsLabel('Flashlight'), findsNothing);
-          expect(decoded, isEmpty);
-          expect(ids, hasLength(1));
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump();
-          expect(calls.where((c) => c.method == 'stop'), hasLength(1));
+
+          // Native loss of the torch removes both entry points.
+          await scan.state(available: false, enabled: false);
+          expect(_flashlight, findsNothing);
+          expect(_frameTap, findsNothing);
           semantics.dispose();
         },
         variant: TargetPlatformVariant({platform}),
       );
     }
   }
+
+  testWidgets('a busy write or a verifying scan does not toggle again', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(375, 812));
+    final semantics = tester.ensureSemantics();
+    final scan = _Scan(tester);
+    var verifying = false;
+    late StateSetter rebuild;
+    await scan.mount(
+      (camera) => StatefulBuilder(
+        builder: (context, setState) {
+          rebuild = setState;
+          return SharedScanPresentation(
+            requestViewfinder: true,
+            camera: camera,
+            message: ScreenCopy.scanARequest,
+            verifying: verifying,
+            progress: verifying ? 1 : null,
+            onCancel: () async {},
+          );
+        },
+      ),
+    );
+    await scan.state(available: true, enabled: false);
+    final release = Completer<void>();
+    scan.messenger.setMockMethodCallHandler(
+      MethodChannel('com.keplr.vizor.vault/qr-camera/${scan.ids.single}'),
+      (call) async {
+        scan.calls.add(call);
+        if (call.method == 'setTorch') await release.future;
+        return null;
+      },
+    );
+    await tester.tap(_flashlight);
+    await tester.pump();
+    expect(
+      tester.getSemantics(_flashlight).flagsCollection.isEnabled,
+      Tristate.isFalse,
+    );
+    await tester.tap(_frameTap);
+    await tester.pump();
+    expect(scan.writes, [true]);
+    release.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(
+      tester.getSemantics(_flashlight).flagsCollection.isEnabled,
+      Tristate.isTrue,
+    );
+
+    rebuild(() => verifying = true);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(_flashlight).flagsCollection.isEnabled,
+      Tristate.isFalse,
+    );
+    await tester.tap(_frameTap, warnIfMissed: false);
+    await tester.pump();
+    expect(scan.writes, [true]);
+    semantics.dispose();
+  });
+
+  testWidgets('receiving parts keeps only the centered glyph', (tester) async {
+    _viewport(tester, const Size(375, 812));
+    final semantics = tester.ensureSemantics();
+    final scan = _Scan(tester);
+    await scan.mount(
+      (camera) => SharedScanPresentation(
+        requestViewfinder: true,
+        camera: camera,
+        message: 'Receiving request',
+        contextLabel: 'Request 2 of 3',
+        progress: 4 / 9,
+        fragmentCounts: (received: 4, expected: 9),
+        onCancel: () async {},
+      ),
+    );
+    await scan.state(available: true, enabled: true);
+    await tester.pumpAndSettle();
+    expect(_hintLabel, findsNothing);
+    expect(find.text(ScreenCopy.scanFlashlightHintOn), findsNothing);
+    expect(_flashlight.hitTestable(), findsOneWidget);
+    expect(scan.toggled, Tristate.isTrue);
+    final window = tester.getRect(_window);
+    expect(
+      tester.getRect(_flashlight).center.dx,
+      closeTo(window.center.dx, .5),
+    );
+    expect(tester.getSize(_flashlight), const Size.square(48));
+    // The lit torch can still be turned off while parts arrive.
+    await tester.tap(_flashlight);
+    await tester.pump();
+    expect(scan.writes, [false]);
+    semantics.dispose();
+  });
+
+  testWidgets('large text falls back to the glyph clear of the title', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(320, 568), textScale: 2);
+    final semantics = tester.ensureSemantics();
+    final scan = _Scan(tester);
+    await scan.mount(
+      (camera) => SharedScanPresentation(
+        requestViewfinder: true,
+        camera: camera,
+        message: ScreenCopy.scanARequest,
+        onCancel: () async {},
+      ),
+    );
+    await scan.state(available: true, enabled: false);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(_hintLabel, findsNothing);
+    expect(_flashlight.hitTestable(), findsOneWidget);
+    final window = tester.getRect(_window);
+    expect(
+      window.contains(
+        tester.getRect(_flashlight).bottomCenter - const Offset(0, 1),
+      ),
+      isTrue,
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('the card layout has no flashlight entry point', (tester) async {
+    _viewport(tester, const Size(375, 812));
+    final semantics = tester.ensureSemantics();
+    final scan = _Scan(tester);
+    await scan.mount(
+      (camera) => SharedScanPresentation(
+        camera: camera,
+        message: 'Receiving request',
+        onCancel: () async {},
+      ),
+    );
+    await scan.state(available: true, enabled: false);
+    await tester.pumpAndSettle();
+    expect(_flashlight, findsNothing);
+    expect(_frameTap, findsNothing);
+    expect(vaultControl(VaultSemanticIds.requestCancel), findsOneWidget);
+    semantics.dispose();
+  });
 }
