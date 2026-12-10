@@ -123,8 +123,10 @@ class MainActivityQuizHandoffTest {
             return checkNotNull(response)
         }
         fun releaseCover() {
-            assertEquals(AppPrivacyReadyStatus.RELEASED,
-                (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
+            val reply = MainActivity::class.java.getDeclaredMethod("readyAppPrivacy", Any::class.java,
+                AppPrivacyTuple::class.java).apply { isAccessible = true }.invoke(activity, engine, checkNotNull(tuple))
+            assertEquals(AppPrivacyReadyStatus.RELEASED, (reply as CredentialOperationReply.Privacy).status)
+            assertFalse("Released reply must follow actual cover removal", privacy.held)
         }
         fun consumeFreshWords(): Map<*, *> {
             val fresh = checkNotNull(display())
@@ -254,6 +256,40 @@ class MainActivityQuizHandoffTest {
             assertTrue(f.terminal.isEmpty())
             f.releaseCover()
             assertEquals("words", f.consumeFreshWords()["status"])
+        }
+    }
+
+    @Test fun resumedWordsReadBeforeReadyReproducesCoverHeldRejection() {
+        checkCoverHeldResume(quiz = false)
+    }
+
+    @Test fun resumedQuizReadBeforeReadyReproducesCoverHeldRejection() {
+        checkCoverHeldResume(quiz = true)
+    }
+
+    private fun checkCoverHeldResume(quiz: Boolean) {
+        for (readBeforeReady in listOf(true, false)) Fixture().use { f ->
+            if (quiz) {
+                f.releaseWords(); f.begin()
+                assertEquals("choices", f.wire("wordDisplay.setup.advance", f.request())["status"])
+            }
+            f.focus(false); f.focus(true)
+            assertEquals(if (quiz) "quizReady" else "wordsReady", f.resumeDisplay()["phase"])
+            assertTrue(f.privacy.held)
+            val reads = f.native.wordReads
+            val challenges = f.native.challenges
+            if (!readBeforeReady) f.releaseCover()
+            val read = if (quiz) f.wire("wordDisplay.setup.advance", f.request()) else f.consumeFreshWords()
+            if (readBeforeReady) {
+                assertEquals("inactive", read["code"])
+                assertNull(read[if (quiz) "choices" else "words"])
+                assertEquals(reads, f.native.wordReads)
+                assertEquals(challenges, f.native.challenges)
+            } else {
+                assertEquals(if (quiz) "choices" else "words", read["status"])
+                assertNull(f.cancellation)
+                assertTrue(f.terminal.isEmpty())
+            }
         }
     }
 

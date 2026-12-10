@@ -2663,7 +2663,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if reason == "suspended", protectedDataAvailable, accountDisplayIsSafe,
        let flow = setupFlow, !flow.isTerminal {
       flow.suspendDisplay()
-      recoveryPresenter?.suspendDisplay()
+      if flow.displaySuspended { recoveryPresenter?.suspendDisplay() }
       if wordDisplayBorrow?.request.setup == true { wordDisplayBorrow?.end("suspended") }
       else { wordDisplayBorrow?.end("interrupted") }
       return
