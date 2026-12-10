@@ -625,35 +625,24 @@ fn the_repair_interval_is_a_seventh_of_the_cycle_and_at_least_two() {
     assert_eq!(vault_protocol::repair_tail_len(1024, 256), 0);
 }
 
-#[test]
-fn the_repair_tail_balances_low_degree_repair_frames_between_primary_frames() {
-    let response = response();
-    let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
+/// Checks a repair tail against the rule, from the pieces that the receiver derives: every
+/// interval-th frame the next primary frame, and between them the remaining 3-to-5-piece frame
+/// with the smallest coverage per piece (the first on a tie), then the others in order.
+/// Returns the pool size.
+fn assert_balanced_tail(encoder: &UrFragmentEncoder, budget: usize) -> usize {
     let count = encoder.fragment_count();
     let interval = vault_protocol::repair_interval(count);
-    // The budget that a display of one signature leaves: 256 unique fragments, less the
-    // primary cycle and the coarser cycles of 40 and 79 frames.
-    let budget = 256 - count - 40 - 79;
     let tail = encoder.repair_tail(budget).unwrap();
     assert_eq!(tail.len(), vault_protocol::repair_tail_len(count, budget));
     assert_eq!(tail, encoder.repair_tail(budget).unwrap());
-    // Every sequence number after the cycle, at most.
-    let all = encoder.repair_tail(usize::MAX).unwrap();
-    assert_eq!(all.len(), 2 * 1010);
-    let mut repairs: Vec<u32> = all
-        .iter()
-        .copied()
-        .filter(|s| *s as usize > count)
-        .collect();
-    repairs.sort_unstable();
-    assert_eq!(repairs, (count as u32 + 1..=1024).collect::<Vec<_>>());
 
     let pieces = |sequence: u32| mixed_pieces(&encoder.fragment_with_sequence(sequence).unwrap());
-    let mut pool: Vec<(u32, Vec<usize>)> = (count as u32 + 1..=vault_protocol::MAX_SEQUENCE_NUMBER)
+    let (mut pool, rest): (Vec<_>, Vec<_>) = (count as u32 + 1
+        ..=vault_protocol::MAX_SEQUENCE_NUMBER)
         .map(|sequence| (sequence, pieces(sequence)))
-        .filter(|(_, pieces)| (3..=5).contains(&pieces.len()))
-        .collect();
-    assert!(pool.len() > budget);
+        .partition(|(_, pieces)| (3..=5).contains(&pieces.len()));
+    let pool_size = pool.len();
+    let mut rest = rest.into_iter().map(|(sequence, _)| sequence);
     let mut mixed = vec![0_usize; count];
     let mut repairs = Vec::new();
     for (position, sequence) in tail.iter().enumerate() {
@@ -662,29 +651,60 @@ fn the_repair_tail_balances_low_degree_repair_frames_between_primary_frames() {
             assert_eq!(*sequence as usize, position / interval % count + 1);
             continue;
         }
-        // The pool frame with the smallest coverage per mixed piece, the first on a tie.
-        let score = |pieces: &[usize]| {
-            pieces.iter().map(|piece| mixed[*piece]).sum::<usize>() as f64 / pieces.len() as f64
+        let expected = if pool.is_empty() {
+            rest.next().unwrap()
+        } else {
+            let score = |pieces: &[usize]| {
+                pieces.iter().map(|piece| mixed[*piece]).sum::<usize>() as f64 / pieces.len() as f64
+            };
+            let best = pool
+                .iter()
+                .map(|(_, pieces)| score(pieces))
+                .fold(f64::INFINITY, f64::min);
+            let chosen = pool
+                .iter()
+                .position(|(_, pieces)| score(pieces) == best)
+                .unwrap();
+            let (expected, chosen_pieces) = pool.remove(chosen);
+            for piece in chosen_pieces {
+                mixed[piece] += 1;
+            }
+            expected
         };
-        let best = pool
-            .iter()
-            .map(|(_, pieces)| score(pieces))
-            .fold(f64::INFINITY, f64::min);
-        let chosen = pool
-            .iter()
-            .position(|(_, pieces)| score(pieces) == best)
-            .unwrap();
-        let (expected, chosen_pieces) = pool.remove(chosen);
         assert_eq!(*sequence, expected, "position {position}");
-        for piece in chosen_pieces {
-            mixed[piece] += 1;
-        }
         repairs.push(*sequence);
     }
-    assert_eq!(repairs.len(), budget);
+    let shown = repairs.len();
+    assert!(shown <= budget);
     repairs.sort_unstable();
     repairs.dedup();
-    assert_eq!(repairs.len(), budget);
+    assert_eq!(repairs.len(), shown);
     // The schedule spreads coverage: every primary frame is mixed into a repair frame.
     assert!(mixed.iter().all(|times| *times > 0));
+    pool_size
+}
+
+#[test]
+fn the_repair_tail_balances_low_degree_repair_frames_between_primary_frames() {
+    let response = response();
+    // One signature as displayed: 14 frames, one primary frame in every two, and the budget
+    // that 256 unique fragments leave beside the cycles of 14, 40 and 79 frames.
+    let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
+    assert_eq!(encoder.fragment_count(), 14);
+    let budget = 256 - 14 - 40 - 79;
+    assert!(assert_balanced_tail(&encoder, budget) > budget);
+
+    // Twenty frames, one primary frame in every three; then with every sequence number
+    // after the cycle, so that the low-degree pool runs out and the rest follow in order.
+    let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 400).unwrap();
+    assert_eq!(encoder.fragment_count(), 20);
+    assert_eq!(vault_protocol::repair_interval(20), 3);
+    assert_balanced_tail(&encoder, 256 - 20);
+    let pool = assert_balanced_tail(&encoder, usize::MAX);
+    assert!(pool < 1024 - 20);
+    let all = encoder.repair_tail(usize::MAX).unwrap();
+    assert_eq!(all.len(), (1024 - 20) / 2 * 3);
+    let mut repairs: Vec<u32> = all.iter().copied().filter(|s| *s > 20).collect();
+    repairs.sort_unstable();
+    assert_eq!(repairs, (21..=1024).collect::<Vec<_>>());
 }
