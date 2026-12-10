@@ -3798,7 +3798,14 @@ class AppController extends ChangeNotifier {
 
   /// Quantum-Safe signing works only on Testnet and only while it is on.
   bool get quantumSafeReceiveAvailable =>
-      _showReceiveAddress &&
+      _showReceiveAddress && _quantumSafeAvailable;
+
+  /// Connect Vizor Wallet offers the account QR with Quantum storage keys
+  /// beside the shielded-only one, under the same conditions.
+  bool get accountQuantumStorageAvailable =>
+      !_showReceiveAddress && _quantumSafeAvailable;
+
+  bool get _quantumSafeAvailable =>
       kSignerNetwork == 'testnet' &&
       pqTransparentSigning.available &&
       pqTransparentSigning.enabled;
@@ -3834,9 +3841,7 @@ class AppController extends ChangeNotifier {
     _showReceiveAddress = receiveAddress;
     _receiveAddressOpening = receiveAddress;
     _receiveQuantumSafe = false;
-    if (receiveAddress && kSignerNetwork == 'testnet') {
-      unawaited(pqTransparentSigning.load());
-    }
+    if (kSignerNetwork == 'testnet') unawaited(pqTransparentSigning.load());
     accountAcknowledged = false;
     accountMessage = null;
     _dispatch(AppEvent.openAccount);
@@ -4313,11 +4318,14 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> revealAccount() async {
+  /// Shows the account QR, or My address. [quantumStorage] asks for the account
+  /// QR with Quantum storage keys, which only Connect Vizor Wallet offers.
+  Future<void> revealAccount({bool quantumStorage = false}) async {
     if (busy ||
         accountBiometricPolicyChanged ||
         !hasLockedVault ||
         !hasViewingContext ||
+        (quantumStorage && !accountQuantumStorageAvailable) ||
         (!accountAcknowledged && !_showReceiveAddress) ||
         (_showReceiveAddress && homeConnectionBlocked) ||
         stage != AppStage.accountReveal ||
@@ -4343,6 +4351,12 @@ class AppController extends ChangeNotifier {
       final account = _account;
       final quantumSafe = _showReceiveAddress && _receiveQuantumSafe;
       final result = await NativeOutcome.capture(() {
+        if (quantumStorage) {
+          if (account is QuantumStorageAccountClient) {
+            return account.revealQuantumSafeAccount(id);
+          }
+          throw const NativeFailure('account_unavailable');
+        }
         if (!_showReceiveAddress) return account.reveal(id);
         if (quantumSafe) {
           if (account is QuantumSafeAddressAccountClient) {
@@ -4358,6 +4372,7 @@ class AppController extends ChangeNotifier {
       final display = result.valueOrThrow;
       if (_showReceiveAddress != (display.receiveAddress != null) ||
           display.quantumSafe != quantumSafe ||
+          display.carriesQuantumStorage != quantumStorage ||
           quantumSafe != (_showReceiveAddress && _receiveQuantumSafe)) {
         display.close();
         throw const NativeFailure('invalid_account_display');

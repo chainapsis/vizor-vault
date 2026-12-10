@@ -20,6 +20,8 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/design/widgets/note.dart';
+import '../../../core/design/widgets/pool_badge.dart';
+import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/review_parts.dart' show DetailRow;
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
@@ -181,6 +183,10 @@ class _AccountScreenState extends State<AccountScreen> {
                           child: _AccountQrTimeLeft(controller: controller),
                         ),
                       SizedBox(height: timed && !roomy ? 4 : 8),
+                      if (display.carriesQuantumStorage) ...[
+                        const _CarriesPools(),
+                        SizedBox(height: roomy ? 12 : 8),
+                      ],
                       GroupCard(
                         key: const ValueKey('account-share-metadata'),
                         dividerIndent: 18,
@@ -371,4 +377,58 @@ class _AccountQrTimeLeftState extends State<_AccountQrTimeLeft>
   @override
   Widget build(BuildContext context) =>
       QrTimeLeftPill(remaining: widget.controller.accountDisplayRemaining);
+}
+
+/// What this account QR hands to Vizor Wallet, as the pools it carries. Shown
+/// only when the QR carries Quantum storage keys.
+class _CarriesPools extends StatelessWidget {
+  const _CarriesPools();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    Widget pill(Widget icon, String label) => Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          icon,
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: context.type.footnote.copyWith(
+              color: c.ink,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        pill(
+          const PoolIcon(shielded: true, size: 16),
+          ScreenCopy.carriesShielded,
+        ),
+        pill(
+          ExcludeSemantics(
+            child: VaultIcon(
+              VaultGlyph.poolQuantumSafe,
+              size: 16,
+              color: c.ink,
+            ),
+          ),
+          ScreenCopy.carriesQuantumStorage,
+        ),
+      ],
+    );
+  }
 }

@@ -25,6 +25,12 @@ abstract final class ScreenCopy {
   static const showQuantumSafeAddress = 'Show Quantum-Safe address';
   static String receiveWalletExplanation(String wallet) =>
       'Every address shown here goes to $wallet.';
+  static const quantumStoragePublic =
+      'Quantum storage payments are public on chain.';
+  static const showQrWithQuantumStorage = 'Show QR with Quantum storage';
+  static const shieldedOnlyInstead = 'Shielded only instead';
+  static const carriesShielded = 'Shielded';
+  static const carriesQuantumStorage = 'Quantum storage';
   static const welcomeToVault = 'Welcome to the Vizor Vault';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';

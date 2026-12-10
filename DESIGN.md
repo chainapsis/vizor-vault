@@ -571,6 +571,13 @@ in a row one thumb slides under them over 160 ms. Switching views moves the
 plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
 curve: the view being left steps back 6% and half fades, drawn without its
 address, as the chosen one comes forward. Reduce Motion switches at once.
+Under the same two conditions, Connect Vizor Wallet's primary action becomes
+**Show QR with Quantum storage**, with one footnote above it that Quantum
+storage payments are public on chain and a **Shielded only instead** details
+link below it for the account QR without keys; otherwise the page is unchanged.
+Each asks for the vault's credential as the account QR does. An account QR
+whose native display reports Quantum storage keys shows Shielded and Quantum
+storage pills above its details; one without keys shows none.
 
 After native unlock succeeds, retain the cleared input presentation for at most
 15 seconds while adopting destination data. Expiry uses the existing failure
