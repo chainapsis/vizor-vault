@@ -314,6 +314,22 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.settled, 1)
   }
 
+  func testParentCancellationNotifiesPeerBeforeSynchronousPurposeSettlement() throws {
+    let h = OperationHarness()
+    try h.start()
+    h.prompt.interrupt(.cancelled)
+    XCTAssertEqual(h.events, ["revoked", "cancel"],
+      "The peer must learn to join before the parent can synchronously settle")
+    XCTAssertNil(h.owner.operationID)
+    guard h.cancellationReasons.count == 1 else {
+      XCTFail("The exact parent must receive one cancellation"); return
+    }
+    XCTAssertNil(h.cancellationReasons[0])
+    try h.call("revoke", ["version": 1, "operation": h.id])
+    XCTAssertEqual((h.replies.last?["result"] as? [String: Any])?["outcome"] as? String, "cancelled")
+    XCTAssertEqual(h.settled, 1)
+  }
+
   func testDeliberateParentCancellationPreservesCauseAndStillAllowsExactLifecycleNotification() throws {
     let h = OperationHarness()
     h.completeCancellation = false
@@ -761,6 +777,7 @@ private final class OperationHarness {
   var comparisons = 0
   var cancellations = 0
   var cancellationReasons: [String?] = []
+  var events: [String] = []
   var settled = 0
   var lastMethod: IOSWalletCredentialMethod?
   var revocations: [String] = []
@@ -768,13 +785,16 @@ private final class OperationHarness {
   var prompt: IOSCredentialPrompt!
   lazy var owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { [unowned self] in safe },
     selectedSession: { "0200000000000000" }, now: { [unowned self] in clock },
-    sendRevoked: { [unowned self] _, reason in revocations.append(reason) })
+    sendRevoked: { [unowned self] _, reason in
+      events.append("revoked"); revocations.append(reason)
+    })
 
   func start(purpose: IOSWalletPINPurpose = .unlock, method: IOSWalletCredentialMethod = .pin,
              feedback: IOSWalletPINFeedback = .none, allowsMethodSelection: Bool = false) throws {
     XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { [unowned self] _, reason in
       cancellations += 1
       cancellationReasons.append(reason)
+      events.append("cancel")
       if completeCancellation { owner.complete(id: id, value: FlutterError(code: "vault_cancelled", message: nil, details: nil)) }
       return false
     }, reply: { [unowned self] value in if let value = value as? [String: Any] { replies.append(value) } }))
