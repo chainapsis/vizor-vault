@@ -935,8 +935,8 @@ or a failed match does not. Keep the original deadline and exact selected-vault
 owner through fallback and cleanup, and update the switch only after native
 readback. Other actions, including changing **Ask before signing** directly,
 retain their fresh-credential requirements.
-Keep interactive content centered at a readable width on iPad and scroll it
-when the keyboard or a narrow window reduces space.
+Keep interactive content centered at a readable width on Android tablets and
+scroll it when the keyboard or a narrow window reduces space.
 Show Delete when there is a digit to remove, keep all six dots while a
 submission is checked, and dim the keys while entry is disabled. Give
 headings, status copy and dots room above the keys at large text. Use danger
