@@ -1052,7 +1052,10 @@ class AppController extends ChangeNotifier {
       _privateOwner.settle(lease, outcome);
       _operationPresentations.remove(lease)?.complete();
       _discardClosedSessionRequestNotice();
-      if (_active && stage == AppStage.loading && _pendingInventory != null) {
+      // An OS sheet can return before its shell operation settles.
+      if (_active &&
+          (stage == AppStage.loading || stage == AppStage.shell) &&
+          _pendingInventory != null) {
         scheduleMicrotask(() => unawaited(_drainInventory()));
       }
     }
