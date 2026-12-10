@@ -5975,13 +5975,17 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
+    // This fixture creates custody outside the bridge. Observe its current
+    // session before the messenger echoes context on the first wallet-data call.
+    XCTAssertFalse(bridgeCall(messenger, "readScreenLockAdvice", ["version": 1]) is FlutterError)
     var covers = 0
     let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
       object: nil, queue: .main) { _ in covers += 1 }
     defer { NotificationCenter.default.removeObserver(observer) }
     for unsafeCancel in [false, true] {
       let arguments: [String: Any] = ["version": 1, "id": String(repeating: unsafeCancel ? "ef" : "cd", count: 32)]
-      XCTAssertNotNil((bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])?["handle"])
+      let started = bridgeCall(messenger, "startVaultAddressScan", arguments)
+      XCTAssertNotNil((started as? [String: Any])?["handle"], "Scan admission: \((started as? FlutterError)?.code ?? "success")")
       if unsafeCancel { onMain { safe = false } }
       XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
       XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")
