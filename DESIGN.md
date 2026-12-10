@@ -174,6 +174,8 @@ The spacing scale follows an 8-point grid with a 4-point half step and 24-point
 page insets. Measurements use logical points or density-independent units.
 Keep content inside system safe areas. The shared step scaffold centres the
 heading and places its action in a 52-point top bar with a leading control.
+A page may put one secondary action at the end of that bar as a round icon
+button matching Close, with the action's name as its accessible label.
 Setup progress occupies the centre of that bar when present. Without progress,
 a hero or a custom body, place the title there in 17/22 semibold system type
 and omit the duplicate body title. Allow the bar to grow for large text so
@@ -483,10 +485,12 @@ radius and a 3-point stroke.
   retains the slot without playback controls. Other multipart displays retain
   their visible part and playback controls. Preserve applicable receipt and
   time controls.
-- **My address QR.** Keep the existing order and actions. Size the plate from
-  the room left after the actual address/owner content, capped at 240pt. Retain
-  the 200pt compact limit on narrow or larger-text layouts, the four-module
-  quiet zone, and at least 24pt between Rotate address and Check an address.
+- **My address QR.** Check an address is the round action at the end of the
+  top bar; the dock holds Done. Size the plate from the room left after the
+  actual address/owner content and the Rotate row, capped at 312pt; the
+  Quantum-Safe view keeps the Rotate row's space so both views share one
+  plate size. Retain the 200pt compact limit on narrow or larger-text layouts
+  and the four-module quiet zone.
 
 ### Motion
 
@@ -552,10 +556,17 @@ waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
 While Quantum-Safe signing is on and the vault is on Testnet, My address shows a
 Shielded | Quantum-Safe switch above the plate. Quantum-Safe closes the shielded
-display, asks for the vault's credential every time, and shows the Testnet
-address of post-quantum key 0 with the linked-payments caution and no rotation.
-A cancelled credential keeps My address open with a button to ask again. The
-two choices stack when either label cannot fit on one line.
+display and covers the plate with a seal: a dark plate whose fixed hexagon is
+lit from behind by slowly moving light. Choosing the view asks for nothing.
+Tapping the seal asks for the vault's credential, every time the view is
+shown, and a cancelled credential leaves the seal. Once the native display is
+adopted, the light brightens, the hexagon turns 60 degrees and settles, and
+the plate breaks from the centre outward into squares that drift away over
+1.6 s, uncovering the Testnet address of post-quantum key 0; the address text
+then fades in. The QR and address never move. Reduce Motion holds the light
+still and replaces the opening with a 100 ms fade. The owner row reads
+"{wallet} · transparent" beside the Quantum-Safe pool sign, and the view has
+no rotation. The two choices stack when either label cannot fit on one line.
 
 After native unlock succeeds, retain the cleared input presentation for at most
 15 seconds while adopting destination data. Expiry uses the existing failure

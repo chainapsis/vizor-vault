@@ -3788,7 +3788,8 @@ class AppController extends ChangeNotifier {
   }
 
   /// Switches My address between the shielded and Quantum-Safe addresses. Only
-  /// one private display may exist, so the current one closes first.
+  /// one private display may exist, so the current one closes first. The
+  /// Quantum-Safe address waits under its seal until the user asks for it.
   Future<void> selectReceiveAddress({required bool quantumSafe}) async {
     if (!_showReceiveAddress ||
         _receiveQuantumSafe == quantumSafe ||
@@ -3801,7 +3802,7 @@ class AppController extends ChangeNotifier {
     _receiveQuantumSafe = quantumSafe;
     notifyListeners();
     if (accountDisplay != null) await closeAccountReveal(returnHome: false);
-    if (_state.stamp == route) await revealAccount();
+    if (_state.stamp == route && !quantumSafe) await revealAccount();
   }
 
   Future<void> rotateReceiveAddress() async {

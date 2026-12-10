@@ -22,16 +22,13 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
 import '../../../core/design/widgets/vault_icon.dart';
-import '../../../core/design/widgets/vault_components.dart'
-    show VaultCautionCard;
-import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../widgets/quantum_safe_seal.dart';
 
 class ReceiveAddressScreen extends StatefulWidget {
   const ReceiveAddressScreen({
@@ -51,13 +48,15 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   static final _platformPresentation = PlatformQrPresentationClient();
   // Preserve the existing 16/40pt scroll padding and the 8pt + 48pt Rotate
   // row. At larger text the plate retains its existing compact 200pt limit.
-  // The Quantum-Safe switch adds its 48pt row and 20pt gap. That view has no
-  // Rotate row; its caution is measured with the address details.
+  // The Quantum-Safe switch adds its 48pt row and 20pt gap. The Quantum-Safe
+  // view has no Rotate row but keeps its space, so both views share one plate
+  // size and switching does not move the address.
   double get _nonAddressBodyHeight =>
       16.0 +
       40 +
       (controller.quantumSafeReceiveAvailable ? 48 + 20 : 0) +
-      (controller.receiveQuantumSafe ? 0 : 8 + 48);
+      8 +
+      48;
   AppController get controller => widget.controller;
   int _turns = 0;
   final _bodyKey = GlobalKey();
@@ -66,6 +65,8 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   double? _concealedTextHeight;
   bool _rotating = false;
   String? _availableDisplayId;
+  // The Quantum-Safe display whose seal has finished opening.
+  String? _openedDisplayId;
 
   @override
   void didUpdateWidget(covariant ReceiveAddressScreen oldWidget) {
@@ -76,6 +77,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
       _rotating = false;
       _turns = 0;
       _availableDisplayId = null;
+      _openedDisplayId = null;
     }
   }
 
@@ -160,6 +162,14 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
         centered: true,
         animateContent: false,
         navigationTitle: ScreenCopy.myAddress,
+        trailing: HeaderIconButton(
+          glyph: VaultGlyph.qrScan,
+          semanticLabel: ScreenCopy.checkAnAddress,
+          identifier: VaultSemanticIds.homeCheckReceiveAddress,
+          onPressed: blocked || controller.busy || _rotating
+              ? null
+              : controller.checkFromReceiveAddress,
+        ),
         body: LayoutBuilder(
           builder: (context, bounds) => EdgeFade(
             topExtent: 12,
@@ -238,6 +248,15 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                         ),
                       ),
                     )
+                  else if (controller.receiveQuantumSafe &&
+                      message == null &&
+                      !blocked)
+                    _addressBody(
+                      null,
+                      wallet,
+                      opacity: 0,
+                      availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
+                    )
                   else if (message != null)
                     Semantics(
                       liveRegion: true,
@@ -284,22 +303,11 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
           ),
         ),
         actions: [
-          if (showRetry)
+          if (showRetry && !controller.receiveQuantumSafe)
             VaultButton.secondary(
-              label: controller.receiveQuantumSafe
-                  ? ScreenCopy.showQuantumSafeAddress
-                  : ScreenCopy.showMyAddress,
+              label: ScreenCopy.showMyAddress,
               onPressed: controller.busy ? null : controller.revealAccount,
             ),
-          VaultTextAction(
-            label: ScreenCopy.checkAnAddress,
-            icon: const VaultIcon(VaultGlyph.qrScan, size: 18),
-            identifier: VaultSemanticIds.homeCheckReceiveAddress,
-            busy: _rotating,
-            onPressed: blocked || (controller.busy && !_rotating)
-                ? null
-                : controller.checkFromReceiveAddress,
-          ),
           done,
         ],
       ),
@@ -319,12 +327,14 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
       maxSide:
           MediaQuery.sizeOf(context).width >= 375 &&
               MediaQuery.textScalerOf(context).scale(16) <= 16
-          ? 240
+          ? _largePlate
           : 200,
-      qr: display != null
+      qr: quantumSafe
+          ? _sealedQr(display, opacity)
+          : display != null
           ? _qr(display, opacity)
           : const VaultQrPlate(
-              size: 240,
+              size: _largePlate,
               padding: 12,
               child: SizedBox.expand(),
             ),
@@ -336,7 +346,11 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (quantumSafe)
-                Icon(VaultIcons.shield, size: 16, color: context.secondaryText)
+                VaultIcon(
+                  VaultGlyph.poolQuantumSafe,
+                  size: 18,
+                  color: context.secondaryText,
+                )
               else
                 const PoolIcon(shielded: true),
               const SizedBox(width: 6),
@@ -361,28 +375,82 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: display == null
-                    ? SizedBox(height: _concealedTextHeight)
+                    ? quantumSafe && _concealedTextHeight == null
+                          // Same height as the address it stands in for.
+                          ? const ExcludeSemantics(
+                              child: Opacity(
+                                opacity: 0,
+                                child: AddressBlock(_sealedAddressPlaceholder),
+                              ),
+                            )
+                          : SizedBox(height: _concealedTextHeight)
                     : Semantics(
                         identifier: VaultSemanticIds.receiveAddressValue,
                         label: display.receiveAddress,
                         excludeSemantics: true,
                         child: KeyedSubtree(
                           key: _addressTextKey,
-                          child: Opacity(
-                            opacity: opacity,
-                            child: AddressBlock(display.receiveAddress!),
-                          ),
+                          child: quantumSafe
+                              ? AnimatedOpacity(
+                                  opacity:
+                                      _openedDisplayId ==
+                                          controller.accountDisplayId
+                                      ? opacity
+                                      : 0,
+                                  duration: VaultMotion.reduced(context)
+                                      ? Duration.zero
+                                      : VaultMotion.entrance,
+                                  curve: VaultMotion.easeOut,
+                                  child: AddressBlock(display.receiveAddress!),
+                                )
+                              : Opacity(
+                                  opacity: opacity,
+                                  child: AddressBlock(display.receiveAddress!),
+                                ),
                         ),
                       ),
               ),
             ],
           ),
-          if (quantumSafe) ...[
-            const SizedBox(height: 16),
-            const VaultCautionCard(text: ScreenCopy.quantumSafeAddressLinked),
-          ],
         ],
       ),
+    );
+  }
+
+  static const _largePlate = 312.0;
+  static const _sealedAddressPlaceholder =
+      'tutest1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+
+  // The Quantum-Safe plate stays sealed until its display is adopted, then the
+  // seal opens over it. Before a display exists the seal asks for one.
+  Widget _sealedQr(AccountDisplay? display, double opacity) {
+    final id = display == null ? null : controller.accountDisplayId;
+    final opened = id != null && _openedDisplayId == id;
+    final seal = QuantumSafeSeal(
+      label: ScreenCopy.quantumSafeSealHint,
+      semanticLabel: ScreenCopy.showQuantumSafeAddress,
+      identifier: VaultSemanticIds.receiveAddressQuantumSafeSeal,
+      opening: id != null && _availableDisplayId == id,
+      onOpened: () {
+        if (mounted && controller.accountDisplayId == id) {
+          setState(() => _openedDisplayId = id);
+        }
+      },
+      onPressed:
+          display == null &&
+              !controller.busy &&
+              !controller.homeConnectionBlocked
+          ? () => unawaited(controller.revealAccount())
+          : null,
+    );
+    if (display == null) return seal;
+    return Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.expand,
+      children: [
+        _qr(display, opacity),
+        if (!opened) Positioned.fill(child: seal),
+      ],
     );
   }
 
@@ -390,7 +458,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
     frames: display.frames,
     isClosed: () => display.isClosed,
     label: ScreenCopy.addressQr,
-    maxSide: 240,
+    maxSide: _largePlate,
     quietZoneInPlate: true,
     platePadding: 12,
     semanticsIdentifierForPosition: (_) => VaultSemanticIds.receiveAddressQr,
