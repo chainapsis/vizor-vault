@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui show ImageFilter;
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,7 @@ import 'scan_completion_motion.dart';
 import 'scan_progress_bar.dart';
 import 'scan_permission_page.dart';
 import '../../../core/design/motion/scan_card_transition.dart';
+import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/widgets/vault_icon.dart';
@@ -180,6 +182,8 @@ class SharedScanPresentation extends StatelessWidget {
                     builder: (context, bounds) => SharedScanViewport(
                       connectionOnline: connectionOnline,
                       fullScreen: true,
+                      torch: torch,
+                      torchEnabled: cancelEnabled && !verifying,
                       addressViewfinder: addressViewfinder,
                       viewfinderNotice: viewfinderNotice,
                       maxSide: bounds.maxWidth,
@@ -273,10 +277,6 @@ class SharedScanPresentation extends StatelessWidget {
                                     completionVisual: completionVisual,
                                     title: title,
                                     extraActions: bottomNavigationBar,
-                                    torchControl: _ScanTorchControl(
-                                      controller: torch,
-                                      enabled: cancelEnabled && !verifying,
-                                    ),
                                     closeControl:
                                         trailing ??
                                         _ScanCloseControl(
@@ -321,7 +321,8 @@ class SharedScanViewport extends StatelessWidget {
     this.compactHeight = false,
     this.title = ScreenCopy.scanRequest,
     this.closeControl,
-    this.torchControl,
+    this.torch,
+    this.torchEnabled = false,
     this.extraActions,
     this.fullScreen = false,
     this.addressViewfinder = false,
@@ -338,7 +339,11 @@ class SharedScanViewport extends StatelessWidget {
   final VoidCallback? onProgressComplete;
   final ScanCompletionVisual? completionVisual;
   final double maxSide, maxHeight;
-  final Widget? closeControl, torchControl, extraActions;
+  final Widget? closeControl, extraActions;
+
+  /// The fullscreen viewfinder's only flashlight entry point.
+  final QrCameraTorchController? torch;
+  final bool torchEnabled;
   final bool fullScreen, addressViewfinder, viewfinderNotice;
   final bool connectionOnline;
   double? get effectiveProgress =>
@@ -382,6 +387,21 @@ class SharedScanViewport extends StatelessWidget {
     final h = p.height;
     p.dispose();
     return h;
+  }
+
+  Size _size(BuildContext context, String text, TextStyle style) {
+    final p = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final size = p.size;
+    p.dispose();
+    return size;
   }
 
   @override
@@ -447,12 +467,14 @@ class SharedScanViewport extends StatelessWidget {
     final viewfinderStatusStyle = safetyStyle.copyWith(
       fontWeight: FontWeight.w500,
     );
-    final safety = addressViewfinder
+    // Only the address scan keeps a caption above Cancel; the request scan
+    // gives that space to its status area.
+    final safety = fullScreen && addressViewfinder
         ? ScreenCopy.addressQrOnly
-        : ScreenCopy.scanSigningSafety;
-    final safetyHeight = fullScreen
-        ? _height(context, safety, safetyStyle, width - 48)
-        : 0.0;
+        : null;
+    final safetyHeight = safety == null
+        ? 0.0
+        : _height(context, safety, safetyStyle, width - 48);
     final controlHeight = fullScreen
         ? math.max(54.0, scaler.scale(22) + 24)
         : 52.0;
@@ -460,9 +482,12 @@ class SharedScanViewport extends StatelessWidget {
         ? height - insets.bottom - 18 - controlHeight
         : height - 72;
     final statusBottom =
-        controlsTop - 16 - (fullScreen ? safetyHeight + 16 : 0);
+        controlsTop - 16 - (safety == null ? 0 : safetyHeight + 16);
     final fullScreenMinTop = insets.top + 12 + warningHeight;
-    final viewfinderStatusBudget = scaler.scale(22) + 22;
+    // A request may add its round label ("Request N of M") above the progress
+    // bar. Reserve it from the start so the frame never moves when it appears.
+    final viewfinderStatusBudget =
+        scaler.scale(22) + 22 + (addressViewfinder ? 0 : scaler.scale(22) + 8);
     final fullScreenSide = math.min(
       math.min(width * .65, 300.0),
       math.max(
@@ -500,6 +525,34 @@ class SharedScanViewport extends StatelessWidget {
       viewfinderSize,
     );
     final statusTop = window.bottom + (fullScreen ? 28 : 16);
+    final torchHint = fullScreen ? torch : null;
+    final hintStyle = context.type.callout.copyWith(
+      color: Colors.white70,
+      fontWeight: FontWeight.w500,
+      shadows: _ScanTorchHint.shadows,
+    );
+    // The label stays on one line inside the frame and clear of the centered
+    // title; otherwise, and while a request is being read, only the glyph shows.
+    final hintLabel = torchHint == null
+        ? Size.zero
+        : [
+            _size(context, ScreenCopy.scanFlashlightHint, hintStyle),
+            _size(context, ScreenCopy.scanFlashlightHintOn, hintStyle),
+          ].reduce(
+            (a, b) =>
+                Size(math.max(a.width, b.width), math.max(a.height, b.height)),
+          );
+    final hintRowHeight = math.max(
+      VaultSizing.iconTarget,
+      math.max(_ScanTorchHint.glyphSize, hintLabel.height),
+    );
+    final hintLabelFits =
+        _ScanTorchHint.glyphSize + VaultSpacing.xs + hintLabel.width <=
+            window.width - 2 * VaultSpacing.lg &&
+        window.bottom - _ScanTorchHint.bottomInset - hintRowHeight >=
+            window.center.dy + titleHeight / 2;
+    final hintCompact =
+        !hintLabelFits || effectiveProgress != null || contextLabel != null;
     final label = effectiveProgress == null ? message : statusLabel;
     final showCameraGuidance =
         !verifying &&
@@ -577,22 +630,32 @@ class SharedScanViewport extends StatelessWidget {
                       opacity: fullScreen || completionVisual == null
                           ? 1
                           : 1 - completionVisual!.backdropProgress,
-                      child: CustomPaint(
-                        painter: _ScanCardCorners(
-                          Offset.zero & window.size,
-                          color:
-                              !fullScreen &&
-                                  completionVisual == null &&
-                                  (mutedCorners || verifying)
-                              ? AppColors.lightControlOutline
-                              : Colors.white,
-                        ),
+                      child: _ScanCorners(
+                        window: Offset.zero & window.size,
+                        torch: torchHint,
+                        color:
+                            !fullScreen &&
+                                completionVisual == null &&
+                                (mutedCorners || verifying)
+                            ? AppColors.lightControlOutline
+                            : Colors.white,
                       ),
                     ),
                   ),
                 ),
               ),
             ),
+            if (torchHint != null)
+              Positioned.fromRect(
+                rect: window,
+                child: _ScanTorchHint(
+                  controller: torchHint,
+                  enabled: torchEnabled,
+                  compact: hintCompact,
+                  style: hintStyle,
+                  reveal: motion.prompt,
+                ),
+              ),
             Positioned(
               top: statusTop,
               left: 24,
@@ -724,9 +787,7 @@ class SharedScanViewport extends StatelessWidget {
                 ),
               ),
             ),
-            if (torchControl != null)
-              Positioned(top: controlsTop - 2, left: 28, child: torchControl!),
-            if (fullScreen)
+            if (safety != null)
               Positioned(
                 top: controlsTop - safetyHeight - 16,
                 left: 24,
@@ -1034,21 +1095,76 @@ class _ScanCardShade extends CustomPainter {
       window != oldDelegate.window;
 }
 
-class _ScanCardCorners extends CustomPainter {
-  const _ScanCardCorners(this.window, {required this.color});
+/// Viewfinder brackets. A lit flashlight adds a soft glow around them.
+class _ScanCorners extends StatelessWidget {
+  const _ScanCorners({
+    required this.window,
+    required this.color,
+    required this.torch,
+  });
   final Rect window;
   final Color color;
+  final QrCameraTorchController? torch;
+
+  @override
+  Widget build(BuildContext context) {
+    final torch = this.torch;
+    if (torch == null) {
+      return CustomPaint(painter: _ScanCardCorners(window, color: color));
+    }
+    return ListenableBuilder(
+      listenable: torch,
+      builder: (context, _) => TweenAnimationBuilder<double>(
+        tween: Tween(end: torch.available && torch.enabled ? 1 : 0),
+        duration: VaultMotion.reduced(context)
+            ? Duration.zero
+            : VaultMotion.quick,
+        curve: VaultMotion.easeOut,
+        builder: (context, glow, _) => CustomPaint(
+          key: const ValueKey('scan-torch-bracket-glow'),
+          painter: _ScanCardCorners(window, color: color, glow: glow),
+        ),
+      ),
+    );
+  }
+}
+
+class _ScanCardCorners extends CustomPainter {
+  const _ScanCardCorners(this.window, {required this.color, this.glow = 0});
+  final Rect window;
+  final Color color;
+
+  /// Flashlight glow strength from 0 (off) to 1 (lit).
+  final double glow;
+  static const _stroke = 4.0;
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..strokeWidth = 4
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
+    if (glow > 0) {
+      _corners(
+        canvas,
+        Paint()
+          ..color = Colors.white.withValues(alpha: .3 * glow)
+          ..strokeWidth = 6
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+      );
+    }
+    _corners(
+      canvas,
+      Paint()
+        ..color = color
+        ..strokeWidth = _stroke
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  void _corners(Canvas canvas, Paint p) {
     canvas.save();
     canvas.translate(window.center.dx, window.center.dy);
     for (var i = 0; i < 4; i++) {
-      final half = window.width / 2 - p.strokeWidth / 2;
+      final half = window.width / 2 - _stroke / 2;
       final radius = window.width * .18;
       final arm = window.width * .31;
       canvas.drawPath(
@@ -1070,51 +1186,155 @@ class _ScanCardCorners extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScanCardCorners oldDelegate) =>
-      window != oldDelegate.window || color != oldDelegate.color;
+      window != oldDelegate.window ||
+      color != oldDelegate.color ||
+      glow != oldDelegate.glow;
 }
 
-class _ScanTorchControl extends StatelessWidget {
-  const _ScanTorchControl({required this.controller, required this.enabled});
+/// Flashlight hint inside the fullscreen viewfinder, shown only once native
+/// state confirms a torch. The hint row is the one accessible Flashlight
+/// toggle; the rest of the frame is a larger, semantics-free tap target.
+class _ScanTorchHint extends StatelessWidget {
+  const _ScanTorchHint({
+    required this.controller,
+    required this.enabled,
+    required this.compact,
+    required this.style,
+    required this.reveal,
+  });
   final QrCameraTorchController controller;
-  final bool enabled;
+  final bool enabled, compact;
+  final TextStyle style;
+  final Widget Function(Widget) reveal;
+
+  static const glyphSize = 24.0;
+
+  /// The bracket stroke plus a small gap above the frame's bottom edge.
+  static const bottomInset = 4 + VaultSpacing.xs;
+
+  /// Keeps the bare hint legible over bright camera content.
+  static const shadows = [
+    Shadow(color: Color(0x8C000000), offset: Offset(0, 1), blurRadius: 6),
+  ];
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) {
       if (!controller.available) return const SizedBox.shrink();
       final action = enabled && !controller.busy ? controller.toggle : null;
-      return Semantics(
-        key: const ValueKey(VaultSemanticIds.scanFlashlight),
-        identifier: VaultSemanticIds.scanFlashlight,
-        label: ScreenCopy.flashlight,
-        button: true,
-        toggled: controller.enabled,
-        enabled: action != null,
-        onTap: action,
-        excludeSemantics: true,
-        child: Material(
-          type: MaterialType.transparency,
-          shape: const CircleBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: IconButton(
-            onPressed: action,
-            icon: Opacity(
-              opacity: action == null ? .38 : 1,
-              child: const VaultIcon(
-                VaultGlyph.flashlight,
-                size: 30,
+      final on = controller.enabled;
+      final glyph = on
+          ? const DecoratedBox(
+              decoration: ShapeDecoration(
                 color: Colors.white,
+                shape: CircleBorder(),
+                shadows: [
+                  BoxShadow(
+                    color: Color(0x59000000),
+                    offset: Offset(0, 1),
+                    blurRadius: 6,
+                  ),
+                ],
               ),
-            ),
-            style: IconButton.styleFrom(
-              foregroundColor: Colors.white,
-              padding: EdgeInsets.zero,
-              minimumSize: const Size.square(48),
-              maximumSize: const Size.square(48),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              child: SizedBox.square(
+                dimension: glyphSize,
+                child: Center(
+                  child: VaultIcon(
+                    VaultGlyph.flashlight,
+                    size: 20,
+                    color: Colors.black,
+                  ),
+                ),
+              ),
+            )
+          : Stack(
+              alignment: Alignment.center,
+              children: [
+                Transform.translate(
+                  offset: shadows.single.offset,
+                  child: ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 2.5, sigmaY: 2.5),
+                    child: VaultIcon(
+                      VaultGlyph.flashlight,
+                      size: glyphSize,
+                      color: shadows.single.color,
+                    ),
+                  ),
+                ),
+                VaultIcon(
+                  VaultGlyph.flashlight,
+                  size: glyphSize,
+                  color: Colors.white.withValues(alpha: .85),
+                ),
+              ],
+            );
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          ExcludeSemantics(
+            child: GestureDetector(
+              key: const ValueKey('scan-torch-frame-tap'),
+              behavior: HitTestBehavior.opaque,
+              onTap: action,
             ),
           ),
-        ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: bottomInset),
+              child: reveal(
+                Semantics(
+                  key: const ValueKey(VaultSemanticIds.scanFlashlight),
+                  identifier: VaultSemanticIds.scanFlashlight,
+                  label: ScreenCopy.flashlight,
+                  button: true,
+                  toggled: on,
+                  enabled: action != null,
+                  onTap: action,
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: action,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: VaultSizing.iconTarget,
+                        minHeight: VaultSizing.iconTarget,
+                      ),
+                      child: Opacity(
+                        opacity: enabled ? 1 : .38,
+                        child: Swap(
+                          duration: VaultMotion.reduced(context)
+                              ? Duration.zero
+                              : VaultMotion.quick,
+                          child: Row(
+                            key: ValueKey(('scan-torch-hint', on, compact)),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              glyph,
+                              if (!compact) ...[
+                                const SizedBox(width: VaultSpacing.xs),
+                                Text(
+                                  on
+                                      ? ScreenCopy.scanFlashlightHintOn
+                                      : ScreenCopy.scanFlashlightHint,
+                                  key: const ValueKey('scan-torch-hint-label'),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: style,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     },
   );

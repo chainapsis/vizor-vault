@@ -640,7 +640,6 @@ void main() {
         semantics.dispose();
       }
       expect(find.text(ScreenCopy.addressQrOnly), findsOneWidget);
-      expect(find.text(ScreenCopy.scanSigningSafety), findsNothing);
       expect(value.controller.purpose, UnifiedScanPurpose.address);
       expect(tester.takeException(), isNull);
       if (const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {

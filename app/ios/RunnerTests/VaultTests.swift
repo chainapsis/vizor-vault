@@ -1629,6 +1629,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_test_reset_session_state(), 4, "Isolation cannot erase a live borrow")
     XCTAssertEqual(vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_END), 0, admission.ticket).status, 0)
     XCTAssertEqual(vault_test_reset_session_state(), 0)
+    let successor = vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_BEGIN), 0, 0)
+    XCTAssertEqual(successor.status, 0)
+    XCTAssertGreaterThan(successor.ticket, admission.ticket, "A previous test's late callback cannot reuse a fresh ticket")
+    XCTAssertEqual(vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_END), 0, successor.ticket).status, 0)
   }
   #endif
 
