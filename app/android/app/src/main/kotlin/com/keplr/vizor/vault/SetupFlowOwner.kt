@@ -115,6 +115,7 @@ internal class SetupFlowOwner(
         private set
     private var releasedWordsRevision: Long? = null
     private var suspendedRevision: Long? = null
+    private var suspendedDisplay: WordDisplayRequest? = null
     private var displayAwaitingBorrow = false
     val displaySuspended get() = suspendedRevision != null
     val quizDisplayActive get() = quizProtected && !displaySuspended && !displayAwaitingBorrow
@@ -139,7 +140,11 @@ internal class SetupFlowOwner(
 
     fun suspendDisplay() {
         if (retiring || isTerminal || phase !in setOf("wordsReady", "quizReady") && !quizProtected) return
-        if (suspendedRevision == null) suspendedRevision = revision
+        if (suspendedRevision == null) {
+            suspendedRevision = revision
+            suspendedDisplay = if (phase in setOf("wordsReady", "quizReady"))
+                WordDisplayRequest(id, generation, revision, if (phase == "quizReady") quizRound else null) else null
+        }
     }
 
     fun matches(request: SetupFlowRequest): Boolean = request.id == id && request.generation == generation
@@ -171,7 +176,10 @@ internal class SetupFlowOwner(
     }
 
     fun displayFailure(request: WordDisplayRequest): WordDisplayFailure? = when {
-        request.id != id || request.generation != generation || retiring || isTerminal || displaySuspended -> WordDisplayFailure.STALE_READ
+        request.id != id || request.generation != generation || retiring || isTerminal -> WordDisplayFailure.STALE_READ
+        // Only the exact frame concealed by this cover may drain as interrupted.
+        // Foreign and stale requests must not become resumable merely because a cover is held.
+        displaySuspended -> if (request.copy(slot = null) == suspendedDisplay) WordDisplayFailure.INACTIVE else WordDisplayFailure.STALE_READ
         phase == SetupBackupPhase.WORDS_READY.wire && request.round != null ||
             phase == SetupBackupPhase.QUIZ_READY.wire && request.round == null -> WordDisplayFailure.INVALID_REQUEST
         request.revision != revision || phase == SetupBackupPhase.QUIZ_READY.wire && request.round != quizRound -> WordDisplayFailure.STALE_READ
@@ -351,6 +359,7 @@ internal class SetupFlowOwner(
         }
         phase = next.wire
         suspendedRevision = null
+        suspendedDisplay = null
         revision = Math.addExact(revision, 1)
         if (next in setOf(SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) quizProtected = false
         publicNotice = if (biometricLater) "later" else "none"

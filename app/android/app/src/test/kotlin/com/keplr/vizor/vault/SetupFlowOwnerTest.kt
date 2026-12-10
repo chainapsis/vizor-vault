@@ -49,13 +49,19 @@ class SetupFlowOwnerTest {
         var terminal: Map<String, Any>? = null
         flow.awaitTermination(SetupFlowRequest(id, flow.generation)) { terminal = it }
         flow.suspendDisplay()
-        assertEquals(WordDisplayFailure.STALE_READ, flow.displayFailure(WordDisplayRequest(id, flow.generation, revision)))
+        val old = WordDisplayRequest(id, flow.generation, revision)
+        assertEquals(WordDisplayFailure.INACTIVE, flow.displayFailure(old))
+        for (foreign in listOf(old.copy(id = "b".repeat(64)), old.copy(generation = flow.generation + 1),
+            old.copy(revision = revision - 1), old.copy(round = 1))) {
+            assertEquals(WordDisplayFailure.STALE_READ, flow.displayFailure(foreign))
+        }
         var resumed: Map<String, Any>? = null
         val resume = SetupFlowRequest(id, flow.generation, revision, action = "resumeDisplay")
         flow.continueFlow(resume) { resumed = it }
         assertEquals("wordsReady", resumed!!["phase"])
         assertTrue((resumed!!["revision"] as Long) > revision)
         assertFalse(flow.displaySuspended)
+        assertEquals(WordDisplayFailure.STALE_READ, flow.displayFailure(old))
         assertNull(terminal)
         assertEquals(0, cancels)
         refused(VaultFailureCode.CANCELLED) { flow.continueFlow(resume) {} }

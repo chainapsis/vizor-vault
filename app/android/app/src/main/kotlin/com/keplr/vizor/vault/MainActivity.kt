@@ -1981,17 +1981,21 @@ open class MainActivity : FlutterActivity() {
                 parent.beginQuizAdvance(identity)
                 fun advance(clean: Boolean) {
                     try {
-                        if (!clean || setupFlow !== parent || parent.displayFailure(identity) != null || !wordDisplaySafe(engine)) {
-                            if (!clean) parent.cancel(VaultFailureCode.STORAGE)
-                            reject(if (clean) WordDisplayFailure.STALE_READ else WordDisplayFailure.CLEANUP_UNCERTAIN); return
+                        if (!clean) {
+                            parent.cancel(VaultFailureCode.STORAGE)
+                            reject(WordDisplayFailure.CLEANUP_UNCERTAIN); return
                         }
+                        if (setupFlow !== parent) { reject(WordDisplayFailure.STALE_READ); return }
+                        parent.displayFailure(identity)?.let { reject(it); return }
+                        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
                         if (!first) overlay.advancePublicQuiz()
                         // Public publication can synchronously install the global cover and
                         // retire this parent. Never deliver or install its successor after that.
                         if (setupFlow !== parent || parent.isTerminal || nativeScope !== scope ||
-                            !scope.owner.isCurrent || !wordDisplaySafe(engine)) {
+                            !scope.owner.isCurrent) {
                             reject(WordDisplayFailure.STALE_READ); return
                         }
+                        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
                         val snapshot = parent.snapshot()
                         if (snapshot["phase"] == SetupBackupPhase.QUIZ_READY.wire) {
                             installSetupWordDisplay(snapshot, scope, overlay, parent)

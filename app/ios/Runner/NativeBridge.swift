@@ -2686,6 +2686,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     guard let flow = setupFlow, flow.id == request.id, flow.generation == request.generation else {
       reply(request.failed("staleRead")); return
     }
+    if flow.displaySuspended {
+      reply(request.failed(flow.matchesSuspendedDisplay(request) ? "inactive" : "staleRead")); return
+    }
     guard (flow.isQuizReady && request.round != nil) || (flow.matchesWords(request) && request.round == nil),
           method != "quizDisplay.setup.choose" || request.round != nil else {
       reply(request.failed(flow.isQuizReady == (request.round != nil) ? "staleRead" : "invalidRequest")); return

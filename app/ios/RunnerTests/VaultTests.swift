@@ -2488,6 +2488,9 @@ final class VaultTests: XCTestCase {
   func testTransientCoverResumesQuizAfterAcceptedAnswerWithoutReplayingIt() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, transientResume: "quizAnswer")
   }
+  func testQueuedQuizActionsAfterTransientCoverRejectOnlyExactSuspendedFrameAsInactive() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, transientResume: "quizUnanswered")
+  }
 
   func testGlobalCoverCaptureRetiresCreatedWordBorrowAndExactSetupParentWithoutQuiz() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, captureWords: true)
@@ -2907,13 +2910,16 @@ final class VaultTests: XCTestCase {
     var choices = try XCTUnwrap(quizCall("wordDisplay.setup.advance", readFields))
     XCTAssertEqual(choices["status"] as? String, "choices")
     XCTAssertEqual((choices["choices"] as? [String])?.count, 5)
-    if transientResume == "quizAnswer" {
+    if transientResume == "quizAnswer" || transientResume == "quizUnanswered" {
       let priorOptions = Set((choices["choices"] as? [String]) ?? [])
       choices.removeAll()
-      let answered = try XCTUnwrap(quizCall("quizDisplay.setup.choose",
-        readFields.merging(["slot": 1]) { _, new in new }))
-      let expectedRound = answered["feedback"] as? String == "correct" ? 2 : 1
-      let tries = try XCTUnwrap(answered["triesLeft"] as? Int)
+      var expectedRound = 1, tries = 3
+      if transientResume == "quizAnswer" {
+        let answered = try XCTUnwrap(quizCall("quizDisplay.setup.choose",
+          readFields.merging(["slot": 1]) { _, new in new }))
+        expectedRound = answered["feedback"] as? String == "correct" ? 2 : 1
+        tries = try XCTUnwrap(answered["triesLeft"] as? Int)
+      }
       let ticket = try XCTUnwrap(coordinator.storageGate.currentOwner?.privateWork?.ticket)
       onMain {
         messenger.automaticPrivacyReady = false
@@ -2923,6 +2929,18 @@ final class VaultTests: XCTestCase {
         bridge.didBecomeActive()
       }
       XCTAssertNil(parentResult)
+      for method in ["quizDisplay.setup.choose", "wordDisplay.setup.advance"] {
+        let fields = method == "quizDisplay.setup.choose" ? readFields.merging(["slot": 1]) { _, new in new } : readFields
+        XCTAssertEqual(quizCall(method, fields)?["code"] as? String, "inactive")
+        for foreign: [String: Any] in [
+          fields.merging(["id": String(repeating: "b", count: 64)]) { _, new in new },
+          fields.merging(["generation": (try XCTUnwrap(fields["generation"] as? NSNumber)).int64Value + 1]) { _, new in new },
+          fields.merging(["revision": (try XCTUnwrap(fields["revision"] as? NSNumber)).int64Value - 1]) { _, new in new },
+          fields.merging(["round": 2]) { _, new in new }
+        ] {
+          XCTAssertEqual(quizCall(method, foreign)?["code"] as? String, "staleRead")
+        }
+      }
       let fresh = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow",
         owner.merging(["revision": try XCTUnwrap(frame["revision"]), "action": "resumeDisplay"]) { _, new in new }) as? [String: Any])
       XCTAssertEqual(fresh["phase"] as? String, "quizReady")

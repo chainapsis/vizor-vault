@@ -257,6 +257,33 @@ class MainActivityQuizHandoffTest {
         }
     }
 
+    @Test fun queuedQuizActionsAfterTransientCoverRejectOnlyTheExactSuspendedFrameAsInactive() {
+        for (answered in listOf(false, true)) Fixture().use { f ->
+            f.releaseWords(); f.begin()
+            val old = f.request()
+            assertEquals("choices", f.wire("wordDisplay.setup.advance", old)["status"])
+            if (answered) assertEquals("wrong", f.wire("quizDisplay.setup.choose", old.copy(slot = 2))["feedback"])
+            f.focus(false)
+            for (method in listOf("quizDisplay.setup.choose", "wordDisplay.setup.advance")) {
+                val request = if (method.endsWith("choose")) old.copy(slot = 1) else old
+                assertEquals("inactive", f.wire(method, request)["code"])
+                for (foreign in listOf(request.copy(id = "b2".repeat(32)),
+                    request.copy(generation = checkNotNull(request.generation) + 1),
+                    request.copy(revision = checkNotNull(request.revision) - 1), request.copy(round = 2))) {
+                    assertEquals("staleRead", f.wire(method, foreign)["code"])
+                }
+            }
+            assertEquals(if (answered) 1 else 0, f.native.quizChoices)
+            assertNull(f.cancellation)
+            assertTrue(f.terminal.isEmpty())
+            f.focus(true)
+            assertEquals(if (answered) 2 else 3, f.resumeDisplay()["triesLeft"])
+            f.releaseCover()
+            assertEquals("choices", f.wire("wordDisplay.setup.advance", f.request())["status"])
+            assertEquals("staleRead", f.wire("quizDisplay.setup.choose", old.copy(slot = 1))["code"])
+        }
+    }
+
     @Test fun transientAfterAcceptedQuizAnswerRefreshesSameChoicesAndPreservesTheSpentTry() {
         Fixture().use { f ->
             f.releaseWords(); f.begin()

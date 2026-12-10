@@ -123,6 +123,7 @@ final class IOSSetupFlowOwner {
   private var deliveredWordsRevision: Int64?
   private var continuedWordsRevision: Int64?
   private var suspendedRevision: Int64?
+  private var suspendedDisplay: IOSWordDisplayRequest?
   private var displayAwaitingBorrow = false
   var displaySuspended: Bool { suspendedRevision != nil }
   var quizDisplayActive: Bool { quizScopeActive && !displaySuspended && !displayAwaitingBorrow }
@@ -172,8 +173,19 @@ final class IOSSetupFlowOwner {
   func suspendDisplay() {
     guard !isTerminal, !cancelling,
           phase == .wordsReady || phase == .quizReady || quizScopeActive else { return }
-    if suspendedRevision == nil { suspendedRevision = revision }
+    if suspendedRevision == nil {
+      suspendedRevision = revision
+      if phase == .wordsReady || phase == .quizReady {
+        var request = IOSWordDisplayRequest(id: id, generation: generation, revision: revision)
+        if phase == .quizReady { request.round = Int64(quizRound) }
+        suspendedDisplay = request
+      }
+    }
     idle.endSecret(owner: quizWakeOwner)
+  }
+  func matchesSuspendedDisplay(_ request: IOSWordDisplayRequest) -> Bool {
+    // A global cover does not turn foreign or stale requests into a resumable frame.
+    !isTerminal && !cancelling && displaySuspended && suspendedDisplay == request
   }
   func resumeDisplay(_ request: IOSSetupFlowRequest,
                      refresh: () throws -> IOSSetupQuizState?, reply: Reply) throws {
@@ -196,6 +208,7 @@ final class IOSSetupFlowOwner {
       phase = .wordsReady; finishQuizCleanup(confirmed: true)
     }
     self.suspendedRevision = nil
+    suspendedDisplay = nil
     displayAwaitingBorrow = true
     revision += 1; quizReadAnswered = false
     deliveredWordsRevision = nil; continuedWordsRevision = nil
