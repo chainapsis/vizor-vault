@@ -75,11 +75,11 @@ abstract final class ScreenCopy {
   static const enterWalletPasscode = 'Enter this vault’s PIN or password';
   static const offlineUpdate = 'Update Vizor Vault';
   static const iosOfflineUpdateSource = 'iOS · App Store';
-  static const androidOfflineUpdateSource = 'Android · Offline APK';
+  static const androidOfflineUpdateSource = 'Android · Google Play';
   static const iosOfflineUpdateSummary =
       'This phone goes online only for the update.';
   static const androidOfflineUpdateSummary =
-      'This phone stays offline the whole time.';
+      'This phone goes online only for the update.';
   static const iosOfflineUpdateSteps = [
     (
       title: 'Check your backup',
@@ -96,13 +96,16 @@ abstract final class ScreenCopy {
   ];
   static const androidOfflineUpdateSteps = [
     (
-      title: 'Download on another device',
-      detail: 'Get the signed Vizor Vault APK and verify its SHA-256 checksum.',
+      title: 'Check your backup',
+      detail: 'Make sure your 24-word secret passphrase backup is safe.',
     ),
-    (title: 'Copy the APK', detail: 'Put it on a USB drive or microSD card.'),
     (
-      title: 'Install it on this phone',
-      detail: 'Install the APK while this phone is offline.',
+      title: 'Update from Google Play',
+      detail: 'Connect for a moment and update Vizor Vault.',
+    ),
+    (
+      title: 'Go offline again',
+      detail: 'Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.',
     ),
   ];
   static const recoveryWordsConsent =
@@ -641,11 +644,11 @@ abstract final class ScreenCopy {
   static const lockVault = 'Lock Vizor Vault';
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
-  static const updateRequestRefusal = 'Update Vizor Vault to read this request';
+  static const updateRequestRefusal = 'Check for a Vizor Vault update';
   static const iosUpdateRequestRefusalDetail =
-      "This request uses a format this version can't check. Update through the App Store.";
+      'This version cannot check this request format. Check the App Store for a newer version.';
   static const androidUpdateRequestRefusalDetail =
-      "This request uses a format this version can't check. Install the new APK from a USB drive or SD card.";
+      'This version cannot check this request format. Check Google Play for a newer version.';
   static const oneTimeOffRefusal = 'One-time addresses are off';
   static const oneTimeOffRefusalDetail =
       'Turn them on in Settings › Experimental, then scan again.';

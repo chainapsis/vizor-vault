@@ -36,7 +36,7 @@ void main() {
   );
   setUpAll(() async {
     await loadCaptureFonts();
-    await loadIosCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
   });
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final viewport in remainingScreenViewports.where(
@@ -116,8 +116,13 @@ void main() {
             expect(find.text(step.detail), findsOneWidget);
           }
           for (final step in other) {
-            expect(find.text(step.title), findsNothing);
+            if (!expected.any((item) => item.title == step.title)) {
+              expect(find.text(step.title), findsNothing);
+            }
           }
+          expect(find.textContaining('APK'), findsNothing);
+          expect(find.textContaining('microSD'), findsNothing);
+          expect(find.textContaining('SHA-256'), findsNothing);
           final semantics = tester.ensureSemantics();
           try {
             for (final (index, step) in expected.indexed) {
