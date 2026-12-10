@@ -6,7 +6,7 @@ import '../../copy/screen_copy.dart';
 import '../../copy/shell_copy.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
-import '../theme/design_tokens.dart' show VaultMotion;
+import '../theme/design_tokens.dart' show VaultMotion, VaultSheetTokens;
 import '../theme/vault_icons.dart';
 import 'balanced_text.dart';
 import 'edge_fade.dart';
@@ -70,9 +70,13 @@ class VaultResult extends StatelessWidget {
     this.onClose,
     this.handlesSystemBack = true,
     this.noticeTitleReservation,
+    this.noticeIcon,
+    this.showNoticeHeader = true,
   }) : assert(
          variant != VaultResultVariant.preSignRefusal || supportDetails == null,
-       );
+       ),
+       assert(variant == VaultResultVariant.notice || noticeIcon == null),
+       assert(variant == VaultResultVariant.notice || showNoticeHeader);
 
   final VaultResultVariant variant;
   final String title;
@@ -85,6 +89,8 @@ class VaultResult extends StatelessWidget {
   final VoidCallback? onClose;
   final bool handlesSystemBack;
   final String? noticeTitleReservation;
+  final IconData? noticeIcon;
+  final bool showNoticeHeader;
 
   ResultTone get _tone => switch (variant) {
     VaultResultVariant.retry => ResultTone.warn,
@@ -102,7 +108,7 @@ class VaultResult extends StatelessWidget {
         : null,
     icon: switch (variant) {
       VaultResultVariant.retry => VaultIcons.alert,
-      VaultResultVariant.notice ||
+      VaultResultVariant.notice => noticeIcon ?? VaultIcons.infoI,
       VaultResultVariant.closeOnly ||
       VaultResultVariant.preSignRefusal => VaultIcons.infoI,
       VaultResultVariant.recoveryBlocked => VaultIcons.close,
@@ -196,10 +202,23 @@ class VaultResult extends StatelessWidget {
     );
     return VaultSheetContents(
       title: ShellCopy.notice,
+      showTitle: showNoticeHeader,
       onClose: onClose,
-      constrainBody: actions.isNotEmpty,
+      constrainBody: actions.isNotEmpty || !showNoticeHeader,
       child: actions.isEmpty
-          ? content
+          ? showNoticeHeader
+                ? content
+                : EdgeFade.whenScrollable(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        VaultSheetTokens.side,
+                        VaultSheetTokens.top,
+                        VaultSheetTokens.side,
+                        VaultSheetTokens.bottom,
+                      ),
+                      child: content,
+                    ),
+                  )
           : LayoutBuilder(
               builder: (context, room) {
                 final dock = Dock(

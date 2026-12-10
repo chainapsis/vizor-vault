@@ -12,53 +12,86 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
 
 import 'support/vault_semantic_finders.dart';
+import 'support/design_capture.dart';
 
 void main() {
-  testWidgets(
-    'update refusal restores the lock mark and update-first actions',
-    (tester) async {
-      var exits = 0;
-      var updates = 0;
-      final presentation = requestRefusalPresentation(
-        const ControllerMessage(
-          ControllerMessageCode.unsupportedRequestVersion,
-        ),
-        ios: true,
-      )!;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: RequestRefusalPage(
-            presentation: presentation,
-            detail: presentation.detail,
-            close: () => exits++,
-            exitIdentifier: 'test.home',
-            onUpdate: () => updates++,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(ScreenCopy.howToUpdate));
-      expect(updates, 1);
-      expect(exits, 0);
-      expect(find.byType(CloseButtonRound), findsOneWidget);
-      expect(find.byType(VaultLogoMetal), findsOneWidget);
-      expect(
-        tester
-            .widget<VaultButton>(
-              find.widgetWithText(VaultButton, ScreenCopy.howToUpdate),
-            )
-            .kind,
-        VaultButtonKind.primary,
-      );
-      expect(
-        tester.getTopLeft(find.text(ScreenCopy.howToUpdate)).dy,
-        lessThan(tester.getTopLeft(find.text(ScreenCopy.backToHome)).dy),
-      );
-      await tester.tap(vaultControl('test.home'));
-      expect(exits, 1);
-    },
-  );
+  setUpAll(() async {
+    await loadCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
+  });
+  for (final viewport in captureViewports.where((v) => v.name == '390-light')) {
+    for (final ios in [false, true]) {
+      for (final inline in [false, true]) {
+        testWidgets(
+          'update refusal keeps actions ios=$ios inline=$inline ${viewport.name}',
+          (tester) async {
+            configureCaptureViewport(tester, viewport, safeArea: true);
+            final boundary = GlobalKey();
+            var exits = 0;
+            var updates = 0;
+            final presentation = requestRefusalPresentation(
+              const ControllerMessage(
+                ControllerMessageCode.unsupportedRequestVersion,
+              ),
+              ios: ios,
+            )!;
+            final page = RequestRefusalPage(
+              presentation: presentation,
+              detail: presentation.detail,
+              close: () => exits++,
+              exitIdentifier: 'test.home',
+              onUpdate: () => updates++,
+            );
+            await tester.pumpWidget(
+              RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: buildAppTheme(
+                    viewport.brightness,
+                    platform: ios ? TargetPlatform.iOS : TargetPlatform.android,
+                  ),
+                  home: inline ? VaultInlineDetails(child: page) : page,
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario:
+                  'update-refusal-${ios ? "ios" : "android"}-${inline ? "inline" : "page"}',
+              viewport: viewport,
+              primaryControls: const [
+                ScreenCopy.howToUpdate,
+                ScreenCopy.backToHome,
+              ],
+            );
+            await tester.tap(find.text(ScreenCopy.howToUpdate));
+            expect(updates, 1);
+            expect(exits, 0);
+            expect(find.byType(CloseButtonRound), findsOneWidget);
+            expect(find.byType(VaultLogoMetal), findsOneWidget);
+            expect(
+              tester
+                  .widget<VaultButton>(
+                    find.widgetWithText(VaultButton, ScreenCopy.howToUpdate),
+                  )
+                  .kind,
+              VaultButtonKind.primary,
+            );
+            expect(
+              tester.getTopLeft(find.text(ScreenCopy.howToUpdate)).dy,
+              lessThan(tester.getTopLeft(find.text(ScreenCopy.backToHome)).dy),
+            );
+            await tester.tap(vaultControl('test.home'));
+            expect(exits, 1);
+          },
+        );
+      }
+    }
+  }
+
   for (final inline in [false, true]) {
     for (final ios in [false, true]) {
       testWidgets('account mismatch stays neutral inline=$inline ios=$ios', (
@@ -282,12 +315,12 @@ void main() {
         ),
         ios: ios,
       )!;
-      expect(presentation.title, 'Update Vizor Vault to read this request');
+      expect(presentation.title, 'Check for a Vizor Vault update');
       expect(
         presentation.detail,
         ios
-            ? "This request uses a format this version can't check. Update through the App Store."
-            : "This request uses a format this version can't check. Install the new APK from a USB drive or SD card.",
+            ? 'This version cannot check this request format. Check the App Store for a newer version.'
+            : 'This version cannot check this request format. Check Google Play for a newer version.',
       );
       expect(presentation.action, RefusalAction.update);
     });
