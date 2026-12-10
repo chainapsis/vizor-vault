@@ -1647,7 +1647,7 @@ final class AppFlowUITests: XCTestCase {
     reveal(hotkeyLabel)
     reveal("No funds are sent")
     reveal("Account\n\(walletName)")
-    reveal("Type\nVoting")
+    reveal("Sign vote")
     reveal("Network\nZcash testnet")
     let roundName = try XCTUnwrap(expected["roundName"] as? String)
     let snapshotHeight = try XCTUnwrap(expected["snapshotHeight"] as? Int)
