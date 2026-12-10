@@ -5905,13 +5905,14 @@ final class VaultTests: XCTestCase {
   }
 
   func testAddressUserCancelOmitsOnlyTheScenePlateWhileOtherExitsProtect() {
-    enum Exit { case user, inactive, expired, cleanupFault, interrupt }
-    for exit in [Exit.user, .inactive, .expired, .interrupt, .cleanupFault] {
+    enum Exit { case user, inactive, expired, cleanupFault, workFault, interrupt }
+    for exit in [Exit.user, .inactive, .expired, .interrupt, .cleanupFault, .workFault] {
       let clock = VaultTestClock()
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
         now: clock.now, sessions: FaultVaultSessions())
       onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
       let registry = IOSCameraAdmissionRegistry()
+      let work = IOSTestPrivateWork(); work.failEnd = exit == .workFault
       var active = true, revocations = 0, protections = 0
       let owner = addressOwner(coordinator, registry: registry, clock: clock, foreground: { active },
         begin: {
@@ -5921,18 +5922,18 @@ final class VaultTests: XCTestCase {
           return begin
         },
         cancelNative: { let status = vault_native_cancel_handle($0); return exit == .cleanupFault ? 9 : status },
-        revoke: { _ in revocations += 1 }, protect: { protections += 1 })
+        revoke: { _ in revocations += 1 }, protect: { protections += 1 }, work: work)
       onMain {
         owner.start(id: "address") { XCTAssertNil($0.failure) }
         switch exit {
-        case .user, .cleanupFault: XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
+        case .user, .cleanupFault, .workFault: XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
         case .inactive: active = false; XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
         case .expired: clock.set(1_000); XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
         case .interrupt: owner.interrupt()
         }
         XCTAssertEqual(revocations, 1, "Flutter revocation is never skipped")
       }
-      acknowledgeAddress(owner, expected: exit == .cleanupFault ? .storage : nil)
+      acknowledgeAddress(owner, expected: exit == .cleanupFault || exit == .workFault ? .storage : nil)
       onMain {
         if exit == .user {
           XCTAssertEqual(protections, 0, "A healthy foreground user cancel adds no scene plate")
