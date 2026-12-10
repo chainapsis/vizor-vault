@@ -42,6 +42,8 @@ final class IOSScreenshotShield {
   private weak var shieldedWindowLayer: CALayer?
   private weak var canvasLayer: CALayer?
   private var geometryObservers: [NSObjectProtocol] = []
+  private weak var observedWindowLayer: CALayer?
+  private var windowBoundsObservation: NSKeyValueObservation?
   private let windowProvider: () -> UIWindow?
   private let canvasProvider: (UITextField) -> CALayer?
   private let notificationCenter: NotificationCenter
@@ -140,6 +142,11 @@ final class IOSScreenshotShield {
       report(.pending("no_window"))
       return
     }
+    observeWindowSize(window.layer)
+    guard !window.bounds.isEmpty else {
+      report(.pending("no_window_size"))
+      return
+    }
 
     // Re-graft if not attached, or if the window we grafted into is gone or
     // replaced — a UIScene can reconnect and hand us a fresh UIWindow. Without
@@ -185,8 +192,10 @@ final class IOSScreenshotShield {
       return
     }
 
-    // Zero the container so the reparented window layer inherits no offset.
-    secureField.layer.frame = .zero
+    // Keep the secure container at the window's real size. A zero-sized field
+    // lets UIKit's canvas layout collapse the grafted window to zero as well.
+    // Only the origin is zero; the bounds must remain non-empty.
+    secureField.layer.frame = CGRect(origin: .zero, size: window.bounds.size)
     secureField.layer.masksToBounds = false
     canvas.masksToBounds = false
 
@@ -234,14 +243,28 @@ final class IOSScreenshotShield {
   /// rotation/scene changes, so this is re-run from the observers and on
   /// scene activation.
   private func reassertWindowGeometry() {
-    guard let window = shieldedWindow, let canvas = canvasLayer else { return }
+    guard let window = shieldedWindow, let canvas = canvasLayer,
+          !window.bounds.isEmpty else { return }
     let full = CGRect(origin: .zero, size: window.bounds.size)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    secureField.layer.frame = full
     canvas.frame = full
     canvas.masksToBounds = false
     window.layer.frame = full
     CATransaction.commit()
+  }
+
+  private func observeWindowSize(_ layer: CALayer) {
+    guard observedWindowLayer !== layer else { return }
+    windowBoundsObservation?.invalidate()
+    observedWindowLayer = layer
+    windowBoundsObservation = layer.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
+      // Ignore the same-size frame writes made by reassertion itself. Observe
+      // bounds directly so first layout and iPad resizing need no rotation.
+      guard change.oldValue?.size != change.newValue?.size else { return }
+      Self.performOnMain { [weak self] in self?.reassert() }
+    }
   }
 
   private func installGeometryObservers() {
@@ -261,6 +284,10 @@ final class IOSScreenshotShield {
       }
     }
     geometryObservers = [
+      nc.addObserver(
+        forName: UIWindow.didBecomeVisibleNotification,
+        object: nil, queue: .main, using: reassert
+      ),
       nc.addObserver(
         forName: UIDevice.orientationDidChangeNotification,
         object: nil, queue: .main, using: reassert
