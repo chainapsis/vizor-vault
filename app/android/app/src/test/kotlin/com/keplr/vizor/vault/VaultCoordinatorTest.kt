@@ -2654,7 +2654,7 @@ class VaultCoordinatorTest {
         val submission = submission(f)
         var cancellations = 0
         lateinit var owner: SetupFlowOwner
-        owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        owner = SetupFlowOwner(testSetupPrivateWork(), "ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, {
                 cancellations++
                 submission.cancel { cleanup -> owner.finish(if (cleanup.isSuccess)

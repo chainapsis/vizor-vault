@@ -8,11 +8,12 @@ internal class TestPrivateWork : PrivateWork {
     val retirements = mutableMapOf<Long, PrivateWorkRetirement>()
     var failEnd = false
     var refuseBegin = false
+    var failPhase = false
     override var faulted = false
         private set
     override fun begin(): Long? = if (faulted || refuseBegin) null else (++last).also { pending.add(it) }
     override fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean {
-        if (ticket !in pending || retirement(ticket) != PrivateWorkRetirement.LIVE) return false
+        if (failPhase || ticket !in pending || retirement(ticket) != PrivateWorkRetirement.LIVE) return false
         phases[ticket] = phase
         return true
     }
@@ -21,3 +22,6 @@ internal class TestPrivateWork : PrivateWork {
     override fun end(ticket: Long) { if (!pending.remove(ticket) || failEnd) faulted = true }
     override fun fault() { faulted = true }
 }
+
+internal fun testSetupPrivateWork(): PrivateWorkRegistration =
+    PrivateWorkEffects { TestPrivateWork() }.begin(RustPrivateWork.SETUP) {}!!

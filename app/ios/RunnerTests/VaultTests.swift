@@ -916,6 +916,10 @@ final class IOSTestPrivateWork: IOSPrivateWork {
   func fault() { faulted = true }
 }
 
+func testSetupPrivateWork() -> IOSPrivateWorkRegistration {
+  IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }.begin(VAULT_WORK_SETUP, retire: { _ in })!
+}
+
 final class VaultTests: XCTestCase {
   static func syntheticSessionSnapshot() -> IOSSessionSnapshot {
     IOSSessionSnapshot(read: { _ in

@@ -815,7 +815,7 @@ final class RecoveryTests: XCTestCase {
     onMain {
       for failure: IOSVaultFailure in [.inactive, .busy, .expired, .denied, .unavailable,
                                       .alreadyExists, .missing, .corrupt, .storage, .native] {
-        let owner = IOSSetupFlowOwner(id: String(repeating: "a", count: 64), generation: 1, mode: .restore,
+        let owner = IOSSetupFlowOwner(work: testSetupPrivateWork(), id: String(repeating: "a", count: 64), generation: 1, mode: .restore,
           capability: IOSVaultBiometrics.setupCapability(), start: { _, _, _ in },
           continueBackup: { _ in XCTFail() }, cancel: {})
         owner.settle(.failure(failure))
@@ -1083,7 +1083,7 @@ final class RecoveryTests: XCTestCase {
         var disabled = prior
         let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
         let id = String(repeating: "e", count: 64)
-        let flow = IOSSetupFlowOwner(id: id, generation: 1, mode: .create,
+        let flow = IOSSetupFlowOwner(work: testSetupPrivateWork(), id: id, generation: 1, mode: .create,
           capability: .init(presentation: .init(displayName: "Biometrics", systemImageName: "faceid"),
             availability: .noHardware), idle: idle,
           start: { _, _, _ in }, continueBackup: { _ in }, cancel: {})

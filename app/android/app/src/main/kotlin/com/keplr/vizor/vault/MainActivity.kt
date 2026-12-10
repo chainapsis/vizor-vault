@@ -227,12 +227,19 @@ open class MainActivity : FlutterActivity() {
                 ScopeKind.SHARED_SPEND -> RustPrivateWork.SIGNING_ROUND
                 ScopeKind.UNIFIED -> RustPrivateWork.UNIFIED_SCAN
                 ScopeKind.ACCOUNT, ScopeKind.PHRASE -> RustPrivateWork.SECRET_REVEAL
+                ScopeKind.RECOVERY -> RustPrivateWork.SETUP
                 else -> null
             }
             if (workKind != null && privateWorkEffects.bind(workKind, it.owner,
                 dispatch = { task -> runOnUiThread { task() } },
                 protect = { appPrivacyCover.protectForOsTransition() },
-                retire = { _ -> if (nativeScope === it) when (it.kind) {
+                retire = { reason -> if (nativeScope === it) when (it.kind) {
+                    ScopeKind.RECOVERY -> {
+                        val parent = setupFlow?.takeIf { _ -> setupScope === it }
+                        if (parent == null) finishScope(it, reason != PrivateWorkRetirement.UNKNOWN)
+                        else parent.cancel(if (reason == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE
+                            else VaultFailureCode.RECOVERY_INTERRUPTED)
+                    }
                     ScopeKind.ACCOUNT -> {
                         coverAccountDisplay()
                         qrPresentation.revoke(it.id)
@@ -1560,7 +1567,9 @@ open class MainActivity : FlutterActivity() {
             val recoveryNative = createRecoveryNative {
                 rustAdmission.dispatch(ownerTicket) { resetNativeOwner() } ?: false
             }
-            val accepted = SetupFlowOwner(request.id, setupBiometricName(), setupBiometricAvailability(),
+            val setupWork = checkNotNull(scope.owner.privateWork)
+            if (!setupWork.phase(PrivateWorkPhase.RETAINED)) throw VaultFailure(VaultFailureCode.INACTIVE)
+            val accepted = SetupFlowOwner(setupWork, request.id, setupBiometricName(), setupBiometricAvailability(),
                 startNative = start@{ method, biometrics ->
                     try {
                         if (credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)

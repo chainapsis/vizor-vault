@@ -1496,6 +1496,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
         message: "Setup is unavailable now.")); return
     }
+    weak var registeredSetup: IOSSetupFlowOwner?
+    guard let setupWork = privateWorkEffects.bind(VAULT_WORK_SETUP, root: root,
+      protect: { [weak self] in self?.recoveryAdmission.latchFault(); self?.privacyCover.require() },
+      retire: { [weak root] reason in
+        if let owner = registeredSetup { owner.interrupt(reason == .unknown ? .storage : .recoveryInterrupted) }
+        else { root?.close() }
+      }) else {
+      preflight.close(); root.close()
+      result(Self.flutterError(code: "vault_busy", message: "Setup is unavailable now.")); return
+    }
     let ownerTicket = rustAdmission.ticket()
     rustQueue.async {
       let inventory = preflight.isCurrent ? self.inspectVaultInventory() : .unavailable
@@ -1556,7 +1566,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             return
           }
         let generation = Self.setupFlowGeneration + 1
-        let owner = IOSSetupFlowOwner(id: request.id, generation: generation, mode: mode,
+        guard setupWork.phase(.retained) else {
+          controller.close()
+          result(Self.flutterError(code: "vault_inactive", message: "Setup was interrupted.")); return
+        }
+        let owner = IOSSetupFlowOwner(work: setupWork, id: request.id, generation: generation, mode: mode,
           capability: self.setupCapability(),
           start: { [weak self, weak presenter, weak window, weak scene] method, useBiometrics, returned in
             guard let self, let presenter, let window, let scene, self.setupFlow?.generation == generation,
@@ -1601,6 +1615,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           },
           cancel: { controller.close() })
         accepted = owner
+        registeredSetup = owner
         controller.configurePublicBackup(
           accepted: { [weak owner] in owner?.acceptCreateSave() },
           quizExposed: { [weak self, weak owner] in owner?.quizScopeActive == true && self?.privacyCover.requiresCover == false },

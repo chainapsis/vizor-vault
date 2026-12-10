@@ -233,7 +233,7 @@ class MainActivitySecretLockTest {
     @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
     fun legacyBackStillBlocksPublicSavingAndLetsAttachedRecoveryConsumeBack() {
         val f = Fixture()
-        val owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        val owner = SetupFlowOwner(testSetupPrivateWork(), "ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, {})
         val request = SetupFlowRequest(owner.id, owner.generation, 1,
             method = WalletCredentialMethod.PIN)
@@ -654,7 +654,7 @@ class MainActivitySecretLockTest {
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
         var cancellations = 0
-        val parent = SetupFlowOwner("a".repeat(64), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        val parent = SetupFlowOwner(testSetupPrivateWork(), "a".repeat(64), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> check(backup) }, {
                 if (engineBoundary != null) assertTrue("Cover precedes native parent cancellation", cover(f.activity).held)
                 cancellations++
