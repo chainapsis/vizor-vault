@@ -2077,9 +2077,13 @@ open class MainActivity : FlutterActivity() {
         // Word/native cleanup may fail after its credential child already settled.
         // Recheck the native fault before accepting any later public-frame proof.
         if (custodyFault) appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
+        val wasHeld = appPrivacyCover.held
         val reply = appPrivacyCover.ready(engine, tuple)
-        if (reply is CredentialOperationReply.Privacy && reply.status == AppPrivacyReadyStatus.RELEASED)
+        if (reply is CredentialOperationReply.Privacy && reply.status == AppPrivacyReadyStatus.RELEASED) {
             accountHandler.post { if (credentialFlutterEngine === engine) phraseAuthorizationReady?.invoke() }
+            // Torch state is not published while covered; report it once the preview returns.
+            if (wasHeld) accountHandler.post { currentCapture?.republishTorch() }
+        }
         return reply
     }
 
@@ -2972,8 +2976,20 @@ open class MainActivity : FlutterActivity() {
         }
         // A retained scan keeps its camera admission; frame intake stays closed until foreground.
         val retainedCamera = unifiedScans.hasOwner || transient && sharedSpends.hasOwner
-        if (!retainedCamera) cameraAdmissions.invalidate()?.invoke()
+        if (retainedCamera) currentCapture?.pauseTorch()
+        else cameraAdmissions.invalidate()?.invoke()
         if (!ownedReview && !preserveNativeVault) resetNativeSession()
+    }
+
+    /**
+     * A focus-only interval, such as a notification shade that does not pause the
+     * Activity, still covers the scan in Flutter. Turn a lit torch off as for
+     * transient inactivity and report its state when focus returns.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) currentCapture?.pauseTorch()
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) currentCapture?.republishTorch()
     }
 
     override fun onUserLeaveHint() {
