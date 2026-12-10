@@ -59,9 +59,9 @@ pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
     vault_custody_create, vault_custody_dictionary, vault_custody_network_status,
-    vault_custody_quiz_begin, vault_custody_quiz_choose, vault_custody_quiz_return,
-    vault_custody_render_account, vault_custody_restore, vault_custody_validate,
-    vault_custody_words,
+    vault_custody_quiz_begin, vault_custody_quiz_choose, vault_custody_quiz_resume,
+    vault_custody_quiz_return, vault_custody_render_account, vault_custody_restore,
+    vault_custody_validate, vault_custody_words,
 };
 pub use viewing_api::private_work::{
     VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_CREDENTIAL, VAULT_WORK_PHASE_PRIVATE,

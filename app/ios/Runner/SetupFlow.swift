@@ -5,7 +5,7 @@ enum IOSSetupBackupPhase: String {
 }
 
 enum IOSSetupBackupAction: String {
-  case revealWords, showWordsAgain, beginQuiz, save
+  case revealWords, showWordsAgain, beginQuiz, save, resumeDisplay
 }
 
 enum IOSSetupQuizState {
@@ -122,6 +122,10 @@ final class IOSSetupFlowOwner {
   private var biometricNoticeLater = false
   private var deliveredWordsRevision: Int64?
   private var continuedWordsRevision: Int64?
+  private var suspendedRevision: Int64?
+  private var displayAwaitingBorrow = false
+  var displaySuspended: Bool { suspendedRevision != nil }
+  var quizDisplayActive: Bool { quizScopeActive && !displaySuspended && !displayAwaitingBorrow }
   private(set) var quizScopeActive = false
   private(set) var quizReadAnswered = false
   private var quizRound = 0
@@ -161,17 +165,54 @@ final class IOSSetupFlowOwner {
   }
   var isPublicChoice: Bool { !isTerminal && phase != .nativeFlow }
   func reportCurrentPhase() -> Bool {
-    let privateContent = quizScopeActive || phase == .restoreInput || phase == .wordsReady ||
-      phase == .quizReady || nativeReturn == .words ||
-      backupActionInFlight && (phase == .backupIntroduction || phase == .backupExhausted)
-    return work.phase(privateContent ? .privateContent : .retained)
+    // The admitted parent survives transient OS cover. Its actual display
+    // borrow still uses non-retainable SECRET_REVEAL and drains separately.
+    work.phase(.retained)
+  }
+  func suspendDisplay() {
+    guard !isTerminal, !cancelling,
+          phase == .wordsReady || phase == .quizReady || quizScopeActive else { return }
+    if suspendedRevision == nil { suspendedRevision = revision }
+    idle.endSecret(owner: quizWakeOwner)
+  }
+  func resumeDisplay(_ request: IOSSetupFlowRequest,
+                     refresh: () throws -> IOSSetupQuizState?, reply: Reply) throws {
+    guard work.live, matches(request), let old = request.revision,
+          let suspendedRevision, old >= suspendedRevision, old <= revision,
+          mode == .create, !isTerminal, !cancelling, pendingContinue == nil,
+          !backupActionInFlight,
+          phase == .wordsReady || phase == .quizReady || phase == .backupConfirmed || phase == .backupExhausted,
+          revision < Int64.max else { throw IOSVaultFailure.cancelled }
+    let state = try refresh()
+    if let state {
+      switch state {
+      case .ready(let round, let tries):
+        guard (1...24).contains(round), (1...3).contains(tries) else { throw IOSVaultFailure.native }
+        phase = .quizReady; quizRound = round; quizTriesLeft = tries; quizScopeActive = true
+      case .confirmed: phase = .backupConfirmed; finishQuizCleanup(confirmed: true)
+      case .exhausted: phase = .backupExhausted; finishQuizCleanup(confirmed: true)
+      }
+    } else {
+      phase = .wordsReady; finishQuizCleanup(confirmed: true)
+    }
+    self.suspendedRevision = nil
+    displayAwaitingBorrow = true
+    revision += 1; quizReadAnswered = false
+    deliveredWordsRevision = nil; continuedWordsRevision = nil
+    guard reportCurrentPhase() else { throw IOSVaultFailure.cancelled }
+    reply(snapshot)
   }
   func matchesWords(_ request: IOSWordDisplayRequest) -> Bool {
-    mode == .create && phase == .wordsReady && !cancelling &&
+    mode == .create && phase == .wordsReady && !cancelling && !displaySuspended &&
       request.id == id && request.generation == generation && request.revision == revision
   }
   func deliveredWords(_ request: IOSWordDisplayRequest) {
     if matchesWords(request) { deliveredWordsRevision = revision }
+  }
+  func displayReadStarted(_ request: IOSWordDisplayRequest) {
+    guard matchesWords(request) || matchesQuiz(request) else { return }
+    displayAwaitingBorrow = false
+    if quizScopeActive { idle.beginSecret(owner: quizWakeOwner) }
   }
 
   func beginQuizScope(_ request: IOSWordDisplayRequest) throws {
@@ -182,10 +223,12 @@ final class IOSSetupFlowOwner {
     idle.beginSecret(owner: quizWakeOwner)
   }
   func continuedWords(_ request: IOSWordDisplayRequest) {
-    if matchesWords(request), quizScopeActive { continuedWordsRevision = revision }
+    if phase == .wordsReady, !cancelling, request.id == id,
+       request.generation == generation, request.revision == revision,
+       quizScopeActive { continuedWordsRevision = revision }
   }
   func matchesQuiz(_ request: IOSWordDisplayRequest) -> Bool {
-    quizScopeActive && !cancelling && phase == .quizReady &&
+    quizScopeActive && !cancelling && !displaySuspended && phase == .quizReady &&
       request.id == id && request.generation == generation && request.revision == revision &&
       request.round == Int64(quizRound)
   }

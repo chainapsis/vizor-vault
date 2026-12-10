@@ -1627,6 +1627,22 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultQuizChoose<'
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultQuizResume<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+    generation: jlong,
+) -> jbyteArray {
+    let Ok(generation) = u64::try_from(generation) else {
+        return native_packet(&env, VaultNativeStatus::InvalidInput, &[])
+            .unwrap_or(ptr::null_mut());
+    };
+    token_buffer(&env, &token, |token| {
+        vault_custody_quiz_resume(token, generation)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultQuizReturn<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

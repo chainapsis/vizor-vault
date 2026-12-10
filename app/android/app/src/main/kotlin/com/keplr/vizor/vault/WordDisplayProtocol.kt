@@ -57,14 +57,14 @@ internal enum class WordDisplayFailure(val wire: String) {
 }
 internal enum class WordDisplayEnd(val wire: String) {
     CLOSED("closed"), CANCELLED("cancelled"), CONTINUED("continued"), INTERRUPTED("interrupted"),
-    CAPTURE("capture"), EXPOSURE("exposure"), EXPIRED("expired")
+    CAPTURE("capture"), EXPOSURE("exposure"), EXPIRED("expired"), SUSPENDED("suspended")
 }
 
 internal sealed interface WordDisplayReply {
     val request: WordDisplayRequest
     class Failed(override val request: WordDisplayRequest, val code: WordDisplayFailure) : WordDisplayReply
     class Ended(override val request: WordDisplayRequest, val reason: WordDisplayEnd, val uncertain: Boolean) : WordDisplayReply {
-        init { require(request.setup || reason != WordDisplayEnd.CONTINUED) }
+        init { require(request.setup || reason !in setOf(WordDisplayEnd.CONTINUED, WordDisplayEnd.SUSPENDED)) }
     }
     /** Only zeroizable native indices and the public dictionary are borrowed during synchronous encoding. */
     class Words(override val request: WordDisplayRequest, val dictionary: List<String>,

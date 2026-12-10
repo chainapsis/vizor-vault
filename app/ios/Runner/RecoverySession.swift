@@ -14,6 +14,8 @@ protocol IOSRecoveryNative {
     receive: (UnsafeBufferPointer<UInt8>) throws -> Void
   ) throws
   func returnQuiz(_ token: VaultNativeToken) -> UInt32
+  func resumeQuiz(_ token: VaultNativeToken, generation: UInt64,
+    receive: (UnsafeBufferPointer<UInt8>) throws -> Void) throws
   func abort(_ token: VaultNativeToken) -> UInt32
   func reset() -> Bool
 }
@@ -28,6 +30,8 @@ extension IOSRecoveryNative {
     receive: (UnsafeBufferPointer<UInt8>) throws -> Void
   ) throws { throw IOSVaultFailure.native }
   func returnQuiz(_ token: VaultNativeToken) -> UInt32 { 7 }
+  func resumeQuiz(_ token: VaultNativeToken, generation: UInt64,
+    receive: (UnsafeBufferPointer<UInt8>) throws -> Void) throws { throw IOSVaultFailure.native }
 }
 
 struct IOSDirectRecoveryNative: IOSRecoveryNative {
@@ -63,6 +67,10 @@ struct IOSDirectRecoveryNative: IOSRecoveryNative {
     try receive(UnsafeBufferPointer(start: data, count: result.response.len))
   }
   func returnQuiz(_ token: VaultNativeToken) -> UInt32 { vault_custody_quiz_return(token) }
+  func resumeQuiz(_ token: VaultNativeToken, generation: UInt64,
+    receive: (UnsafeBufferPointer<UInt8>) throws -> Void) throws {
+    try withQuiz(vault_custody_quiz_resume(token, generation), receive: receive)
+  }
   func abort(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
   func reset() -> Bool { resetIfOwned() }
 }
@@ -298,6 +306,28 @@ final class IOSRecoverySession {
     indices.erase(); selectedCount = 0
   }
 
+  func discardDisplayChoices() { quizOptions.erase() }
+
+  func resumeDisplay() throws {
+    try requireLive()
+    guard mode == .create, let token else { throw IOSVaultFailure.cancelled }
+    do {
+      switch phase {
+      case .revealing: try readWords()
+      case .confirming:
+        guard let index = quizIndex else { throw IOSVaultFailure.cancelled }
+        try native.resumeQuiz(token, generation: quizGeneration) {
+          try acceptQuiz($0, previousIndex: index, resuming: true)
+        }
+      case .backupConfirmed, .confirmationExhausted: break
+      default: throw IOSVaultFailure.cancelled
+      }
+    } catch {
+      let cleanup = close()
+      throw cleanup.failure ?? error
+    }
+  }
+
   func quizOption(_ position: Int) -> String? {
     quizOptionIndex(position).map { dictionary[$0] }
   }
@@ -339,7 +369,7 @@ final class IOSRecoverySession {
     phase = .revealing
   }
 
-  private func acceptQuiz(_ bytes: UnsafeBufferPointer<UInt8>, previousIndex: Int?) throws {
+  private func acceptQuiz(_ bytes: UnsafeBufferPointer<UInt8>, previousIndex: Int?, resuming: Bool = false) throws {
     try requireLive()
     guard token != nil, phase == (previousIndex == nil ? .revealing : .confirming) else {
       throw IOSVaultFailure.cancelled
@@ -351,7 +381,7 @@ final class IOSRecoverySession {
     guard bytes[0] == 1, index < 24, generation > quizGeneration else {
       throw IOSVaultFailure.native
     }
-    let active = switch outcome {
+    let active = resuming ? outcome == 5 && previousIndex == index && remaining == quizTriesLeft && (1...3).contains(remaining) : switch outcome {
     case 0: previousIndex == nil && index == 0 && remaining == 3
     case 1: previousIndex.map { index == $0 + 1 } == true && remaining == quizTriesLeft
     case 2: previousIndex == index && remaining == quizTriesLeft - 1 && remaining > 0

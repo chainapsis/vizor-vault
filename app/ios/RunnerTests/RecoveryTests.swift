@@ -274,13 +274,20 @@ final class RecoveryFaultNative: IOSRecoveryNative {
     return 0
   }
 
+  func resumeQuiz(_ token: VaultNativeToken, generation: UInt64,
+    receive: (UnsafeBufferPointer<UInt8>) throws -> Void) throws {
+    if !publicDisplay { try direct.resumeQuiz(token, generation: generation, receive: receive); return }
+    guard generation == self.generation, let index, attempts > 0 else { throw IOSVaultFailure.bindingMismatch }
+    try publicQuizFrame(5, index: index, receive: receive)
+  }
+
   private func publicQuizFrame(
     _ outcome: UInt8, index: UInt8, receive: (UnsafeBufferPointer<UInt8>) throws -> Void
   ) throws {
-    // Public options from the BIP39 dictionary, disjoint after each miss.
-    let options: [[UInt16]] = [[136, 253, 439, 551], [651, 757, 833, 897], [952, 972, 992, 1068]]
-    let words = outcome >= 3 ? Array(repeating: UInt16(0), count: 5)
-      : [index == 23 ? UInt16(102) : 0] + options[Int(3 - attempts)]
+    // Stable synthetic public options; Rust independently tests shuffling.
+    let options: [UInt16] = [136, 253, 439, 551]
+    let words = (3...4).contains(outcome) ? Array(repeating: UInt16(0), count: 5)
+      : [index == 23 ? UInt16(102) : 0] + options
     generation += 1
     let packet = [UInt8(1), outcome, index, attempts] + withUnsafeBytes(of: generation.bigEndian) { Array($0) }
       + words.flatMap { [UInt8($0 >> 8), UInt8(truncatingIfNeeded: $0)] }
@@ -396,7 +403,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.quizIndex, 0)
     XCTAssertEqual(session.quizTriesLeft, 2)
     XCTAssertTrue(session.quizWrong)
-    XCTAssertTrue(oldOptions.isDisjoint(with: (1..<5).compactMap(session.quizOption)))
+    XCTAssertEqual(oldOptions, Set((1..<5).compactMap(session.quizOption)))
     try session.chooseQuiz(generation: generation, position: 0)
     XCTAssertEqual(native.confirmationChecks, 1)
     for _ in 0..<23 { try session.chooseQuiz(generation: session.quizGeneration, position: 0) }
@@ -417,6 +424,31 @@ final class RecoveryTests: XCTestCase {
     XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return false },
                                             restored: { _ in XCTFail(); return false }))
     XCTAssertEqual(saves, 1)
+  }
+
+  func testTransientQuizResumeRefreshesGenerationWithoutReplayingAnswerOrRefundingTries() throws {
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    defer { _ = session.close() }
+    try session.beginQuiz()
+    let old = session.quizGeneration
+    let choices = Set((0..<5).compactMap(session.quizOption))
+    try session.chooseQuiz(generation: old, position: 1)
+    session.discardDisplayChoices()
+    try session.resumeDisplay()
+    XCTAssertEqual(Set((0..<5).compactMap(session.quizOption)), choices)
+    XCTAssertEqual(session.quizTriesLeft, 2)
+    XCTAssertEqual(session.quizIndex, 0)
+    XCTAssertGreaterThan(session.quizGeneration, old)
+    XCTAssertEqual(native.confirmationChecks, 1)
+    try session.chooseQuiz(generation: old, position: 0)
+    XCTAssertEqual(native.confirmationChecks, 1)
+    try session.chooseQuiz(generation: session.quizGeneration, position: 0)
+    session.discardDisplayChoices()
+    try session.resumeDisplay()
+    XCTAssertEqual(session.quizIndex, 1)
+    XCTAssertEqual(session.quizTriesLeft, 2)
+    XCTAssertEqual(native.confirmationChecks, 2)
   }
 
   func testExhaustedQuizShowsTheSameWordsBeforeASeparateAcknowledgment() throws {

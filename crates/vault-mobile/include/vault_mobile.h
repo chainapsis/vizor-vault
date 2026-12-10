@@ -434,6 +434,7 @@ VaultNativeFinishResult vault_custody_complete_creation(VaultNativeToken token);
  * Clear the native option buffer after copying and free every result. */
 VaultNativeFinishResult vault_custody_quiz_begin(VaultNativeToken token);
 VaultNativeFinishResult vault_custody_quiz_choose(VaultNativeToken token, uint64_t generation, uint8_t option_position);
+VaultNativeFinishResult vault_custody_quiz_resume(VaultNativeToken token, uint64_t generation);
 uint32_t vault_custody_quiz_return(VaultNativeToken token);
 uint32_t vault_custody_abort(VaultNativeToken token);
 /* Explicit selected-context account disclosure. Selector 1 is the only

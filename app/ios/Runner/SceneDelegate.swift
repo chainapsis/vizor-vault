@@ -45,8 +45,10 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   override func sceneWillResignActive(_ scene: UIScene) {
+    nativeBridge.wordDisplayWillCover(reason: "suspended")
     installPrivacyCover()
     nativeBridge.willResignActive()
+    nativeBridge.wordDisplayDidCover()
     super.sceneWillResignActive(scene)
   }
 

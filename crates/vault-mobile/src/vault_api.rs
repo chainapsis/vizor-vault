@@ -566,6 +566,24 @@ pub extern "C" fn vault_custody_quiz_choose(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn vault_custody_quiz_resume(
+    token: VaultNativeToken,
+    generation: u64,
+) -> VaultNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
+    buffer_result(
+        catch_unwind(|| {
+            with_draft(|draft| {
+                draft.quiz_payload(token, Instant::now(), |phrase| {
+                    phrase.resume_backup_quiz(generation)
+                })
+            })?
+        })
+        .unwrap_or(Err(VaultNativeStatus::Internal)),
+    )
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn vault_custody_quiz_return(token: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     catch_unwind(|| with_draft(|draft| draft.quiz_return(token, Instant::now())))
