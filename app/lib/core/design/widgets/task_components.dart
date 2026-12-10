@@ -434,33 +434,38 @@ class _VaultSupportDetailsState extends State<VaultSupportDetails> {
     final inline = VaultSheetScope.contains(context);
     final link = VaultIdentifiedSemantics(
       identifier: VaultSemanticIds.reviewSupportDetails,
-      child: TextButton(
-        onPressed: inline
-            ? () => setState(() => _expanded = !_expanded)
-            : () => _open(context),
-        style: TextButton.styleFrom(
-          minimumSize: const Size(0, 44),
-          foregroundColor: context.colors.ink,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Text(
-                ScreenCopy.detailsForSupport,
-                textAlign: TextAlign.center,
-                style: context.type.callout.copyWith(
-                  fontWeight: FontWeight.w600,
+      child: MergeSemantics(
+        child: Semantics(
+          expanded: inline ? _expanded : null,
+          child: TextButton(
+            onPressed: inline
+                ? () => setState(() => _expanded = !_expanded)
+                : () => _open(context),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              foregroundColor: context.colors.ink,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    ScreenCopy.detailsForSupport,
+                    textAlign: TextAlign.center,
+                    style: context.type.callout.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 4),
+                RotatedBox(
+                  quarterTurns: inline && _expanded ? 1 : 0,
+                  child: const Icon(VaultIcons.chevronRight, size: 18),
+                ),
+              ],
             ),
-            const SizedBox(width: 4),
-            RotatedBox(
-              quarterTurns: inline && _expanded ? 1 : 0,
-              child: const Icon(VaultIcons.chevronRight, size: 18),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -468,10 +473,7 @@ class _VaultSupportDetailsState extends State<VaultSupportDetails> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(expanded: _expanded, child: link),
-        if (_expanded) widget.details,
-      ],
+      children: [link, if (_expanded) widget.details],
     );
   }
 }

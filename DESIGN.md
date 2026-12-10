@@ -367,7 +367,8 @@ radius and a 3-point stroke.
   them across the scroll body and dock.
   From a page, the link opens the existing floating sheet, whose fixed header X
   is the only Close. Inside a sheet, it expands the existing details inline,
-  with no nested route or copy action. Notice details stay in the scroll body
+  with no nested route or copy action. Expose collapsed/expanded state on the
+  focusable disclosure button. Notice details stay in the scroll body
   so expanded diagnostics cannot crowd out the actions. Keep the existing text
   styles. Use ScreenCopy.detailsForSupport for both labels. A caller may observe its exact sheet route to retain dismissal
   and retirement ownership. Keep typed causes, retry admission and exit/cleanup
