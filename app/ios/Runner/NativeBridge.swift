@@ -733,10 +733,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       return .success((selected.session, selected.requestState))
     },
-    cancelSelected: { [unowned self] selection, id, handle, completion in
+    cancelSelected: { [unowned self] selection, id, handle, userCancelled, completion in
       switch selection {
       case .address:
-        _ = self.addressScans.cancel(id: id)
+        _ = self.addressScans.cancel(id: id, userCancelled: userCancelled)
         self.addressScans.acknowledgeHidden(id: id) { result in
           completion(result.map { _ in () })
         }
