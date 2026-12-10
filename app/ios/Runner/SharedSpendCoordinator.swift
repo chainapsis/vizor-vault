@@ -772,10 +772,13 @@ final class IOSSigningRoundCoordinator {
   private let concealDisplay: (String) -> Void
   private let endKeepAwake: (String) -> Void
   private let event: Event
+  private let workEffects: IOSPrivateWorkEffects
+  private let retireRoot: (IOSVaultStorageGate.Owner) -> Void
   private var operation: Operation?
   private(set) var hasCleanupFault = false
 
-  init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+  init(workEffects: IOSPrivateWorkEffects, retireRoot: @escaping (IOSVaultStorageGate.Owner) -> Void,
+       now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        foreground: @escaping () -> Bool, acknowledge: @escaping Acknowledge,
        review: @escaping Review, finish: @escaping Finish, redisplay: @escaping Redisplay,
        frame: @escaping Frame,
@@ -795,6 +798,7 @@ final class IOSSigningRoundCoordinator {
     self.terminalCancel = terminalCancel; self.clearCamera = clearCamera
     self.makeAlias = makeAlias; self.concealDisplay = concealDisplay
     self.endKeepAwake = endKeepAwake; self.event = event
+    self.workEffects = workEffects; self.retireRoot = retireRoot
   }
 
   var hasOwner: Bool { operation != nil }
@@ -829,6 +833,7 @@ final class IOSSigningRoundCoordinator {
   #endif
   func canStart(id: String) -> Bool {
     guard let current = operation else { return true }
+    guard current.storageOwner.privateWork?.live == true else { return false }
     return current.response?.framePending != true && current.id == id && current.stage == nil &&
       (current.response != nil || current.retainedPrefix)
   }
@@ -887,6 +892,15 @@ final class IOSSigningRoundCoordinator {
     current.stage = Stage(
       alias: alias, scan: begin.scan, lifetime: lifetime,
       stagedFinalCandidate: stagedFinalCandidate)
+    if storageOwner.privateWork == nil && workEffects.bind(VAULT_WORK_SIGNING_ROUND, root: storageOwner,
+      protect: { [weak self, weak storageOwner] in
+        self?.hasCleanupFault = true
+        if let storageOwner { storageOwner.block(); self?.retireRoot(storageOwner) }
+      },
+      retire: { [weak self, weak storageOwner] _ in if let storageOwner { self?.retireRoot(storageOwner) } }) == nil {
+      _ = rollbackStage(current, stage: current.stage!, failure: .busy)
+      return .failure(hasCleanupFault ? .storage : .busy)
+    }
     return .success(Adoption(
       handle: alias, lifetime: lifetime, stagedFinalCandidate: stagedFinalCandidate))
   }
@@ -924,6 +938,7 @@ final class IOSSigningRoundCoordinator {
       return .failure(hasCleanupFault ? .storage : .expired)
     }
     guard operation == nil, foreground(), !hasCleanupFault, storageOwner.isCurrent,
+          storageOwner.privateWork?.kind == VAULT_WORK_UNIFIED_SCAN, storageOwner.privateWork?.live == true,
           IOSSharedSpendBytes.isDigest(alias),
           alias != stopped?.handle else {
       if ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
@@ -1001,14 +1016,16 @@ final class IOSSigningRoundCoordinator {
   func isPresentationReady(id: String, handle: String) -> Bool {
     guard let current = operation, current.id == id, let stage = current.stage,
           stage.alias == handle, stage.phase == .reviewing, stage.review != nil,
-          current.storageOwner.isCurrent, foreground() else { return false }
+          current.storageOwner.isCurrent, current.storageOwner.privateWork?.live == true,
+          foreground() else { return false }
     return true
   }
 
   func allowsCamera(_ alias: String) -> Bool {
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning,
-          foreground(), current.storageOwner.isCurrent else { return false }
+          foreground(), current.storageOwner.isCurrent,
+          current.storageOwner.privateWork?.live == true else { return false }
     return true
   }
 
@@ -1017,6 +1034,7 @@ final class IOSSigningRoundCoordinator {
   func canPauseCamera(_ alias: String) -> Bool {
     guard !hasCleanupFault, let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning, current.storageOwner.isCurrent,
+          current.storageOwner.privateWork?.live == true,
           stage.lifetime.failure(now: now()) == nil else { return false }
     return true
   }
@@ -1671,7 +1689,7 @@ final class IOSSigningRoundCoordinator {
       hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
     }
     close(current)
-    return .success(["version": 1, "id": id, "status": "closed"])
+    return hasCleanupFault ? .failure(.storage) : .success(["version": 1, "id": id, "status": "closed"])
   }
 
   func interrupt() {

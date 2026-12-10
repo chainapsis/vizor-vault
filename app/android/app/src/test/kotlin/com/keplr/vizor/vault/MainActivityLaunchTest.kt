@@ -33,6 +33,8 @@ class MainActivityLaunchTest {
         ReflectionHelpers.setField(scans, "work", object : PrivateWork {
             override val faulted = false
             override fun begin(): Long? = error("No native scan work")
+            override fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean = error("No native scan work")
+            override fun retirement(ticket: Long): PrivateWorkRetirement = error("No native scan work")
             override fun end(ticket: Long) { error("No native scan work") }
             override fun fault() { error("No native scan work") }
         })
@@ -453,6 +455,7 @@ class MainActivityLaunchTest {
 
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
         val activity = launchController().get()
+        TestActivityPrivateWork(activity)
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         val network = kind.enumConstants!!.single { (it as Enum<*>).name == "NETWORK" }

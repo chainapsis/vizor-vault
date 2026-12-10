@@ -2,6 +2,7 @@ package com.keplr.vizor.vault
 
 /** Main-thread admitted native purpose. Its terminal receipt survives a late revoke observer. */
 internal class CredentialOperationOwner(
+    workEffects: PrivateWorkEffects?,
     val operation: String,
     initialReply: (CredentialOperationStep) -> Unit,
     private val current: () -> Boolean,
@@ -23,14 +24,28 @@ internal class CredentialOperationOwner(
     private var nativeRevocationReason: String? = null
 
     init { require(CredentialOperationProtocol.operation(operation)) }
+    // A completion-only receipt has no admitted input or pending native work.
+    // It must not acquire a new registration after the purpose already settled.
+    private val work = workEffects?.let { effects -> effects.begin(RustPrivateWork.CREDENTIAL) { reason ->
+        retire(when (reason) {
+            PrivateWorkRetirement.LOCK -> "lock"
+            PrivateWorkRetirement.BACKGROUND, PrivateWorkRetirement.INACTIVE -> "background"
+            else -> "selectionReplaced"
+        })
+    } ?: throw VaultFailure(VaultFailureCode.BUSY) }
 
     val hasPrivateWork: Boolean get() = terminal == null && !disposed
     /** Nonsecret native settlement fact; disposing transport bytes cannot rewrite the parent history. */
     val completedSuccessfully: Boolean get() = completedFact
+    private val cleanupConfirmed: Boolean get() = terminal != null &&
+        (terminal as? CredentialOperationStep.Failed)?.code != CredentialOperationFailure.CLEANUP_UNCERTAIN &&
+        ownedValue?.get("code") != "vault_storage" &&
+        (ownedValue?.get("result") as? Map<*, *>)?.get("code") != "storage"
     val isExplicitRevoke: Boolean get() = retiring && nativeRevocationReason == null
 
     /** Call only with a request captured from this exact admitted parent, never a current route. */
     fun credential(request: CredentialSecurityRequest): CredentialSecurityOwner {
+        check(work != null) { "A settled receipt cannot admit credential input" }
         if (disposed || retiring || terminal != null || !current()) throw VaultFailure(VaultFailureCode.EXPIRED)
         check(request.operation == operation && credential?.hasPrivateWork != true)
         val bound = CredentialSecurityRequest(operation, request.purpose, request.method,
@@ -140,10 +155,18 @@ internal class CredentialOperationOwner(
 
     private fun finish(result: CredentialOperationStep) {
         terminal = result
+        // End only at the purpose's exact native cleanup callback, before any
+        // result or replacement operation can escape a failed registry receipt.
+        if (work?.end(confirmed = cleanupConfirmed) == false) {
+            CredentialOperationProtocol.erase(ownedValue)
+            ownedValue = null
+            terminal = failed(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+        }
+        val delivered = checkNotNull(terminal)
         val observers = listOfNotNull(pending, cancellationReply)
         pending = null; cancellationReply = null
         // Clear observers first: reentrant/late subscriptions see the same settled receipt.
-        observers.forEach { observer -> runCatching { observer(result) } }
+        observers.forEach { observer -> runCatching { observer(delivered) } }
         settled(this)
     }
 

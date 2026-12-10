@@ -698,18 +698,54 @@ setting applies to the next background epoch, never extends an existing one.
 
 ## Private work cleanup registry
 
-Receive-address verification registers a nonsecret, exact operation ticket in
-`ViewingOwner`. Both native address owners end that ticket after native
-verification work and their owned buffers have drained, before reporting that
-cleanup. Registration is bounded
-to 16 concurrent tickets. A failed registration refuses the operation and
-retires any already-acquired lease.
+Native private work registers a nonsecret, exact operation ticket in
+`ViewingOwner`. Registration is bounded to 16 concurrent tickets. A failed
+registration refuses the operation and retires any already-acquired lease.
 
-Unknown end tickets and uncertain cleanup latch a process-sticky Rust fault;
+The registry records address scans, secret reveals, signing rounds, unified
+scans, captured credential operations and setup. Native reports an actual
+private or retained phase. Address/reveal work cannot claim retention. Rust
+marks private work retired on transient inactivity, every kind on actual
+background (including grace), and every kind at the existing Lock fence.
+Foreground never revives retired tickets. An inactive process or a pending
+session fence refuses new registrations. Registration does not grant custody
+or wallet-context admission.
+
+Retirement is an instruction for the exact native owner, not cleanup proof.
+`vault_work_retirement` returns its reason; native must destroy/retire its
+actual resources outside the viewing mutex, then call `vault_work_end` with
+the exact ticket. Retired tickets still count in `vault_work_pending` until
+that acknowledgement. Phase updates cannot revive a retired ticket.
+An owner entering a private phase while inactive is retired immediately and
+receives a stale result, rather than publishing private content behind an old
+retained phase.
+
+Unknown end tickets and uncertain cleanup share the session's process-sticky Rust fault;
 new registrations are refused even after the old native owner is replaced.
 Lock, viewing invalidation and terminal poisoned-secret cleanup preserve these
 receipts and faults. The registry's pending mask does not attest camera or
-callback drain. Existing capture records and storage-root uses separately join
-that asynchronous debt and the hidden acknowledgement before release. Camera
-debt and other feature owners retain their existing cleanup and lifecycle
-admission until their registrations move into this owner.
+callback drain. Both bridges bind address, reveal, signing, unified scan,
+credential and setup work to their actual native owner. Captured credentials
+and their retained parent capabilities have separate exact registrations.
+Setup reports its private entry/display/quiz and retained public checkpoints
+before advancing. Empty-store bootstrap cleanup runs while the physical root
+remains exclusive, before the new setup registration is admitted. Pending
+account/phrase authorization uses a retained credential parent, which enters
+a private phase before publishing the authorized disclosure; actual word
+borrows have their own reveal registrations. Native applies retirement outside Rust
+locks; foreground UI and OS-resource gates still constrain publication.
+
+Capture records, nested storage-root uses and hidden acknowledgements retain
+their asynchronous cleanup debt. A storage-root registration ends only after
+its exact root requested closure and every accepted child use drained.
+Explicit Lock joins each captured registration's terminal cleanup receipt and
+the exact Rust executor receipt before reporting success. Repeated callers
+share that executor's reply; newly admitted live work requires a fresh Rust
+fence. Lock never waits on the registry's pending mask inside Rust's storage
+step, which would cycle against the last native worker's own cleanup.
+The native join shares the 120-second Lock budget. Expiry reports failure and
+faults undrained captured work without ending its registration or claiming that
+the resource drained. An interrupted receipt clears only its matching native
+executor reference so a later explicit retry can claim a fresh Rust executor.
+Credential-less completions retain a terminal transport receipt without
+requesting new private-work admission after the native purpose has settled.

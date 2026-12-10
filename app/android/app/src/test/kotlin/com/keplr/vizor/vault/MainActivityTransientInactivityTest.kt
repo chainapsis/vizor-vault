@@ -10,6 +10,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
 /**
@@ -18,11 +20,17 @@ import org.robolectric.util.ReflectionHelpers
  * device lock still retire them. Real Activity callbacks, without JNI or a device.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35])
+@Config(manifest = Config.NONE, sdk = [35], shadows = [LifecycleResetTestBridge::class])
 class MainActivityTransientInactivityTest {
+    @org.junit.Before fun bindCurrentNativeBridgeShadow() {
+        LifecycleResetTestBridge.__staticInitializer__()
+        LifecycleResetTestBridge.resets = 0
+        assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is LifecycleResetTestBridge)
+    }
     private class Fixture {
         val id = "ab".repeat(32)
         val activity = testMainActivityController().get()
+        val work = TestActivityPrivateWork(activity)
         val scheduler = RoundScheduler()
         val native = RoundNativeFake().apply { frameState = 1 }
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner()
@@ -53,7 +61,7 @@ class MainActivityTransientInactivityTest {
             set("sharedSpends\$delegate", lazyOf(shared))
             set("nativeVault\$delegate", lazyOf(vault))
             set("addressScans\$delegate", lazyOf(AndroidVaultAddressScan(vault, scheduler, { false }, { false },
-                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork())))
+                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork(), { _ -> null })))
             set("requestKeepAwake\$delegate", lazyOf(keepAwake))
             val scopeKind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
             val kind = scopeKind.enumConstants!!.single { (it as Enum<*>).name == "SHARED_SPEND" }
@@ -63,8 +71,15 @@ class MainActivityTransientInactivityTest {
         }
         fun get(name: String): Any? = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)
         fun set(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
-        fun lifecycle(name: String) { ReflectionHelpers.callInstanceMethod<Void>(activity, name); scheduler.drain() }
-        fun scanning(): String = rounds.start(id).getOrThrow().handle
+        fun lifecycle(name: String) {
+            if (name == "onPause") work.retire(PrivateWorkRetirement.INACTIVE)
+            if (name == "onStop") work.retire(PrivateWorkRetirement.BACKGROUND)
+            ReflectionHelpers.callInstanceMethod<Void>(activity, name); scheduler.drain()
+        }
+        fun scanning(): String {
+            if (owner.privateWork == null) work.bind(RustPrivateWork.SIGNING_ROUND, owner) { rounds.interrupt() }
+            return rounds.start(id).getOrThrow().handle
+        }
         fun reviewed(): Map<String, Any?> {
             native.frameState = 3
             val alias = scanning()
@@ -203,18 +218,37 @@ class MainActivityTransientInactivityTest {
             override fun setMessageHandler(channel: String, handler: io.flutter.plugin.common.BinaryMessenger.BinaryMessageHandler?) {}
         }
         f.set("accountChannel", io.flutter.plugin.common.MethodChannel(messenger, "test/account"))
-        f.set("accountDisplayId", "ef".repeat(32))
-        f.lifecycle("onPause")
-        val revoked = sent.single { it.method == "privacyRevoked" }
-        assertEquals("account", revoked.argument<String>("kind"))
-        assertEquals("ef".repeat(32), revoked.argument<String>("id"))
+        f.owner.close()
+        f.set("nativeScope", null)
+        val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(f.activity, kind.enumConstants.single { it.toString() == "ACCOUNT" }, "ef".repeat(32), false)
+        val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }
+            .get(scope) as AndroidVaultStorageGate.Owner
+        try {
+            assertEquals(RustPrivateWork.CREDENTIAL, root.privateWork?.kind)
+            // exportAccount promotes the credential parent immediately before disclosure.
+            assertTrue(checkNotNull(root.privateWork).phase(PrivateWorkPhase.PRIVATE))
+            f.set("accountDisplayId", "ef".repeat(32))
+            f.lifecycle("onPause")
+            val revoked = sent.single { it.method == "privacyRevoked" }
+            assertEquals("account", revoked.argument<String>("kind"))
+            assertEquals("ef".repeat(32), revoked.argument<String>("id"))
+        } finally {
+            // No export worker was started; settle the synthetic disclosure's exact root.
+            MainActivity::class.java.getDeclaredMethod("finishScope", scope.javaClass,
+                Boolean::class.javaPrimitiveType, kotlin.jvm.functions.Function0::class.java)
+                .apply { isAccessible = true }.invoke(f.activity, scope, true, {})
+            assertFalse(root.isCurrent)
+            assertFalse(f.work.effects.hasWork)
+        }
     }
 
     @Test fun transientPauseKeepsTheExtraWordEntryAndStopClosesIt() {
         val f = Fixture()
         f.set("nativeScope", null)
-        f.set("phraseStarting", true) // No unrelated generic Rust session exists in this fixture.
         val entry = ExtraWordInputOwner("cd".repeat(32), f.vault, { true }) {}
+        f.work.bind(RustPrivateWork.CREDENTIAL, f.owner) { entry.close() }
         f.set("extraWordInput", entry)
         var token: Any? = null
         entry.begin { token = it["token"] }
@@ -226,5 +260,24 @@ class MainActivityTransientInactivityTest {
         f.lifecycle("onPause")
         f.lifecycle("onStop")
         assertFalse(entry.hasWork)
+        assertEquals("Idle cleanup uses the exact native reset once", 1, LifecycleResetTestBridge.resets)
+        assertFalse("The idle reset must not poison process custody", AndroidVaultStorageGate.process.hasCleanupFault)
+    }
+}
+
+/** Exact idle-reset reply for the no-JNI lifecycle and following addition fixtures. */
+@Implements(value = NativeBridge::class, isInAndroidSdk = false)
+class LifecycleResetTestBridge {
+    @Implementation fun call(payload: ByteArray): ByteArray {
+        check(payload.contentEquals("{\"op\":\"reset\"}".encodeToByteArray()))
+        resets++
+        return "{\"ok\":true}".encodeToByteArray()
+    }
+    companion object {
+        var resets = 0
+        @JvmStatic @Implementation fun __staticInitializer__() {
+            val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
+            ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())
+        }
     }
 }

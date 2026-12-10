@@ -7,6 +7,7 @@ import org.robolectric.RuntimeEnvironment
 
 /** Test-only scripted Rust boundary; production has no local session fallback. */
 internal class TestSessionDriver(private val shared: TestSessionDriver? = null) : SessionTransitionDriver {
+    var onFence: () -> Unit = {}
     var clock: () -> Long = { 0 }
     var pause: (Long) -> Unit = { Thread.sleep(it) }
     var lockStep: () -> Boolean = { true }
@@ -27,6 +28,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
     private var revision = 0L
 
     @Synchronized override fun call(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult {
+        if (command == SessionCommand.LOCK_FENCE || command == SessionCommand.LOCK_CLAIM) onFence()
         shared?.let { owner ->
             return synchronized(owner) {
                 val previous = owner.lockStep

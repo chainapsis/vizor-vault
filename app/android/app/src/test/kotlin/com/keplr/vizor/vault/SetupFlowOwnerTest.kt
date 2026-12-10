@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SetupFlowOwnerTest {
+    @Test fun setupReportsPrivateRevealBeforePublicationAndKeepsItsRootUntilCleanup() {
+        for (failPhase in listOf(false, true)) {
+            val gate = AndroidVaultStorageGate(); val root = gate.reserveOwner(); val child = root.acquireUse()
+            val work = TestPrivateWork(); val effects = PrivateWorkEffects { work }
+            lateinit var flow: SetupFlowOwner
+            var cancelled: VaultFailureCode? = null; var actions = 0; var faults = 0
+            val registration = effects.bind(RustPrivateWork.SETUP, root, { it() }, { faults++ }) {
+                flow.cancel(if (it == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE else VaultFailureCode.RECOVERY_INTERRUPTED)
+            }!!
+            flow = SetupFlowOwner(registration, id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+                { _, _ -> }, { cancelled = it }, backupAction = { actions++ })
+            assertTrue(flow.reportCurrentPhase())
+            flow.continueFlow(request(flow)) {}
+            flow.publishPublic(SetupBackupPhase.INTRODUCTION)
+            assertEquals(PrivateWorkPhase.RETAINED, work.phases[registration.ticket])
+            work.failPhase = failPhase
+            flow.continueFlow(SetupFlowRequest(id, flow.generation, 3, action = "revealWords")) {}
+            assertEquals(if (failPhase) 0 else 1, actions)
+            if (failPhase) assertEquals(VaultFailureCode.STORAGE, cancelled)
+            else assertEquals(PrivateWorkPhase.PRIVATE, work.phases[registration.ticket])
+            root.close()
+            assertEquals(setOf(registration.ticket), work.pending)
+            child.close()
+            assertTrue(work.pending.isEmpty())
+            assertEquals(if (failPhase) 1 else 0, faults)
+            flow.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+        }
+    }
+
     @Test fun onlyDeliberateCancellationMayRenewAnAddition() {
         for (reason in listOf(VaultFailureCode.CANCELLED, VaultFailureCode.INACTIVE,
             VaultFailureCode.EXPIRED, VaultFailureCode.RECOVERY_INTERRUPTED, VaultFailureCode.STORAGE)) {
@@ -23,7 +52,7 @@ class SetupFlowOwnerTest {
     @Test fun confirmRewindKeepsParentAndChoicesWithIncreasingRevisionAndNoNewStart() {
         var starts = 0
         var resumes = 0
-        val owner = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        val owner = SetupFlowOwner(testSetupPrivateWork(), id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> starts++ }, {}, resumeCredential = { resumes++ })
         val replies = mutableListOf<Map<String, Any>>()
         owner.continueFlow(request(owner), replies::add)
@@ -47,7 +76,7 @@ class SetupFlowOwnerTest {
 
     @Test fun setBackReturnsChoiceOnlyAfterNativeDrainAndPreservesTheParentForNewChoices() {
         val methods = mutableListOf<WalletCredentialMethod>()
-        val owner = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        val owner = SetupFlowOwner(testSetupPrivateWork(), id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { method, _ -> methods += method }, {})
         val replies = mutableListOf<Map<String, Any>>()
         owner.continueFlow(request(owner), replies::add)
@@ -85,7 +114,7 @@ class SetupFlowOwnerTest {
     }
 
     @Test fun restorePublishesOnlyInputAndRetainsExactTerminationOwnership() {
-        val owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        val owner = SetupFlowOwner(testSetupPrivateWork(), "ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, {}, mode = AndroidRecoverySession.Mode.RESTORE)
         val lock = request(owner)
         var completion: Map<String, Any>? = null
@@ -133,7 +162,7 @@ class SetupFlowOwnerTest {
 
     @Test fun backupActionsRequireExactPhaseAndPreserveMonotonicOwnerWithoutFrameReplies() {
         val actions = mutableListOf<String>()
-        val owner = SetupFlowOwner(id, "Fingerprint", AndroidVaultBiometrics.Availability.AVAILABLE,
+        val owner = SetupFlowOwner(testSetupPrivateWork(), id, "Fingerprint", AndroidVaultBiometrics.Availability.AVAILABLE,
             { _, _ -> }, {}, backupAction = actions::add)
         val replies = mutableListOf<Map<String, Any>>()
         owner.continueFlow(request(owner), replies::add)
@@ -178,7 +207,7 @@ class SetupFlowOwnerTest {
     }
 
     @Test fun wordOwnerInstallationFailureKeepsThePendingCallerUntilNativeCleanupSettles() {
-        val owner = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        val owner = SetupFlowOwner(testSetupPrivateWork(), id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, {})
         owner.continueFlow(request(owner)) {}
         owner.publishPublic(SetupBackupPhase.INTRODUCTION)
@@ -198,7 +227,7 @@ class SetupFlowOwnerTest {
     }
 
     @Test fun savingWaitIsSingleFlightAndCompletionFencesTheOldRequest() {
-        val owner = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        val owner = SetupFlowOwner(testSetupPrivateWork(), id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, {}, mode = AndroidRecoverySession.Mode.CREATE)
         owner.continueFlow(request(owner)) {}
         owner.publishPublic(SetupBackupPhase.SAVING)
@@ -330,7 +359,7 @@ class SetupFlowOwnerTest {
         available: AndroidVaultBiometrics.Availability = AndroidVaultBiometrics.Availability.AVAILABLE,
         start: (WalletCredentialMethod, Boolean) -> Unit = { _, _ -> },
         cancel: (VaultFailureCode) -> Unit = {},
-    ) = SetupFlowOwner(id, "Fingerprint", available, start, cancel)
+    ) = SetupFlowOwner(testSetupPrivateWork(), id, "Fingerprint", available, start, cancel)
 
     @Test fun requestsRejectUnknownKeysWrongIntegersAndMalformedCorrelation() {
         val begin = mapOf("version" to 1, "id" to id, "mode" to "create", "profile" to "android-tee")

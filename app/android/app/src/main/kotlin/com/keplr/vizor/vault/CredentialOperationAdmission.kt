@@ -55,16 +55,17 @@ internal class CredentialOperationAdmission(
             "absent" -> "absent"
             else -> "completed"
         }
-        val admitted = try { owner ?: admit({ true }, {}) } catch (failure: VaultFailure) {
-            error(androidVaultChannelCode(failure.code), null, null)
-            return
-        }
+        val admitted = owner
         finished = true
         try {
-            admitted.completed(outcome, if (outcome == "completed") selectionSession(value) else null, value = value)
+            val selection = if (outcome == "completed") selectionSession(value) else null
+            if (admitted != null) admitted.completed(outcome, selection, value = value)
+            else registry.completed(operation, ::step, outcome, selection, value)
         } catch (_: Exception) {
+            CredentialOperationProtocol.erase(value)
             runCatching { nativeFailure("vault_storage") }
-            admitted.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+            if (admitted != null) admitted.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+            else reply.error("vault_storage", null, null)
         }
     }
 

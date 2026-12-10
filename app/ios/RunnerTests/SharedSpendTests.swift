@@ -512,7 +512,7 @@ final class SharedSpendTests: XCTestCase {
         let id = String(repeating: "a", count: 64)
         let gate = IOSVaultStorageGate()
         let owner = try! gate.reserveOwner()
-        let coordinator = IOSSigningRoundCoordinator(
+        let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true },
           acknowledge: { _, _ in }, review: { _, _, _, _ in },
           finish: { _, _, _, _, _, _, _ in }, redisplay: { _, _, _, _, _ in },
@@ -544,7 +544,7 @@ final class SharedSpendTests: XCTestCase {
     onMain {
       func accepted(unique: UInt32, expected: UInt32) -> Bool {
         let gate = IOSVaultStorageGate()
-        let coordinator = IOSSigningRoundCoordinator(
+        let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           now: { 100 }, foreground: { true },
           acknowledge: { _, _ in }, review: { _, _, _, _ in },
           finish: { _, _, _, _, _, _, _ in }, redisplay: { _, _, _, _, _ in },
@@ -553,10 +553,12 @@ final class SharedSpendTests: XCTestCase {
           clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
           event: { _ in }
         )
+        let root = try! gate.reserveOwner()
+        _ = IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }.bind(VAULT_WORK_UNIFIED_SCAN, root: root, protect: {}, retire: { _ in })
         let result = coordinator.adoptUnified(
           id: String(repeating: "a", count: 64),
           result: roundScan(10, state: 1, unique: unique, expected: expected),
-          originalLifetime: .timed(deadline: 200), storageOwner: try! gate.reserveOwner(),
+          originalLifetime: .timed(deadline: 200), storageOwner: root,
           selectedHandle: String(repeating: "1", count: 64), stopped: nil,
           registerCamera: { _ in true }, cameraStoppedNative: { _ in self.roundHidden(11) }
         )
@@ -1102,7 +1104,7 @@ final class SharedSpendTests: XCTestCase {
         var completions = 0
         var observed: IOSVaultFailure?
         var events: [[String: Any]] = []
-        let coordinator = IOSSigningRoundCoordinator(
+        let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true },
           acknowledge: { _, done in
             var result = VaultRoundHiddenAcknowledgeResult(); result.status = status
@@ -1163,7 +1165,7 @@ final class SharedSpendTests: XCTestCase {
       let wake = IOSRequestKeepAwakeController(idle: idle)
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { clock }, foreground: { foreground },
         acknowledge: { _, _ in XCTFail("no hidden acknowledgement") },
         review: { _, _, _, _ in XCTFail("no review") },
@@ -1210,7 +1212,7 @@ final class SharedSpendTests: XCTestCase {
       let wake = IOSRequestKeepAwakeController(idle: idle)
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         foreground: { true },
         acknowledge: { _, completion in acknowledged += 1; acknowledgement = completion },
         review: { _, _, _, completion in
@@ -1316,7 +1318,7 @@ final class SharedSpendTests: XCTestCase {
         var clock: TimeInterval = 100
         let gate = IOSVaultStorageGate()
         let owner = try! gate.reserveOwner()
-        let coordinator = IOSSigningRoundCoordinator(
+        let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           now: { clock }, foreground: { true },
           acknowledge: { _, completion in acknowledgement = completion },
           review: { _, _, _, completion in
@@ -1426,7 +1428,7 @@ final class SharedSpendTests: XCTestCase {
       ] = []
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { 100 }, foreground: { true },
         acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in
@@ -1544,7 +1546,7 @@ final class SharedSpendTests: XCTestCase {
       var terminalCount = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { clock }, foreground: { true },
         acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in
@@ -1624,7 +1626,7 @@ final class SharedSpendTests: XCTestCase {
       var terminalCount = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
         finish: { _, _, _, _, _, _, completion in finishCompletion = completion },
@@ -1718,7 +1720,7 @@ final class SharedSpendTests: XCTestCase {
       var redisplayRoundIndex = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { now }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
         finish: { _, _, _, deadline, _, _, completion in
@@ -1815,7 +1817,7 @@ final class SharedSpendTests: XCTestCase {
     onMain {
       let id = String(repeating: "a", count: 64)
       let gate = IOSVaultStorageGate()
-      let rounds = IOSSigningRoundCoordinator(
+      let rounds = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { 100 }, foreground: { true },
         acknowledge: { _, done in done(self.roundHiddenFailure(9)) },
         review: { _, _, _, _ in XCTFail("Storage failure cannot produce a review") },
@@ -1870,7 +1872,7 @@ final class SharedSpendTests: XCTestCase {
       var deadlines: [TimeInterval] = []
       weak var nativeBridge: NativeBridge?
       let gate = IOSVaultStorageGate(), owner = try! gate.reserveOwner()
-      let rounds = IOSSigningRoundCoordinator(
+      let rounds = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { now }, foreground: { true }, acknowledge: { _, done in acknowledgement = done },
         review: { _, _, _, done in reviewCompletion = done },
         finish: { _, _, _, deadline, _, _, done in
@@ -1942,7 +1944,7 @@ final class SharedSpendTests: XCTestCase {
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
       let response = roundReplay(70).response
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { 100 }, foreground: { true },
         acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in
@@ -2082,7 +2084,7 @@ final class SharedSpendTests: XCTestCase {
     onMain {
       for failAtBegin in [true, false] {
         let gate = IOSVaultStorageGate()
-        let coordinator = IOSSigningRoundCoordinator(
+        let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true }, acknowledge: { _, _ in XCTFail("no review") },
           review: { _, _, _, _ in XCTFail("no protected read") },
           finish: { _, _, _, _, _, _, _ in XCTFail("no signature") },
@@ -2125,7 +2127,7 @@ final class SharedSpendTests: XCTestCase {
         let gate = IOSVaultStorageGate()
         var alias = 0
         var events: [[String: Any]] = []
-        let coordinator = IOSSigningRoundCoordinator(
+        let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true },
           acknowledge: { _, _ in XCTFail("unsupported request must not expose a review") },
           review: { _, _, _, _ in XCTFail("unsupported request must not read protected review") },
@@ -2182,7 +2184,7 @@ final class SharedSpendTests: XCTestCase {
       var observedDrainStatuses: [UInt32] = []
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { 100 }, foreground: { true },
         acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in
@@ -2280,7 +2282,8 @@ final class SharedSpendTests: XCTestCase {
       var directCancels = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let work = IOSTestPrivateWork()
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in work }, retireRoot: { _ in },
         now: { 100 }, foreground: { true },
         acknowledge: { _, _ in XCTFail("Partial scanning must not acknowledge a request") },
         review: { _, _, _, _ in XCTFail("Partial scanning must not expose a review") },
@@ -2304,6 +2307,8 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(coordinator.hasOwner)
       XCTAssertTrue(owner.isCurrent)
       XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertEqual(work.pending.count, 1)
+      XCTAssertEqual(owner.privateWork?.kind, VAULT_WORK_SIGNING_ROUND)
 
       drainCompletion?(0)
 
@@ -2312,6 +2317,7 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertFalse(coordinator.hasOwner)
       XCTAssertFalse(owner.isCurrent)
       XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertTrue(work.pending.isEmpty)
     }
   }
 
@@ -2321,7 +2327,7 @@ final class SharedSpendTests: XCTestCase {
       var drainCompletion: ((UInt32) -> Void)?
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { 100 }, foreground: { true },
         acknowledge: { _, _ in XCTFail("Partial scanning must not acknowledge a request") },
         review: { _, _, _, _ in XCTFail("Partial scanning must not expose a review") },
@@ -2358,7 +2364,7 @@ final class SharedSpendTests: XCTestCase {
       var directCancels = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
-      let coordinator = IOSSigningRoundCoordinator(
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { 100 }, foreground: { true },
         acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, _ in XCTFail("A cancelled preparation must not expose a review") },

@@ -26,7 +26,7 @@ class CredentialOperationRegistryTest {
         assertFalse(registry.hasPrivateWork)
     }
 
-    private fun registry(events: MutableList<String>) = CredentialOperationRegistry({ true },
+    private fun registry(events: MutableList<String>, effects: PrivateWorkEffects = PrivateWorkEffects { TestPrivateWork() }) = CredentialOperationRegistry(effects, { true },
         { events += "protect" }, { _, reason -> events += reason },
         { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
 
@@ -65,5 +65,65 @@ class CredentialOperationRegistryTest {
         assertTrue(events.isEmpty())
         next.completed("completed")
         registry.engineDetached()
+    }
+
+    @Test fun rustRetirementWaitsForTheExactNativePurposeAndDoesNotRetireItsSuccessor() {
+        val work = TestPrivateWork()
+        val kinds = mutableListOf<Int>()
+        val effects = PrivateWorkEffects { kinds.add(it); work }
+        val events = mutableListOf<String>()
+        val registry = registry(events, effects)
+        val owner = registry.admit("1".repeat(64), {}, { true }, { events += "drain" })
+        val ticket = work.pending.single()
+        assertEquals(listOf(RustPrivateWork.CREDENTIAL), kinds)
+        effects.applyRetirements()
+        assertTrue(events.isEmpty())
+        work.retirements[ticket] = PrivateWorkRetirement.LOCK
+        effects.applyRetirements(); effects.applyRetirements()
+        assertEquals(listOf("protect", "lock", "drain"), events)
+        assertEquals(setOf(ticket), work.pending)
+        owner.completed("cancelled")
+        assertTrue(work.pending.isEmpty())
+        val next = registry.admit("2".repeat(64), {}, { true }, { fail("Successor was not retired") })
+        effects.applyRetirements()
+        assertTrue(registry.hasPrivateWork)
+        assertEquals(1, work.pending.size)
+        next.completed("completed")
+        assertTrue(work.pending.isEmpty())
+        assertFalse(work.faulted)
+    }
+
+    @Test fun rustRefusalDoesNotAdmitANativeCredentialParent() {
+        val work = TestPrivateWork().also { it.refuseBegin = true }
+        val registry = registry(mutableListOf(), PrivateWorkEffects { work })
+        assertEquals(VaultFailureCode.BUSY, assertThrows(VaultFailure::class.java) {
+            registry.admit("1".repeat(64), {}, { true }, { fail("No parent admitted") })
+        }.code)
+        assertFalse(registry.hasPrivateWork)
+        assertTrue(work.pending.isEmpty())
+    }
+
+    @Test fun uncertainCredentialCleanupPoisonsTheSharedRegistry() {
+        val work = TestPrivateWork()
+        val registry = registry(mutableListOf(), PrivateWorkEffects { work })
+        val owner = registry.admit("1".repeat(64), {}, { true }, {})
+        owner.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+        assertTrue(work.faulted)
+        assertTrue(work.pending.isEmpty())
+        assertThrows(VaultFailure::class.java) {
+            registry.admit("2".repeat(64), {}, { true }, {})
+        }
+    }
+
+    @Test fun aFailedRegistryEndCannotPublishAHealthyCredentialCompletion() {
+        val work = TestPrivateWork().also { it.failEnd = true }
+        val replies = mutableListOf<CredentialOperationStep>()
+        val registry = registry(mutableListOf(), PrivateWorkEffects { work })
+        val owner = registry.admit("1".repeat(64), replies::add, { true }, {})
+        owner.completed("completed")
+        assertEquals(CredentialOperationFailure.CLEANUP_UNCERTAIN,
+            (replies.single() as CredentialOperationStep.Failed).code)
+        assertTrue(work.faulted)
+        assertFalse(registry.hasPrivateWork)
     }
 }

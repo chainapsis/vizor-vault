@@ -14,6 +14,91 @@ private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
 
 
 class VaultStorageGateTest {
+    @Test fun retirementJoinRequiresEachExactNativeReceiptAndActualRootChildDrain() {
+        for (failEnd in listOf(false, true)) {
+            val gate = AndroidVaultStorageGate(); val root = gate.reserveOwner(); val child = root.acquireUse()
+            val work = TestPrivateWork(); val effects = PrivateWorkEffects { work }
+            val parent = effects.bind(RustPrivateWork.CREDENTIAL, root, { it() }, {}, { root.close() })!!
+            val operation = effects.begin(RustPrivateWork.CREDENTIAL) {}!!
+            assertTrue(effects.ownsRoot(root)); assertTrue(effects.hasLiveWork)
+            work.retirements[parent.ticket] = PrivateWorkRetirement.LOCK
+            work.retirements[operation.ticket] = PrivateWorkRetirement.LOCK
+            work.failEnd = failEnd
+            var joined: Boolean? = null
+            effects.applyRetirementsAndJoin { joined = it }
+            assertNull(joined); assertFalse(effects.hasLiveWork)
+            operation.end(confirmed = true)
+            assertNull(joined)
+            child.close()
+            assertEquals(!failEnd, joined)
+            assertFalse(effects.hasWork); assertFalse(effects.ownsRoot(root))
+        }
+    }
+
+    @Test fun terminalReceiptWaitsForEveryExactChildAndIsDeliveredOnlyOnce() {
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        val first = owner.acquireUse(); val second = owner.acquireUse()
+        val receipts = mutableListOf<Boolean>()
+        owner.whenDrained(receipts::add)
+        owner.close(); first.close(); owner.close()
+        assertTrue(receipts.isEmpty())
+        second.close(); second.close(); owner.close()
+        assertEquals(listOf(true), receipts)
+        var late: Boolean? = null
+        owner.whenDrained { late = it }
+        assertEquals(true, late)
+        gate.reserveOwner().close()
+    }
+
+    @Test fun abandonedRootKeepsItsChildDebtAndReportsUncertainDrain() {
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner(); val child = owner.acquireUse()
+        var receipt: Boolean? = null
+        owner.whenDrained { receipt = it }
+        owner.abandon()
+        assertNull(receipt)
+        assertTrue(gate.hasCleanupFault)
+        child.close()
+        assertEquals(false, receipt)
+    }
+
+    @Test fun rustRetirementCannotEndWorkBeforeThePhysicalRootDrains() {
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner(); val child = owner.acquireUse()
+        val work = TestPrivateWork()
+        val effects = PrivateWorkEffects { work }
+        val registration = effects.bind(RustPrivateWork.UNIFIED_SCAN, owner, { it() }, { fail("Clean drain") }) { owner.close() }!!
+        assertSame(registration, owner.privateWork)
+        assertEquals(RustPrivateWork.UNIFIED_SCAN, registration.kind)
+        assertNull(effects.bind(RustPrivateWork.SIGNING_ROUND, owner, { it() }, {}, {}))
+        work.retirements[registration.ticket] = PrivateWorkRetirement.BACKGROUND
+        effects.applyRetirements()
+        assertEquals(setOf(registration.ticket), work.pending)
+        child.close()
+        assertTrue(work.pending.isEmpty())
+        assertFalse(work.faulted)
+    }
+
+    @Test fun drainCallbackRunsOutsideTheGateAndCannotReleaseAReplacement() {
+        val gate = AndroidVaultStorageGate()
+        val original = gate.reserveOwner()
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val done = java.util.concurrent.CountDownLatch(1)
+        val successor = java.util.concurrent.atomic.AtomicReference<AndroidVaultStorageGate.Owner>()
+        try {
+            original.whenDrained {
+                assertTrue(it)
+                executor.execute { successor.set(gate.reserveOwner()); done.countDown() }
+                assertTrue("Callback cannot hold the storage lock", done.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            original.close()
+            original.close()
+            assertTrue(successor.get().isCurrent)
+            successor.get().close()
+        } finally { executor.shutdown() }
+    }
+
     @get:Rule val temporary = TemporaryFolder()
 
     private class Fixture(path: Path) {

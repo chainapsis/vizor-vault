@@ -17,18 +17,39 @@ class WordDisplayOwnerTest {
         val consumed = mutableListOf<WordDisplayReply>()
         val indices = ByteArray(52).also { it[51] = 1 }
         var afterSettled: () -> Unit = {}
-        val owner = WordDisplayOwner(request, engine, { failure }, {
+        val work = TestPrivateWork()
+        val effects = PrivateWorkEffects { work }
+        val owner = WordDisplayOwner(effects, request, engine, { failure }, {
             reads++; read = it
         }, { _, done -> closes++; drain = done }, { settled = it; afterSettled() })
         fun observe() = owner.receive(engine, request, false, terminal::add)
         fun consume() = owner.receive(engine, request, true, consumed::add)
         fun deliver() {
             val words = AndroidPhraseWords(indices)
-            read!!(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
+            val callback = read!!; read = null
+            callback(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }
         override fun close() {
             owner.interrupt()
             drain?.invoke(true)
+            read?.also { read = null }?.invoke(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+        }
+    }
+
+    @Test fun rustRetirementWaitsForLatePacketErasureAndFoldsUnknownEndIntoTerminalCleanup() {
+        for (failEnd in listOf(false, true)) Fixture().use { f ->
+            f.observe(); f.consume()
+            val ticket = f.work.pending.single()
+            f.work.failEnd = failEnd
+            f.work.retirements[ticket] = PrivateWorkRetirement.INACTIVE
+            f.effects.applyRetirements()
+            f.drain!!(true)
+            assertEquals(setOf(ticket), f.work.pending)
+            assertTrue(f.terminal.isEmpty())
+            f.deliver()
+            assertTrue(f.indices.all { it == 0.toByte() })
+            assertTrue(f.work.pending.isEmpty())
+            assertEquals(failEnd, (f.terminal.single() as WordDisplayReply.Ended).uncertain)
         }
     }
 

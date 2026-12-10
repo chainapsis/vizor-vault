@@ -83,7 +83,7 @@ impl VaultWalletContextCheckResult {
 
 fn context(owner: &ViewingOwner) -> Context {
     if selection_mutation_pending(owner)
-        || owner.private_work.faulted()
+        || owner.session_control.cleanup_faulted()
         || owner.privacy_cover.inventory_unavailable()
         || selected_identity(owner).is_none()
         || owner.generation == 0
@@ -102,7 +102,7 @@ fn context(owner: &ViewingOwner) -> Context {
 
 fn facts(owner: &ViewingOwner) -> Facts {
     let (failed, close_pending) = owner.session_control.presentation_flags();
-    let fault = owner.session_control.cleanup_faulted() || owner.private_work.faulted();
+    let fault = owner.session_control.cleanup_faulted();
     Facts {
         selection: if owner.session_control.lock_pending() {
             4

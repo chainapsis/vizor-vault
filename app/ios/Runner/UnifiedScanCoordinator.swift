@@ -225,6 +225,8 @@ final class IOSUnifiedScanCoordinator {
   private let event: ([String: Any]) -> Void
   private let selectedStateChanged: ([String: Any]) -> Void
   private let keepAwake: (String, Bool) -> Void
+  private let workEffects: IOSPrivateWorkEffects
+  private let retireRoot: (IOSVaultStorageGate.Owner) -> Void
   private var operation: Operation? {
     didSet {
       guard oldValue?.id != operation?.id else { return }
@@ -239,6 +241,8 @@ final class IOSUnifiedScanCoordinator {
   private(set) var hasCleanupFault = false
 
   init(
+    workEffects: IOSPrivateWorkEffects,
+    retireRoot: @escaping (IOSVaultStorageGate.Owner) -> Void,
     now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
     storageGate: IOSVaultStorageGate,
     beginNative: @escaping () -> VaultQrLifetimeLeaseResult,
@@ -277,6 +281,7 @@ final class IOSUnifiedScanCoordinator {
     self.adoptRound = adoptRound; self.cancelSelected = cancelSelected; self.event = event
     self.selectedStateChanged = selectedStateChanged
     self.keepAwake = keepAwake
+    self.workEffects = workEffects; self.retireRoot = retireRoot
   }
 
   var hasOwner: Bool { operation != nil }
@@ -295,6 +300,7 @@ final class IOSUnifiedScanCoordinator {
   func allowsCamera(_ alias: String) -> Bool {
     guard let current = operation, current.alias == alias, current.phase == .scanning,
           current.storageOwner.isCurrent,
+          current.storageOwner.privateWork?.live == true,
           current.lifetime.failure(now: now()) == nil else { return false }
     return true
   }
@@ -453,6 +459,7 @@ final class IOSUnifiedScanCoordinator {
   func canPauseCamera(_ alias: String) -> Bool {
     guard let current = operation, current.alias == alias, current.phase == .scanning,
           current.storageOwner.isCurrent,
+          current.storageOwner.privateWork?.live == true,
           current.lifetime.failure(now: now()) == nil else { return false }
     return true
   }
@@ -480,6 +487,14 @@ final class IOSUnifiedScanCoordinator {
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
     catch { return .failure((error as? IOSVaultFailure) ?? .storage) }
+    guard workEffects.bind(VAULT_WORK_UNIFIED_SCAN, root: root,
+      protect: { [weak self, weak root] in
+        self?.hasCleanupFault = true
+        if let root { root.block(); self?.retireRoot(root) }
+      },
+      retire: { [weak self, weak root] _ in if let root { self?.retireRoot(root) } }) != nil else {
+      root.close(); return .failure(.busy)
+    }
     var begin = beginNative()
     defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     let nonzero = Self.nonzero(begin.lease)
@@ -1242,7 +1257,7 @@ final class IOSUnifiedScanCoordinator {
       }
       current.storageOwner.close()
       self.operation = nil
-      waiters.forEach { $0(.success(())) }
+      waiters.forEach { $0(self.hasCleanupFault ? .failure(.storage) : .success(())) }
     }
     if let selection = current.selection, let selected = current.selectedHandle {
       cancelSelected(selection, current.id, selected, current.userCancelled, finish)

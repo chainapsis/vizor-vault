@@ -86,6 +86,8 @@ internal object NativeBridge {
     external fun cancelNativeHandle(handle: ByteArray): Int
     // Process registry of private work and its sticky cleanup-fault latch.
     external fun workBegin(kind: Int): Long
+    external fun workPhase(ticket: Long, phase: Int): Int
+    external fun workRetirement(ticket: Long): Int
     external fun workEnd(ticket: Long): Int
     external fun workFault(kind: Int): Int
     external fun workFaults(): Int

@@ -36,6 +36,8 @@ final class UnifiedScanTests: XCTestCase {
     var awake = false
     lazy var idle = IOSIdlePreferenceController(read: { self.awake }, write: { self.awake = $0 })
     let gate = IOSVaultStorageGate()
+    let work = IOSTestPrivateWork()
+    lazy var workEffects = IOSPrivateWorkEffects { _ in self.work }
     var begin: VaultQrLifetimeLeaseResult
     var events: [[String: Any]] = []
     var neutralCancels = 0
@@ -66,7 +68,8 @@ final class UnifiedScanTests: XCTestCase {
     let capturePreview = NSObject()
     var captureRecord: IOSCaptureCleanupRecord?
     let addressValidator: ([UInt8]) -> Bool
-    lazy var coordinator = IOSUnifiedScanCoordinator(
+    lazy var coordinator: IOSUnifiedScanCoordinator = IOSUnifiedScanCoordinator(workEffects: workEffects,
+      retireRoot: { [unowned self] _ in self.coordinator.interrupt() },
       now: { self.now },
       storageGate: gate,
       beginNative: { self.begin },
@@ -564,8 +567,13 @@ final class UnifiedScanTests: XCTestCase {
     var restores = 0
     rig.coordinator.restoreSelectedRequestKeepAwake { restores += 1 }
     XCTAssertEqual(restores, 1)
-    rig.coordinator.interrupt()
+    let work = try XCTUnwrap(rig.roundAdoptedOwner?.privateWork)
+    XCTAssertEqual(work.kind, VAULT_WORK_UNIFIED_SCAN)
+    XCTAssertEqual(rig.work.pending, [work.ticket], "Selection keeps the original work identity")
+    rig.work.retirements[work.ticket] = .background
+    rig.workEffects.applyRetirements()
     XCTAssertTrue(rig.coordinator.hasOwner, "Retirement still awaits hidden acknowledgement")
+    XCTAssertEqual(rig.work.pending, [work.ticket])
     XCTAssertTrue(try XCTUnwrap(rig.roundAdoptedOwner).isCurrent)
     rig.coordinator.restoreSelectedRequestKeepAwake { restores += 1 }
     XCTAssertEqual(restores, 1, "A retained child is not an eligible visible scanner")
@@ -575,6 +583,7 @@ final class UnifiedScanTests: XCTestCase {
     ) { _ in closed.fulfill() }
     wait(for: [closed], timeout: 1)
     rig.roundAdoptedOwner?.close()
+    XCTAssertTrue(rig.work.pending.isEmpty)
   }
 
   func testRequestMailboxAndCaptureRootRemainUntilPresentationHiddenAck() throws {
