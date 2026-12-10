@@ -611,10 +611,15 @@ class VaultQrPlate extends StatelessWidget {
     this.child,
     this.size = 280,
     this.padding = quietZonePadding,
+    this.frame,
   }) : assert(padding >= 0);
   final Widget? child;
   final double size;
   final double padding;
+
+  /// A dark frame instead of the white plate. The code then keeps its whole
+  /// quiet zone inside, on white, with corners following the plate.
+  final Color? frame;
   static const quietZonePadding = 28.0;
   static const responseSide = 272.0;
 
@@ -631,31 +636,38 @@ class VaultQrPlate extends StatelessWidget {
           dimension: extent,
           child: Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: frame ?? Colors.white,
               borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
             ),
             child: Padding(
               padding: EdgeInsets.all(padding),
-              child:
-                  child ??
-                  ColoredBox(
-                    color: context.raisedSurface,
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(VaultSpacing.sm),
-                        child: Text(
-                          ScreenCopy.preparingQr,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
+              child: frame == null || child == null
+                  ? child ?? _preparing(context)
+                  : ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        math.max(0, VaultRadii.cameraQr - padding),
                       ),
+                      child: child,
                     ),
-                  ),
             ),
           ),
         ),
       );
     },
+  );
+
+  Widget _preparing(BuildContext context) => ColoredBox(
+    color: context.raisedSurface,
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(VaultSpacing.sm),
+        child: Text(
+          ScreenCopy.preparingQr,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+      ),
+    ),
   );
 }
 

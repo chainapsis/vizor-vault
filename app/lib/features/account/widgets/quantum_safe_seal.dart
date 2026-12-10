@@ -35,6 +35,9 @@ class QuantumSafeSeal extends StatefulWidget {
   final String? identifier;
 
   static const shaderAsset = 'shaders/quantum_safe_seal.frag';
+
+  /// The seal's ground, also the frame left around the Quantum-Safe code.
+  static const frame = Color(0xFF0F0F11);
   static const openDuration = Duration(milliseconds: 1600);
 
   /// Holds the light still and opens at once, so tests can settle.
@@ -145,7 +148,7 @@ class _QuantumSafeSealState extends State<QuantumSafeSeal>
     final plate = shader == null
         ? const DecoratedBox(
             decoration: BoxDecoration(
-              color: Color(0xFF0F0F11),
+              color: QuantumSafeSeal.frame,
               borderRadius: BorderRadius.all(Radius.circular(24)),
             ),
           )

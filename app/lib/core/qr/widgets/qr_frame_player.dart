@@ -29,6 +29,7 @@ class QrFramePlayer extends StatefulWidget {
     this.onCoarserDensity,
     this.quietZoneInPlate = false,
     this.platePadding = VaultQrPlate.quietZonePadding,
+    this.plateFrame,
     this.semanticsIdentifierForPosition,
     this.frameOpacity = 1,
     this.accountPlayback = false,
@@ -45,6 +46,9 @@ class QrFramePlayer extends StatefulWidget {
 
   /// Counts the white plate padding toward the matrix quiet zone.
   final bool quietZoneInPlate;
+
+  /// Draws a dark frame instead of the white plate; see [VaultQrPlate.frame].
+  final Color? plateFrame;
   final String Function(int position)? semanticsIdentifierForPosition;
 
   /// Overrides the default multipart-only control policy for a caller whose
@@ -135,6 +139,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
             child: VaultQrPlate(
               size: side,
               padding: widget.platePadding,
+              frame: widget.plateFrame,
               child: const SizedBox.expand(),
             ),
           );
@@ -152,6 +157,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
               child: VaultQrPlate(
                 size: side,
                 padding: widget.platePadding,
+                frame: widget.plateFrame,
                 child: widget.preparing
                     ? null
                     : Opacity(
@@ -159,7 +165,10 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                         child: CustomPaint(
                           painter: QrMatrixPainter(
                             widget.frames[_index],
-                            quietZoneOutside: widget.quietZoneInPlate
+                            // A dark frame is no quiet zone.
+                            quietZoneOutside:
+                                widget.quietZoneInPlate &&
+                                    widget.plateFrame == null
                                 ? widget.platePadding
                                 : 0,
                           ),

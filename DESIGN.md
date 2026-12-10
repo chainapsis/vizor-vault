@@ -103,7 +103,8 @@ crimson fill and on-primary-pressed ink. Accent highlights guidance such as
 the secret passphrase protection badge. Pair status colors with an icon or
 explicit status text. Use the dedicated danger role for PIN errors, wait
 states and vault removal. Draw QR modules in black on a white plate in either
-theme.
+theme. The Quantum-Safe address keeps a dark frame, the seal's ground, around
+the white plate, which holds the whole four-module quiet zone.
 
 ## Themes
 
