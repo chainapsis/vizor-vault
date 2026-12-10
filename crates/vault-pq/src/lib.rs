@@ -1,8 +1,8 @@
 //! Review and signing of one experimental post-quantum transparent transaction, and
 //! export of the public keys a wallet receives at.
 //!
-//! A transaction spends one post-quantum coin, or moves ordinary transparent coins
-//! of the account to its own post-quantum keys. A spent post-quantum coin can also move
+//! A transaction spends a few post-quantum coins, or moves ordinary transparent coins
+//! of the account to its own post-quantum keys. Spent post-quantum coins can also move
 //! to the account's own transparent or shielded balance.
 //!
 //! Testnet only. Upstream key derivation is provisional and NU8 has no
@@ -23,8 +23,6 @@ mod shielding;
 mod transparent_key;
 
 pub use keys::{derive_keys, review_keys};
-
-use std::convert::Infallible;
 
 use pczt::v3::Pczt;
 use secrecy::{ExposeSecret as _, SecretVec};
@@ -47,7 +45,7 @@ use zcash_address::{
 use zcash_primitives::transaction::{
     Transaction,
     fees::zip317::{GRACE_ACTIONS, P2PKH_STANDARD_OUTPUT_SIZE},
-    pq::pczt::KeyOrigin,
+    pq::pczt::{KeyOrigin, ParseError},
     v7::PqTxOut,
 };
 use zcash_protocol::{
@@ -84,11 +82,11 @@ pub enum PqError {
     ResourceLimit,
     #[error("the request contains something this signer does not review")]
     Unsupported,
-    #[error("a request must spend one post-quantum coin or only ordinary coins")]
+    #[error("a request must spend one to three post-quantum coins or only ordinary coins")]
     InputCount,
     #[error("the spent outpoint is null or duplicated")]
     Outpoint,
-    #[error("the funding transaction does not contain the spent coin")]
+    #[error("the funding transactions are not those that created the spent coins")]
     Funding,
     #[error("a key origin is missing or foreign")]
     KeyOrigin,
@@ -121,8 +119,8 @@ pub struct PqAccount {
 /// What a request spends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PqSpend {
-    /// One post-quantum coin.
-    PqCoin,
+    /// Post-quantum coins.
+    PqCoins { inputs: usize },
     /// Ordinary coins of the account. Nothing but the fee leaves it.
     MoveIn { inputs: usize },
 }
@@ -222,10 +220,10 @@ impl PqReview {
     /// Display-only; never refuses a request.
     pub fn fee_above_standard(&self) -> bool {
         let actions = match self.spend {
-            PqSpend::PqCoin => {
+            PqSpend::PqCoins { inputs } => {
                 let shields = |output: &PqReviewOutput| output.kind == PqOutputKind::Shielded;
                 let shielded = self.outputs.iter().any(shields);
-                PQ_INPUT_ACTIONS + if shielded { shielding::ACTIONS } else { 0 }
+                PQ_INPUT_ACTIONS * inputs + if shielded { shielding::ACTIONS } else { 0 }
             }
             PqSpend::MoveIn { inputs } => {
                 let output_bytes: usize = self
@@ -285,41 +283,46 @@ pub fn sign(
     let seed = SecretVec::new(seed.to_vec());
     prove_ownership(&seed, &account, &checked.claims)?;
     match checked.signing {
-        Signing::PqCoin { key, message } => sign_pq_coin(&seed, request, key, &message),
+        Signing::PqCoins(coins) => sign_pq_coins(&seed, request, &coins),
         Signing::MoveIn(inputs) => move_in::sign(seed.expose_secret(), request, &inputs),
     }
 }
 
-fn sign_pq_coin(
+fn sign_pq_coins(
     seed: &SecretVec<u8>,
     request: &PqTransparentRequest,
-    key: PqKeyOrigin,
-    message: &SigningMessage,
+    coins: &[PqCoin],
 ) -> Result<PqTransparentResponse, PqError> {
-    let signed = signer(seed)?
-        .sign(&[PqSignRequest {
-            origin: key,
+    let requests: Vec<_> = coins
+        .iter()
+        .map(|PqCoin { key, message }| PqSignRequest {
+            origin: *key,
             message: message.digest.to_vec(),
             ctx: message.context.to_vec(),
-        }])
+        })
+        .collect();
+    let signed: Vec<_> = signer(seed)?
+        .sign(&requests)
+        .map_err(|_| PqError::Signing)?
+        .into_iter()
+        .map(|signature| Zeroizing::new(signature.0))
+        .collect();
+    if signed.len() != coins.len() {
+        return Err(PqError::Signing);
+    }
+    let mut signatures = Vec::with_capacity(coins.len());
+    for (index, (PqCoin { message, .. }, signature)) in (0..).zip(coins.iter().zip(&signed)) {
+        transparent::pq::verify(
+            ParameterSet::Bonsai,
+            &message.public_key,
+            &message.digest,
+            message.context,
+            signature,
+        )
         .map_err(|_| PqError::Signing)?;
-    let signature = Zeroizing::new(
-        signed
-            .into_iter()
-            .next()
-            .map(|signature| signature.0)
-            .ok_or(PqError::Signing)?,
-    );
-    transparent::pq::verify(
-        ParameterSet::Bonsai,
-        &message.public_key,
-        &message.digest,
-        message.context,
-        &signature,
-    )
-    .map_err(|_| PqError::Signing)?;
-    let signature = PqInputSignature::new(0, &signature).map_err(|_| PqError::Signing)?;
-    PqTransparentResponse::new(request, vec![signature]).map_err(|_| PqError::Signing)
+        signatures.push(PqInputSignature::new(index, signature).map_err(|_| PqError::Signing)?);
+    }
+    PqTransparentResponse::new(request, signatures).map_err(|_| PqError::Signing)
 }
 
 /// Runs before any transaction byte is read.
@@ -367,11 +370,17 @@ fn signer(seed: &SecretVec<u8>) -> Result<SeedPqSigner<'_>, PqError> {
     SeedPqSigner::new(seed, &Nu8Testnet, Nu8Testnet.target()?).map_err(|_| PqError::Signing)
 }
 
-/// What upstream computed from the transaction's effects for the one PQ input.
+/// What upstream computed from the transaction's effects for one PQ input.
 struct SigningMessage {
     public_key: Vec<u8>,
     digest: [u8; 32],
     context: &'static [u8],
+}
+
+/// One PQ input: the key that the host says owns it, and what that key signs.
+struct PqCoin {
+    key: PqKeyOrigin,
+    message: SigningMessage,
 }
 
 /// What the host says about a coin: that this account's key owns it.
@@ -382,10 +391,7 @@ struct Claim {
 
 /// What signing needs from the kind of spend that was checked.
 enum Signing {
-    PqCoin {
-        key: PqKeyOrigin,
-        message: SigningMessage,
-    },
+    PqCoins(Vec<PqCoin>),
     MoveIn(Vec<move_in::Input>),
 }
 
@@ -419,14 +425,14 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     if *Zeroizing::new(pczt.serialize()) != request.pczt() {
         return Err(PqError::Malformed);
     }
-    // Preflight admits one post-quantum input or ordinary inputs, never both.
+    // Preflight admits post-quantum inputs or ordinary inputs, never both.
     let Spent {
         input_value,
         outputs,
         claims,
         signing,
     } = if pczt.transparent().inputs().is_empty() {
-        check_pq_coin(account, request, &mut pczt, preflight.ironwood.as_ref())?
+        check_pq_coins(account, request, &mut pczt, preflight.ironwood.as_ref())?
     } else {
         move_in::check(account, request, &pczt)?
     };
@@ -439,7 +445,9 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     }
     let mut review = PqReview {
         spend: match &signing {
-            Signing::PqCoin { .. } => PqSpend::PqCoin,
+            Signing::PqCoins(coins) => PqSpend::PqCoins {
+                inputs: coins.len(),
+            },
             Signing::MoveIn(inputs) => PqSpend::MoveIn {
                 inputs: inputs.len(),
             },
@@ -458,47 +466,67 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     })
 }
 
-/// Checks the one post-quantum coin against the transaction that created it.
-fn check_pq_coin(
+/// Checks each post-quantum coin against the transaction that created it.
+fn check_pq_coins(
     account: &PqAccount,
     request: &PqTransparentRequest,
     pczt: &mut Pczt,
     ironwood: Option<&[shielding::SealedNote<'_>; shielding::ACTIONS]>,
 ) -> Result<Spent, PqError> {
-    let funding = funding(request)?;
-    let [input] = pczt.pq_transparent().inputs() else {
-        return Err(PqError::InputCount);
-    };
-    if input.prevout_txid().is_null() {
-        return Err(PqError::Outpoint);
+    let funding = request
+        .funding()
+        .map(funding)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut sources = Vec::new();
+    let mut claims = Vec::new();
+    let mut input_value = 0u64;
+    for input in pczt.pq_transparent().inputs() {
+        let source = *input.prevout_txid();
+        if source.is_null() {
+            return Err(PqError::Outpoint);
+        }
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+        let coin = input.coin();
+        let origin = input.key_origin().ok_or(PqError::KeyOrigin)?;
+        claims.push(claim(account, origin, *coin.commitment())?);
+        input_value = input_value
+            .checked_add(coin.value().into_u64())
+            .ok_or(PqError::Amounts)?;
     }
-    if funding.txid() != *input.prevout_txid() {
+    // Exactly the transactions the coins come from, each once.
+    if !funding.iter().map(Transaction::txid).eq(sources) {
         return Err(PqError::Funding);
     }
-    let funding = [funding];
     pczt.verify_spent_coins(&funding)
         .map_err(|_| PqError::Funding)?;
 
-    let spent = input.coin();
-    let origin = input.key_origin().ok_or(PqError::KeyOrigin)?;
-    let claim = claim(account, origin, *spent.commitment())?;
-    let input_value = spent.value().into_u64();
-    let (mut outputs, change) = outputs(pczt, account, claim.key.index)?;
+    let highest = claims.iter().map(|claim| claim.key.index).max();
+    let (mut outputs, change) = outputs(pczt, account, highest.ok_or(PqError::InputCount)?)?;
     if let Some(notes) = ironwood {
         outputs.extend(shielding::check(account, pczt, notes)?);
     }
 
     // Covers the Ironwood bundle too, except what the wallet adds after signing.
-    let message = signing_message(pczt, &funding)?;
-    if commitment(&message.public_key)? != claim.commitment {
-        return Err(PqError::NotOwned);
+    let messages = signing_messages(pczt, &funding)?;
+    if messages.len() != claims.len() {
+        return Err(PqError::InputCount);
     }
-    let key = claim.key;
+    let mut coins = Vec::with_capacity(claims.len());
+    for (claim, message) in claims.iter().zip(messages) {
+        if commitment(&message.public_key)? != claim.commitment {
+            return Err(PqError::NotOwned);
+        }
+        let key = claim.key;
+        coins.push(PqCoin { key, message });
+    }
+    claims.extend(change);
     Ok(Spent {
         input_value,
         outputs,
-        claims: std::iter::once(claim).chain(change).collect(),
-        signing: Signing::PqCoin { key, message },
+        claims,
+        signing: Signing::PqCoins(coins),
     })
 }
 
@@ -508,7 +536,16 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
         Error::WrongNetwork => PqError::WrongNetwork,
         Error::InvalidExpiryHeight => PqError::ExpiryOutOfRange,
         Error::Inactive => PqError::ExpiresBeforeActivation,
-        Error::DuplicateInput => PqError::Outpoint,
+        Error::DuplicateInput
+        | Error::InvalidPq(ParseError::NullPrevout | ParseError::DuplicatePrevout(_)) => {
+            PqError::Outpoint
+        }
+        // Preflight refuses any other scope first, with the same error.
+        Error::InvalidPq(ParseError::InvalidKeyOrigin) | Error::UnsupportedKeyScope => {
+            PqError::KeyOrigin
+        }
+        // Raised by `verify_spent_coins`, whose every refusal is a funding error.
+        Error::CoinbaseTransparentOutput => PqError::Funding,
         Error::InvalidAmounts => PqError::Amounts,
         Error::InvalidVersion
         | Error::UnsupportedLockTime
@@ -524,13 +561,9 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
     }
 }
 
-/// Parses the one funding transaction. Its size is already bounded, and the
-/// upstream reader grows each collection only as it reads bytes for it.
-fn funding(request: &PqTransparentRequest) -> Result<Transaction, PqError> {
-    let mut transactions = request.funding();
-    let (Some(bytes), None) = (transactions.next(), transactions.next()) else {
-        return Err(PqError::Funding);
-    };
+/// Parses a funding transaction. Its size is already bounded, and the upstream
+/// reader grows each collection only as it reads bytes for it.
+fn funding(bytes: &[u8]) -> Result<Transaction, PqError> {
     // Only a v7 transaction can create a post-quantum coin.
     let overwintered = (1 << 31) | V7_TX_VERSION;
     let header = [
@@ -625,7 +658,7 @@ fn prove_ownership(
 fn outputs(
     pczt: &Pczt,
     account: &PqAccount,
-    spent: PqKeyIndex,
+    highest_spent: PqKeyIndex,
 ) -> Result<(Vec<PqReviewOutput>, Vec<Claim>), PqError> {
     let (mut reviewed, mut change) = (Vec::new(), Vec::new());
     for output in pczt.transparent().outputs() {
@@ -675,8 +708,8 @@ fn outputs(
         if let Some(origin) = output.key_origin() {
             let claim = claim(account, origin, *paid.commitment())?;
             // A restored wallet watches barely past its paid keys, so change sent
-            // above the spent key could be lost on restore.
-            if claim.key.index > spent {
+            // above every spent key could be lost on restore.
+            if claim.key.index > highest_spent {
                 return Err(PqError::KeyOrigin);
             }
             change.push(claim);
@@ -698,24 +731,26 @@ fn outputs(
     Ok((reviewed, change))
 }
 
-/// Upstream computes the digest from the transaction's effects. Declining to
+/// Upstream computes each input's digest from the transaction's effects. Declining to
 /// sign inside the callback keeps the signature out of the PCZT.
-fn signing_message(pczt: &mut Pczt, funding: &[Transaction]) -> Result<SigningMessage, PqError> {
+fn signing_messages(
+    pczt: &mut Pczt,
+    funding: &[Transaction],
+) -> Result<Vec<SigningMessage>, PqError> {
     let mut messages = Vec::new();
     pczt.sign_bonsai(funding, |request| {
+        if request.pq_input() != messages.len() {
+            return Err(PqError::Malformed);
+        }
         messages.push(SigningMessage {
             public_key: request.public_key().to_vec(),
             digest: *request.digest(),
             context: request.signing_context(),
         });
-        Ok::<_, Infallible>(None)
+        Ok(None)
     })
     .map_err(|_| PqError::Malformed)?;
-    let mut messages = messages.into_iter();
-    match (messages.next(), messages.next()) {
-        (Some(message), None) => Ok(message),
-        _ => Err(PqError::InputCount),
-    }
+    Ok(messages)
 }
 
 fn review_hash(
@@ -727,8 +762,8 @@ fn review_hash(
     let mut hash = Sha256::new();
     hash.update(REVIEW_DOMAIN);
     hash.update(request.request_digest().as_bytes());
-    let (spend_kind, digests) = match signing {
-        Signing::PqCoin { message, .. } => (1u8, vec![message.digest]),
+    let (spend_kind, digests): (u8, Vec<_>) = match signing {
+        Signing::PqCoins(coins) => (1, coins.iter().map(|coin| coin.message.digest).collect()),
         Signing::MoveIn(inputs) => (2, inputs.iter().map(move_in::Input::digest).collect()),
     };
     hash.update([spend_kind]);
@@ -747,4 +782,49 @@ fn review_hash(
         hash.update(output.address.as_bytes());
     }
     Ok(ReviewHash::new(hash.finalize().into()))
+}
+
+#[cfg(test)]
+mod upstream_vectors {
+    use zakura_pq_keys::PqProvisioningSigner as _;
+
+    use super::*;
+
+    /// Index, public key and commitment for account 0 of the public seed 00..1f, from the
+    /// wallet recovery vectors at zakura-core/wallet-libraries fcfa779f
+    /// (`librustzcash/zcash_client_backend/src/pq_transparent/bonsai_recovery_vectors.txt`,
+    /// regular Bonsai, zpq-blake2-160 0.4.0-rc.2). Testnet and Regtest share these keys.
+    const VECTORS: [(u32, &str, &str); 2] = [
+        (
+            0,
+            "59affd5a6017040de78affbbbfbf0fa6e7e348b33d674ce52ac5d1bc5f75a3daf42b8dcaca7763e6",
+            "6ae42241229eec55adbbbad833c7fbd1fb71a817f43fb4da53b4f38231eb701f",
+        ),
+        (
+            3,
+            "a3aac3f4eee00489d1969dbb654bbdfb03e302f1e626092754c83db6bbb3a411f8c7e834b864d7b2",
+            "72c62c56ddb4f41fe367208521b234aca233494ad1df7888b2fc005491e68c99",
+        ),
+    ];
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn keys_and_commitments_match_the_wallet_recovery_vectors() {
+        let seed = SecretVec::new((0..32).collect());
+        for (index, public_key, key_commitment) in VECTORS {
+            let range = PqKeyIndex::new(index).unwrap()..PqKeyIndex::new(index + 1).unwrap();
+            let (_, keys) = signer(&seed)
+                .unwrap()
+                .provision_keys(AccountId::ZERO, PqKeyPolicy::first_slice(), range)
+                .unwrap();
+            assert_eq!(hex(&keys[0].public_key), public_key);
+            assert_eq!(
+                hex(&commitment(&keys[0].public_key).unwrap()),
+                key_commitment
+            );
+        }
+    }
 }

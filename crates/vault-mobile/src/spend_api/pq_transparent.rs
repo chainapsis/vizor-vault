@@ -106,7 +106,7 @@ pub(crate) fn encode_pq_transparent_review_json(
                 review: PqMemberJson {
                     schema_version: 3,
                     kind: match review.spend() {
-                        PqSpend::PqCoin => "pq_transparent",
+                        PqSpend::PqCoins { .. } => "pq_transparent",
                         PqSpend::MoveIn { .. } => "pq_move_in",
                     },
                     network: testnet(request.network())?,

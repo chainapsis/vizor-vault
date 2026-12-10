@@ -69,8 +69,11 @@ impl PqPrepared {
     /// Every response to a request has one size, known from what it spends.
     pub(crate) fn projected_response_bytes(&self) -> Result<usize, VaultNativeStatus> {
         match self.review.spend() {
-            PqSpend::PqCoin => PqInputSignature::new(0, &[0; PQ_SIGNATURE_BYTES])
-                .and_then(|signature| PqTransparentResponse::new(&self.request, vec![signature])),
+            PqSpend::PqCoins { inputs } => (0..)
+                .take(inputs)
+                .map(|index| PqInputSignature::new(index, &[0; PQ_SIGNATURE_BYTES]))
+                .collect::<Result<_, _>>()
+                .and_then(|signatures| PqTransparentResponse::new(&self.request, signatures)),
             PqSpend::MoveIn { inputs } => PqTransparentResponse::for_transparent_inputs(
                 &self.request,
                 (0..)

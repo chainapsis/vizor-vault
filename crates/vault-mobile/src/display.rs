@@ -630,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn one_pq_signature_fits_the_response_display_and_two_do_not() {
+    fn one_pq_signature_fits_the_response_display() {
         use vault_protocol::{
             AccountCommitment, RequestId,
             pq_transparent::{PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest},
@@ -668,7 +668,6 @@ mod tests {
             assert!(last.side <= geometry.max_side);
             assert!(pq_transparent_response_frame(&response, geometry, 147).is_err());
         }
-        const { assert!(2 * PQ_SIGNATURE_BYTES > MAX_SIGNING_ROUND_RESPONSE_BYTES) };
     }
 
     #[test]

@@ -303,7 +303,8 @@ unreviewed extra operation.
 
 One experimental post-quantum transparent transaction, behind its own
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
-A *payment* spends one post-quantum coin, and may shield value to the account itself.
+A *payment* spends 1 to 3 post-quantum coins, and may shield value to the account
+itself.
 A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
 account itself.
 These families are separate from signing rounds and change none of their types
@@ -313,19 +314,24 @@ refused as a round response is.
 
 Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:pczt bstr,
 6:funding [bstr]}`. `pczt` is an unsigned version 4 PCZT of at most 8 KiB. For a
-payment, `funding` holds exactly one consensus-encoded transaction of at most
-56 KiB, the one that created the spent coin. For a move-in it is empty. Every key
-is required.
+payment, `funding` holds the consensus-encoded transactions that created the spent
+coins, of at most 56 KiB each: every one once, in the order in which the inputs first
+spend from them. For a move-in it is empty. Every key is required.
+
+A wallet may empty the `scriptSig` of every input of a funding transaction. Its
+transaction ID still proves what it created, because a version 7 ID covers no
+`scriptSig`. Each post-quantum `scriptSig` is about 7.9 KB, and a request that has them
+may not fit the 70 KiB envelope.
 
 Response: `{2:request_id b32, 3:request_hash b32,
 4?:[[input_index u32, signature b7812]],
 5?:[[pool u8, input_index u32, signature b64]]}`. It has key 4 for a payment or
 key 5 for a move-in, never both, and never carries the PCZT.
 
-- Key 4 has exactly one entry, for input 0. The canonical body is 7,890 bytes: 20,
-  40 and 79 frames at the round response's 400, 200 and 100-byte pieces. Two
-  signatures would exceed the round response's 12,800 bytes, which is why a payment
-  spends exactly one post-quantum coin.
+- Key 4 has one entry per input, in input order. The canonical body is 7,890 bytes for
+  one input, 15,707 for two and 23,524 for three. One input takes 20, 40 and 79 frames
+  at the round response's 400, 200 and 100-byte pieces. The round response's limit of
+  12,800 bytes applies, so Vault refuses two or three inputs before approval.
 - Key 5 has one entry per input, in input order, as a round response would: pool 1
   and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
   bytes for one input and 1,453 bytes for 20: 4, 8 and 15 frames.
@@ -336,18 +342,18 @@ fragment geometry for the entire scan.
 Review refuses, without the seed, and signing refuses again:
 
 - Mainnet, in the envelope, the selected account or the PCZT; any other account;
-- any other input or funding count, inputs of both kinds, any bundle but a payment's
+- any other input count or funding, inputs of both kinds, any bundle but a payment's
   Ironwood bundle, a proprietary or unknown field, a transparent or post-quantum
   signature, a lock time, a non-final sequence, a nonstandard script, more than 16
   outputs counting two for an Ironwood bundle, or a zero transparent or post-quantum
   output;
 - an encoding that differs from upstream's own encoding of the parsed PCZT;
-- a null or repeated outpoint, or a post-quantum coin that the funding transaction
+- a null or repeated outpoint, or a post-quantum coin that its funding transaction
   does not contain;
 - a post-quantum input whose key origin is missing, or names another seed, an account or
   key scope other than 0, another profile or a derivation version other than 1;
 - an output whose key origin fails the same checks, or whose key index is above
-  the spent key's;
+  every spent key's;
 - a transparent output with BIP 32 derivations, unless the request is a payment and
   the output has exactly one, which proves the address the account's own as a
   move-in's input is proven below;

@@ -1049,7 +1049,7 @@ the seed before the review would mean authenticating twice. Instead:
   labeled as verified. Without a path it is a recipient.
 - The approved review hash commits to the whole request and to each label.
 - Signing, after authentication, repeats every check, requires the same hash,
-  and re-derives the key of the spent post-quantum coin and of every claimed
+  and re-derives the key of every spent post-quantum coin and of every claimed
   output. One false claim refuses the request before any signature exists.
 
 So no signature exists for a review that showed a false label. A host can make the
@@ -1074,8 +1074,9 @@ key that every input is ours and that every transparent output returns to the ad
 of an input. Every post-quantum output must claim the account's first key, and signing
 proves each claim before it signs any input.
 
-Amounts are assured differently. A payment carries the transaction that created its
-coin, so the value and fee shown are true. A move-in carries none, as an ordinary
+Amounts are assured differently. A payment carries the transactions that created its
+coins, so the value and fee shown are true. Their signatures may be missing, because the
+transaction ID that a coin names covers the outputs without them. A move-in carries none, as an ordinary
 payment carries none: requiring them would put a parser for every old transaction
 version before untrusted bytes. So a signature can exist for a move-in review that
 showed a false input value, and with it a false fee. It cannot be mined: each signature

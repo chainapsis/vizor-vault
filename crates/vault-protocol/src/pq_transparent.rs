@@ -21,12 +21,11 @@ use crate::{
     sensitive::{CountingWriter, SensitiveWriter},
 };
 
-/// Post-quantum inputs in one request, and so signatures in one response. One
-/// signature is about 7.8 KB; two exceed the response display limit.
-pub const MAX_PQ_INPUTS: usize = 1;
+/// Post-quantum inputs in one request, and so signatures in one response.
+pub const MAX_PQ_INPUTS: usize = 3;
 /// Ordinary transparent inputs in one request, and so signatures in one response.
 pub const MAX_PQ_TRANSPARENT_INPUTS: usize = 20;
-/// Each post-quantum input is funded by one transaction.
+/// Each post-quantum input is funded by one transaction, which may fund others too.
 pub const MAX_PQ_FUNDING_TRANSACTIONS: usize = MAX_PQ_INPUTS;
 pub const MAX_PQ_PCZT_BYTES: usize = 8 * 1024;
 pub const MAX_PQ_FUNDING_BYTES: usize = 56 * 1024;
@@ -51,8 +50,8 @@ pub(crate) fn encode_exact(
     output.finish().map_err(|_| Error::CborEncode)
 }
 
-/// One request: an unsigned version 4 PCZT and the transaction that created the
-/// post-quantum coin it spends, if it spends one. The bytes are immutable for the
+/// One request: an unsigned version 4 PCZT and the transactions that created the
+/// post-quantum coins it spends, if it spends any. The bytes are immutable for the
 /// lifetime of the value.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PqTransparentRequest {
@@ -248,16 +247,15 @@ enum Signatures {
 }
 
 impl Signatures {
+    /// Every input is signed, so each entry is for the input at its place.
     fn validate(&self) -> Result<(), Error> {
         match self {
             Self::Pq(values) => {
                 if values.is_empty() || values.len() > MAX_PQ_INPUTS {
                     return Err(Error::ActionSignatureCount(values.len()));
                 }
-                if values
-                    .windows(2)
-                    .any(|pair| pair[0].input_index >= pair[1].input_index)
-                {
+                let indices = values.iter().map(|value| value.input_index as usize);
+                if !indices.eq(0..values.len()) {
                     return Err(Error::NonCanonicalActionOrder);
                 }
             }
@@ -269,7 +267,6 @@ impl Signatures {
                     if value.pool != PoolId::Transparent {
                         return Err(Error::UnsupportedPool(value.pool as u8));
                     }
-                    // Every input is signed, so each entry is for the input at its place.
                     if value.action_index as usize != index {
                         return Err(Error::NonCanonicalActionOrder);
                     }
@@ -289,6 +286,7 @@ pub struct PqTransparentResponse {
 }
 
 impl PqTransparentResponse {
+    /// Answers a request that spends post-quantum coins. Entry `n` is for input `n`.
     pub fn new(
         request: &PqTransparentRequest,
         signatures: Vec<PqInputSignature>,
@@ -341,7 +339,7 @@ impl PqTransparentResponse {
         }
     }
 
-    /// The signatures of ordinary inputs; none if the request spends a post-quantum coin.
+    /// The signatures of ordinary inputs; none if the request spends post-quantum coins.
     pub fn transparent_signatures(&self) -> &[ActionSignature] {
         match &self.signatures {
             Signatures::Pq(_) => &[],
