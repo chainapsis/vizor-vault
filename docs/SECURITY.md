@@ -906,6 +906,12 @@ commitments, change ownership, amount, fee, supported pool policy and all
 resource bounds. Unknown or unsupported transactions fail closed. Never expose
 generic blind/hash signing.
 
+Real shielded spends, including the account-bound governance authorization,
+require a non-zero spend-authorization randomizer before approval. Verify the
+randomized key against that randomizer and the selected account as usual.
+Already-authorized zero-value dummy padding retains its independently verified
+dummy identity and signature; it is not a real account spend.
+
 After approval, native code consumes the exact lease, performs one freshly
 authorized protected read, compares the full fresh identity and generations,
 and revalidates every original PCZT and binding before signing once. Ordered
