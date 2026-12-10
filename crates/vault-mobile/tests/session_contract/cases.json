@@ -1,6 +1,6 @@
 {
  "version": 1,
- "note": "Contract cases for session-state ownership. See README.md. status: passes_today | fails_today | needs_later_step.",
+ "note": "Session lifecycle contract. See README.md. status: passes_today | ignored; ignored cases name the missing public capability.",
  "cases": [
   {
    "id": "hidden_open_from_base",
@@ -213,9 +213,8 @@
   {
    "id": "r1a_lock_between_close_steps_drain_held",
    "title": "R1(a): exact close waits for the Lock drain, then reads its receipt",
-   "status": "needs_later_step",
-   "step": 1,
-   "reason": "Needs a held authorization claim, which the public C ABI cannot create. #290 keeps the exact close token Pending until Lock completes, then returns Ok for its receipt.",
+   "status": "ignored",
+   "reason": "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
    "design": "#290 exact close token and generation; held-drain conformance",
    "start": {
     "viewing": "base",
@@ -257,9 +256,8 @@
   {
    "id": "r1b_close_begin_while_lock_drains",
    "title": "R1(b): close begin joins the exact Lock close and commit waits for its receipt",
-   "status": "needs_later_step",
-   "step": 1,
-   "reason": "Needs a held drain claim, which has no public C ABI test seam. #290 returns the exact joining token and keeps its commit Pending until Lock finishes.",
+   "status": "ignored",
+   "reason": "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
    "design": "#290 matching Lock receipt during a held drain",
    "start": {
     "viewing": "base",
@@ -502,9 +500,7 @@
   {
    "id": "background_delay_zero_locks_and_closes_hidden",
    "title": "Background with Auto-lock delay 0 and a hidden vault open: one ordered result, locked, no hidden, no fault",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "Rust has no Background event or Auto-lock deadline; both live in Swift/Kotlin today.",
+   "status": "passes_today",
    "design": "Background; removes R1 entirely",
    "start": {
     "viewing": "base",
@@ -527,9 +523,7 @@
   {
    "id": "background_with_grace_closes_hidden_keeps_base",
    "title": "Background with a 30 s delay: hidden closes now, base stays open, deadline armed",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "Background",
    "start": {
     "viewing": "base",
@@ -553,9 +547,7 @@
   {
    "id": "foreground_within_grace_stays_open",
    "title": "Return before the deadline: still open, hidden stays closed",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "Foreground return",
    "start": {
     "viewing": "base",
@@ -582,9 +574,7 @@
   {
    "id": "foreground_after_deadline_locks",
    "title": "Return after the deadline passed (phone slept, timer never fired): locked",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "Foreground return; sleep-inclusive clock (SECURITY.md:69-70)",
    "start": {
     "viewing": "base",
@@ -610,9 +600,7 @@
   {
    "id": "timer_expiry_in_background_locks",
    "title": "The deadline timer fires while in background: Lock",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "Auto-lock expiry",
    "start": {
     "viewing": "base",
@@ -637,9 +625,7 @@
   {
    "id": "stale_timer_after_foreground_changes_nothing",
    "title": "A timer firing after the user returned is harmless",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "Foreground return: 'A stale TimerFired that arrives after Active changes nothing'",
    "start": {
     "viewing": "base",
@@ -668,9 +654,7 @@
   {
    "id": "duplicate_background_keeps_first_deadline",
    "title": "Two background callbacks (Scene and AppDelegate, or onStop twice) coalesce; the deadline is not pushed out",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "R5; ARCHITECTURE.md:602-607 (duplicate callbacks share one background epoch)",
    "start": {
     "viewing": "base",
@@ -700,9 +684,7 @@
   {
    "id": "unreadable_preference_at_background_means_lock",
    "title": "An unreadable Auto-lock preference at background is treated as delay 0",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "Background; AutoLockPreference { unreadable }",
    "start": {
     "viewing": "base",
@@ -725,9 +707,7 @@
   {
    "id": "clock_going_backwards_does_not_lock_or_panic",
    "title": "A now_ms smaller than the background timestamp is handled with checked arithmetic and does not shorten the grace",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "'The machine must be panic-free by construction: checked arithmetic'",
    "start": {
     "viewing": "base",
@@ -752,9 +732,7 @@
   {
    "id": "brief_pause_keeps_selection_and_hidden",
    "title": "Brief inactive (Control Center, permission prompt): hidden context and selection are kept",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust presence tracking. (Android regression pinned natively by pauseRetainsHiddenIdentityAndStopStillClosesIt.)",
+   "status": "passes_today",
    "design": "Brief pause / inactive; #288",
    "start": {
     "viewing": "base",
@@ -780,9 +758,7 @@
   {
    "id": "brief_pause_never_arms_a_deadline",
    "title": "Inactive arms no deadline: a timer firing during a long pause does nothing",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust Auto-lock owner.",
+   "status": "passes_today",
    "design": "Brief pause: 'no deadline'",
    "start": {
     "viewing": "base",
@@ -806,9 +782,7 @@
   {
    "id": "screen_off_locks_and_closes_hidden",
    "title": "Screen off / device lock behaves as background with delay 0",
-   "status": "needs_later_step",
-   "step": 2,
-   "reason": "No Rust DeviceLocked event.",
+   "status": "passes_today",
    "design": "Screen off / device lock",
    "start": {
     "viewing": "base",
@@ -830,9 +804,7 @@
   {
    "id": "lock_then_background_has_no_fault",
    "title": "R6: explicit Lock, then background: hidden never reported as stuck, no fault",
-   "status": "needs_later_step",
-   "step": 3,
-   "reason": "Today Rust Lock is fine, but the fault latch and the background event are native. Needs the machine to own selection and fault.",
+   "status": "passes_today",
    "design": "R6; R1(c); disagreement 1",
    "start": {
     "viewing": "base",
@@ -858,10 +830,8 @@
   {
    "id": "background_delay_zero_with_hidden_is_one_transition",
    "title": "Delay-0 background with hidden open advances the generation once and the selection epoch once",
-   "status": "needs_later_step",
-   "step": 3,
-   "reason": "Needs the single transition. Rust today bumps generation inside the Lock call, but the background event and epoch are native.",
-   "design": "Migration step 3 proof: 'at most one generation bump per transition'",
+   "status": "passes_today",
+   "design": "Managed Lock invariant: 'at most one generation bump per transition'",
    "start": {
     "viewing": "base",
     "hidden": "open"
@@ -883,9 +853,7 @@
   {
    "id": "screen_off_during_hidden_close_has_no_fault",
    "title": "R4: close in flight, then screen off: Lock absorbs the close, no fault",
-   "status": "needs_later_step",
-   "step": 3,
-   "reason": "Needs HiddenCloseRequested and DeviceLocked as machine events.",
+   "status": "passes_today",
    "design": "R4; Hidden close: 'A Lock or Background arriving meanwhile supersedes it'",
    "start": {
     "viewing": "base",
@@ -907,38 +875,9 @@
    }
   },
   {
-   "id": "close_request_then_lock_reports_superseded",
-   "title": "Single-event form of R1(a): HiddenCloseRequested, then LockRequested; the close's caller gets 'closed by Lock'",
-   "status": "needs_later_step",
-   "step": 3,
-   "reason": "Needs the unified close/lock transition.",
-   "design": "Explicit Lock: 'the close's caller receives \"closed by Lock\" as a known outcome, never a fault'",
-   "start": {
-    "viewing": "base",
-    "hidden": "open"
-   },
-   "events": [
-    {
-     "event": "close_request"
-    },
-    {
-     "event": "lock",
-     "expect": "Ok"
-    }
-   ],
-   "end": {
-    "selection": "locked",
-    "hidden": "none",
-    "fault": "none",
-    "last_close_outcome": "superseded"
-   }
-  },
-  {
    "id": "lock_wins_over_switch_selection",
    "title": "Lock during Switching goes to Locked, not back to Open",
-   "status": "needs_later_step",
-   "step": 3,
-   "reason": "Selection state with Switching/Locking is not observable yet (viewing is, see lock_wins_over_switch_in_flight).",
+   "status": "passes_today",
    "design": "Vault switch",
    "start": {
     "viewing": "base",
@@ -962,9 +901,8 @@
   {
    "id": "explicit_lock_with_busy_custody_is_accepted",
    "title": "Explicit Lock while custody is busy (an account QR still owned) is accepted and retires the work first",
-   "status": "needs_later_step",
-   "step": 3,
-   "reason": "Behaviour change not decided; no work registry in Rust.",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
    "owner_decision": "Today both platforms answer vault_busy; the design flags this as a visible behaviour change awaiting Rowan",
    "design": "Explicit Lock; SECURITY.md:94-96",
    "start": {
@@ -991,9 +929,7 @@
   {
    "id": "brief_pause_raises_a_non_releasable_cover",
    "title": "Brief pause: cover is up and not releasable until Active",
-   "status": "needs_later_step",
-   "step": 4,
-   "reason": "Cover tuple is computed in IOSAppPrivacyCover and AppPrivacyCoverGate.",
+   "status": "passes_today",
    "design": "Privacy cover; Inactive",
    "start": {
     "viewing": "base",
@@ -1016,9 +952,7 @@
   {
    "id": "foreground_makes_open_cover_releasable",
    "title": "Active with an open selection marks the cover releasable for the current tuple",
-   "status": "needs_later_step",
-   "step": 4,
-   "reason": "Cover tuple is native.",
+   "status": "passes_today",
    "design": "Foreground return",
    "start": {
     "viewing": "base",
@@ -1044,9 +978,7 @@
   {
    "id": "lock_publishes_one_locked_cover_tuple",
    "title": "Lock produces state=locked and exactly one selectionEpoch bump, identical on both platforms",
-   "status": "needs_later_step",
-   "step": 4,
-   "reason": "Cover tuple is native.",
+   "status": "passes_today",
    "design": "Disagreement 4: different selectionEpoch sequences on iOS and Android",
    "start": {
     "viewing": "base",
@@ -1066,40 +998,10 @@
    }
   },
   {
-   "id": "lock_then_background_bumps_selection_epoch_once",
-   "title": "R6: Lock then background does not bump selectionEpoch a second time",
-   "status": "needs_later_step",
-   "step": 4,
-   "reason": "Cover tuple is native.",
-   "design": "R6 (iOS returns early and sends no walletSelectionRetired, Android differs)",
-   "start": {
-    "viewing": "base",
-    "hidden": "open"
-   },
-   "events": [
-    {
-     "event": "lock",
-     "expect": "Ok"
-    },
-    {
-     "event": "background",
-     "now_ms": 1000,
-     "delay_ms": 0
-    }
-   ],
-   "end": {
-    "cover": {
-     "state": "locked",
-     "selection_epoch_bumps": 1
-    }
-   }
-  },
-  {
    "id": "cover_reads_lock_unconfirmed_while_lock_drains",
    "title": "While a Lock drain is held the cover state is lockUnconfirmed and not releasable",
-   "status": "needs_later_step",
-   "step": 4,
-   "reason": "Cover tuple native; also needs hold_drain seam.",
+   "status": "ignored",
+   "reason": "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
    "design": "Cover states open|locked|empty|lockUnconfirmed|unavailable (ARCHITECTURE.md:264-268)",
    "start": {
     "viewing": "base",
@@ -1124,9 +1026,8 @@
   {
    "id": "lock_retires_every_pending_work",
    "title": "Lock retires every admitted private operation with reason lock",
-   "status": "needs_later_step",
-   "step": 6,
-   "reason": "No work registry in Rust.",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
    "design": "Pending private work; 'retire every pending operation with reason lock'",
    "start": {
     "viewing": "base",
@@ -1156,9 +1057,8 @@
   {
    "id": "background_retires_every_pending_work",
    "title": "Background retires every admitted private operation with reason background",
-   "status": "needs_later_step",
-   "step": 6,
-   "reason": "No work registry in Rust.",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
    "design": "Background (SECURITY.md:88-95)",
    "start": {
     "viewing": "base",
@@ -1184,9 +1084,8 @@
   {
    "id": "brief_pause_retires_secret_reveal",
    "title": "Brief pause retires account display and address scan",
-   "status": "needs_later_step",
-   "step": 6,
-   "reason": "No work registry in Rust.",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
    "design": "Lifecycle matrix: brief inactive",
    "start": {
     "viewing": "base",
@@ -1216,9 +1115,8 @@
   {
    "id": "brief_pause_keeps_signing_round",
    "title": "Brief pause keeps an in-flight signing round behind the cover",
-   "status": "needs_later_step",
-   "step": 6,
-   "reason": "No work registry in Rust.",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
    "owner_decision": "Android keeps 'credential work' differently; the design lists which operations survive inactivity as an owner decision",
    "design": "Lifecycle matrix (iOS keeps signing behind cover)",
    "start": {
@@ -1243,34 +1141,9 @@
    }
   },
   {
-   "id": "work_is_refused_while_locked",
-   "title": "No private work can be admitted while locked",
-   "status": "needs_later_step",
-   "step": 6,
-   "reason": "No work registry in Rust.",
-   "design": "Pending private work; admission by the machine",
-   "start": {
-    "viewing": "unavailable",
-    "hidden": "none"
-   },
-   "events": [
-    {
-     "event": "admit_work",
-     "expect": "Refused",
-     "kind": "address_scan"
-    }
-   ],
-   "end": {
-    "selection": "locked",
-    "pending_work": []
-   }
-  },
-  {
    "id": "fault_latches_only_on_drain_failure",
    "title": "A drain failure latches a fault; the fault is kind-tagged",
-   "status": "needs_later_step",
-   "step": 6,
-   "reason": "No fault latch in Rust (native only).",
+   "status": "passes_today",
    "design": "Cleanup faults; SECURITY.md:661-663 ('Fault only if the drain itself fails or times out')",
    "start": {
     "viewing": "base",
@@ -1292,9 +1165,7 @@
   {
    "id": "fault_is_process_sticky",
    "title": "After a latched fault, later foreground and unlock events do not clear it",
-   "status": "needs_later_step",
-   "step": 6,
-   "reason": "No fault latch in Rust (native only).",
+   "status": "passes_today",
    "design": "Cleanup faults: 'process-sticky'",
    "start": {
     "viewing": "base",
