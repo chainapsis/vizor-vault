@@ -478,7 +478,7 @@ final class WordDisplayTests: XCTestCase {
   func testObserverDoesNotReadOrBlockChannelAndConsumeIsOneUse() throws {
     let dictionary = try IOSRecoveryDictionary.load()
     var reads = 0, ended = 0
-    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { completion in
+    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { completion in
       reads += 1
       completion(Result { try IOSWordDisplayPacket(request: self.request, dictionary: dictionary, index: { _ in 0 }) }
         .mapError { _ in .native })
@@ -510,7 +510,7 @@ final class WordDisplayTests: XCTestCase {
     var deliver: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
     var drain: ((Bool) -> Void)?
     var terminal: [String: Any]?, result: [String: Any]?
-    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil },
+    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil },
       read: { deliver = $0 }, cleanup: { _, done in drain = done }, settled: { _ in }))
     borrow.observe { terminal = $0 as? [String: Any] }
     borrow.consume { result = $0 as? [String: Any] }
@@ -527,18 +527,42 @@ final class WordDisplayTests: XCTestCase {
     XCTAssertEqual(terminal?["cleanup"] as? String, "settled")
   }
 
+  func testRustWordRetirementWaitsForLatePacketErasureAndUnknownEndReceipt() throws {
+    for failEnd in [false, true] {
+      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      var deliver: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
+      var drain: ((Bool) -> Void)?
+      var terminal: [String: Any]?
+      let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: effects, request: request, safe: { nil },
+        read: { deliver = $0 }, cleanup: { _, done in drain = done }, settled: { _ in }))
+      borrow.observe { terminal = $0 as? [String: Any] }
+      borrow.consume { XCTAssertNil($0 as? IOSWordDisplayPacket) }
+      let ticket = try XCTUnwrap(work.pending.first)
+      work.failEnd = failEnd; work.retirements[ticket] = .inactive
+      effects.applyRetirements()
+      drain?(true); drain = nil
+      XCTAssertEqual(work.pending, [ticket]); XCTAssertNil(terminal)
+      let packet = try IOSWordDisplayPacket(request: request, dictionary: IOSRecoveryDictionary.load(), index: { _ in 0 })
+      var wiped = false
+      packet.afterErase = { wiped = $0.allSatisfy { $0 == 0 } }
+      deliver?(.success(packet)); deliver = nil
+      XCTAssertTrue(wiped); XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertEqual(terminal?["cleanup"] as? String, failEnd ? "uncertain" : "settled")
+    }
+  }
+
   func testDuplicateObserverAndProcessWideReplacementStayFencedUntilDrain() throws {
     var drain: ((Bool) -> Void)?
-    let first = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    let first = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in drain = done }, settled: { _ in }))
     var repeated: Any?
     first.observe { _ in }; first.observe { repeated = $0 }
     XCTAssertEqual((repeated as? [String: Any])?["code"] as? String, "busy")
     first.cancel()
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
     drain?(true); drain = nil
-    let next = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    let next = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
     next.cancel()
   }
@@ -566,7 +590,7 @@ final class WordDisplayTests: XCTestCase {
       return result?["status"] as? String
     }
     privacy.attach()
-    borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(false) }, settled: { confirmed in
         uncertain = !confirmed
         privacy.observeWordSettlement()
@@ -586,7 +610,7 @@ final class WordDisplayTests: XCTestCase {
     XCTAssertEqual(ready(), "unsafe")
     XCTAssertTrue(privacy.requiresCover)
     XCTAssertEqual(releases, 0)
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
   }
 }
@@ -651,15 +675,15 @@ final class QuizDisplayTests: XCTestCase {
 
   func testAdvanceWaitsForActualReadDrainBeforeInstallingSuccessor() throws {
     var drain: ((Bool) -> Void)?, events: [String] = []
-    let old = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in },
+    let old = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in },
       cleanup: { _, done in drain = done }, settled: { _ in events.append("settled") }))
     old.observe { _ in events.append("observed") }
     old.end("continued") { confirmed in XCTAssertTrue(confirmed); events.append("advance") }
     XCTAssertTrue(events.isEmpty)
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
     drain?(true); drain = nil
     XCTAssertEqual(events, ["settled", "observed", "advance"])
-    let next = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
+    let next = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
     next.cancel()
   }
 }

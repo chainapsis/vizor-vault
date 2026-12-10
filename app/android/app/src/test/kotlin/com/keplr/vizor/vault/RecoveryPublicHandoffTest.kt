@@ -56,12 +56,14 @@ class RecoveryPublicHandoffTest {
         val results = mutableListOf<Result<Unit>>()
         val checkedSetup = CheckedRecoverySetup()
         val coordinator = checkedSetup.coordinator
+        val work = TestPrivateWork()
+        val effects = PrivateWorkEffects { work }
         lateinit var overlay: AndroidRecoveryOwner
         init {
             activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath)
             root.addView(flutter)
             activity.setContentView(root)
-            overlay = AndroidRecoveryOwner(activity, { sessions++; session }, AndroidVaultProfile.TEE, coordinator,
+            overlay = AndroidRecoveryOwner(effects, activity, { sessions++; session }, AndroidVaultProfile.TEE, coordinator,
                 mode = mode, setupMethod = method, setupUseBiometrics = biometrics, safe = { safe },
                 credentialAccepted = { afterCredential() },
                 credentialCancelled = { afterCredentialCancelled() },
@@ -247,6 +249,29 @@ class RecoveryPublicHandoffTest {
             assertFalse(f.overlay.cancelInput("1".repeat(64)))
             assertTrue(f.overlay.cancelInput("2".repeat(64)))
             first.fill(0); second.fill(0)
+        }
+    }
+
+    @Test fun restoreInputRustRetirementJoinsCleanupAndUnknownEndCannotReportSuccess() {
+        Fixture(AndroidRecoverySession.Mode.RESTORE).use { f ->
+            f.show()
+            val token = f.overlay.beginInput("1".repeat(64))
+            val ticket = f.work.pending.single()
+            f.work.retirements[ticket] = PrivateWorkRetirement.INACTIVE
+            f.effects.applyRetirements(); f.settle()
+            assertTrue(f.work.pending.isEmpty())
+            assertFalse(f.overlay.restoreInputActive)
+            assertFalse(f.overlay.cancelInput("1".repeat(64)))
+            token.fill(0)
+        }
+        Fixture(AndroidRecoverySession.Mode.RESTORE).use { f ->
+            f.show()
+            val token = f.overlay.beginInput("2".repeat(64))
+            f.work.failEnd = true
+            try { f.overlay.cancelInput("2".repeat(64)); fail("Unknown end must fail closed") }
+            catch (failure: VaultFailure) { assertEquals(VaultFailureCode.STORAGE, failure.code) }
+            assertTrue(f.work.faulted); assertTrue(f.work.pending.isEmpty())
+            token.fill(0)
         }
     }
 

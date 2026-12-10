@@ -1229,11 +1229,13 @@ func finishCreatedQuiz(
 extension RecoveryTests {
   private func inputOwner(_ native: RecoveryFaultNative = RecoveryFaultNative(),
       committer: ManualRecoveryCommitter = ManualRecoveryCommitter(),
+      work: IOSTestPrivateWork = IOSTestPrivateWork(),
+      cleanupFailure: @escaping () -> Void = { XCTFail("Unexpected owner cleanup failure") },
       safe: @escaping () -> Bool = { true },
       transition: @escaping (IOSSetupBackupPhase, Bool) -> Void = { _, _ in },
       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void = { _ in }) throws -> IOSRecoveryOwner {
-    let owner = IOSRecoveryOwner(mode: .restore, native: native, committer: committer,
-      safe: safe, cleanupFailure: { XCTFail("Unexpected owner cleanup failure") }, completion: completion)
+    let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in work }, mode: .restore, native: native, committer: committer,
+      safe: safe, cleanupFailure: cleanupFailure, completion: completion)
     owner.configurePublicBackup(accepted: {}, transition: transition)
     try owner.start()
     return owner
@@ -1258,12 +1260,30 @@ extension RecoveryTests {
       let first = try owner.beginInput(String(repeating: "1", count: 64))
       defer { first.erase() }
       XCTAssertThrowsError(try owner.beginInput(String(repeating: "2", count: 64)))
-      XCTAssertTrue(owner.cancelInput(String(repeating: "1", count: 64)))
+      XCTAssertTrue(try owner.cancelInput(String(repeating: "1", count: 64)))
       let second = try owner.beginInput(String(repeating: "2", count: 64))
       defer { second.erase() }
-      XCTAssertFalse(owner.cancelInput(String(repeating: "1", count: 64)))
+      XCTAssertFalse(try owner.cancelInput(String(repeating: "1", count: 64)))
       XCTAssertThrowsError(try submitPublicInput(owner, operation: String(repeating: "1", count: 64), token: first))
-      XCTAssertTrue(owner.cancelInput(String(repeating: "2", count: 64)))
+      XCTAssertTrue(try owner.cancelInput(String(repeating: "2", count: 64)))
+    }
+  }
+
+  func testRestoreInputUnknownWorkEndCannotReportSuccessfulCancellation() throws {
+    try onMain {
+      let work = IOSTestPrivateWork()
+      var faults = 0
+      let owner = try inputOwner(work: work, cleanupFailure: { faults += 1 })
+      defer { owner.close() }
+      let operation = String(repeating: "1", count: 64)
+      let token = try owner.beginInput(operation)
+      defer { token.erase() }
+      XCTAssertEqual(work.pending.count, 1)
+      work.failEnd = true
+      XCTAssertThrowsError(try owner.cancelInput(operation)) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+      XCTAssertTrue(work.pending.isEmpty); XCTAssertTrue(work.faulted)
+      XCTAssertEqual(faults, 1)
+      XCTAssertFalse(try owner.cancelInput(operation))
     }
   }
 
@@ -1330,7 +1350,7 @@ extension RecoveryTests {
       var disabled = false
       var shielded = true
       var terminal: Result<Void, IOSVaultFailure>?
-      let owner = IOSRecoveryOwner(mode: .restore, native: RecoveryFaultNative(),
+      let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
         committer: ManualRecoveryCommitter(), screenshotShielded: { shielded }, safe: { true },
         cleanupFailure: { XCTFail() },
         idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
@@ -1350,7 +1370,7 @@ extension RecoveryTests {
     try onMain {
       var disabled = false
       var terminal: Result<Void, IOSVaultFailure>?
-      let owner = IOSRecoveryOwner(mode: .restore, native: RecoveryFaultNative(),
+      let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
         committer: ManualRecoveryCommitter(), safe: { true }, cleanupFailure: { XCTFail() },
         idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
       owner.configurePublicBackup(accepted: {}, transition: { _, _ in })

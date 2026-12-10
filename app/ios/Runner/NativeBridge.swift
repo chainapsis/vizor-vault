@@ -1349,7 +1349,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     #else
     let committer: IOSRecoveryCommitter = concreteCommitter
     #endif
-    let controller = IOSRecoveryOwner(mode: mode, native: native,
+    let controller = IOSRecoveryOwner(workEffects: privateWorkEffects, mode: mode, native: native,
       committer: committer,
       screenshotShielded: { [weak self] in self?.screenshotShieldConfirmed() == true },
       safe: { [weak self, weak presenter] in
@@ -1429,7 +1429,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           !parent.isTerminal, parent.snapshot["phase"] as? String == "restoreInput",
           parent.revision == revision else { failure(.cancelled); return }
     if method == "recoveryInput.cancel" {
-      reply(response(owner.cancelInput(operation) ? "closed" : "absent")); return
+      do { reply(response(try owner.cancelInput(operation) ? "closed" : "absent")) }
+      catch { failure((error as? IOSVaultFailure) ?? .storage) }
+      return
     }
     guard !recoveryAdmission.hasFault, !vault.hasCleanupFault else { failure(.storage); return }
     guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
@@ -2737,7 +2739,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       if let failure = safe() { reply(request.failed(IOSWordDisplayBorrow.code(failure))); return }
       wordDisplayEngine = engine
-      wordDisplayBorrow = IOSWordDisplayBorrow(request: request, safe: safe,
+      wordDisplayBorrow = IOSWordDisplayBorrow(workEffects: privateWorkEffects, request: request, safe: safe,
         read: { [weak self] completion in
           guard let self else { completion(.failure(.cancelled)); return }
           if request.setup {
@@ -4169,6 +4171,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       presented = owner
       rustAdmission.transition { phrasePresenter = owner }
+      guard privateWorkEffects.bind(VAULT_WORK_SECRET_REVEAL, root: root,
+        protect: { [weak self] in self?.recoveryAdmission.latchFault(); self?.privacyCover.require() },
+        retire: { [weak owner] _ in owner?.interrupt() }) != nil else {
+        owner.interrupt(.busy); return
+      }
       owner.prepare { [weak self, weak owner] in
         guard let self, let owner, !authenticated, self.phrasePresenter === owner,
               self.credentialOperations.operationID == credentialID,
@@ -4733,6 +4740,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         root.close()
       }
     }
+    guard privateWorkEffects.bind(VAULT_WORK_SECRET_REVEAL, root: root,
+      protect: { [weak self] in self?.recoveryAdmission.latchFault(); self?.privacyCover.require() },
+      retire: { [weak self, weak root] _ in
+        guard let self, self.accountStorageOwner === root else { return }
+        self.revokeAccountDisplay(cancelPending: true)
+      }) != nil else { failed(.busy); return }
     cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
@@ -4746,7 +4759,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       case .failure(let failure): failed(failure); return
       case .success(let value): buffer = value.0; qrLifetime = value.1
       }
-      guard self.accountRevealId == id else { failed(.cancelled); return }
+      guard self.accountRevealId == id, root.privateWork?.live == true else { failed(.cancelled); return }
       var conversionFailure: IOSVaultFailure = .native
       let display = buffer?.withBytes { bytes -> Data? in
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }

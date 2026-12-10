@@ -194,7 +194,7 @@ class MainActivitySecretLockTest {
                 }
             }
             lateinit var overlay: AndroidRecoveryOwner
-            overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            overlay = AndroidRecoveryOwner(PrivateWorkEffects { TestPrivateWork() }, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
                 mode = AndroidRecoverySession.Mode.CREATE, safe = { true },
                 publicPhase = { actual, _ ->
                     assertEquals(phase, actual)
@@ -218,7 +218,7 @@ class MainActivitySecretLockTest {
         val request = WordDisplayRequest("4".repeat(64))
         val engine = Any()
         var cancellations = 0
-        val display = WordDisplayOwner(request, engine, { null }, { error("No read requested") },
+        val display = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, request, engine, { null }, { error("No read requested") },
             { _, done -> cancellations++; done(true) }, {})
         set(f.activity, "wordDisplay", display)
         try {
@@ -249,7 +249,7 @@ class MainActivitySecretLockTest {
         val native = SyntheticRecoveryNative()
         val checkedSetup = CheckedRecoverySetup()
         val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
-        val overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+        val overlay = AndroidRecoveryOwner(PrivateWorkEffects { TestPrivateWork() }, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
             mode = AndroidRecoverySession.Mode.RESTORE, safe = { true },
             publicPhase = { phase, _ -> assertEquals(SetupBackupPhase.RESTORE_INPUT, phase) }) {}
         f.showRecovery(overlay, checkedSetup)
@@ -821,7 +821,7 @@ class MainActivitySecretLockTest {
         val checkedSetup = CheckedRecoverySetup()
         val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
         var completions = 0
-        val overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+        val overlay = AndroidRecoveryOwner(PrivateWorkEffects { TestPrivateWork() }, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
             mode = AndroidRecoverySession.Mode.RESTORE, safe = { true }, publicPhase = { _, _ -> }) {
             assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
             completions++
@@ -947,7 +947,7 @@ class MainActivitySecretLockTest {
         var interrupted = 0
         val terminal = mutableListOf<WordDisplayReply>()
         val packet = ByteArray(52).also { it[51] = 1 }
-        val display = WordDisplayOwner(request, engine, { null }, { reply ->
+        val display = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, request, engine, { null }, { reply ->
             val words = AndroidPhraseWords(packet)
             reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done ->
@@ -990,7 +990,7 @@ class MainActivitySecretLockTest {
         privacy.bind(engine) { tuple = it }
         privacy.attach(engine) {}
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        val display = WordDisplayOwner(WordDisplayRequest("d".repeat(64)), engine, { null },
+        val display = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, WordDisplayRequest("d".repeat(64)), engine, { null },
             { error("Ready must not read or open a W borrow") }, { _, done -> done(true) }, {})
         set(f.activity, "wordDisplay", display)
         var publications = 0
@@ -1035,7 +1035,7 @@ class MainActivitySecretLockTest {
         val request = WordDisplayRequest("c".repeat(64))
         var drain: ((Boolean) -> Unit)? = null
         val terminal = mutableListOf<WordDisplayReply>()
-        val display = WordDisplayOwner(request, engine, { null }, { reply ->
+        val display = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, request, engine, { null }, { reply ->
             val words = AndroidPhraseWords(ByteArray(52).also { it[51] = 1 })
             reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done -> drain = done }, { clean ->
@@ -1090,7 +1090,7 @@ class MainActivitySecretLockTest {
         var drain: ((Boolean) -> Unit)? = null
         val ready = MainActivity::class.java.getDeclaredMethod("readyAppPrivacy", Any::class.java,
             AppPrivacyTuple::class.java).apply { isAccessible = true }
-        val display = WordDisplayOwner(request, engine, { null }, { reply ->
+        val display = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, request, engine, { null }, { reply ->
             val words = AndroidPhraseWords(ByteArray(52).also { it[51] = 1 })
             reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done -> drain = done }, { result ->

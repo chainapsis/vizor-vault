@@ -226,12 +226,25 @@ open class MainActivity : FlutterActivity() {
             val workKind = when (kind) {
                 ScopeKind.SHARED_SPEND -> RustPrivateWork.SIGNING_ROUND
                 ScopeKind.UNIFIED -> RustPrivateWork.UNIFIED_SCAN
+                ScopeKind.ACCOUNT, ScopeKind.PHRASE -> RustPrivateWork.SECRET_REVEAL
                 else -> null
             }
             if (workKind != null && privateWorkEffects.bind(workKind, it.owner,
                 dispatch = { task -> runOnUiThread { task() } },
                 protect = { appPrivacyCover.protectForOsTransition() },
-                retire = { _ -> if (nativeScope === it) interruptScanOwners() }) == null) {
+                retire = { _ -> if (nativeScope === it) when (it.kind) {
+                    ScopeKind.ACCOUNT -> {
+                        coverAccountDisplay()
+                        qrPresentation.revoke(it.id)
+                        accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to it.id))
+                        if (accountRevealId == it.id) {
+                            accountRevealId = null
+                            nativeVault.cancel { cleanup -> finishScope(it, cleanup.isSuccess) }
+                        }
+                    }
+                    ScopeKind.PHRASE -> wordDisplay?.interrupt()
+                    else -> interruptScanOwners()
+                } }) == null) {
                 it.owner.close()
                 if (nativeScope === it) nativeScope = null
                 throw VaultFailure(VaultFailureCode.BUSY)
@@ -1557,7 +1570,7 @@ open class MainActivity : FlutterActivity() {
                             return@start
                         }
                         lateinit var overlay: AndroidRecoveryOwner
-                        overlay = AndroidRecoveryOwner(this, {
+                        overlay = AndroidRecoveryOwner(privateWorkEffects, this, {
                             AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
                                 .also { session = it }
                         }, profile, nativeVault, mode = mode,
@@ -1768,7 +1781,7 @@ open class MainActivity : FlutterActivity() {
         val request = WordDisplayRequest(parent.id, parent.generation, snapshot["revision"] as Long,
             if (quiz) snapshot["round"] as Int else null)
         lateinit var display: WordDisplayOwner
-        display = WordDisplayOwner(request, engine,
+        display = WordDisplayOwner(privateWorkEffects, request, engine,
             admission = {
                 val current = parent.snapshot()
                 when {
@@ -1923,7 +1936,7 @@ open class MainActivity : FlutterActivity() {
         val request = WordDisplayRequest(id)
         var authorized = false
         lateinit var display: WordDisplayOwner
-        display = WordDisplayOwner(request, engine,
+        display = WordDisplayOwner(privateWorkEffects, request, engine,
             admission = {
                 when {
                     nativeScope !== scope || !scope.owner.isCurrent || wordDisplay !== display -> WordDisplayFailure.STALE_READ
@@ -2799,7 +2812,8 @@ open class MainActivity : FlutterActivity() {
         }
         accountObservation?.close()
         val observation = AccountRevealObservationOwner(id, engine, {
-            nativeScope === scope && scope.owner.isCurrent && accountDisplayId == id && !custodyFault
+            nativeScope === scope && scope.owner.isCurrent && scope.owner.privateWork?.live == true &&
+                accountDisplayId == id && !custodyFault
         })
         accountObservation = observation
         scope.committed = true

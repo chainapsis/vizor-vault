@@ -2,6 +2,7 @@ package com.keplr.vizor.vault
 
 /** Exact-purpose security ownership. A parked observer owns no transport/credential permit. */
 internal class WordDisplayOwner(
+    private val workEffects: PrivateWorkEffects,
     val request: WordDisplayRequest,
     private val engine: Any,
     private val admission: () -> WordDisplayFailure?,
@@ -15,6 +16,9 @@ internal class WordDisplayOwner(
     private var closing = false
     private var end: WordDisplayEnd? = null
     private var terminal: WordDisplayReply.Ended? = null
+    private var privateWork: PrivateWorkRegistration? = null
+    private var readPending = false
+    private var nativeCleanup: Boolean? = null
     private val waiters = mutableListOf<(Boolean) -> Unit>()
     var borrowed = false
         private set
@@ -52,29 +56,40 @@ internal class WordDisplayOwner(
             close(WordDisplayEnd.CANCELLED)
             return
         }
+        privateWork = workEffects.begin(RustPrivateWork.SECRET_REVEAL) { interrupt() }
+        if (privateWork == null) {
+            reply(WordDisplayReply.Failed(request, WordDisplayFailure.BUSY))
+            close(WordDisplayEnd.CANCELLED)
+            return
+        }
         consumed = true
         borrowed = true
         processBorrow = this
+        readPending = true
         try {
             read { result ->
-                val words = result.getOrNull()
-                val failure = if (closing || terminal != null) WordDisplayFailure.STALE_READ
-                    else admission() ?: result.exceptionOrNull()?.let(::wordDisplayFailure)
-                if (failure != null || words == null) {
-                    words?.erase?.invoke()
-                    reply(WordDisplayReply.Failed(request, failure ?: WordDisplayFailure.UNAVAILABLE))
-                    close(when (failure) {
-                        WordDisplayFailure.EXPIRED -> WordDisplayEnd.EXPIRED
-                        WordDisplayFailure.CAPTURE -> WordDisplayEnd.CAPTURE
-                        WordDisplayFailure.EXPOSURE -> WordDisplayEnd.EXPOSURE
-                        else -> WordDisplayEnd.INTERRUPTED
-                    })
-                } else {
-                    delivered = true
-                    try { reply(words) } finally { words.erase() }
-                }
+                try {
+                    val words = result.getOrNull()
+                    val failure = if (closing || terminal != null) WordDisplayFailure.STALE_READ
+                        else if (privateWork?.live != true) WordDisplayFailure.STALE_READ
+                        else admission() ?: result.exceptionOrNull()?.let(::wordDisplayFailure)
+                    if (failure != null || words == null) {
+                        words?.erase?.invoke()
+                        reply(WordDisplayReply.Failed(request, failure ?: WordDisplayFailure.UNAVAILABLE))
+                        close(when (failure) {
+                            WordDisplayFailure.EXPIRED -> WordDisplayEnd.EXPIRED
+                            WordDisplayFailure.CAPTURE -> WordDisplayEnd.CAPTURE
+                            WordDisplayFailure.EXPOSURE -> WordDisplayEnd.EXPOSURE
+                            else -> WordDisplayEnd.INTERRUPTED
+                        })
+                    } else {
+                        delivered = true
+                        try { reply(words) } finally { words.erase() }
+                    }
+                } finally { readPending = false; finishWhenDrained() }
             }
         } catch (failure: Exception) {
+            readPending = false
             reply(WordDisplayReply.Failed(request, wordDisplayFailure(failure)))
             close(WordDisplayEnd.INTERRUPTED)
         }
@@ -93,7 +108,16 @@ internal class WordDisplayOwner(
     }
 
     private fun finish(clean: Boolean) {
+        if (nativeCleanup != null) return
+        nativeCleanup = clean
+        finishWhenDrained()
+    }
+    private fun finishWhenDrained() {
         if (terminal != null) return
+        if (readPending) return
+        val nativeClean = nativeCleanup ?: return
+        val clean = privateWork?.end(confirmed = nativeClean) ?: nativeClean
+        privateWork = null
         borrowed = false
         delivered = false
         if (processBorrow === this) processBorrow = null

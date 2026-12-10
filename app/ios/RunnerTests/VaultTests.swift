@@ -3010,7 +3010,8 @@ final class VaultTests: XCTestCase {
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: FaultVaultSessions(), admission: admission)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+    let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
@@ -3019,11 +3020,20 @@ final class VaultTests: XCTestCase {
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
     XCTAssertNotNil((bridgeCall(messenger, "revealAccount", arguments) as? [String: Any])?["display"])
     XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(work.pending.count, 1)
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     let stale: [String: Any] = ["version": 1, "id": String(repeating: "b", count: 64)]
     XCTAssertEqual((bridgeCall(messenger, "cancelAccountReveal", stale) as? [String: Any])?["status"] as? String, "absent")
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
+    onMain {
+      let ticket = work.pending.first!
+      work.retirements[ticket] = .inactive
+      effects.applyRetirements()
+    }
+    XCTAssertEqual(work.pending.count, 1, "Concealment still awaits exact Flutter closure")
+    XCTAssertEqual((bridgeCall(messenger, "readAccountReveal", arguments) as? FlutterError)?.code, "vault_cancelled")
     _ = bridgeCall(messenger, "cancelAccountReveal", arguments)
+    XCTAssertTrue(work.pending.isEmpty)
     let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
   }
 
@@ -9775,7 +9785,7 @@ final class VaultTests: XCTestCase {
               _ = try CredentialProtocolTestClient.forPrompt(pad)
               padReady.fulfill(); return pad
             })
-          recovery = IOSRecoveryOwner(mode: stage.restores ? .restore : .create, native: native,
+          recovery = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: stage.restores ? .restore : .create, native: native,
             committer: committer, safe: { true }, cleanupFailure: { XCTFail("Unexpected native cleanup failure") }) { result in
               if background {
                 XCTAssertTrue(result.failure == .inactive || result.failure == .recoveryInterrupted)

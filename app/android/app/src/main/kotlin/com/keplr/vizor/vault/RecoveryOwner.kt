@@ -7,6 +7,7 @@ import java.security.SecureRandom
 
 /** Secret/session owner only. Flutter owns every setup view and input control. */
 internal class AndroidRecoveryOwner(
+    private val workEffects: PrivateWorkEffects,
     private val activity: Activity,
     private val newSession: () -> AndroidRecoverySession,
     private val profile: AndroidVaultProfile,
@@ -42,6 +43,7 @@ internal class AndroidRecoveryOwner(
     private var biometricPrompt: AutoCloseable? = null
     private var inputOperation: String? = null
     private var inputToken: ByteArray? = null
+    private var inputWork: PrivateWorkRegistration? = null
     private val random = SecureRandom()
     private val submission by lazy {
         AndroidRecoverySubmission(session, profile, coordinator) { code, _ -> finish(failure(code)) }
@@ -92,7 +94,14 @@ internal class AndroidRecoveryOwner(
         if (!restoreInputActive || !safe()) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (inputOperation != null || inputToken != null) throw VaultFailure(VaultFailureCode.BUSY)
         require(CredentialOperationProtocol.operation(operation))
-        val token = ByteArray(32).also(random::nextBytes)
+        val work = workEffects.begin(RustPrivateWork.SECRET_REVEAL) { interrupt() }
+            ?: throw VaultFailure(VaultFailureCode.BUSY)
+        val token = ByteArray(32)
+        try { random.nextBytes(token) } catch (_: Exception) {
+            token.fill(0)
+            throw VaultFailure(if (work.end(confirmed = true)) VaultFailureCode.UNAVAILABLE else VaultFailureCode.STORAGE)
+        }
+        inputWork = work
         inputOperation = operation
         inputToken = token
         return token.copyOf()
@@ -101,19 +110,24 @@ internal class AndroidRecoveryOwner(
     /** Adopt indices before returning; no borrowed packet survives this call. */
     fun submitInput(operation: String, token: ByteArray, indices: ByteArray): Boolean {
         check(Looper.myLooper() == Looper.getMainLooper())
-        if (!restoreInputActive || !safe() || inputOperation != operation || token.size != 32 ||
+        if (!restoreInputActive || !safe() || inputWork?.live != true || inputOperation != operation || token.size != 32 ||
             inputToken?.let { MessageDigest.isEqual(it, token) } != true)
             throw VaultFailure(VaultFailureCode.CANCELLED)
-        retireInput()
+        val work = inputWork.also { inputWork = null }
+        clearInput()
         try {
+          try {
             session.adoptRestoreIndices(indices)
-        } catch (error: VaultFailure) {
+          } catch (error: VaultFailure) {
             if (error.code != VaultFailureCode.CORRUPT || !session.readyForConfirmation) throw error
             session.restartRestore()
             return false
+          }
+          saveVerifiedDraft()
+          return true
+        } finally {
+            if (work?.end(confirmed = true) == false) throw VaultFailure(VaultFailureCode.STORAGE)
         }
-        saveVerifiedDraft()
-        return true
     }
 
     fun cancelInput(operation: String): Boolean {
@@ -123,6 +137,11 @@ internal class AndroidRecoveryOwner(
     }
 
     private fun retireInput() {
+        val work = inputWork.also { inputWork = null }
+        clearInput()
+        if (work?.end(confirmed = true) == false) throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+    private fun clearInput() {
         inputOperation = null
         inputToken?.fill(0)
         inputToken = null
@@ -315,7 +334,8 @@ internal class AndroidRecoveryOwner(
     private fun finish(result: Result<Unit>) {
         if (closed) return
         closed = true
-        retireInput()
+        val work = inputWork.also { inputWork = null }
+        clearInput()
         val prompt = biometricPrompt.also { biometricPrompt = null }
         val enrollment = biometricEnrollment.also { biometricEnrollment = null }
         val promptClean = runCatching { prompt?.close() }.isSuccess
@@ -324,9 +344,10 @@ internal class AndroidRecoveryOwner(
         val callback = completion
         completion = null
         val retired: (Result<Unit>) -> Unit = { cleanup ->
+            val workClean = work?.end(confirmed = cleanup.isSuccess && biometricClean) != false
             val committed = if (recoverySession != null) submission.terminalOutcome else null
             callback?.invoke(when {
-                cleanup.isFailure || !biometricClean -> failure(VaultFailureCode.STORAGE)
+                cleanup.isFailure || !biometricClean || !workClean -> failure(VaultFailureCode.STORAGE)
                 committed?.isSuccess == true -> committed
                 (committed?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE -> committed
                 else -> result

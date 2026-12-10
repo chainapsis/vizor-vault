@@ -82,7 +82,7 @@ class MainActivityQuizHandoffTest {
             storage = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
             set("setupScope", scope)
             set("setupFlow", parent)
-            overlay = AndroidRecoveryOwner(activity, { session }, AndroidVaultProfile.TEE, checked.coordinator,
+            overlay = AndroidRecoveryOwner(PrivateWorkEffects { TestPrivateWork() }, activity, { session }, AndroidVaultProfile.TEE, checked.coordinator,
                 mode = AndroidRecoverySession.Mode.CREATE, safe = { true }, publicPhase = { phase, later ->
                     assertTrue(overlay.detachForPublic())
                     parent.publishPublic(phase, later, if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
