@@ -975,10 +975,12 @@ final class VaultTests: XCTestCase {
     wait(for: [finished], timeout: 3)
   }
 
-  func testNativeCleanupFaultIsFoldedBeforeTheSuccessfulCompletionCheck() {
+  func testNativeCleanupFaultIsFoldedBeforeTheSuccessfulCompletionCheck() throws {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let root = try coordinator.storageGate.reserveOwner()
+    defer { root.close() }
     var folded = false
     var checkedFault: Bool?
     var revision: UInt64 = 0
@@ -988,7 +990,7 @@ final class VaultTests: XCTestCase {
       return VaultSessionSnapshotResult(status: 0, selection: 1, hidden: 0,
         fault: folded ? 1 : 0, revision: revision, generation: 0, kind: 0, flags: 0)
     }, check: { stage, _ in
-      if stage == 1 { admission.latchFault() }
+      if stage == 1 { root.block() }
       else { checkedFault = folded }
       return VaultWalletContextCheckResult(status: stage == 2 && folded ? 9 : 0,
         required: 0, kind: 0, reserved: 0, generation: 0)
