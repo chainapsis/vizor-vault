@@ -183,7 +183,11 @@ void main() {
       _failure('invalid_shared_spend_frame'),
     );
     await expectLater(
-      service.responseFrame(_id, response, 4),
+      service.responseFrame(
+        _id,
+        response,
+        response.repairSlot + response.repairFrameCount,
+      ),
       _failure('invalid_shared_spend_frame'),
     );
     expect(calls, before);
