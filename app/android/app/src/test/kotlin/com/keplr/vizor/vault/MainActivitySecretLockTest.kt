@@ -34,6 +34,7 @@ class MainActivitySecretLockTest {
     @org.junit.Before fun bindCurrentNativeBridgeShadow() {
         // A cached Kotlin singleton can retain a different test class's native shadow.
         LockTestDictionaryBridge.__staticInitializer__()
+        LockTestDictionaryBridge.resets = 0
         assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is LockTestDictionaryBridge)
     }
 
@@ -644,6 +645,10 @@ class MainActivitySecretLockTest {
             assertFalse(renderer.owner.hasPrivateWork)
             assertFalse(coordinator.isBusy)
             assertEquals(2, attempts)
+            if (stop) assertEquals("The idle native session resets after background cleanup", 1,
+                LockTestDictionaryBridge.resets)
+            assertFalse("A verified reset must not poison later custody owners",
+                AndroidVaultStorageGate.process.hasCleanupFault)
         } finally {
             flow.close(); drain(); owner.close()
             LockTestDictionaryBridge.selectedCredential?.fill(0)
@@ -1192,6 +1197,11 @@ class RecoveryFlutterBackShadow : org.robolectric.shadows.ShadowActivity() {
 /** Replaces only the native dictionary in this isolated view test. */
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class LockTestDictionaryBridge {
+    @Implementation fun call(payload: ByteArray): ByteArray {
+        check(payload.contentEquals("{\"op\":\"reset\"}".encodeToByteArray()))
+        resets++
+        return "{\"ok\":true}".encodeToByteArray()
+    }
     @Implementation fun walletCall(command:Int,input:ByteBuffer,length:Int):ByteArray {
         check(input.isDirect && length == when (command) { 10 -> 64; 21 -> 40; else -> 32 })
         val extra = when (command) {
@@ -1207,6 +1217,7 @@ class LockTestDictionaryBridge {
 
     @Implementation fun vaultDictionary(): ByteArray = SyntheticRecoveryNative().dictionary()
     companion object {
+        var resets = 0
         var selectedCredential: ByteArray? = null
         var selectedPresentation: ByteArray? = null
         @JvmStatic @Implementation fun __staticInitializer__() {
