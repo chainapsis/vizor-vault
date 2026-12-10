@@ -99,7 +99,9 @@ class MainActivityAddressCaptureClosureTest {
             val lease = AndroidQrLifetimeLease(ByteArray(32) { 0x34 }, if (timed) AndroidQrLifetime.Timed(scheduler.now() + 100) else AndroidQrLifetime.Untimed)
             try {
                 addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),
-                    UnifiedCaptureStop(source, physical).transfer(physical), 2).getOrThrow()
+                    UnifiedCaptureStop(source, physical).transfer(physical), 2,
+                    PrivateWorkEffects { TestPrivateWork() }.bind(RustPrivateWork.UNIFIED_SCAN, owner,
+                        { it() }, {}, {})!!).getOrThrow()
             } finally { lease.close() }
             MainActivity::class.java.getDeclaredField("addressScans\$delegate").apply { isAccessible = true }.set(activity, lazyOf(addresses))
         }

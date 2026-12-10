@@ -53,19 +53,26 @@ internal class AndroidVaultStorageGate {
     inner class Use internal constructor(private val owner: Owner?) : AutoCloseable {
         private var closed = false
         fun block() = synchronized(lock) { if (!closed) fault = true }
-        override fun close() = synchronized(lock) {
-            if (!closed) {
-                closed = true
-                if (owner == null) users-- else owner.releaseChild()
+        override fun close() {
+            val drained = synchronized(lock) {
+                if (closed) null else {
+                    closed = true
+                    if (owner == null) { users--; null } else owner.releaseChild()
+                }
             }
+            drained?.invoke()
         }
     }
 
     /// One root UI/native session; its protected store work may acquire nested
     /// uses. Only exact native cleanup and hidden acknowledgement release it.
     inner class Owner internal constructor() : AutoCloseable {
+        // Main-thread correlation for the same root across scan adoption.
+        internal var privateWork: PrivateWorkRegistration? = null
         private var children = 0
         private var closeRequested = false
+        private var drained: Boolean? = null
+        private var drainCallback: ((Boolean) -> Unit)? = null
         val isCurrent: Boolean get() = synchronized(lock) { nativeOwner === this && !closeRequested && !fault }
         fun acquireUse(): Use = synchronized(lock) {
             requireAvailable()
@@ -77,15 +84,42 @@ internal class AndroidVaultStorageGate {
         fun block() = synchronized(lock) { if (nativeOwner === this) fault = true }
         /// Unknown native cleanup poisons this exact owner before requesting a
         /// draining close; a destroyed Activity cannot release a replacement.
-        fun abandon() = synchronized(lock) {
-            if (nativeOwner === this) { fault = true; closeRequested = true; releaseIfDrained() }
+        fun abandon() {
+            val completion = synchronized(lock) {
+                if (nativeOwner === this) { fault = true; closeRequested = true; releaseIfDrained() } else null
+            }
+            completion?.invoke()
         }
-        override fun close() = synchronized(lock) {
-            if (nativeOwner === this) { closeRequested = true; releaseIfDrained() }
+        override fun close() {
+            val completion = synchronized(lock) {
+                if (nativeOwner === this) { closeRequested = true; releaseIfDrained() } else null
+            }
+            completion?.invoke()
         }
-        internal fun releaseChild() { check(children > 0); children--; releaseIfDrained() }
-        private fun releaseIfDrained() {
-            if (closeRequested && children == 0 && nativeOwner === this) nativeOwner = null
+        /** One exact terminal resource receipt; never called under the storage lock. */
+        fun whenDrained(completion: (Boolean) -> Unit) {
+            val deliver: (() -> Unit)? = synchronized(lock) {
+                val result = drained
+                if (result != null) ({ completion(result) }) else {
+                    check(drainCallback == null)
+                    drainCallback = completion
+                    null
+                }
+            }
+            deliver?.invoke()
+        }
+        internal fun releaseChild(): (() -> Unit)? {
+            check(children > 0); children--
+            return releaseIfDrained()
+        }
+        private fun releaseIfDrained(): (() -> Unit)? {
+            if (!closeRequested || children != 0 || nativeOwner !== this) return null
+            nativeOwner = null
+            val result = !fault
+            drained = result
+            val completion = drainCallback
+            drainCallback = null
+            return completion?.let { { it(result) } }
         }
     }
 
@@ -183,8 +217,20 @@ internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
     fun begin(kind: Int, retire: (PrivateWorkRetirement) -> Unit): PrivateWorkRegistration? {
         val work = makeWork(kind)
         val ticket = work.begin() ?: return null
-        return PrivateWorkRegistration(work, ticket, retire) { owners.remove(it) }
+        return PrivateWorkRegistration(kind, work, ticket, retire) { owners.remove(it) }
             .also { owners.add(it) }
+    }
+
+    fun bind(kind: Int, root: AndroidVaultStorageGate.Owner,
+        dispatch: (() -> Unit) -> Unit, protect: () -> Unit,
+        retire: (PrivateWorkRetirement) -> Unit): PrivateWorkRegistration? {
+        if (root.privateWork != null) return null
+        val registration = begin(kind, retire) ?: return null
+        root.privateWork = registration
+        root.whenDrained { clean -> dispatch {
+            if (!registration.end(confirmed = clean)) protect()
+        } }
+        return registration
     }
 
     fun applyRetirements() {
@@ -194,6 +240,7 @@ internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
 }
 
 internal class PrivateWorkRegistration(
+    val kind: Int,
     private val work: PrivateWork,
     val ticket: Long,
     retire: (PrivateWorkRetirement) -> Unit,

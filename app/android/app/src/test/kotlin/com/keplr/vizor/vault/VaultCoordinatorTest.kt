@@ -2111,7 +2111,8 @@ class VaultCoordinatorTest {
         val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)
         val stopped = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
         val adopted = f.addressScans.adoptCandidate(addressId,
-            AndroidQrLifetimeLease(token, AndroidQrLifetime.Untimed), bytes, stopped, 2).getOrThrow()
+            AndroidQrLifetimeLease(token, AndroidQrLifetime.Untimed), bytes, stopped, 2,
+            PrivateWorkEffects { TestPrivateWork() }.begin(RustPrivateWork.UNIFIED_SCAN) {}!!).getOrThrow()
         bytes.fill(0); token.fill(0)
         assertEquals(0, f.addressBegins)
         assertFalse(f.addressScans.allowsCamera(adopted.handle))
@@ -2292,7 +2293,7 @@ class VaultCoordinatorTest {
         var handle: String? = null; f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
         assertNotNull(handle); assertEquals(1, f.addressWork.pending.size)
         assertTrue(f.addressScans.cancel(addressId)); f.scheduler.drain(); f.success()
-        assertTrue(f.addressWork.pending.isEmpty())
+        assertEquals("Hidden acknowledgement still owns the exact work", 1, f.addressWork.pending.size)
         var hidden: Result<Boolean>? = null; f.addressScans.acknowledgeHidden(addressId) { hidden = it }
         assertEquals(true, hidden!!.getOrThrow())
         assertTrue(f.addressWork.pending.isEmpty()); assertFalse(f.addressWork.faulted)

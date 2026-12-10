@@ -223,6 +223,19 @@ open class MainActivity : FlutterActivity() {
         val generation = ScanCaptureRootGeneration.next()
         return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner(), generation).also {
             nativeScope = it
+            val workKind = when (kind) {
+                ScopeKind.SHARED_SPEND -> RustPrivateWork.SIGNING_ROUND
+                ScopeKind.UNIFIED -> RustPrivateWork.UNIFIED_SCAN
+                else -> null
+            }
+            if (workKind != null && privateWorkEffects.bind(workKind, it.owner,
+                dispatch = { task -> runOnUiThread { task() } },
+                protect = { appPrivacyCover.protectForOsTransition() },
+                retire = { _ -> if (nativeScope === it) interruptScanOwners() }) == null) {
+                it.owner.close()
+                if (nativeScope === it) nativeScope = null
+                throw VaultFailure(VaultFailureCode.BUSY)
+            }
         }
     }
     private fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
@@ -468,7 +481,8 @@ open class MainActivity : FlutterActivity() {
     }
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
-    private val privateWorkEffects = PrivateWorkEffects(::RustPrivateWork)
+    internal var privateWorkFactory: (Int) -> PrivateWork = ::RustPrivateWork
+    private val privateWorkEffects = PrivateWorkEffects { privateWorkFactory(it) }
     internal val nativeVault: AndroidVaultCoordinator by lazy { createNativeVault(
         rustAdmission,
         { nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY) },
@@ -516,7 +530,9 @@ open class MainActivity : FlutterActivity() {
             }
             override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
                 stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = rustAdmission.transition {
-                addressScans.adoptCandidate(id, lease, address, stop, network).map { adopted ->
+                val parentWork = nativeScope?.takeIf { it.id == id }?.owner?.privateWork
+                    ?: throw VaultFailure(VaultFailureCode.STORAGE)
+                addressScans.adoptCandidate(id, lease, address, stop, network, parentWork).map { adopted ->
                     mapOf("version" to 1, "id" to id, "handle" to adopted.handle,
                         "lifetime" to (adopted.lifetime.channelValue(SystemClock.elapsedRealtime()) ?: throw VaultFailure(VaultFailureCode.EXPIRED)))
                 }
@@ -2916,6 +2932,7 @@ open class MainActivity : FlutterActivity() {
         homePresentationEffects?.pause()
         autoLockOwner?.pause()
         privateWorkEffects.applyRetirements()
+        addressScans.applyRetirements()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
         retirePrivateForInactivity(cameraPermissionTransition, stopped = false)
@@ -2927,6 +2944,7 @@ open class MainActivity : FlutterActivity() {
         cameraPermission.background()
         autoLockOwner?.stop(this)
         privateWorkEffects.applyRetirements()
+        addressScans.applyRetirements()
         super.onStop()
     }
 

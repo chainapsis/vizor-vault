@@ -235,7 +235,7 @@ final class ScreenshotShieldTests: XCTestCase {
 
   func testSceneInformsWithConfirmedShieldAndIgnoresWithoutOne() {
     let admission = IOSRustAdmission()
-    let bridge = NativeBridge(testVault: IOSVaultCoordinator(admission: admission), admission: admission)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(admission: admission), admission: admission)
     var blocked = 0
     bridge.testScreenshotBlocked = { blocked += 1 }
     XCTAssertFalse(bridge.hasPrivatePresentation)

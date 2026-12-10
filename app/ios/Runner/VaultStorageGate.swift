@@ -19,6 +19,7 @@ final class IOSVaultStorageGate {
     if fault { throw IOSVaultFailure.storage }
   }
   var hasCleanupFault: Bool { synchronized { fault } }
+  func block() { synchronized { fault = true } }
   var removalPending: Bool { synchronized { removal != nil } }
   func hasForeignOwner(_ expected: Owner?) -> Bool {
     synchronized { owner != nil && owner !== expected }
@@ -88,30 +89,37 @@ final class IOSVaultStorageGate {
     /// A closing owner cannot admit work, but must retain its children until
     /// they finish. This grants no new work or storage-access authority.
     func closeAfterDrain() -> Bool {
-      gate.synchronized {
+      let (released, completion): (Bool, (() -> Void)?) = gate.synchronized {
         guard !closed, !gate.fault, gate.removal == nil,
-              let owner, gate.owner === owner else { return false }
+              let owner, gate.owner === owner else { return (false, nil) }
         closed = true
-        owner.releaseChildLocked()
-        return true
+        return (true, owner.releaseChildLocked())
       }
+      completion?()
+      return released
     }
     func close() {
-      gate.synchronized {
-        guard !closed else { return }
+      let completion: (() -> Void)? = gate.synchronized {
+        guard !closed else { return nil }
         closed = true
-        if let owner { owner.releaseChildLocked() }
-        else { precondition(gate.observations > 0); gate.observations -= 1 }
+        if let owner { return owner.releaseChildLocked() }
+        precondition(gate.observations > 0); gate.observations -= 1
+        return nil
       }
+      completion?()
     }
   }
 
   /// Exact root ownership survives UI cancellation until every accepted child
   /// and its cleanup has drained. It carries no seed or platform UI reference.
   final class Owner {
+    // Main-thread correlation for the same root across scan adoption.
+    var privateWork: IOSPrivateWorkRegistration?
     private let gate: IOSVaultStorageGate
     private var children = 0
     fileprivate var closeRequested = false
+    private var drained: Bool?
+    private var drainCallback: ((Bool) -> Void)?
     fileprivate init(gate: IOSVaultStorageGate) { self.gate = gate }
     func belongs(to gate: IOSVaultStorageGate) -> Bool { self.gate === gate }
     var isCurrent: Bool { gate.synchronized { gate.owner === self && !closeRequested && !gate.fault } }
@@ -126,24 +134,43 @@ final class IOSVaultStorageGate {
     }
     func block() { gate.synchronized { if gate.owner === self { gate.fault = true } } }
     func abandon() {
-      gate.synchronized {
-        guard gate.owner === self else { return }
-        gate.fault = true; closeRequested = true; releaseIfDrainedLocked()
+      let completion: (() -> Void)? = gate.synchronized {
+        guard gate.owner === self else { return nil }
+        gate.fault = true; closeRequested = true
+        return releaseIfDrainedLocked()
       }
+      completion?()
     }
     func close() {
-      gate.synchronized {
-        guard gate.owner === self else { return }
-        closeRequested = true; releaseIfDrainedLocked()
+      let completion: (() -> Void)? = gate.synchronized {
+        guard gate.owner === self else { return nil }
+        closeRequested = true
+        return releaseIfDrainedLocked()
       }
+      completion?()
     }
-    fileprivate func releaseChildLocked() {
+    /// One exact terminal resource receipt, delivered after releasing the lock.
+    func whenDrained(_ completion: @escaping (Bool) -> Void) {
+      let deliver: (() -> Void)? = gate.synchronized {
+        if let drained { return { completion(drained) } }
+        precondition(drainCallback == nil)
+        drainCallback = completion
+        return nil
+      }
+      deliver?()
+    }
+    fileprivate func releaseChildLocked() -> (() -> Void)? {
       precondition(children > 0)
       children -= 1
-      releaseIfDrainedLocked()
+      return releaseIfDrainedLocked()
     }
-    private func releaseIfDrainedLocked() {
-      if closeRequested && children == 0 && gate.owner === self { gate.owner = nil }
+    private func releaseIfDrainedLocked() -> (() -> Void)? {
+      guard closeRequested, children == 0, gate.owner === self else { return nil }
+      gate.owner = nil
+      let result = !gate.fault
+      drained = result
+      let completion = drainCallback; drainCallback = nil
+      return completion.map { callback in { callback(result) } }
     }
   }
 
@@ -236,10 +263,22 @@ final class IOSPrivateWorkEffects {
   func begin(_ kind: UInt32, retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
     let work = makeWork(kind)
     guard let ticket = work.begin() else { return nil }
-    let registration = IOSPrivateWorkRegistration(work: work, ticket: ticket, retire: retire) { [weak self] owner in
+    let registration = IOSPrivateWorkRegistration(kind: kind, work: work, ticket: ticket, retire: retire) { [weak self] owner in
       self?.owners.removeValue(forKey: ObjectIdentifier(owner))
     }
     owners[ObjectIdentifier(registration)] = registration
+    return registration
+  }
+
+  func bind(_ kind: UInt32, root: IOSVaultStorageGate.Owner,
+            protect: @escaping () -> Void,
+            retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
+    guard root.privateWork == nil, let registration = begin(kind, retire: retire) else { return nil }
+    root.privateWork = registration
+    root.whenDrained { clean in
+      let finish = { if !registration.end(confirmed: clean) { protect() } }
+      if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+    }
     return registration
   }
 
@@ -250,6 +289,7 @@ final class IOSPrivateWorkEffects {
 }
 
 final class IOSPrivateWorkRegistration {
+  let kind: UInt32
   private let work: IOSPrivateWork
   let ticket: UInt64
   private var retire: ((IOSPrivateWorkRetirement) -> Void)?
@@ -258,9 +298,9 @@ final class IOSPrivateWorkRegistration {
   private var ended = false
   private var cleanupConfirmed = false
 
-  init(work: IOSPrivateWork, ticket: UInt64, retire: @escaping (IOSPrivateWorkRetirement) -> Void,
+  init(kind: UInt32, work: IOSPrivateWork, ticket: UInt64, retire: @escaping (IOSPrivateWorkRetirement) -> Void,
        detach: @escaping (IOSPrivateWorkRegistration) -> Void) {
-    self.work = work; self.ticket = ticket; self.retire = retire; self.detach = detach
+    self.kind = kind; self.work = work; self.ticket = ticket; self.retire = retire; self.detach = detach
   }
 
   var faulted: Bool { work.faulted }

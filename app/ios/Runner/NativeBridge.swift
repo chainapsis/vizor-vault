@@ -360,7 +360,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var credentialMessenger: FlutterBinaryMessenger?
   private weak var privacyWindow: UIWindow?
   private var credentialBackgroundEpoch: UInt64 = 0
-  private let privateWorkEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
+  private var privateWorkEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
   private lazy var credentialOperations = IOSCredentialOperationOwner(
     workEffects: privateWorkEffects,
     safe: { [weak self] in
@@ -551,6 +551,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
   private lazy var signingRounds = IOSSigningRoundCoordinator(
+    workEffects: privateWorkEffects, retireRoot: { [weak self] root in self?.retireScanRoot(root) },
     foreground: { [unowned self] in
       self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
     },
@@ -656,6 +657,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private let scanPreviewPresentation = IOSScanPreviewPresentation()
 
   private lazy var unifiedScans: IOSUnifiedScanCoordinator = IOSUnifiedScanCoordinator(
+    workEffects: privateWorkEffects, retireRoot: { [weak self] root in self?.retireScanRoot(root) },
     storageGate: storageGate,
     beginNative: { [unowned self] in
       self.rustAdmission.transition { vault_unified_scan_begin() }
@@ -1138,7 +1140,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testBeginBackgroundTask: ((@escaping () -> Void) -> UIBackgroundTaskIdentifier)?
   var testEndBackgroundTask: ((UIBackgroundTaskIdentifier) -> Void)?
   var testAutoLockStore: IOSVaultPresentationStore?
-  init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
+  init(testPrivateWorkEffects: IOSPrivateWorkEffects? = nil, testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
@@ -1151,6 +1153,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testSessionSnapshot: IOSSessionSnapshot? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
+    if let testPrivateWorkEffects { privateWorkEffects = testPrivateWorkEffects }
     multiWallet = testMultiWallet
     rustAdmission = admission
     self.testPresentationSafe = testPresentationSafe
@@ -2883,6 +2886,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func retireSensitiveState() {
     installCredentialCover()
     privateWorkEffects.applyRetirements()
+    addressScans.applyRetirements()
     multiWalletMutationLock.lock()
     credentialBackgroundEpoch &+= 1
     multiWalletMutationLock.unlock()
@@ -2947,6 +2951,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     privacyCover.require(republish: lifecycleGate.foregroundActive)
     autoLock.didResignActive()
     privateWorkEffects.applyRetirements()
+    addressScans.applyRetirements()
     revokeQrKeepAwake()
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
@@ -3095,6 +3100,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       "privacyRevoked",
       arguments: ["version": 1, "kind": "unifiedScan", "id": id])
     unifiedScans.interrupt()
+  }
+
+  private func retireScanRoot(_ root: IOSVaultStorageGate.Owner) {
+    privacyCover.require()
+    guard root.belongs(to: storageGate), !storageGate.hasForeignOwner(root) else {
+      root.block(); root.privateWork?.fault(); privacyCover.require(); return
+    }
+    revokeQrKeepAwake()
+    revokeUnifiedScan()
+    signingRounds.interrupt()
+    addressScans.interrupt()
   }
 
   private func revokeQrKeepAwake() {

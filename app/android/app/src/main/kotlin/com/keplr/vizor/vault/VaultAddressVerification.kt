@@ -160,7 +160,8 @@ internal class AndroidVaultAddressScan(
 ) {
     data class Adoption(val handle: String, val lifetime: AndroidQrLifetime)
     private enum class Phase { PREPARING, SCANNING, COMPLETING, STOPPING_CAMERA, CANDIDATE, AUTHORIZING, PRESENTING, RETIRING }
-    private class Operation(val id: String, val lifetime: AndroidQrLifetime, val network: Int, val ticket: Long?) {
+    private class Operation(val id: String, val lifetime: AndroidQrLifetime, val network: Int, val ticket: Long?,
+        val parentWork: PrivateWorkRegistration? = null) {
         @Volatile var phase = Phase.PREPARING
         var handle: ByteArray? = null
         var hex: String? = null
@@ -216,13 +217,14 @@ internal class AndroidVaultAddressScan(
     fun cameraLifetime(handle: String) = operation?.takeIf { it.hex == handle }?.lifetime
 
     fun adoptCandidate(id: String, lease: AndroidQrLifetimeLease, candidate: ByteArray,
-        stopped: UnifiedStoppedTransfer, network: Int): Result<Adoption> = runCatching {
+        stopped: UnifiedStoppedTransfer, network: Int, parentWork: PrivateWorkRegistration): Result<Adoption> = runCatching {
         scheduler.requireMain()
-        if (hasCleanupFault || hasOwner || network !in 1..2 || selectedNetwork() != network) {
+        if (hasCleanupFault || hasOwner || network !in 1..2 || selectedNetwork() != network ||
+            parentWork.kind != RustPrivateWork.UNIFIED_SCAN || !parentWork.live) {
             if (runCatching { cancelNative(lease.lease) }.getOrNull() !in setOf(0, 2, 5)) work.fault()
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
-        val current = Operation(id, lease.lifetime, network, work.begin())
+        val current = Operation(id, lease.lifetime, network, null, parentWork)
         current.handle = lease.lease.copyOf(); current.hex = current.handle!!.joinToString("") { "%02x".format(it) }
         current.candidate = candidate.copyOf(); operation = current
         try {
@@ -298,6 +300,16 @@ internal class AndroidVaultAddressScan(
     fun cancel(id: String): Boolean { scheduler.requireMain(); val current = operation?.takeIf { it.id == id } ?: return false; retire(current, VaultFailureCode.CANCELLED); return true }
     fun cancelHandle(handle: String) { scheduler.requireMain(); operation?.takeIf { it.hex == handle }?.let { retire(it, VaultFailureCode.CANCELLED) } }
     fun interrupt() { scheduler.requireMain(); operation?.let { retire(it, VaultFailureCode.CANCELLED) } }
+    fun applyRetirements() {
+        scheduler.requireMain()
+        val current = operation ?: return
+        val ticket = current.ticket ?: return // Unified owns its retained root registration.
+        when (work.retirement(ticket)) {
+            PrivateWorkRetirement.LIVE -> Unit
+            PrivateWorkRetirement.UNKNOWN -> retire(current, VaultFailureCode.STORAGE)
+            else -> retire(current, VaultFailureCode.CANCELLED)
+        }
+    }
     fun acknowledgeHidden(id: String, completion: (Result<Boolean>) -> Unit) {
         scheduler.requireMain(); val current = operation
         if (current == null || current.id != id) { completion(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(false)); return }
@@ -306,7 +318,10 @@ internal class AndroidVaultAddressScan(
     }
     private fun activeFailure(current: Operation): VaultFailureCode? = when {
         hasCleanupFault -> VaultFailureCode.STORAGE
-        current.ticket == null -> VaultFailureCode.BUSY
+        current.parentWork != null && !current.parentWork.live -> VaultFailureCode.CANCELLED
+        current.parentWork == null && current.ticket == null -> VaultFailureCode.BUSY
+        current.ticket != null && work.retirement(current.ticket) != PrivateWorkRetirement.LIVE ->
+            if (work.faulted) VaultFailureCode.STORAGE else VaultFailureCode.CANCELLED
         !foreground() -> VaultFailureCode.CANCELLED
         current.lifetime.failure(scheduler.now()) != null -> VaultFailureCode.EXPIRED
         else -> null
@@ -326,7 +341,6 @@ internal class AndroidVaultAddressScan(
             if (cleanup.isFailure) work.fault()
             current.handle?.fill(0); current.handle = null; current.hex = null
             current.candidate?.fill(0); current.candidate = null
-            current.ticket?.let(work::end)
             val callback = current.completion; current.completion = null
             val failure = VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else reason)
             runCatching { callback?.invoke(Result.failure(failure)) }
@@ -340,6 +354,9 @@ internal class AndroidVaultAddressScan(
         if (operation !== current || current.acknowledgements.isEmpty()) return
         val cleanup = current.cleanup ?: return
         operation = null
-        current.acknowledgements.toList().also { current.acknowledgements.clear() }.forEach { runCatching { it(cleanup) } }
+        current.ticket?.let(work::end)
+        if (hasCleanupFault) protect()
+        val settled = if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else cleanup
+        current.acknowledgements.toList().also { current.acknowledgements.clear() }.forEach { runCatching { it(settled) } }
     }
 }

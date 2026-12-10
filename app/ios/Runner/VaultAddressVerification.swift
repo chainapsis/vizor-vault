@@ -215,6 +215,13 @@ final class IOSVaultAddressScan {
     let storageOwner: IOSVaultStorageGate.Owner
     let network: IOSVaultNetwork
     let ticket: UInt64?
+    var parentWork: IOSPrivateWorkRegistration?
+    private var protected = false
+    func protect(_ action: () -> Void) {
+      guard !protected else { return }
+      protected = true
+      action()
+    }
     var phase = Phase.preparing
     var handle: VaultNativeToken?
     var hex: String?
@@ -222,6 +229,7 @@ final class IOSVaultAddressScan {
     var result: IOSAddressVerificationResult?
     var completion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
+    var terminal: (() -> Void)?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
     init(id: String, lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner,
          network: IOSVaultNetwork, ticket: UInt64?) {
@@ -279,6 +287,18 @@ final class IOSVaultAddressScan {
       root.close(); completion(.failure(failure)); return
     }
     let current = Operation(id: id, lifetime: qrLifetime, storageOwner: root, network: .selected, ticket: work.begin())
+    if let ticket = current.ticket {
+      root.whenDrained { [work, protect, coordinator] clean in
+        let finish = {
+          if !clean { work.fault() }
+          work.end(ticket)
+          if work.faulted { coordinator.storageGate.block(); current.protect(protect) }
+          let terminal = current.terminal; current.terminal = nil
+          terminal?()
+        }
+        if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+      }
+    }
     operation = current
     current.handle = begin.lease
     current.hex = withUnsafeBytes(of: begin.lease) { $0.map { String(format: "%02x", $0) }.joined() }
@@ -325,18 +345,19 @@ final class IOSVaultAddressScan {
       if !cancelled(native.lease) { latch(storageOwner) }
       return .failure(work.faulted ? .storage : .cancelled)
     }
-    guard let ticket = work.begin() else {
+    guard let parentWork = storageOwner.privateWork, parentWork.kind == VAULT_WORK_UNIFIED_SCAN,
+          parentWork.live else {
       if !cancelled(native.lease) { latch(storageOwner) }
       return .failure(work.faulted ? .storage : .busy)
     }
     guard stopped.claim(selectedHandle: alias), bindCapture(alias) else {
       if !cancelled(native.lease) { latch(storageOwner) }
-      work.end(ticket)
       if work.faulted { storageOwner.block() }
       return .failure(work.faulted ? .storage : .cancelled)
     }
     let current = Operation(
-      id: id, lifetime: lifetime, storageOwner: storageOwner, network: network, ticket: ticket)
+      id: id, lifetime: lifetime, storageOwner: storageOwner, network: network, ticket: nil)
+    current.parentWork = parentWork
     current.handle = native.lease
     current.hex = alias
     current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
@@ -452,7 +473,10 @@ final class IOSVaultAddressScan {
   }
   private func activeFailure(_ current: Operation) -> IOSVaultFailure? {
     if hasCleanupFault { return .storage }
-    if current.ticket == nil { return .busy }
+    if let parent = current.parentWork { if !parent.live { return .cancelled } }
+    else if let ticket = current.ticket {
+      if work.retirement(ticket) != .live { return work.faulted ? .storage : .cancelled }
+    } else { return .busy }
     if !current.storageOwner.isCurrent { return .cancelled }
     if let failure = current.lifetime.failure(now: now()) { return failure }
     return foreground() ? nil : .cancelled
@@ -465,20 +489,19 @@ final class IOSVaultAddressScan {
     current.phase = .retiring
     if reason == .storage { latch(current.storageOwner) }
     current.result?.close(); current.result = nil
-    if !userCancellation { protect() }
+    if !userCancellation { current.protect(protect) }
     revoke(current.id)
     if let hex = current.hex { clearCamera(hex) }
     if let token = current.handle, !cancelled(token) { latch(current.storageOwner) }
     // A cleanup fault after a skipped plate still protects immediately.
     let faultedBeforeCleanup = userCancellation && hasCleanupFault
-    if faultedBeforeCleanup { protect() }
+    if faultedBeforeCleanup { current.protect(protect) }
     coordinator.cancel { cleanup in
       if case .failure = cleanup { self.latch(current.storageOwner) }
       current.clearHandle()
       current.candidate?.close(); current.candidate = nil
-      if let ticket = current.ticket { self.work.end(ticket) }
       if self.hasCleanupFault { current.storageOwner.block() }
-      if userCancellation, !faultedBeforeCleanup, self.hasCleanupFault { self.protect() }
+      if userCancellation, !faultedBeforeCleanup, self.hasCleanupFault { current.protect(self.protect) }
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
       let callback = current.completion; current.completion = nil
       callback?(.failure(self.hasCleanupFault ? .storage : reason))
@@ -486,13 +509,28 @@ final class IOSVaultAddressScan {
     }
   }
   private func cancelled(_ token: VaultNativeToken) -> Bool { [UInt32(0), 2, 5].contains(cancelNative(token)) }
+  func applyRetirements() {
+    guard let current = operation, let ticket = current.ticket else { return }
+    switch work.retirement(ticket) {
+    case .live: break
+    case .unknown: retire(current, reason: .storage)
+    default: retire(current, reason: .cancelled)
+    }
+  }
   private func latch(_ owner: IOSVaultStorageGate.Owner) { work.fault(); owner.block() }
   private func finishAcknowledged(_ current: Operation) {
     guard operation === current, let cleanup = current.cleanup, !current.waiters.isEmpty else { return }
     operation = nil
     if case .failure = cleanup { current.storageOwner.block() }
     let callbacks = current.waiters; current.waiters.removeAll()
-    callbacks.forEach { $0(cleanup.map { true }) }
+    let finish = {
+      if self.hasCleanupFault { current.protect(self.protect) }
+      callbacks.forEach { $0(self.hasCleanupFault ? .failure(.storage) : cleanup.map { true }) }
+    }
+    // Standalone end and its reply follow the root's last actual child, even
+    // when hidden acknowledgement precedes an in-flight worker's drain.
+    if current.ticket != nil { current.terminal = finish }
     current.storageOwner.close()
+    if current.ticket == nil { finish() }
   }
 }

@@ -96,7 +96,7 @@ final class PresentationPreferencesTests: XCTestCase {
       testExpectations: PresentationPreferencesEmptyExpectations(),
       admission: admission
     )
-    let bridge = NativeBridge(testVault: vault, admission: admission)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
     let messenger = PresentationPreferencesTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
 
@@ -498,7 +498,7 @@ final class AutoLockTests: XCTestCase {
       let admission = IOSRustAdmission()
       let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
         testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
-      let bridge = NativeBridge(testVault: vault, admission: admission)
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
       bridge.testAutoLockStore = IOSVaultPresentationStore(directory: path)
       bridge.testProtectedDataAvailable = { true }
       bridge.testMultiWalletBackgroundLock = {}
@@ -542,7 +542,7 @@ final class AutoLockTests: XCTestCase {
       let admission = IOSRustAdmission()
       let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
         testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
-      let bridge = NativeBridge(testVault: vault, admission: admission)
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
       bridge.testAutoLockStore = IOSVaultPresentationStore(directory: file)
       bridge.testProtectedDataAvailable = { true }
       bridge.testMultiWalletBackgroundLock = {}
@@ -565,7 +565,7 @@ final class AutoLockTests: XCTestCase {
     let admission = IOSRustAdmission()
     let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
       testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
-    let bridge = NativeBridge(testVault: vault, admission: admission)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
     try onMain {
       let store = IOSVaultPresentationStore(directory: path)
       try store.writeAutoLockDelay(30)
