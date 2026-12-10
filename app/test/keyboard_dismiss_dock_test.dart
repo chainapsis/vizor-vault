@@ -8,6 +8,7 @@ import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_text_action.dart';
 
 import 'support/keyboard_geometry_fixture.dart';
 
@@ -82,7 +83,7 @@ void main() {
           actions: [
             VaultButton(key: _primary, label: 'Continue', onPressed: () {}),
             if (secondary)
-              VaultButton.plain(
+              VaultTextAction(
                 key: _secondary,
                 label: 'Use a PIN',
                 onPressed: () {},

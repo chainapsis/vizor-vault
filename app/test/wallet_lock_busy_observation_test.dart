@@ -131,32 +131,32 @@ void main() {
       },
     );
 
-    testWidgets('$platform native failure owns the 120-second drain outcome', (
-      tester,
-    ) async {
-      final rig = RetirementRig();
-      addTearDown(rig.dispose);
-      await rig.app.refreshInventory();
-      final entries = rig.vault.authenticatedInspections;
-      rig.vault.lockClaimAccepted = false;
-      rig.vault.onLock = () async {
-        rig.walletSelections.locking();
-        throw const NativeFailure('vault_busy');
-      };
-      final lock = rig.app.lockWallet();
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 119));
-      expect(rig.app.stage, AppStage.loading);
-      expect(rig.app.hasViewingContext, isFalse);
-      await tester.pump(const Duration(seconds: 1));
-      // Only the Rust outcome ends waiting; Dart has no second drain deadline.
-      rig.walletSelections.locking(failed: true);
-      await tester.pump();
-      await lock;
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.vault.authenticatedInspections, entries);
-      expect(rig.vault.walletLocks, 1);
-    });
+    testWidgets(
+      '$platform busy Lock wait ends after 120 seconds without a terminal snapshot',
+      (tester) async {
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        final entries = rig.vault.authenticatedInspections;
+        rig.vault.lockClaimAccepted = false;
+        rig.vault.onLock = () async {
+          rig.walletSelections.locking();
+          throw const NativeFailure('vault_busy');
+        };
+        final lock = rig.app.lockWallet();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 119));
+        expect(rig.app.stage, AppStage.loading);
+        expect(rig.app.hasViewingContext, isFalse);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(rig.app.stage, AppStage.storageBlocked);
+        expect(rig.app.recoveryMessage, AppMessage.custodyCleanupUncertain);
+        expect(rig.vault.authenticatedInspections, entries);
+        expect(rig.vault.walletLocks, 1);
+        await lock;
+      },
+    );
 
     test(
       '$platform a storage error cannot reuse an earlier closed publication',

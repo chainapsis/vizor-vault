@@ -12,6 +12,7 @@ import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/theme/tokens.dart' show VaultSpace;
 import '../../../core/design/widgets/step_scaffold.dart' show Dock;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
+import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/design/motion/swap.dart';
 
 import '../native/connection_state_client.dart';
@@ -294,7 +295,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                       ),
                       if (online) ...[
                         const SizedBox(height: Dock.gap),
-                        foundation.VaultButton.plain(
+                        VaultTextAction(
                           identifier:
                               VaultSemanticIds.homeIgnoreConnectionWarning,
                           label: ScreenCopy.ignoreAndProceed,

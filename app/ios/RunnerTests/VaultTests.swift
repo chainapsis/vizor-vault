@@ -975,6 +975,39 @@ final class VaultTests: XCTestCase {
     wait(for: [finished], timeout: 3)
   }
 
+  func testNativeCleanupFaultIsFoldedBeforeTheSuccessfulCompletionCheck() throws {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let root = try coordinator.storageGate.reserveOwner()
+    defer { root.close() }
+    var folded = false
+    var checkedFault: Bool?
+    var revision: UInt64 = 0
+    let snapshot = IOSSessionSnapshot(read: { nativeFault in
+      folded = folded || nativeFault != 0
+      revision += 1
+      return VaultSessionSnapshotResult(status: 0, selection: 1, hidden: 0,
+        fault: folded ? 1 : 0, revision: revision, generation: 0, kind: 0, flags: 0)
+    }, check: { stage, _ in
+      if stage == 1 { root.block() }
+      else { checkedFault = folded }
+      return VaultWalletContextCheckResult(status: stage == 2 && folded ? 9 : 0,
+        required: 0, kind: 0, reserved: 0, generation: 0)
+    })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testSessionSnapshot: snapshot)
+    let peer = NativeBridgeTestMessenger()
+    let finished = expectation(description: "completion cleanup fault retired")
+    bridge.testMultiWalletBackgroundLock = {}
+    bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+    onMain { peer.configure(bridge, presenter: nil) }
+    let result = bridgeCall(peer, "readScreenLockAdvice", ["version": 1]) as? FlutterError
+    XCTAssertEqual(checkedFault, true)
+    XCTAssertEqual(result?.code, "vault_storage")
+    wait(for: [finished], timeout: 3)
+  }
+
   func testMalformedContextAbiRetiresBeforeAdmissionOrSuccessfulReply() {
     for failedStage: UInt32 in [1, 2] {
       let admission = IOSRustAdmission()
@@ -5880,13 +5913,14 @@ final class VaultTests: XCTestCase {
   }
 
   func testAddressUserCancelOmitsOnlyTheScenePlateWhileOtherExitsProtect() {
-    enum Exit { case user, inactive, expired, cleanupFault, interrupt }
-    for exit in [Exit.user, .inactive, .expired, .interrupt, .cleanupFault] {
+    enum Exit { case user, inactive, expired, cleanupFault, workFault, interrupt }
+    for exit in [Exit.user, .inactive, .expired, .interrupt, .cleanupFault, .workFault] {
       let clock = VaultTestClock()
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
         now: clock.now, sessions: FaultVaultSessions())
       onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
       let registry = IOSCameraAdmissionRegistry()
+      let work = IOSTestPrivateWork(); work.failEnd = exit == .workFault
       var active = true, revocations = 0, protections = 0
       let owner = addressOwner(coordinator, registry: registry, clock: clock, foreground: { active },
         begin: {
@@ -5896,18 +5930,18 @@ final class VaultTests: XCTestCase {
           return begin
         },
         cancelNative: { let status = vault_native_cancel_handle($0); return exit == .cleanupFault ? 9 : status },
-        revoke: { _ in revocations += 1 }, protect: { protections += 1 })
+        revoke: { _ in revocations += 1 }, protect: { protections += 1 }, work: work)
       onMain {
         owner.start(id: "address") { XCTAssertNil($0.failure) }
         switch exit {
-        case .user, .cleanupFault: XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
+        case .user, .cleanupFault, .workFault: XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
         case .inactive: active = false; XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
         case .expired: clock.set(1_000); XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
         case .interrupt: owner.interrupt()
         }
         XCTAssertEqual(revocations, 1, "Flutter revocation is never skipped")
       }
-      acknowledgeAddress(owner, expected: exit == .cleanupFault ? .storage : nil)
+      acknowledgeAddress(owner, expected: exit == .cleanupFault || exit == .workFault ? .storage : nil)
       onMain {
         if exit == .user {
           XCTAssertEqual(protections, 0, "A healthy foreground user cancel adds no scene plate")
@@ -5947,13 +5981,17 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
+    // This fixture creates custody outside the bridge. Observe its current
+    // session before the messenger echoes context on the first wallet-data call.
+    XCTAssertFalse(bridgeCall(messenger, "readScreenLockAdvice", ["version": 1]) is FlutterError)
     var covers = 0
     let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
       object: nil, queue: .main) { _ in covers += 1 }
     defer { NotificationCenter.default.removeObserver(observer) }
     for unsafeCancel in [false, true] {
       let arguments: [String: Any] = ["version": 1, "id": String(repeating: unsafeCancel ? "ef" : "cd", count: 32)]
-      XCTAssertNotNil((bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])?["handle"])
+      let started = bridgeCall(messenger, "startVaultAddressScan", arguments)
+      XCTAssertNotNil((started as? [String: Any])?["handle"], "Scan admission: \((started as? FlutterError)?.code ?? "success")")
       if unsafeCancel { onMain { safe = false } }
       XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
       XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")

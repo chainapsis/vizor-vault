@@ -299,10 +299,8 @@ fn snapshot(status: VaultNativeStatus, ticket: u64, changed: bool) -> VaultSessi
 /// The final fence validates that same executor before publishing a receipt.
 fn lock_step(id: u64, now: Option<u64>) -> VaultNativeStatus {
     let status = lock_step_inner(id, now);
-    if !matches!(
-        status,
-        VaultNativeStatus::Ok | VaultNativeStatus::Pending | VaultNativeStatus::ViewingStale
-    ) && let Ok(_gate) = crate::wallet_api::transition_gate()
+    if !matches!(status, VaultNativeStatus::Ok | VaultNativeStatus::Pending)
+        && let Ok(_gate) = crate::wallet_api::transition_gate()
         && let Ok(mut owner) = healthy_lock()
     {
         owner.session_control.release_executor(id, true);
@@ -325,15 +323,15 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
         else {
             return Err(VaultNativeStatus::ViewingStale);
         };
-        if executor.stepping {
-            return Err(VaultNativeStatus::Pending);
-        }
         if now
             .zip(executor.deadline)
             .is_some_and(|(now, deadline)| now >= deadline)
         {
             owner.session_control.release_executor(id, false);
             return Err(VaultNativeStatus::Expired);
+        }
+        if executor.stepping {
+            return Err(VaultNativeStatus::Pending);
         }
         if !owner.session_control.admissions.is_empty() {
             return Err(VaultNativeStatus::Pending);

@@ -34,9 +34,7 @@ abstract final class ShellCopy {
   static const notice = 'Notice';
   static const screenshotBlockedTitle = 'Screenshots are blocked';
   static const screenshotBlockedBody =
-      'Vizor Vault hides its screen from screenshots, so the image is blank. '
-      'What you were doing continues. If the screenshot shows wallet details, '
-      'delete it from Photos and Recently Deleted.';
+      'Vizor Vault hides this screen from screenshots.';
   static const back = 'Back';
   static const viewRecoveryWords = 'View secret passphrase';
   static const reviewRecoverySteps = 'Review recovery steps';

@@ -7,10 +7,9 @@ import '../theme/theme.dart';
 import 'pressable.dart';
 import '../motion/swap.dart';
 
-enum VaultButtonKind { primary, secondary, plain }
+enum VaultButtonKind { primary, secondary }
 
-/// Capsule button. Primary is the one action a screen is asking for;
-/// plain is the quiet alternative beneath it.
+/// Capsule button for primary and surfaced secondary actions.
 class VaultButton extends StatelessWidget {
   const VaultButton({
     super.key,
@@ -35,17 +34,6 @@ class VaultButton extends StatelessWidget {
   }) : kind = VaultButtonKind.secondary,
        glow = false;
 
-  const VaultButton.plain({
-    super.key,
-    required this.label,
-    required this.onPressed,
-    this.identifier,
-    this.icon,
-    this.expand = true,
-    this.busy = false,
-  }) : kind = VaultButtonKind.plain,
-       glow = false;
-
   final String label;
   final String? identifier;
   final VoidCallback? onPressed;
@@ -66,7 +54,6 @@ class VaultButton extends StatelessWidget {
     final (Color bg, Color fg) = switch (kind) {
       VaultButtonKind.primary => (c.primary, c.onPrimary),
       VaultButtonKind.secondary => (c.surfaceSunken, c.ink),
-      VaultButtonKind.plain => (const Color(0x00000000), c.ink),
     };
 
     return Pressable(
@@ -82,7 +69,6 @@ class VaultButton extends StatelessWidget {
         final pressedFill = switch (kind) {
           VaultButtonKind.primary => c.primaryPressed,
           VaultButtonKind.secondary => c.surfacePressed,
-          VaultButtonKind.plain => c.surfaceSunken,
         };
         final pressedLabel = kind == VaultButtonKind.primary
             ? c.onPrimaryPressed

@@ -349,8 +349,11 @@ radius and a 3-point stroke.
   place a longer factual heading in the scroll body below its neutral information mark.
   If full-scaled actions consume
   the available height, scroll the body and actions together below the header.
-  Elsewhere, show Back only for a real previous step. Quiet result actions use
-  16/22 semibold text and at least 44-point targets, growing when words wrap.
+  Elsewhere, show Back only for a real previous step. VaultTextAction supplies
+  quiet secondary text actions, including result actions, with 17/22 semibold
+  text and at least 44-point targets, growing when
+  words wrap. Keep callback, accessibility identifier and busy-state ownership
+  in the caller; capsule buttons retain only primary and surfaced secondary roles.
   VaultSupportDetails supplies the one support entry: a centered text link with
   the Details for support label and chevron, without a surface.
   VaultSupportActions keeps this link VaultSpacing.md (16 points) above the
@@ -672,9 +675,12 @@ entry native. Extra-word entry uses the
 Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 An iOS screenshot under a confirmed [screenshot shield](docs/SECURITY.md#ios-screenshot-shield)
-keeps the current flow, including secret screens, and opens the existing details
-sheet with one info `Note` and Close, after PIN/password entry or the privacy
-cover closes; it adds no component or action.
+keeps the current flow, including secret screens. On ordinary screens it opens
+the shared notice sheet with a centered screenshot-off mark, short title and
+one sentence, retaining the grabber and X without a generic header. Events
+during PIN/password entry or the privacy cover are dropped and never replayed
+afterward. Native capture
+policy and the sheet's existing Close action remain unchanged.
 
 The shared PIN/password components render through the global credential route;
 native code owns admission and authorization. `VaultPinKeypad` emits

@@ -981,12 +981,20 @@ class AppController extends ChangeNotifier {
         (!_selectionDraining || current.lockFailed || current.storageFault)) {
       return current;
     }
-    return _sessionChanges.stream.firstWhere(
-      (state) =>
-          state.selection != SessionSelection.locking ||
-          state.lockFailed ||
-          state.storageFault,
-    );
+    // Bound only this observation; Rust still owns the Lock and its outcome.
+    return _sessionChanges.stream
+        .where(
+          (state) =>
+              state.selection != SessionSelection.locking ||
+              state.lockFailed ||
+              state.storageFault,
+        )
+        .timeout(
+          const Duration(seconds: 120),
+          onTimeout: (sink) =>
+              sink.addError(const NativeFailure('wallet_lock_unconfirmed')),
+        )
+        .first;
   }
 
   void _discardClosedSessionRequestNotice() {
@@ -3842,6 +3850,17 @@ class AppController extends ChangeNotifier {
           when attempt.receipt == null && attempt.selectionRetired) {
         unawaited(_queryRetirement(attempt));
       }
+    }
+    if (const {
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.detached,
+        }.contains(state) &&
+        stage == AppStage.requestReview &&
+        !cameraPermissionCover) {
+      // Close the retired request route even while Rust retains the base
+      // selection during grace. Exact request cleanup still owns the exit.
+      unawaited(closeRequestReview());
     }
   }
 
