@@ -107,11 +107,6 @@ class _RetirementScreenState extends State<RetirementScreen> {
                       ? ScreenCopy.removalUnconfirmed
                       : AppCopy.message(message),
                   handlesSystemBack: false,
-                  supplement: _accountCard(
-                    context,
-                    walletName,
-                    confirmation: false,
-                  ),
                   supportDetails: support,
                   primaryAction: _presentation.canCheck
                       ? VaultResultAction(
