@@ -314,6 +314,31 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.settled, 1)
   }
 
+  func testDeliberateParentCancellationPreservesCauseAndStillAllowsExactLifecycleNotification() throws {
+    let h = OperationHarness()
+    h.completeCancellation = false
+    try h.start()
+    let unused = try h.packet()
+    h.prompt.interrupt(.cancelled)
+    XCTAssertTrue(h.owner.isRevoked)
+    XCTAssertTrue(h.revocations.isEmpty)
+    guard h.cancellationReasons.count == 1 else {
+      XCTFail("The exact parent must receive one cancellation"); return
+    }
+    XCTAssertNil(h.cancellationReasons[0], "Deliberate cancellation is not selection replacement")
+    h.owner.revoke(reason: "background")
+    h.owner.revoke(reason: "lock")
+    XCTAssertEqual(h.revocations, ["background"])
+    XCTAssertEqual(h.cancellations, 1)
+    try h.call("verify", unused)
+    XCTAssertEqual(h.comparisons, 0)
+    XCTAssertEqual(h.owner.operationID, h.id, "The exact child still waits for actual cleanup")
+    h.owner.complete(id: h.id, value: ["status": "cancelled"])
+    XCTAssertNil(h.owner.operationID)
+    XCTAssertEqual((h.replies.last?["result"] as? [String: Any])?["outcome"] as? String, "cancelled")
+    XCTAssertEqual(h.settled, 1)
+  }
+
   func testParentPromptInterruptionStillPublishesExactRevocationBeforeCleanupSettles() throws {
     let h = OperationHarness()
     h.completeCancellation = false
@@ -734,6 +759,7 @@ private final class OperationHarness {
   var completeCancellation = true
   var comparisons = 0
   var cancellations = 0
+  var cancellationReasons: [String?] = []
   var settled = 0
   var lastMethod: IOSWalletCredentialMethod?
   var revocations: [String] = []
@@ -745,8 +771,9 @@ private final class OperationHarness {
 
   func start(purpose: IOSWalletPINPurpose = .unlock, method: IOSWalletCredentialMethod = .pin,
              feedback: IOSWalletPINFeedback = .none, allowsMethodSelection: Bool = false) throws {
-    XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { [unowned self] _, _ in
+    XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { [unowned self] _, reason in
       cancellations += 1
+      cancellationReasons.append(reason)
       if completeCancellation { owner.complete(id: id, value: FlutterError(code: "vault_cancelled", message: nil, details: nil)) }
       return false
     }, reply: { [unowned self] value in if let value = value as? [String: Any] { replies.append(value) } }))

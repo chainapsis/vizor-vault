@@ -93,11 +93,20 @@ final class IOSCredentialOperationOwner {
     }, challenge: { [weak self, weak operation] in
       guard let self, let operation, self.active === operation else { return }
       self.newChallenge(operation)
-    }, interrupted: { [weak self, weak operation] in
+    }, interrupted: { [weak self, weak operation] failure in
       guard let self, let operation, self.active === operation else { return }
-      // A parent's synchronous close may settle before the registry visits this
-      // child's effect. Notify while the exact operation is still observable.
-      if !operation.revoked { self.revoke(reason: "selectionReplaced") }
+      // Preserve deliberate parent cancellation. A lifecycle interruption still
+      // notifies the exact peer before synchronous cleanup can settle the child.
+      if !operation.revoked {
+        let reason: String? = switch failure {
+        case .cancelled: nil
+        case .screenCaptureActive: "capture"
+        case .screenshotTaken: "screenshot"
+        case .expired: "expired"
+        default: "selectionReplaced"
+        }
+        self.revoke(reason: reason)
+      }
       operation.eraseToken()
     }, settled: { [weak operation, weak prompt] in
       if let operation, operation.prompt === prompt {
