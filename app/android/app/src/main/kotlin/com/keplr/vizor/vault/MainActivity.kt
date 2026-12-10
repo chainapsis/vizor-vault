@@ -548,7 +548,13 @@ open class MainActivity : FlutterActivity() {
         qrPresentation.revokeAll()
         privateWorkEffects.applyRetirements()
         addressScans.applyRetirements()
-        cameraAdmissions.invalidate()?.invoke()
+        val capture = currentCapture
+        val scope = nativeScope
+        // Retirement posted the exact stop; preserve its closed/never-started
+        // admission until that resource receipt and root cleanup actually drain.
+        val retainedCapture = scope != null && privateWorkEffects.ownsRoot(scope.owner) &&
+            (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
+        if (!retainedCapture) cameraAdmissions.invalidate()?.invoke()
         nativeVault.retireForInactivity()
     }
 
