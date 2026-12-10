@@ -377,6 +377,12 @@ radius and a 3-point stroke.
   card child through ReviewFactWithWarning, so no divider separates them.
   Pool signs use the approved shield-Z
   and dashed-circle-Z geometry. Collection rows place the pool below the amount.
+  A multi-recipient transaction uses Review payment and the recipient-count
+  caption. Batch Transaction rows open the shared single-payment review with
+  that member's immutable facts and native terminal-change warning flag, then
+  its own Transaction details. These pages are read-only and return to the
+  summary; only the batch summary has a signing slider. Recipient pages retain
+  Recipient i of N and their existing output-only facts.
   Transaction details is a clear, centered text-and-chevron target of at least
   44 points, including batch reviews, with the shared 24-point gap above it.
   SigningReviewLayout shares the value, tags, warnings, key rows

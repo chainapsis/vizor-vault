@@ -1216,6 +1216,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             )
                                           else if (collection != null)
                                             PaymentCollectionReview(
+                                              accountName: widget.accountName,
+                                              walletName: _reviewWalletName,
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
                                               connectionWarning:
                                                   widget.connectionWarning,
                                               round: roundReview!,

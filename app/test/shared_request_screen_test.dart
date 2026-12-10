@@ -1664,7 +1664,7 @@ void main() {
     for (final (board, fixture, heading) in [
       ('R2', 'migration-orchard', 'Move to Ironwood'),
       ('R3', 'transparent-output', 'Review payment'),
-      ('R4', 'three-mixed-recipients', 'Review 3 payments'),
+      ('R4', 'three-mixed-recipients', 'Review payment'),
     ]) {
       testWidgets('special review board $board ${viewport.name}', (
         tester,
@@ -1847,7 +1847,7 @@ void main() {
         '0.0198',
         true,
       ),
-      ('collection-recipients', '', 'Review 3 payments', '0.0197', false),
+      ('collection-recipients', '', 'Review payment', '0.0197', false),
       (
         'collection-transactions',
         '',
@@ -2004,30 +2004,15 @@ void main() {
               await tester.tap(row);
               await tester.pumpAndSettle();
               expect(find.byType(SlideToApprove), findsNothing);
-              if (transactions && output.pool == SpendPool.transparent) {
-                expect(find.byType(AmountHero), findsNothing);
-                final hero = tester.widget<CurrentAmountHero>(
-                  find.byType(CurrentAmountHero),
-                );
-                expect(hero.amount, formatReviewZecAmount(output.amountZat));
-                expect(find.byType(CurrentAddressBlock), findsOneWidget);
-                final address = tester.widget<CurrentAddressBlock>(
-                  find.byType(CurrentAddressBlock),
-                );
-                expect(address.address, output.address);
-              } else {
-                expect(find.byType(CurrentAmountHero), findsNothing);
-                expect(
-                  tester.widget<AmountHero>(find.byType(AmountHero)).amount,
-                  formatReviewZecAmount(output.amountZat),
-                );
-                expect(
-                  tester
-                      .widget<AddressBlock>(find.byType(AddressBlock))
-                      .address,
-                  output.address,
-                );
-              }
+              expect(find.byType(CurrentAmountHero), findsNothing);
+              expect(
+                tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+                formatReviewZecAmount(output.amountZat),
+              );
+              expect(
+                tester.widget<AddressBlock>(find.byType(AddressBlock)).address,
+                output.address,
+              );
               expect(
                 find.text(
                   output.pool == SpendPool.transparent
