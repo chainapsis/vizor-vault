@@ -972,12 +972,20 @@ class AppController extends ChangeNotifier {
         (!_selectionDraining || current.lockFailed || current.storageFault)) {
       return current;
     }
-    return _sessionChanges.stream.firstWhere(
-      (state) =>
-          state.selection != SessionSelection.locking ||
-          state.lockFailed ||
-          state.storageFault,
-    );
+    // Bound only this observation; Rust still owns the Lock and its outcome.
+    return _sessionChanges.stream
+        .where(
+          (state) =>
+              state.selection != SessionSelection.locking ||
+              state.lockFailed ||
+              state.storageFault,
+        )
+        .timeout(
+          const Duration(seconds: 120),
+          onTimeout: (sink) =>
+              sink.addError(const NativeFailure('wallet_lock_unconfirmed')),
+        )
+        .first;
   }
 
   void _discardClosedSessionRequestNotice() {
