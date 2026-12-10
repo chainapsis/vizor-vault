@@ -235,23 +235,52 @@ void main() {
   });
 
   testWidgets(
-    'Quantum-Safe closes the shielded display, asks again and has no rotation',
+    'Quantum-Safe closes the shielded display, waits under its seal and has no rotation',
     (tester) async {
       final h = await _open(tester, enabled: true);
       expect(h.controller.quantumSafeReceiveAvailable, isTrue);
       expect(h.controller.receiveQuantumSafe, isFalse);
       expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
+      expect(
+        vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+        findsNothing,
+      );
       final shieldedId = h.account.receiveAddressReveals.single;
 
+      final semantics = tester.ensureSemantics();
+      expect(find.bySemanticsLabel(_shielded('q')), findsOneWidget);
       await tester.tap(
         vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
       );
+      // Mid-switch the leaving view slides away without its address.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.bySemanticsLabel(_shielded('q')), findsNothing);
+      semantics.dispose();
       await tester.pumpAndSettle();
       expect(h.account.cancellations, contains(shieldedId));
-      expect(h.account.quantumSafeReveals, hasLength(1));
+      // Choosing the view asks for nothing; the seal does.
+      expect(h.account.quantumSafeReveals, isEmpty);
       expect(h.controller.receiveQuantumSafe, isTrue);
+      expect(h.controller.accountDisplay, isNull);
+      expect(
+        vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+        findsOneWidget,
+      );
+      expect(find.text(ScreenCopy.rotateAddress), findsNothing);
+      expect(find.text(ScreenCopy.showQuantumSafeAddress), findsNothing);
+
+      await tester.tap(
+        vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+      );
+      await tester.pumpAndSettle();
+      expect(h.account.quantumSafeReveals, hasLength(1));
       expect(h.controller.accountDisplay?.quantumSafe, isTrue);
-      expect(find.text(ScreenCopy.quantumSafeAddressLinked), findsOneWidget);
+      expect(
+        vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+        findsNothing,
+      );
+      expect(find.textContaining('· transparent'), findsOneWidget);
       expect(find.text(ScreenCopy.rotateAddress), findsNothing);
       await h.controller.rotateReceiveAddress();
       expect(h.account.quantumSafeReveals, hasLength(1));
@@ -260,12 +289,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(h.account.receiveAddressReveals, hasLength(2));
       expect(h.controller.accountDisplay?.quantumSafe, isFalse);
-      expect(find.text(ScreenCopy.quantumSafeAddressLinked), findsNothing);
+      expect(find.textContaining('· transparent'), findsNothing);
       expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
 
-      // Every Quantum-Safe view asks for the credential again.
+      // Every Quantum-Safe view is sealed again and asks again.
       await tester.tap(
         vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+      );
+      await tester.pumpAndSettle();
+      expect(h.account.quantumSafeReveals, hasLength(1));
+      expect(
+        vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+        findsOneWidget,
+      );
+      await tester.tap(
+        vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
       );
       await tester.pumpAndSettle();
       expect(h.account.quantumSafeReveals, hasLength(2));
@@ -273,30 +311,37 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a cancelled credential keeps My address open with a way to ask again',
-    (tester) async {
-      final h = await _open(tester, enabled: true);
-      final pending = h.account.onQuantumSafeReveal;
-      h.account.onQuantumSafeReveal = null;
-      await tester.tap(
-        vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
-      );
-      await tester.pumpAndSettle();
-      expect(h.controller.stage, AppStage.accountReveal);
-      expect(h.controller.accountDisplay, isNull);
-      expect(h.controller.accountMessage, isNull);
-      expect(find.text(ScreenCopy.showQuantumSafeAddress), findsOneWidget);
-      expect(find.text(ScreenCopy.addressCannotBeShown), findsNothing);
+  testWidgets('a cancelled credential keeps My address open under the seal', (
+    tester,
+  ) async {
+    final h = await _open(tester, enabled: true);
+    final pending = h.account.onQuantumSafeReveal;
+    h.account.onQuantumSafeReveal = null;
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+    );
+    await tester.pumpAndSettle();
+    expect(h.account.quantumSafeReveals, hasLength(1));
+    expect(h.controller.stage, AppStage.accountReveal);
+    expect(h.controller.accountDisplay, isNull);
+    expect(h.controller.accountMessage, isNull);
+    expect(
+      vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+      findsOneWidget,
+    );
+    expect(find.text(ScreenCopy.addressCannotBeShown), findsNothing);
 
-      h.account.onQuantumSafeReveal = pending;
-      await tester.tap(find.text(ScreenCopy.showQuantumSafeAddress));
-      await tester.pumpAndSettle();
-      expect(h.account.quantumSafeReveals, hasLength(2));
-      expect(h.controller.accountDisplay?.quantumSafe, isTrue);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    h.account.onQuantumSafeReveal = pending;
+    await tester.tap(
+      vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+    );
+    await tester.pumpAndSettle();
+    expect(h.account.quantumSafeReveals, hasLength(2));
+    expect(h.controller.accountDisplay?.quantumSafe, isTrue);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('a shielded receipt is refused where Quantum-Safe was asked', (
     tester,
@@ -309,6 +354,11 @@ void main() {
         );
     await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
     await tester.pumpAndSettle();
+    await tester.tap(
+      vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+    );
+    await tester.pumpAndSettle();
+    expect(h.account.quantumSafeReveals, hasLength(1));
     expect(h.controller.accountDisplay, isNull);
     expect(find.text(_shielded('z')), findsNothing);
     expect(tester.takeException(), isNull);
@@ -341,23 +391,21 @@ void main() {
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
-          scenario: 'receive-quantum-safe',
+          scenario: 'receive-quantum-safe-sealed',
           viewport: viewport,
           primaryControls: const [ScreenCopy.done],
         );
-        h.account.onQuantumSafeReveal = null;
-        await tester.tap(vaultControl(VaultSemanticIds.receiveAddressShielded));
-        await tester.pumpAndSettle();
         await tester.tap(
-          vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+          vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
         );
         await tester.pumpAndSettle();
+        expect(h.controller.accountDisplay?.quantumSafe, isTrue);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
-          scenario: 'receive-quantum-safe-cancelled',
+          scenario: 'receive-quantum-safe',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.showQuantumSafeAddress],
+          primaryControls: const [ScreenCopy.done],
         );
       });
     }

@@ -15,6 +15,7 @@ import 'package:vizor_vault/features/connectivity/widgets/connection_signal_pane
 import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
 import 'package:vizor_vault/features/home/widgets/lock_skeleton.dart';
 import 'package:vizor_vault/features/home/widgets/key_lane.dart';
+import 'package:vizor_vault/features/account/widgets/quantum_safe_seal.dart';
 
 /// Existing presentation fixtures describe Testnet, after a native activation.
 /// This host-only precondition neither changes the app's Mainnet startup nor
@@ -55,6 +56,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   SlideToApprove.debugDisableShimmer = true;
   LockSkeleton.debugDisableMotion = true;
   KeyLane.debugDisableMotion = true;
+  QuantumSafeSeal.debugDisableMotion = true;
   // flutter_tester cannot render Flutter GPU. Runtime captures exercise the
   // real model; host widgets exercise the explicitly supported visual failure.
   PadlockPreload.debugLoad = () =>

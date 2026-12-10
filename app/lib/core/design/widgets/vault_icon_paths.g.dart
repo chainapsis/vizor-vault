@@ -29,6 +29,7 @@ enum VaultGlyph {
   pause,
   people,
   play,
+  poolQuantumSafe,
   poolShield,
   poolTransparent,
   qr,
@@ -72,6 +73,7 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.pause => _pause,
   VaultGlyph.people => _people,
   VaultGlyph.play => _play,
+  VaultGlyph.poolQuantumSafe => _poolQuantumSafe,
   VaultGlyph.poolShield => _poolShield,
   VaultGlyph.poolTransparent => _poolTransparent,
   VaultGlyph.qr => _qr,
@@ -918,6 +920,61 @@ final Path _play = Path()
   ..quadraticBezierTo(9.183552, 20.732924, 8.351163, 20.292248)
   ..quadraticBezierTo(7.518776, 19.851572, 7.5, 18.9)
   ..lineTo(7.5, 5.1)
+  ..close();
+
+final Path _poolQuantumSafe = Path()
+  ..moveTo(20.952631, 14.108794)
+  ..lineTo(18.302631, 18.698793)
+  ..quadraticBezierTo(17.085077, 20.8076, 14.65, 20.8076)
+  ..lineTo(9.35, 20.8076)
+  ..quadraticBezierTo(6.914924, 20.8076, 5.697379, 18.698812)
+  ..lineTo(3.047369, 14.108794)
+  ..quadraticBezierTo(1.82982, 12, 3.047379, 9.891188)
+  ..lineTo(5.697369, 5.301206)
+  ..quadraticBezierTo(6.914924, 3.1924, 9.35, 3.1924)
+  ..lineTo(14.65, 3.1924)
+  ..quadraticBezierTo(17.085077, 3.1924, 18.302622, 5.301188)
+  ..lineTo(20.952631, 9.891206)
+  ..quadraticBezierTo(22.170179, 12, 20.952631, 14.108794)
+  ..close()
+  ..moveTo(19.047379, 13.008788)
+  ..quadraticBezierTo(19.62982, 12, 19.047369, 10.991195)
+  ..lineTo(16.397379, 6.401212)
+  ..quadraticBezierTo(15.814924, 5.3924, 14.65, 5.3924)
+  ..lineTo(9.35, 5.3924)
+  ..quadraticBezierTo(8.185076, 5.3924, 7.602632, 6.401194)
+  ..lineTo(4.952621, 10.991213)
+  ..quadraticBezierTo(4.37018, 12, 4.952631, 13.008805)
+  ..lineTo(7.602621, 17.598787)
+  ..quadraticBezierTo(8.185076, 18.607599, 9.35, 18.607599)
+  ..lineTo(14.65, 18.607599)
+  ..quadraticBezierTo(15.814924, 18.607599, 16.397369, 17.598806)
+  ..close()
+  ..moveTo(12.201601, 7.13616)
+  ..cubicTo(12.714001, 7.13616, 13.12928, 7.55144, 13.12928, 8.063841)
+  ..lineTo(13.12928, 8.65752)
+  ..lineTo(14.624081, 8.65752)
+  ..cubicTo(15.006401, 8.65752, 15.3496, 8.89168, 15.488562, 9.247761)
+  ..cubicTo(15.627439, 9.60376, 15.53392, 10.008801, 15.2528, 10.267681)
+  ..lineTo(11.754, 13.4872)
+  ..lineTo(14.624081, 13.4872)
+  ..cubicTo(15.13648, 13.4872, 15.55168, 13.902481, 15.55176, 14.414801)
+  ..cubicTo(15.55176, 14.92728, 15.13656, 15.342482, 14.624081, 15.342482)
+  ..lineTo(13.12928, 15.342482)
+  ..lineTo(13.12928, 15.936161)
+  ..cubicTo(13.12928, 16.448561, 12.714001, 16.86384, 12.201601, 16.86384)
+  ..cubicTo(11.68928, 16.86368, 11.27392, 16.448481, 11.27392, 15.936161)
+  ..lineTo(11.27392, 15.342482)
+  ..lineTo(9.37592, 15.342482)
+  ..cubicTo(8.9936, 15.342482, 8.6504, 15.10832, 8.51144, 14.752241)
+  ..cubicTo(8.372561, 14.39624, 8.46608, 13.991201, 8.7472, 13.732321)
+  ..lineTo(12.246, 10.5128)
+  ..lineTo(9.37592, 10.5128)
+  ..cubicTo(8.86352, 10.5128, 8.44832, 10.09752, 8.44824, 9.585199)
+  ..cubicTo(8.44824, 9.072721, 8.86344, 8.65752, 9.37592, 8.65752)
+  ..lineTo(11.27392, 8.65752)
+  ..lineTo(11.27392, 8.063841)
+  ..cubicTo(11.27392, 7.55152, 11.68928, 7.13632, 12.201601, 7.13616)
   ..close();
 
 final Path _poolShield = Path()

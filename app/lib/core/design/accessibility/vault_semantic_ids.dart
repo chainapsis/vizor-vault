@@ -122,6 +122,8 @@ abstract final class VaultSemanticIds {
   static const receiveAddressQuantumSafe =
       'vault.receive.address.kind.quantum_safe';
   static const receiveAddressQr = 'vault.receive_address.qr';
+  static const receiveAddressQuantumSafeSeal =
+      'vault.receive_address.quantum_safe_seal';
   static const receiveAddressValue = 'vault.receive_address.value';
   static const homeConnectWallet = 'vault.home.connect_wallet';
   static const homeUnlock = 'vault.home.unlock';
