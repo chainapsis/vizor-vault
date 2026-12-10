@@ -30,7 +30,6 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             target_generation,
             authorization: None,
             staged: None,
-            other_staged: None,
         });
         Ok(VaultNativeToken { bytes: token })
     })
@@ -154,7 +153,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
         if payload.is_null() || len != PAYLOAD_BYTES {
             return VaultNativeStatus::InvalidInput;
         }
-        let (authorization, retained_base, target_generation, other_base) = {
+        let (authorization, retained_base, target_generation) = {
             let owner = match healthy_lock() {
                 Ok(value) => value,
                 Err(_) => return VaultNativeStatus::Internal,
@@ -178,13 +177,12 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
                 Arc::clone(authorization),
                 Arc::clone(base),
                 pending.target_generation,
-                network::other_cached_base(&owner),
             )
         };
-        let identities = {
+        let identity = {
             // SAFETY: The exact length was checked above, and the caller
             // contract keeps this payload valid and unchanged without concurrent
-            // mutation throughout both borrows in this call.
+            // mutation during this borrow.
             let material = match vault_api::selected_material(unsafe {
                 std::slice::from_raw_parts(payload, len)
             }) {
@@ -198,39 +196,11 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
             if !fresh_base.matches(&retained_base) {
                 return VaultNativeStatus::BindingMismatch;
             }
-            let identity = match material
-                .into_process_viewing_identity_with_passphrase(&authorization.passphrase)
+            match material.into_process_viewing_identity_with_passphrase(&authorization.passphrase)
             {
                 Ok(value) => Arc::new(value),
                 Err(_) => return VaultNativeStatus::Internal,
-            };
-            let other = if let Some((network, retained)) = other_base {
-                // SAFETY: The same caller-owned payload remains valid and
-                // unchanged without concurrent mutation for this second borrow.
-                let material = match vault_api::material_for_network(
-                    unsafe { std::slice::from_raw_parts(payload, len) },
-                    network,
-                ) {
-                    Ok(value) => value,
-                    Err(status) => return status,
-                };
-                let base = match material.process_viewing_identity() {
-                    Ok(value) => value,
-                    Err(_) => return VaultNativeStatus::Internal,
-                };
-                if !base.matches(&retained) {
-                    return VaultNativeStatus::BindingMismatch;
-                }
-                match material
-                    .into_process_viewing_identity_with_passphrase(&authorization.passphrase)
-                {
-                    Ok(value) => Some(Arc::new(value)),
-                    Err(_) => return VaultNativeStatus::Internal,
-                }
-            } else {
-                None
-            };
-            (identity, other)
+            }
         };
         let mut owner = match healthy_lock() {
             Ok(value) => value,
@@ -261,8 +231,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
             return VaultNativeStatus::Pending;
         }
         let pending = owner.pending_hidden.as_mut().expect("validated above");
-        pending.staged = Some(identities.0);
-        pending.other_staged = identities.1;
+        pending.staged = Some(identity);
         VaultNativeStatus::Ok
     }))
     .unwrap_or(VaultNativeStatus::Internal)
@@ -315,7 +284,6 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
         owner.active_hidden = Some(ActiveHiddenContext {
             token: pending.token,
             identity: pending.staged.ok_or(VaultNativeStatus::Pending)?,
-            other_identity: pending.other_staged,
             authorization: pending.authorization.ok_or(VaultNativeStatus::Pending)?,
         });
         Ok(VaultNativeStatus::Ok)

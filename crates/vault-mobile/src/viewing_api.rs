@@ -131,13 +131,11 @@ struct PendingHiddenContext {
     target_generation: u64,
     authorization: Option<Arc<HiddenAuthorization>>,
     staged: Option<Arc<VaultProcessViewingIdentity>>,
-    other_staged: Option<Arc<VaultProcessViewingIdentity>>,
 }
 
 struct ActiveHiddenContext {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     identity: Arc<VaultProcessViewingIdentity>,
-    other_identity: Option<Arc<VaultProcessViewingIdentity>>,
     authorization: Arc<HiddenAuthorization>,
 }
 
