@@ -3057,7 +3057,9 @@ open class MainActivity : FlutterActivity() {
         }
         val capture = currentCapture
         val scope = nativeScope
-        val retainedCapture = scope?.owner?.privateWork?.live == true &&
+        // Retired work still owns its exact stopped/never-started receipt until
+        // cleanup drains. Clearing admission here can erase a queued stop's proof.
+        val retainedCapture = scope != null && privateWorkEffects.ownsRoot(scope.owner) &&
             (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
         if (retainedCapture) capture?.pauseTorch()
         else cameraAdmissions.invalidate()?.invoke()

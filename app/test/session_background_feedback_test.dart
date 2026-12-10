@@ -22,65 +22,72 @@ import 'support/vault_semantic_finders.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test(
-    'automatic full-selection Lock discards the former wallet response notice',
-    () async {
-      final service = RecordingSharedSpendService(canonicalRound: true)
-        ..installChannel();
-      final signer = VaultController(CustodyObservationNative());
-      final vault = MemoryVaultService(
-        state: VaultState.locked,
-        profile: 'android-strongbox',
-      );
-      final app = AppController(
-        signer,
-        vaultService: vault,
-        passphraseService: PassphraseFake(sessions: vault.sessions),
-        waitForHiddenFrame: () async {},
-        sharedSpendService: service,
-        requestCameraService: RequestCamera(),
-      );
-      addTearDown(() async {
-        await app.requests.close(terminal: true);
-        app.dispose();
-        signer.dispose();
-        await service.dispose();
-      });
-      await app.refreshInventory();
-      await app.openRequestReview();
-      service.emitScanReady(app.requests.operationId!);
-      for (var i = 0; i < 8; i++) {
+  for (final lockWhileInactive in [false, true]) {
+    test(
+      'automatic full-selection Lock discards the former wallet response notice; background=$lockWhileInactive',
+      () async {
+        final service = RecordingSharedSpendService(canonicalRound: true)
+          ..installChannel();
+        final signer = VaultController(CustodyObservationNative());
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        );
+        final app = AppController(
+          signer,
+          vaultService: vault,
+          passphraseService: PassphraseFake(sessions: vault.sessions),
+          waitForHiddenFrame: () async {},
+          sharedSpendService: service,
+          requestCameraService: RequestCamera(),
+        );
+        addTearDown(() async {
+          await app.requests.close(terminal: true);
+          app.dispose();
+          signer.dispose();
+          await service.dispose();
+        });
+        await app.refreshInventory();
+        await app.openRequestReview();
+        service.emitScanReady(app.requests.operationId!);
+        for (var i = 0; i < 8; i++) {
+          await settle();
+        }
+        await app.requests.approve();
+        expect(app.requests.response, isNotNull);
+        await app.hideRequestResponse(completedNormally: false);
+        expect(app.requests.hasUnconfirmedResponse, isTrue);
+        app.onLifecycle(AppLifecycleState.paused);
+        app.onLifecycle(AppLifecycleState.resumed);
         await settle();
-      }
-      await app.requests.approve();
-      expect(app.requests.response, isNotNull);
-      await app.hideRequestResponse(completedNormally: false);
-      expect(app.requests.hasUnconfirmedResponse, isTrue);
-      app.onLifecycle(AppLifecycleState.paused);
-      app.onLifecycle(AppLifecycleState.resumed);
-      await settle();
-      expect(
-        app.requests.hasUnconfirmedResponse,
-        isTrue,
-        reason: 'Grace retains the same wallet selection',
-      );
-      vault.sessions.locking();
-      vault.sessions.locked();
-      await settle();
-      expect(app.requests.hasUnconfirmedResponse, isFalse);
-      expect(app.requests.response, isNull);
-      expect(app.requests.hasOwner, isFalse);
-      vault.sessions.openBase();
-      await app.refreshInventory();
-      expect(
-        app.requests.hasUnconfirmedResponse,
-        isFalse,
-        reason: 'The newly opened wallet cannot inherit old round notices',
-      );
-      await app.lockWallet();
-      expect(app.requests.hasUnconfirmedResponse, isFalse);
-    },
-  );
+        expect(
+          app.requests.hasUnconfirmedResponse,
+          isTrue,
+          reason: 'Grace retains the same wallet selection',
+        );
+        if (lockWhileInactive) app.onLifecycle(AppLifecycleState.paused);
+        vault.sessions.locking();
+        vault.sessions.locked();
+        await settle();
+        if (lockWhileInactive) {
+          app.onLifecycle(AppLifecycleState.resumed);
+          await settle();
+        }
+        expect(app.requests.hasUnconfirmedResponse, isFalse);
+        expect(app.requests.response, isNull);
+        expect(app.requests.hasOwner, isFalse);
+        vault.sessions.openBase();
+        await app.refreshInventory();
+        expect(
+          app.requests.hasUnconfirmedResponse,
+          isFalse,
+          reason: 'The newly opened wallet cannot inherit old round notices',
+        );
+        await app.lockWallet();
+        expect(app.requests.hasUnconfirmedResponse, isFalse);
+      },
+    );
+  }
 
   for (final lockingSnapshot in [false, true]) {
     testWidgets('foreground removal cancellation keeps its result after Lock '
