@@ -351,7 +351,7 @@ radius and a 3-point stroke.
   the available height, scroll the body and actions together below the header.
   Elsewhere, show Back only for a real previous step. VaultTextAction supplies
   quiet secondary text actions, including result actions, with 17/22 semibold
-  text and at least 44-point targets, growing when
+  text and at least 54-point targets, growing when
   words wrap. Keep callback, accessibility identifier and busy-state ownership
   in the caller; capsule buttons retain only primary and surfaced secondary roles.
   VaultSupportDetails supplies the one support entry: a centered text link with
