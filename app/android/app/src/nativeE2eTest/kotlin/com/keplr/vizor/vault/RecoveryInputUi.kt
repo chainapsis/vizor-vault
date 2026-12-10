@@ -26,7 +26,7 @@ internal class RecoveryInputUi(private val actor: Instrumentation, private val a
         await { isComplete() || currentPosition() == before + 1 }
     }
     fun submitWord() {
-        val before = currentPosition()
+        val before = awaitPosition()
         actor.runOnMainSync {
             val flutter = descendants(activity.window.decorView).filterIsInstance<FlutterView>().single()
             val connection = checkNotNull(flutter.onCreateInputConnection(EditorInfo()))
@@ -35,7 +35,7 @@ internal class RecoveryInputUi(private val actor: Instrumentation, private val a
         await {
             val complete = isComplete()
             val observed = currentPosition()
-            val ready = complete || observed != before || label("Choose a matching word or keep typing.") != null
+            val ready = complete || observed == before + 1 || label("Choose a matching word or keep typing.") != null
             if (ready) lastSubmitOrdinals = before to observed
             ready
         }
@@ -71,7 +71,7 @@ internal class RecoveryInputUi(private val actor: Instrumentation, private val a
     }
     fun enterWord(value: String) {
         check(!isComplete())
-        val before = currentPosition()
+        val before = awaitPosition()
         typePrefix(value)
         submitWord()
         val complete = isComplete()
@@ -109,6 +109,12 @@ internal class RecoveryInputUi(private val actor: Instrumentation, private val a
                 AccessibilityNodeInfo.ACTION_PASTE, AccessibilityNodeInfo.ACTION_SET_SELECTION) }
     }
     private fun label(value: String) = find { it.contentDescription?.toString() == value || it.text?.toString() == value }
+    private fun awaitPosition(): Int {
+        // The screen can precede its token-bound editor; missing AX evidence is not word zero.
+        var observed = 0
+        await { observed = currentPosition(); observed in 1..24 }
+        return observed
+    }
     private fun currentPosition(): Int {
         val pattern = Regex("Word ([0-9]{1,2}) of 24")
         val item = find { pattern.matches(it.contentDescription?.toString().orEmpty()) ||
