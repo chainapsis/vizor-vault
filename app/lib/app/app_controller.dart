@@ -185,6 +185,7 @@ class _RetirementAttempt {
   final String id;
   RetirementStatus? receipt;
   bool selectionRetired = false;
+  bool backgrounded = false;
   Completer<RetirementStatus>? pending;
   Future<void>? task, cancellation;
 }
@@ -866,15 +867,31 @@ class AppController extends ChangeNotifier {
     _session = state;
     _sessionChanges.add(state);
     final command = _privateOwner.current?.kind;
-    if (state.selection == SessionSelection.locking) {
+    if (state.selection == SessionSelection.locking ||
+        (state.selection == SessionSelection.locked &&
+            !_active &&
+            command == PrivateOperationKind.retirement)) {
       _retirementAttempt?.selectionRetired = true;
     }
-    final ownsTransition = const {
-      PrivateOperationKind.passphrase,
-      PrivateOperationKind.network,
-      PrivateOperationKind.walletLock,
-      PrivateOperationKind.retirement,
-    }.contains(command);
+    // An inventory probe can temporarily mask this same context before its
+    // reply. Preserve that read's route/diagnostic owner, while native context
+    // admission remains unavailable. A real selection/hidden change still retires it.
+    final inventoryContextObservation =
+        _inventoryFlight != null &&
+        previous != null &&
+        previous.selection == state.selection &&
+        previous.hidden == state.hidden &&
+        !state.storageFault &&
+        !state.lockFailed &&
+        previous.context.available != state.context.available;
+    final ownsTransition =
+        inventoryContextObservation ||
+        const {
+          PrivateOperationKind.passphrase,
+          PrivateOperationKind.network,
+          PrivateOperationKind.walletLock,
+          PrivateOperationKind.retirement,
+        }.contains(command);
     if (previous != null && previous.context != state.context) {
       _settingsNamePresentation = null;
       accountAvatars.invalidate(preservePresentation: ownsTransition);
@@ -910,7 +927,9 @@ class AppController extends ChangeNotifier {
         } else {
           unawaited(unified.close());
         }
-        _foregroundReadPending = true;
+        // Establishing the first context belongs to its in-flight entry read;
+        // it must not queue a second inventory read over Settings readback.
+        if (previous.context.available) _foregroundReadPending = true;
       }
     }
     if (state.storageFault || state.lockFailed) {
@@ -953,7 +972,6 @@ class AppController extends ChangeNotifier {
         );
       }
     }
-    _discardClosedSessionRequestNotice();
     _reconcileRetirementAfterSelection();
     notifyListeners();
     if (_active &&
@@ -986,20 +1004,6 @@ class AppController extends ChangeNotifier {
               sink.addError(const NativeFailure('wallet_lock_unconfirmed')),
         )
         .first;
-  }
-
-  void _discardClosedSessionRequestNotice() {
-    final state = _session;
-    if (state != null &&
-        state.selection == SessionSelection.locked &&
-        !state.storageFault &&
-        !state.lockFailed &&
-        requests.hasUnconfirmedResponse &&
-        requests.canAcceptVerifiedRetirement) {
-      // Native has completed full selection retirement, and the request's own
-      // terminal cleanup has drained. Discard only the former wallet's notice.
-      requests.acceptVerifiedWalletLock();
-    }
   }
 
   /// Public routes follow checked inventory facts; no native render ticket.
@@ -1052,7 +1056,6 @@ class AppController extends ChangeNotifier {
       _privateOwner.settle(lease, outcome);
       final presentation = _operationPresentations.remove(lease);
       presentation?.complete();
-      _discardClosedSessionRequestNotice();
       // An OS sheet can return before its shell operation settles.
       if (_active &&
           (stage == AppStage.loading || stage == AppStage.shell) &&
@@ -1522,7 +1525,10 @@ class AppController extends ChangeNotifier {
       _presentationRefreshEpoch == _accountNameEpoch;
 
   bool get accountNameAvailable =>
-      _accountNameAvailable && hasViewingContext && !hasPassphraseWallet;
+      _accountNameAvailable &&
+      hasLockedVault &&
+      hasViewingContext &&
+      !hasPassphraseWallet;
   AccountDisplayName get accountDisplayName => hasPassphraseWallet
       ? AccountDisplayName.defaultAccount0
       : _accountNameAvailable
@@ -3376,7 +3382,9 @@ class AppController extends ChangeNotifier {
         notifyListeners();
       }
       if (!_disposed && !cancelledAdditionWelcome) {
-        if (setupFlow.cleanupUncertain) {
+        if (setupFlow.cleanupUncertain ||
+            _setupCleanupFault ||
+            _privacyUnavailable) {
           // An unconfirmed owner may still hold native storage. Keep custody
           // blocked without queuing another read behind that same owner.
           _pendingInventory = null;
@@ -3640,6 +3648,20 @@ class AppController extends ChangeNotifier {
 
           notifyListeners();
         }
+      } else if (!_disposed &&
+          identical(_phraseRead, read) &&
+          read.cleanup != null &&
+          read.cleanupEpoch == _phraseEpoch &&
+          read.cleanupRoute == _privateRouteEpoch) {
+        // Background can close the route before its original read replies.
+        // Observe that exact drained read without reopening its presentation.
+        await read.cleanup;
+        if (!_disposed &&
+            identical(_phraseRead, read) &&
+            read.cleanupEpoch == _phraseEpoch &&
+            read.cleanupRoute == _privateRouteEpoch) {
+          await _observePhraseRead(read);
+        }
       }
       read.presented();
     }
@@ -3834,7 +3856,25 @@ class AppController extends ChangeNotifier {
       state,
       preservePermissionPrompt: cameraPermissionCover,
     );
-    if (state != AppLifecycleState.resumed) {
+    final secretRoute =
+        stage == AppStage.phraseView || stage == AppStage.accountReveal;
+    final actualBackground =
+        const {
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.detached,
+        }.contains(state) &&
+        (state == AppLifecycleState.detached ||
+            ((!_nativeModalOwnsPresentation || secretRoute) &&
+                !cameraPermissionCover &&
+                !_preservesPreparationSettings));
+    if (actualBackground) {
+      _retirementAttempt?.backgrounded = true;
+      if (stage == AppStage.phraseView) unawaited(closePhraseView());
+      if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
+    }
+    if (state != AppLifecycleState.resumed &&
+        state != AppLifecycleState.inactive) {
       // Host visibility is presentation only. It cannot close a hidden context
       // or predict whether an OS prompt is actual background.
       _retainHomePresentationForForegroundRefresh();
@@ -4552,7 +4592,7 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     if (attempt.receipt != null && attempt.receipt != status) {
       _setupCleanupFault = true;
-      _blockAfterCleanup();
+      _showSessionFault();
       notifyListeners();
       throw const NativeFailure('vault_storage');
     }
@@ -4595,7 +4635,7 @@ class AppController extends ChangeNotifier {
     if (_disposed ||
         !_active ||
         attempt == null ||
-        !attempt.selectionRetired ||
+        (!attempt.selectionRetired && !attempt.backgrounded) ||
         attempt.cancellation != null ||
         (!resumed && attempt.task != null)) {
       return;
@@ -4603,6 +4643,7 @@ class AppController extends ChangeNotifier {
     // An unconfirmed launch can release its Dart lease while the native exact
     // receipt remains outstanding. Reattach its consumer before querying;
     // recording a later receipt alone cannot restart the completed task.
+    if (resumed) attempt.backgrounded = false;
     if (attempt.task == null) unawaited(_awaitRetirement(attempt));
     if (attempt.receipt == null) unawaited(_queryRetirement(attempt));
   }
@@ -4636,15 +4677,15 @@ class AppController extends ChangeNotifier {
       if (status == RetirementStatus.cancelled) {
         _retirementAttempt = null;
         if (attempt.selectionRetired) {
+          // Keep the public cancellation result until Keep. Native context stays
+          // retired, and only leaving this result may begin a fresh entry.
           _retireWalletPresentation();
-          _dispatch(AppEvent.walletEntryClosed);
           _pendingInventory = (
             reason: _InventoryReason.coldEntry,
             authenticate: false,
           );
-        } else {
-          retirementMessage = AppMessage.removalCancelled;
         }
+        retirementMessage = AppMessage.removalCancelled;
       } else {
         await _acceptRemovedReceipt(attempt);
       }
@@ -4731,14 +4772,10 @@ class AppController extends ChangeNotifier {
     });
     _blockAfterCleanup();
     notifyListeners();
-    if (stage == AppStage.shell && hasLockedVault) {
-      if (_pendingInventory != null) {
-        // Foreground observation was deferred while retirement owned the route.
-        // Restore presentation only after that observation rechecks the context.
-        await _drainInventory();
-      } else {
-        await _loadPresentationForVerifiedVault();
-      }
+    if (stage == AppStage.shell && _pendingInventory != null) {
+      await _drainInventory();
+    } else if (stage == AppStage.shell && hasLockedVault) {
+      await _loadPresentationForVerifiedVault();
     }
   }
 

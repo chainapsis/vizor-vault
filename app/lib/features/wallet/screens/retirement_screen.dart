@@ -211,10 +211,15 @@ class _RetirementScreenState extends State<RetirementScreen> {
       leading: BackChevron(
         onPressed: controller.closeRetirement,
         semanticLabel:
-            controller.canLaunchRetirement || controller.retirementBusy
+            controller.canLaunchRetirement ||
+                controller.retirementBusy ||
+                _presentation.message == AppMessage.removalCancelled
             ? ScreenCopy.keepWallet
             : ScreenCopy.close,
-        identifier: controller.canLaunchRetirement || controller.retirementBusy
+        identifier:
+            controller.canLaunchRetirement ||
+                controller.retirementBusy ||
+                _presentation.message == AppMessage.removalCancelled
             ? VaultSemanticIds.retirementKeep
             : VaultSemanticIds.actionClose,
       ),

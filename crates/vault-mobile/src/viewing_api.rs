@@ -898,6 +898,33 @@ fn invalidate_viewing(switch_epoch: Option<u64>, wallet_lock: bool) -> VaultNati
 
 pub mod wallet_selection;
 
+/// XCTest isolation after all native workers and viewing payloads have drained.
+/// This symbol is absent from every device and non-testable build.
+#[cfg(feature = "native-test-isolation")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
+    let Ok(_gate) = crate::wallet_api::transition_gate() else {
+        return VaultNativeStatus::Internal;
+    };
+    let Ok(mut viewing) = healthy_lock() else {
+        return VaultNativeStatus::Internal;
+    };
+    if crate::wallet_api::workers_pending()
+        || viewing.export_worker_claims != 0
+        || viewing.wallet_worker.strong_count() != 0
+        || viewing.wallet.is_some()
+        || viewing.base_ready.is_some()
+        || viewing.pending.is_some()
+        || viewing.pending_hidden.is_some()
+        || viewing.active_hidden.is_some()
+        || viewing.closing_hidden.is_some()
+        || !viewing.session_control.reset_drained_native_test()
+    {
+        return VaultNativeStatus::Pending;
+    }
+    VaultNativeStatus::Ok
+}
+
 #[cfg(test)]
 pub(super) fn reset_for_test() {
     network::reset_network_for_test();
