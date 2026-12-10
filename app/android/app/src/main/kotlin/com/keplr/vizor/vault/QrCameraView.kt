@@ -274,8 +274,19 @@ internal class QrCameraView(
         bound.cameraInfo.torchState.observeForever(observer)
     }
 
+    /**
+     * The fence reopens only for a foreground (in canUseTorch), uncovered and
+     * focused view, whether on republish, the first frame or a state change.
+     * While it stays closed, no availability is shown that setTorch would refuse.
+     */
+    private fun torchPresentable(): Boolean {
+        if (!canUseTorch()) return false
+        if (torchFenced && activity.hasWindowFocus()) torchFenced = false
+        return !torchFenced
+    }
+
     private fun publishTorchState() {
-        if (!canUseTorch()) return
+        if (!torchPresentable()) return
         val bound = camera ?: return
         val available = bound.cameraInfo.hasFlashUnit()
         val enabled = available && bound.cameraInfo.torchState.value == TorchState.ON
@@ -327,8 +338,6 @@ internal class QrCameraView(
     /** The preview gate drops state changes while covered; report the current fact. */
     override fun republishTorch() {
         if (Looper.myLooper() != Looper.getMainLooper() || closed || disposed) return
-        // canUseTorch includes the foreground and privacy-cover checks.
-        if (activity.hasWindowFocus() && canUseTorch()) torchFenced = false
         lastTorchState = null
         publishTorchState()
     }

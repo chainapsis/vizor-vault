@@ -280,16 +280,55 @@ class QrCameraViewHandoffTest {
             f.focus(false)
             assertEquals(false, hardware.writes.last())
             assertEquals(TorchState.OFF, hardware.state.value)
-            val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
-            assertEquals(before + listOf(off), f.torchStates())
+            assertEquals("No availability while fenced", before, f.torchStates())
             // Still foreground and uncovered, but the fence rejects a write until focus returns.
             val writes = hardware.writes.size
             assertEquals("camera_inactive", f.requestTorch(true))
             assertEquals(writes, hardware.writes.size)
             assertEquals(TorchState.OFF, hardware.state.value)
             f.focus(true)
+            val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
             assertEquals("Flutter resumes after focus returns; native reports again",
-                before + listOf(off, off), f.torchStates())
+                before + listOf(off), f.torchStates())
+            assertNull(f.requestTorch(true))
+            assertEquals(TorchState.ON, hardware.state.value)
+        }
+    }
+
+    @Test fun aFocusIntervalBeforeTheFirstFrameStillLeavesTheTorchUsable() {
+        PreviewFixture().use { f ->
+            val hardware = TorchCamera()
+            f.viewField("camera", hardware.camera)
+            f.observeTorch()
+            f.focus(true)
+            f.focus(false)
+            // The return cannot reopen the fence before the first frame is presented.
+            f.focus(true)
+            assertTrue(f.torchStates().isEmpty())
+            f.stream.value = PreviewView.StreamState.STREAMING
+            val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
+            assertEquals(listOf(off), f.torchStates())
+            assertNull(f.requestTorch(true))
+            assertEquals(TorchState.ON, hardware.state.value)
+            assertEquals(true, (f.torchStates().last() as Map<*, *>)["enabled"])
+        }
+    }
+
+    @Test fun aFirstFrameWhileUnfocusedPublishesNoTorchUntilFocusReturns() {
+        PreviewFixture().use { f ->
+            val hardware = TorchCamera()
+            f.viewField("camera", hardware.camera)
+            f.observeTorch()
+            f.focus(true)
+            f.focus(false)
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertEquals(listOf("firstVideoFrame"), f.messages.map { it.method })
+            assertEquals("camera_inactive", f.requestTorch(true))
+            assertFalse(hardware.writes.contains(true))
+            assertTrue(f.torchStates().isEmpty())
+            f.focus(true)
+            val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
+            assertEquals(listOf(off), f.torchStates())
             assertNull(f.requestTorch(true))
             assertEquals(TorchState.ON, hardware.state.value)
         }
