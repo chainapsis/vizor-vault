@@ -6,6 +6,7 @@ import '../../copy/screen_copy.dart';
 import '../../copy/shell_copy.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
+import '../theme/design_tokens.dart' show VaultMotion;
 import '../theme/vault_icons.dart';
 import 'balanced_text.dart';
 import 'edge_fade.dart';
@@ -96,6 +97,9 @@ class VaultResult extends StatelessWidget {
   Widget _badge({double size = 72}) => ResultBadge(
     tone: _tone,
     size: size,
+    glyphDelay: variant == VaultResultVariant.notice
+        ? VaultMotion.stagger
+        : null,
     icon: switch (variant) {
       VaultResultVariant.retry => VaultIcons.alert,
       VaultResultVariant.notice ||

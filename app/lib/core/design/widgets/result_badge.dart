@@ -12,11 +12,20 @@ enum ResultTone { ok, warn, danger, neutral }
 
 /// Large result mark with a single fill, perimeter and glyph entrance.
 class ResultBadge extends StatefulWidget {
-  const ResultBadge({super.key, required this.tone, this.size = 72, this.icon});
+  const ResultBadge({
+    super.key,
+    required this.tone,
+    this.size = 72,
+    this.icon,
+    this.glyphDelay,
+  });
 
   final ResultTone tone;
   final double size;
   final IconData? icon;
+
+  /// Preserve a presentation's glyph timing when its palette changes.
+  final Duration? glyphDelay;
 
   @override
   State<ResultBadge> createState() => _ResultBadgeState();
@@ -56,7 +65,11 @@ class _ResultBadgeState extends State<ResultBadge>
   @override
   void didUpdateWidget(ResultBadge oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.tone == widget.tone && oldWidget.icon == widget.icon) return;
+    if (oldWidget.tone == widget.tone &&
+        oldWidget.icon == widget.icon &&
+        oldWidget.glyphDelay == widget.glyphDelay) {
+      return;
+    }
     // A replacement must never complete the old result's glyph or replay its
     // unfinished entrance. A later, settled result can have a new entrance.
     if (_controller.isAnimating || (_reduced ?? false) || !_active) {
@@ -128,9 +141,10 @@ class _ResultBadgeState extends State<ResultBadge>
     final quick = VaultMotion.quick.inMilliseconds.toDouble();
     final stagger = VaultMotion.stagger.inMilliseconds.toDouble();
     final start =
-        widget.tone == ResultTone.ok || widget.tone == ResultTone.neutral
-        ? stagger * 2
-        : stagger;
+        widget.glyphDelay?.inMilliseconds.toDouble() ??
+        (widget.tone == ResultTone.ok || widget.tone == ResultTone.neutral
+            ? stagger * 2
+            : stagger);
     final secondStroke =
         icon == VaultIcons.close && widget.tone == ResultTone.danger
         ? stagger

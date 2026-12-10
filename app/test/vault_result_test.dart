@@ -49,6 +49,12 @@ void main() {
             : ResultTone.warn,
       );
       expect(badge.size, variant == VaultResultVariant.notice ? 40 : 72);
+      expect(
+        badge.glyphDelay,
+        variant == VaultResultVariant.notice
+            ? const Duration(milliseconds: 45)
+            : null,
+      );
       expect(VaultIcons.infoI.codePoint, 0xf59b);
       expect(VaultIcons.infoI.fontFamily, VaultIcons.close.fontFamily);
     });
