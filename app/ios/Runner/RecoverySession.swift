@@ -381,11 +381,16 @@ final class IOSRecoverySession {
     guard bytes[0] == 1, index < 24, generation > quizGeneration else {
       throw IOSVaultFailure.native
     }
-    let active = resuming ? outcome == 5 && previousIndex == index && remaining == quizTriesLeft && (1...3).contains(remaining) : switch outcome {
-    case 0: previousIndex == nil && index == 0 && remaining == 3
-    case 1: previousIndex.map { index == $0 + 1 } == true && remaining == quizTriesLeft
-    case 2: previousIndex == index && remaining == quizTriesLeft - 1 && remaining > 0
-    default: false
+    let active: Bool
+    if resuming {
+      active = outcome == 5 && previousIndex == index && remaining == quizTriesLeft && (1...3).contains(remaining)
+    } else {
+      active = switch outcome {
+      case 0: previousIndex == nil && index == 0 && remaining == 3
+      case 1: previousIndex.map { index == $0 + 1 } == true && remaining == quizTriesLeft
+      case 2: previousIndex == index && remaining == quizTriesLeft - 1 && remaining > 0
+      default: false
+      }
     }
     let terminal = switch outcome {
     case 3: previousIndex == index && quizTriesLeft == 1 && remaining == 0

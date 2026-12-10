@@ -1006,7 +1006,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       forName: IOSScanPreviewHost.privacyCoverInstalled, object: nil, queue: .main) { [weak self] note in
         guard let self, let window = note.object as? UIWindow,
               self.recoveryPresentationSource()?.viewIfLoaded?.window === window,
-              self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizScopeActive == true else { return }
+              self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizDisplayActive == true else { return }
         self.privacyCover.observeInstalledCover()
         let retained = self.setupFlow?.displaySuspended == true && self.setupFlow?.isTerminal == false &&
           self.protectedDataAvailable && self.accountDisplayIsSafe
@@ -2668,7 +2668,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       return
     }
     if setupFlow?.quizScopeActive == true { setupFlow?.interrupt(Self.wordDisplayFailure(reason)) }
-    wordDisplayBorrow?.end(reason)
+    wordDisplayBorrow?.end(reason == "suspended" ? "interrupted" : reason)
   }
 
   private func handleSetupDisplay(_ method: String, fields: [String: IOSCredentialWirePacket.Value],

@@ -57,10 +57,15 @@ class MainActivityQuizHandoffTest {
         }
         var cancellation: VaultFailureCode? = null
         val terminal = mutableListOf<Map<String, Any>>()
+        private var resumingDisplay = false
         lateinit var overlay: AndroidRecoveryOwner
         val parent = SetupFlowOwner(testSetupPrivateWork(), id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            { _, _ -> }, { cancellation = it }, backupAction = { overlay.continuePublicBackup(it) })
+            { _, _ -> }, { cancellation = it }, backupAction = {
+                resumingDisplay = it == "resumeDisplay"
+                try { overlay.continuePublicBackup(it) } finally { resumingDisplay = false }
+            })
         val privacy: AppPrivacyCover
+        private var tuple: AppPrivacyTuple? = null
         private val scope: Any
         private val storage: AndroidVaultStorageGate.Owner
 
@@ -73,7 +78,6 @@ class MainActivityQuizHandoffTest {
             set("credentialFlutterEngine", engine)
             set("nativeVault\$delegate", lazyOf(checked.coordinator))
             privacy = (get("appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover
-            var tuple: AppPrivacyTuple? = null
             privacy.bind(engine) { tuple = it }
             // A bound callback publishes only after the real host-window attach.
             privacy.attach(engine) {}
@@ -91,7 +95,7 @@ class MainActivityQuizHandoffTest {
                     assertTrue(overlay.detachForPublic())
                     parent.publishPublic(phase, later, if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
                         if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizTriesLeft else null) { snapshot ->
-                        if (phase == SetupBackupPhase.WORDS_READY) install(snapshot)
+                        if (phase == SetupBackupPhase.WORDS_READY || resumingDisplay && phase == SetupBackupPhase.QUIZ_READY) install(snapshot)
                     }
                 }, completion = {})
             set("recoveryOwner", overlay)
@@ -108,6 +112,29 @@ class MainActivityQuizHandoffTest {
         fun revision() = parent.snapshot()["revision"] as Long
         fun request() = WordDisplayRequest(id, parent.generation, revision(), parent.snapshot()["round"] as? Int)
         fun display() = get("wordDisplay") as? WordDisplayOwner
+        fun focus(focused: Boolean) = activity.onWindowFocusChanged(focused)
+        fun resumeDisplay(): Map<*, *> {
+            var response: Map<*, *>? = null
+            activity.handleSetupFlow("continueSetupFlow", mapOf("version" to 1, "id" to id,
+                "generation" to parent.generation, "revision" to revision(), "action" to "resumeDisplay"),
+                object : io.flutter.plugin.common.MethodChannel.Result {
+                    override fun success(result: Any?) { response = result as Map<*, *> }
+                    override fun error(code: String, message: String?, details: Any?) { response = mapOf("code" to code) }
+                    override fun notImplemented() = fail("Resume must be implemented")
+                })
+            return checkNotNull(response)
+        }
+        fun releaseCover() {
+            assertEquals(AppPrivacyReadyStatus.RELEASED,
+                (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
+        }
+        fun consumeFreshWords(): Map<*, *> {
+            val fresh = checkNotNull(display())
+            fresh.receive(engine, fresh.request, false) {}
+            var result: Map<*, *>? = null
+            fresh.receive(engine, fresh.request, true) { result = decode(it) }
+            return checkNotNull(result)
+        }
         fun releaseWords() = wire("wordDisplay.setup.advance", request()).also {
             assertEquals("retired", it["status"])
             assertFalse(checkNotNull(display()).borrowed)
@@ -192,6 +219,70 @@ class MainActivityQuizHandoffTest {
                     current = f.request()
                 }
             }
+        }
+    }
+
+    @Test fun focusOnlyCoverKeepsWordsParentAndRequiresFreshOneUseDisplayAfterFocusReturns() {
+        Fixture().use { f ->
+            val old = f.request()
+            f.focus(false)
+            assertTrue(f.privacy.held)
+            assertTrue(checkNotNull(f.display()).isTerminal)
+            assertTrue(f.parent.displaySuspended)
+            assertNull(f.cancellation)
+            assertTrue(f.terminal.isEmpty())
+            assertEquals("vault_inactive", f.resumeDisplay()["code"])
+            f.focus(true)
+            val fresh = f.resumeDisplay()
+            assertEquals("wordsReady", fresh["phase"])
+            assertTrue((fresh["revision"] as Long) > checkNotNull(old.revision))
+            assertEquals(f.parent.generation, fresh["generation"])
+            f.releaseCover()
+            assertEquals("words", f.consumeFreshWords()["status"])
+            assertEquals("staleRead", f.wire("wordDisplay.setup.advance", old)["code"])
+            assertNull(f.cancellation)
+        }
+    }
+
+    @Test fun transientInSettledWordsHandoffResumesWordsWithoutStartingQuiz() {
+        Fixture().use { f ->
+            f.releaseWords()
+            f.focus(false)
+            assertEquals(0, f.native.challenges)
+            f.focus(true)
+            assertEquals("wordsReady", f.resumeDisplay()["phase"])
+            assertFalse(f.parent.quizProtected)
+            assertEquals(0, f.native.challenges)
+            assertTrue(f.terminal.isEmpty())
+            f.releaseCover()
+            assertEquals("words", f.consumeFreshWords()["status"])
+        }
+    }
+
+    @Test fun transientAfterAcceptedQuizAnswerRefreshesSameChoicesAndPreservesTheSpentTry() {
+        Fixture().use { f ->
+            f.releaseWords(); f.begin()
+            val old = f.request()
+            val first = f.wire("wordDisplay.setup.advance", old)["choices"] as List<*>
+            assertEquals("wrong", f.wire("quizDisplay.setup.choose", old.copy(slot = 2))["feedback"])
+            f.focus(false)
+            assertFalse(f.awake())
+            assertTrue(f.parent.displaySuspended)
+            assertNull(f.cancellation)
+            f.focus(true)
+            val fresh = f.resumeDisplay()
+            assertEquals("quizReady", fresh["phase"])
+            assertEquals(1, fresh["round"])
+            assertEquals(2, fresh["triesLeft"])
+            f.releaseCover()
+            val next = f.wire("wordDisplay.setup.advance", f.request())
+            assertEquals("choices", next["status"])
+            assertTrue(first.toSet() == (next["choices"] as List<*>).toSet())
+            assertEquals(1, f.native.quizChoices)
+            assertEquals("staleRead", f.wire("quizDisplay.setup.choose", old.copy(slot = 1))["code"])
+            assertEquals(1, f.native.quizChoices)
+            assertTrue(f.awake())
+            assertTrue(f.terminal.isEmpty())
         }
     }
 
