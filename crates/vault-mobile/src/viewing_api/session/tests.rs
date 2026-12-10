@@ -92,6 +92,159 @@ fn drain_lock(id: u64, now: u64) {
 }
 
 #[test]
+fn lock_review_install_begin_cannot_repopulate_the_final_fence_window() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    let id = lock_claim(0);
+    let (state, wake) = FINAL_FENCE.get_or_init(Default::default);
+    *state.lock().unwrap() = Pause {
+        armed: true,
+        ..Pause::default()
+    };
+    let worker = std::thread::spawn(move || call(SESSION_LOCK_STEP, 1, id).status);
+    let observed = state.lock().unwrap();
+    let (observed, timed) = wake
+        .wait_timeout_while(observed, Duration::from_secs(3), |state| !state.reached)
+        .unwrap();
+    assert!(!timed.timed_out());
+    drop(observed);
+    // Preserve the reviewer's real C ABI interleaving while no owner guard is held.
+    let begun = vault_viewing_install_begin();
+    state.lock().unwrap().released = true;
+    wake.notify_all();
+    let completed = worker.join().unwrap();
+    if begun.status == VaultNativeStatus::Ok {
+        assert_eq!(
+            vault_viewing_install_cancel(begun.install),
+            VaultNativeStatus::Ok
+        );
+    }
+    assert_eq!(begun.status, VaultNativeStatus::Pending);
+    assert_eq!(begun.install.bytes, [0; 32]);
+    assert_eq!(completed, VaultNativeStatus::Ok);
+    assert_eq!(call(SESSION_STATE, 0, 0).flags & SESSION_LOCK_PENDING, 0);
+    crate::install_viewing_for_test(&payload);
+}
+
+#[test]
+fn lock_review_final_fence_error_releases_the_exact_executor_for_retry() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    assert_eq!(vault_viewing_install_begin().status, VaultNativeStatus::Ok);
+    let pending = owner().lock().unwrap().pending.take().unwrap();
+    let id = lock_claim(0);
+    let (state, wake) = FINAL_FENCE.get_or_init(Default::default);
+    *state.lock().unwrap() = Pause {
+        armed: true,
+        ..Pause::default()
+    };
+    let worker = std::thread::spawn(move || call(SESSION_LOCK_STEP, 1, id).status);
+    let observed = state.lock().unwrap();
+    let (observed, timed) = wake
+        .wait_timeout_while(observed, Duration::from_secs(3), |state| !state.reached)
+        .unwrap();
+    assert!(!timed.timed_out());
+    drop(observed);
+    // Fault-inject the same stale fence even after public install admission is fenced.
+    owner().lock().unwrap().pending = Some(pending);
+    state.lock().unwrap().released = true;
+    wake.notify_all();
+    let completed = worker.join().unwrap();
+    let pending = owner().lock().unwrap().pending.take();
+    drop(pending);
+    assert_eq!(completed, VaultNativeStatus::ViewingStale);
+    let current = call(SESSION_STATE, 2, 0);
+    assert_eq!(current.flags & SESSION_LOCK_IN_FLIGHT, 0);
+    assert_ne!(current.flags & SESSION_LOCK_PENDING, 0);
+    let retry = lock_claim(3);
+    drain_lock(retry, 4);
+    assert_eq!(call(SESSION_STATE, 0, 0).flags & SESSION_LOCK_PENDING, 0);
+}
+
+#[test]
+fn lock_review_deadline_expires_while_an_old_step_is_at_its_final_fence() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    let id = lock_claim(0);
+    let (state, wake) = FINAL_FENCE.get_or_init(Default::default);
+    *state.lock().unwrap() = Pause {
+        armed: true,
+        ..Pause::default()
+    };
+    let worker = std::thread::spawn(move || call(SESSION_LOCK_STEP, 1, id).status);
+    let observed = state.lock().unwrap();
+    let (observed, timed) = wake
+        .wait_timeout_while(observed, Duration::from_secs(3), |state| !state.reached)
+        .unwrap();
+    assert!(!timed.timed_out());
+    drop(observed);
+    let expired = call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS * 10, id);
+    state.lock().unwrap().released = true;
+    wake.notify_all();
+    let completed = worker.join().unwrap();
+    assert_eq!(expired.status, VaultNativeStatus::Expired);
+    assert_eq!(expired.flags & SESSION_LOCK_IN_FLIGHT, 0);
+    assert_eq!(completed, VaultNativeStatus::ViewingStale);
+    let retry = lock_claim(DRAIN_BUDGET_MS * 10 + 1);
+    drain_lock(retry, DRAIN_BUDGET_MS * 10 + 2);
+}
+
+#[test]
+fn lock_review_install_commit_cannot_publish_after_a_lock_fence() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    let install = vault_viewing_install_begin();
+    assert_eq!(install.status, VaultNativeStatus::Ok);
+    // SAFETY: The public synthetic payload remains readable for this exact ABI call.
+    unsafe {
+        assert_eq!(
+            vault_custody_viewing_install_prepare(install.install, payload.as_ptr(), payload.len()),
+            VaultNativeStatus::Ok
+        );
+    }
+    let generation = owner().lock().unwrap().generation;
+    assert_eq!(call(SESSION_LOCK_FENCE, 0, 0).status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_viewing_install_commit(install.install),
+        VaultNativeStatus::Pending
+    );
+    assert_eq!(owner().lock().unwrap().generation, generation);
+    let retry = lock_claim(1);
+    drain_lock(retry, 2);
+    crate::install_viewing_for_test(&payload);
+}
+
+#[test]
+fn lock_review_cleanup_fault_refuses_install_commit_and_fresh_begin() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    let install = vault_viewing_install_begin();
+    assert_eq!(install.status, VaultNativeStatus::Ok);
+    // SAFETY: The public synthetic payload remains readable for this exact ABI call.
+    unsafe {
+        assert_eq!(
+            vault_custody_viewing_install_prepare(install.install, payload.as_ptr(), payload.len()),
+            VaultNativeStatus::Ok
+        );
+    }
+    call(SESSION_CLEANUP_FAILED, 0, 0);
+    let committed = vault_viewing_install_commit(install.install);
+    if committed != VaultNativeStatus::Ok {
+        assert_eq!(
+            vault_viewing_install_cancel(install.install),
+            VaultNativeStatus::Ok
+        );
+    }
+    let begun = vault_viewing_install_begin();
+    assert_eq!(committed, VaultNativeStatus::Pending);
+    assert_eq!(begun.status, VaultNativeStatus::Pending);
+    assert_eq!(begun.install.bytes, [0; 32]);
+}
+
+#[test]
 fn fence_refuses_new_admission_and_waits_for_an_admitted_native_body() {
     let _global = crate::global_c_abi_test_guard();
     let payload = payload();
