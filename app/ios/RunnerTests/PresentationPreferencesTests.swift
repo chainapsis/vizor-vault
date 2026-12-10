@@ -793,7 +793,7 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
       XCTAssertEqual(settings.set(true), .failure(.unavailable))
       XCTAssertFalse(policy)
       var coldPublications: [Bool] = []
-      let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root, preference: .oneTimeAddressVerification)) {
+      let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
         coldPublications.append($0); return 0
       }
       XCTAssertEqual(cold.read(), .failure(.unavailable))
@@ -814,7 +814,7 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
     let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { $0 ? 9 : 0 }
     XCTAssertEqual(settings.set(true), .failure(.unavailable))
     XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("one-time-address-verification.v1")), Data([1, 1]))
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root, preference: .oneTimeAddressVerification)) {
+    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
       XCTAssertFalse($0); return 0
     }
     XCTAssertEqual(cold.read(), .failure(.unavailable))
@@ -837,7 +837,7 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
     XCTAssertEqual(try store.commitExperimentalMutation(.oneTimeAddressVerification), .uncertain)
     // A reboot that restores the unlinked marker may only reduce capability.
     try store.beginExperimentalMutation(.oneTimeAddressVerification)
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root, preference: .oneTimeAddressVerification)) {
+    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
       XCTAssertFalse($0); return 0
     }
     XCTAssertEqual(cold.read(), .failure(.unavailable))
@@ -882,7 +882,7 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
       root.appendingPathComponent("one-time-address-verification.pending").path))
     XCTAssertEqual(settings.read(), .failure(.unavailable))
     XCTAssertFalse(policy, "A routine read must not republish the previous acknowledged ON")
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root, preference: .oneTimeAddressVerification)) { _ in 0 }
+    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) { _ in 0 }
     XCTAssertTrue(try cold.read().get(), "Pre-durable failure preserves the previously acknowledged preference")
     armed = false
     XCTAssertFalse(try settings.set(false).get(), "Only explicit retry clears this process's setting fault")
