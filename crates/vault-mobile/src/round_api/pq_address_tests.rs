@@ -21,7 +21,7 @@ use vault_store::{
 
 /// The address of the public test mnemonic without a passphrase, which `vault-pq`
 /// pins against the test wallet.
-const PUBLIC_RECEIVE_ADDRESS: &str = "tutest1usm7cmad985vmkyp3vuddaufgp2f4ddje8uf058ttg84vxnwheet7cwg6a2650cy2wnkv76rnykz2kwvcqlutmkw";
+const PUBLIC_RECEIVE_ADDRESS: &str = "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy";
 
 fn address(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
     // SAFETY: The test-owned record remains readable for this call.

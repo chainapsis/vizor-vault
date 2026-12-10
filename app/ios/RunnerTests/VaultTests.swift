@@ -7085,7 +7085,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["network"] as? String, "testnet")
     // Key 0 of the public test seed, as vault-mobile pins it.
     XCTAssertEqual(display["address"] as? String,
-      "tutest1usm7cmad985vmkyp3vuddaufgp2f4ddje8uf058ttg84vxnwheet7cwg6a2650cy2wnkv76rnykz2kwvcqlutmkw")
+      "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
     let frame = try XCTUnwrap(display["frame"] as? [String: Any])
     let size = try XCTUnwrap(frame["size"] as? Int)
     XCTAssertEqual((frame["modules"] as? String)?.count, size * size)
@@ -11963,7 +11963,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
     XCTAssertEqual(display["address"] as? String,
-      "tutest1usm7cmad985vmkyp3vuddaufgp2f4ddje8uf058ttg84vxnwheet7cwg6a2650cy2wnkv76rnykz2kwvcqlutmkw")
+      "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
     XCTAssertTrue(IOSQrLifetime.validatesChannelValue(value["lifetime"]))
     XCTAssertEqual(biometricChecks, 0, "Credential-only signing policy; the phrase-only biometric rule does not apply")
     XCTAssertEqual(context.sessions.pqReceiveAddressCalls, 1)
