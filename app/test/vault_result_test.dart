@@ -29,6 +29,7 @@ void main() {
       await t.pumpAndSettle();
       final badge = t.widget<ResultBadge>(find.byType(ResultBadge));
       final neutral =
+          variant == VaultResultVariant.notice ||
           variant == VaultResultVariant.closeOnly ||
           variant == VaultResultVariant.preSignRefusal;
       expect(

@@ -86,8 +86,9 @@ class VaultResult extends StatelessWidget {
   final String? noticeTitleReservation;
 
   ResultTone get _tone => switch (variant) {
-    VaultResultVariant.retry || VaultResultVariant.notice => ResultTone.warn,
+    VaultResultVariant.retry => ResultTone.warn,
     VaultResultVariant.recoveryBlocked => ResultTone.danger,
+    VaultResultVariant.notice ||
     VaultResultVariant.closeOnly ||
     VaultResultVariant.preSignRefusal => ResultTone.neutral,
   };
@@ -96,7 +97,8 @@ class VaultResult extends StatelessWidget {
     tone: _tone,
     size: size,
     icon: switch (variant) {
-      VaultResultVariant.retry || VaultResultVariant.notice => VaultIcons.alert,
+      VaultResultVariant.retry => VaultIcons.alert,
+      VaultResultVariant.notice ||
       VaultResultVariant.closeOnly ||
       VaultResultVariant.preSignRefusal => VaultIcons.infoI,
       VaultResultVariant.recoveryBlocked => VaultIcons.close,

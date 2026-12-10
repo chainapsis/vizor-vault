@@ -334,7 +334,7 @@ radius and a 3-point stroke.
   close-only uses a neutral bare i (Material Symbols Rounded info_i, U+F59B) and a filled Close; recovery-blocked uses a
   danger X and the existing admitted recovery action; pre-sign refusal uses a
   neutral bare i, filled Close and the unsigned assurance; non-blocking notice uses
-  a small caution exclamation mark inside a sheet with its header X. Full-page
+  a small neutral bare i inside a sheet with its header X. Full-page
   variants have no duplicate header X. Secondary actions use quiet text below
   the main action. Typed refusal corrections retain their existing callback
   and availability below Close. System Back keeps the same exit owner.
@@ -346,7 +346,7 @@ radius and a 3-point stroke.
   Preserve success badges, no-action locked/removal results, rich address
   verdicts, setup step returns and inline/camera surfaces. Notice sheets retain
   their existing facts and corrective actions. Use the short Notice header;
-  place a longer factual heading in the scroll body below its caution mark.
+  place a longer factual heading in the scroll body below its neutral information mark.
   If full-scaled actions consume
   the available height, scroll the body and actions together below the header.
   Elsewhere, show Back only for a real previous step. Quiet result actions use
