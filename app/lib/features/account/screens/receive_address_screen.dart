@@ -46,15 +46,16 @@ class ReceiveAddressScreen extends StatefulWidget {
 
 class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   static final _platformPresentation = PlatformQrPresentationClient();
-  // Preserve the existing 16/40pt scroll padding and the 8pt + 48pt Rotate
-  // row. At larger text the plate retains its existing compact 200pt limit.
-  // The Quantum-Safe switch adds its 48pt row and 20pt gap. The Quantum-Safe
-  // view has no Rotate row but keeps its space, so both views share one plate
-  // size and switching does not move the address.
+  // The 16/16pt scroll padding and the 8pt + 48pt Rotate row. At larger text
+  // the plate retains its existing compact 200pt limit. The Quantum-Safe
+  // switch adds its 48pt row and 12pt gap. The Quantum-Safe view has no
+  // Rotate row but keeps its space, so both views share one plate size and
+  // switching does not move the address.
+  static const _scrollPadding = EdgeInsets.fromLTRB(24, 16, 24, 16);
+  static const _switchGap = 12.0;
   double get _nonAddressBodyHeight =>
-      16.0 +
-      40 +
-      (controller.quantumSafeReceiveAvailable ? 48 + 20 : 0) +
+      _scrollPadding.vertical +
+      (controller.quantumSafeReceiveAvailable ? 48 + _switchGap : 0) +
       8 +
       48;
   AppController get controller => widget.controller;
@@ -175,7 +176,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
             topExtent: 12,
             bottom: true,
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+              padding: _scrollPadding,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -190,7 +191,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                               ),
                             ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: _switchGap),
                   ],
                   if (id != null && display != null)
                     KeyedSubtree(
