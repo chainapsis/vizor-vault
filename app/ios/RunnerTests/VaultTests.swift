@@ -975,6 +975,37 @@ final class VaultTests: XCTestCase {
     wait(for: [finished], timeout: 3)
   }
 
+  func testNativeCleanupFaultIsFoldedBeforeTheSuccessfulCompletionCheck() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    var folded = false
+    var checkedFault: Bool?
+    var revision: UInt64 = 0
+    let snapshot = IOSSessionSnapshot(read: { nativeFault in
+      folded = folded || nativeFault != 0
+      revision += 1
+      return VaultSessionSnapshotResult(status: 0, selection: 1, hidden: 0,
+        fault: folded ? 1 : 0, revision: revision, generation: 0, kind: 0, flags: 0)
+    }, check: { stage, _ in
+      if stage == 1 { admission.latchFault() }
+      else { checkedFault = folded }
+      return VaultWalletContextCheckResult(status: stage == 2 && folded ? 9 : 0,
+        required: 0, kind: 0, reserved: 0, generation: 0)
+    })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testSessionSnapshot: snapshot)
+    let peer = NativeBridgeTestMessenger()
+    let finished = expectation(description: "completion cleanup fault retired")
+    bridge.testMultiWalletBackgroundLock = {}
+    bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+    onMain { peer.configure(bridge, presenter: nil) }
+    let result = bridgeCall(peer, "readScreenLockAdvice", ["version": 1]) as? FlutterError
+    XCTAssertEqual(checkedFault, true)
+    XCTAssertEqual(result?.code, "vault_storage")
+    wait(for: [finished], timeout: 3)
+  }
+
   func testMalformedContextAbiRetiresBeforeAdmissionOrSuccessfulReply() {
     for failedStage: UInt32 in [1, 2] {
       let admission = IOSRustAdmission()

@@ -3165,6 +3165,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           reply(Self.flutterError(code: "vault_inactive", message: "The host engine changed.")); return
         }
         if value is FlutterError || value as AnyObject === FlutterMethodNotImplemented as AnyObject { reply(value); return }
+        if self.sessionNativeCleanupFault { _ = self.sessionSnapshot.fields(nativeFault: true) }
         switch self.sessionSnapshot.contextCheck(stage: 2, method: incoming.method,
           arguments: incoming.arguments, reply: value) {
         case .failure(let failure):
