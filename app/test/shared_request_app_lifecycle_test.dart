@@ -8,7 +8,6 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
-import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -244,17 +243,12 @@ void main() {
         expect(rig.app.section, AppSection.home);
         expect(rig.vault.walletLocks, 0);
         expect(rig.vault.authenticatedInspections, 2);
-        // Automatic retirement preserves the response notice; explicit Lock clears it.
         expect(
           rig.app.requests.hasUnconfirmedResponse,
-          phase == RequestPhase.responded,
+          isFalse,
+          reason: 'The newly opened wallet cannot inherit old round notices',
         );
-        expect(
-          rig.app.requests.message,
-          phase == RequestPhase.responded
-              ? SharedRequestController.unconfirmedResponseMessage
-              : isNull,
-        );
+        expect(rig.app.requests.message, isNull);
       },
     );
   }

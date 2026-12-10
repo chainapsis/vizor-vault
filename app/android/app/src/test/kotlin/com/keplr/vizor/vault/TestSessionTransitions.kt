@@ -54,7 +54,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
             SessionCommand.LOCK_STEP -> when {
                 receipt == ticket -> result(id = ticket)
                 executor != ticket -> result(15)
-                nowMs >= deadline -> { executor = null; result(5) }
+                nowMs >= deadline -> { executor = null; failed = true; revision++; result(5) }
                 permits.isNotEmpty() -> result(4)
                 !lockStep() -> result(4)
                 else -> {

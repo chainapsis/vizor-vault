@@ -981,6 +981,7 @@ class AppController extends ChangeNotifier {
         );
       }
     }
+    _discardClosedSessionRequestNotice();
     notifyListeners();
     if (_active &&
         _pendingInventory != null &&
@@ -1012,6 +1013,20 @@ class AppController extends ChangeNotifier {
               sink.addError(const NativeFailure('wallet_lock_unconfirmed')),
         )
         .first;
+  }
+
+  void _discardClosedSessionRequestNotice() {
+    final state = _session;
+    if (state != null &&
+        state.selection == SessionSelection.locked &&
+        !state.storageFault &&
+        !state.lockFailed &&
+        requests.hasUnconfirmedResponse &&
+        requests.canAcceptVerifiedRetirement) {
+      // The exact request drained and native confirmed full selection retirement.
+      // A subsequently opened wallet must not inherit the former wallet's notice.
+      requests.acceptVerifiedWalletLock();
+    }
   }
 
   /// Public routes follow checked inventory facts; no native render ticket.
@@ -1064,6 +1079,7 @@ class AppController extends ChangeNotifier {
       _privateOwner.settle(lease, outcome);
       final presentation = _operationPresentations.remove(lease);
       presentation?.complete();
+      _discardClosedSessionRequestNotice();
       // An OS sheet can return before its shell operation settles.
       if (_active &&
           (stage == AppStage.loading || stage == AppStage.shell) &&
@@ -3351,12 +3367,6 @@ class AppController extends ChangeNotifier {
         _resume ??= Completer<void>();
         await _resume!.future;
       }
-      _settleOperation(
-        lease,
-        setupFlow.cleanupUncertain
-            ? PrivateCloseOutcome.failed
-            : PrivateCloseOutcome.released,
-      );
       final completedInventoryBeforeReturn = _completedInventorySerial;
       final cancelledAdditionWelcome =
           !_disposed &&
@@ -3373,8 +3383,27 @@ class AppController extends ChangeNotifier {
           outcome != RecoveryOutcome.completed &&
           !cancelledAdditionWelcome) {
         _walletEntryState = WalletEntryState.closed;
+        // A failed restore must revoke addition even if its native failure
+        // arrives without a preceding session-fault event. Keep this operation
+        // until Lock confirms retirement; inventory cannot race its cleanup.
+        try {
+          await _vault.lockWallet();
+          if (_session?.selection != SessionSelection.locked ||
+              _privacyUnavailable ||
+              _sessionLockFailed) {
+            _setupCleanupFault = true;
+          }
+        } catch (_) {
+          _setupCleanupFault = true;
+        }
         if (stage != AppStage.walletFull) _dispatch(AppEvent.walletEntryClosed);
       }
+      _settleOperation(
+        lease,
+        setupFlow.cleanupUncertain || _setupCleanupFault
+            ? PrivateCloseOutcome.failed
+            : PrivateCloseOutcome.released,
+      );
       if (cancelledAdditionWelcome) {
         // Native drained this attempt and issued a fresh keyless ticket.
         // Dart retains only navigation, never that ticket or an old claim.
@@ -3916,8 +3945,7 @@ class AppController extends ChangeNotifier {
       if (stage == AppStage.phraseView) unawaited(closePhraseView());
       if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
     }
-    if (state != AppLifecycleState.resumed &&
-        state != AppLifecycleState.inactive) {
+    if (actualBackground) {
       // Host visibility is presentation only. It cannot close a hidden context
       // or predict whether an OS prompt is actual background.
       _retainHomePresentationForForegroundRefresh();

@@ -489,6 +489,7 @@ fn lock_expiry_keeps_a_retryable_fence_but_close_failure_is_sticky() {
     );
     let state = call(SESSION_STATE, 0, 0);
     assert_ne!(state.flags & SESSION_LOCK_PENDING, 0);
+    assert_ne!(state.flags & SESSION_LOCK_FAILURE, 0);
     assert_eq!(
         state.flags & (SESSION_LOCK_IN_FLIGHT | SESSION_CLEANUP_FAULT),
         0
