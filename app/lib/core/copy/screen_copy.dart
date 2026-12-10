@@ -627,7 +627,6 @@ abstract final class ScreenCopy {
   static const cameraSettingsGuidance =
       'Vault only reads QR codes from Vizor. Turn on Camera for Vizor Vault in Settings.';
   static const backToHomeAfterScan = 'Back to home';
-  static const scanSigningSafety = 'Nothing is signed until you slide.';
   static const restartVault = 'Restart Vizor Vault';
   static const walletAccessUnavailable = 'Wallet access unavailable';
   static const requestExceedsLimits = 'Request exceeds supported limits';

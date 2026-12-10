@@ -370,6 +370,46 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('only the address scan keeps a caption above Cancel', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(375, 812));
+    for (final address in [false, true]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.dark),
+          home: SharedScanPresentation(
+            key: ValueKey(address),
+            requestViewfinder: !address,
+            addressViewfinder: address,
+            camera: const ColoredBox(color: Colors.black),
+            message: ScreenCopy.scanARequest,
+            onCancel: () async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Nothing is signed'), findsNothing);
+      expect(
+        find.text(ScreenCopy.addressQrOnly).hitTestable(),
+        address ? findsOneWidget : findsNothing,
+      );
+      final cancel = tester.getRect(
+        vaultControl(VaultSemanticIds.requestCancel),
+      );
+      final status = tester.getRect(
+        find.byKey(const ValueKey('scan-status-scroll')),
+      );
+      if (address) {
+        final caption = tester.getRect(find.text(ScreenCopy.addressQrOnly));
+        expect(caption.bottom, closeTo(cancel.top - 16, .5));
+        expect(status.bottom, closeTo(caption.top - 16, .5));
+      } else {
+        expect(status.bottom, closeTo(cancel.top - 16, .5));
+      }
+    }
+  });
+
   testWidgets('the card layout has no flashlight entry point', (tester) async {
     _viewport(tester, const Size(375, 812));
     final semantics = tester.ensureSemantics();

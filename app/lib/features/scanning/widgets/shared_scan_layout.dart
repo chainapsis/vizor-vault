@@ -467,12 +467,14 @@ class SharedScanViewport extends StatelessWidget {
     final viewfinderStatusStyle = safetyStyle.copyWith(
       fontWeight: FontWeight.w500,
     );
-    final safety = addressViewfinder
+    // Only the address scan keeps a caption above Cancel; the request scan
+    // gives that space to its status area.
+    final safety = fullScreen && addressViewfinder
         ? ScreenCopy.addressQrOnly
-        : ScreenCopy.scanSigningSafety;
-    final safetyHeight = fullScreen
-        ? _height(context, safety, safetyStyle, width - 48)
-        : 0.0;
+        : null;
+    final safetyHeight = safety == null
+        ? 0.0
+        : _height(context, safety, safetyStyle, width - 48);
     final controlHeight = fullScreen
         ? math.max(54.0, scaler.scale(22) + 24)
         : 52.0;
@@ -480,7 +482,7 @@ class SharedScanViewport extends StatelessWidget {
         ? height - insets.bottom - 18 - controlHeight
         : height - 72;
     final statusBottom =
-        controlsTop - 16 - (fullScreen ? safetyHeight + 16 : 0);
+        controlsTop - 16 - (safety == null ? 0 : safetyHeight + 16);
     final fullScreenMinTop = insets.top + 12 + warningHeight;
     final viewfinderStatusBudget = scaler.scale(22) + 22;
     final fullScreenSide = math.min(
@@ -782,7 +784,7 @@ class SharedScanViewport extends StatelessWidget {
                 ),
               ),
             ),
-            if (fullScreen)
+            if (safety != null)
               Positioned(
                 top: controlsTop - safetyHeight - 16,
                 left: 24,
