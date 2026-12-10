@@ -218,7 +218,7 @@ void main() {
     }
   });
 
-  testWidgets('round details use terminal unusual-change context only', (
+  testWidgets('round details omit terminal unusual-change warnings', (
     tester,
   ) async {
     final source = _source('nu7-standard', 'round-review.json');
@@ -255,7 +255,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
+    expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
   });
 
   if (_canvasFinalCapture) {
@@ -294,9 +294,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
-        await tester.ensureVisible(find.byType(ChangeIndexUnusualWarning));
-        await tester.pumpAndSettle();
+        expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
@@ -409,7 +407,7 @@ void main() {
   }
 
   for (final surface in ['spend', 'spend-no-summary-fee', 'round']) {
-    testWidgets('$surface details show one warning per surface', (
+    testWidgets('$surface details omit fee warnings on every surface', (
       tester,
     ) async {
       configureCaptureViewport(tester, captureViewports[1], safeArea: true);
@@ -435,7 +433,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(NetworkFeeWarning), findsOneWidget);
+      expect(find.byType(NetworkFeeWarning), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

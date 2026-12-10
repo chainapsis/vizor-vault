@@ -36,7 +36,7 @@ void main() {
 
   for (final viewport in captureViewports) {
     testWidgets(
-      'native terminal-change warning survives one-tap Details ${viewport.name}',
+      'native warnings stay on review only through Details ${viewport.name}',
       (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
         final boundary = GlobalKey();
@@ -116,20 +116,23 @@ void main() {
             of: find.byType(PaymentDetailsScreen),
             matching: find.byType(ChangeIndexUnusualWarning),
           ),
-          findsOneWidget,
+          findsNothing,
         );
-        expect(find.byType(NetworkFeeWarning), findsWidgets);
+        expect(find.byType(NetworkFeeWarning), findsNothing);
         for (final (kind, copy) in [
           ('fee', ScreenCopy.feeAboveStandardWarning),
           ('change', ScreenCopy.changeIndexUnusualWarning),
         ]) {
-          final warning = find.descendant(
-            of: find.byType(PaymentDetailsScreen),
-            matching: find.text(copy),
-          );
-          await tester.ensureVisible(warning);
+          expect(find.text(copy), findsNothing);
+          final fact = find
+              .descendant(
+                of: find.byType(PaymentDetailsScreen),
+                matching: find.text(kind == 'fee' ? 'Fee' : 'Change · yours'),
+              )
+              .first;
+          await tester.ensureVisible(fact);
           await tester.pumpAndSettle();
-          expect(warning.hitTestable(), findsOneWidget);
+          expect(fact.hitTestable(), findsOneWidget);
           await shot('details-$kind');
         }
         expect(controller.review, same(frozen));

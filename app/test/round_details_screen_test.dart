@@ -148,7 +148,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(KindRow), findsNothing);
+        expect(find.text('Type'), findsNothing);
         expect(find.text('Type'), findsNothing);
         expect(
           tester

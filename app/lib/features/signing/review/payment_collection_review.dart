@@ -180,46 +180,56 @@ class PaymentCollectionReview extends StatelessWidget {
         sectionGap,
         Section(
           children: [
-            DetailRow(
-              label: batch ? 'Total fees' : 'Tx fee',
-              value: formatZat(round.feeZat),
+            ReviewFactWithWarning(
+              fact: DetailRow(
+                label: batch ? 'Total fees' : 'Tx fee',
+                value: formatZat(round.feeZat),
+              ),
+              warning: round.feeAboveStandard
+                  ? const NetworkFeeWarning()
+                  : null,
             ),
-            if (round.feeAboveStandard) const NetworkFeeWarning(),
             if (!batch)
-              DetailRow(label: 'Change · yours', value: formatZat(change)),
+              ReviewFactWithWarning(
+                fact: DetailRow(
+                  label: 'Change · yours',
+                  value: formatZat(change),
+                ),
+                warning: round.changeIndexUnusual
+                    ? const ChangeIndexUnusualWarning()
+                    : null,
+              ),
             if (members.any((member) => member.expiryHeight == 0))
               const DetailRow(
                 label: ScreenCopy.expiry,
                 value: ScreenCopy.noExpiry,
               ),
-            VaultIdentifiedSemantics(
-              identifier: VaultSemanticIds.reviewTotalDebit,
-              child: DetailRow(
-                label: 'Total leaving',
-                value: formatZat(round.totalLeavingZat),
-                emphasis: true,
+            ReviewFactWithWarning(
+              fact: VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.reviewTotalDebit,
+                child: DetailRow(
+                  label: 'Total leaving',
+                  value: formatZat(round.totalLeavingZat),
+                  emphasis: true,
+                ),
               ),
+              warning: batch && round.changeIndexUnusual
+                  ? const ChangeIndexUnusualWarning()
+                  : null,
             ),
           ],
         ),
-        if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
         if (batch) ...[
           sectionGap,
           const Note('Sent separately. One can succeed while the other fails.'),
         ],
       ],
       details: ReviewDetailsEntry(
-        child: batch
-            ? CurrentDetailsLink(
-                label: ScreenCopy.transactionDetails,
-                identifier: VaultSemanticIds.reviewTransactionDetails,
-                onPressed: openDetails,
-              )
-            : DetailsLink(
-                label: ScreenCopy.transactionDetails,
-                identifier: VaultSemanticIds.reviewTransactionDetails,
-                onPressed: openDetails,
-              ),
+        child: DetailsLink(
+          label: ScreenCopy.transactionDetails,
+          identifier: VaultSemanticIds.reviewTransactionDetails,
+          onPressed: openDetails,
+        ),
       ),
     );
   }

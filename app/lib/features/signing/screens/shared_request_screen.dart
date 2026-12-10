@@ -174,9 +174,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         review: review,
         account: _reviewWalletName,
         isPassphraseWallet: widget.isPassphraseWallet,
-        changeIndexUnusualOverride: frozen is SharedRoundReviewReady
-            ? frozen.review.changeIndexUnusual
-            : null,
         moveZat: moveZat,
         kindLabel: kindLabel,
         onBack: onBack,
@@ -1335,9 +1332,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 detailsContent:
                                                     singleSendRoundDetails
                                                     ? SpendReviewDetails(
-                                                        changeIndexUnusualOverride:
-                                                            roundReview
-                                                                .changeIndexUnusual,
                                                         isPassphraseWallet: widget
                                                             .isPassphraseWallet,
                                                         review:

@@ -1678,7 +1678,7 @@ void main() {
           expect(find.byType(CurrentDetailsLink), findsNothing);
           expect(find.byType(DetailsLink), findsOneWidget);
           expect(find.byType(KindChip), findsNothing);
-          expect(find.widgetWithText(KindRow, 'Migration'), findsNothing);
+          expect(find.text('Type'), findsNothing);
           expect(find.text('Stays in'), findsOneWidget);
           final approval = tester.widget<SlideToApprove>(
             find.byType(SlideToApprove),
@@ -2251,12 +2251,7 @@ void main() {
               ),
               findsOneWidget,
             );
-            expect(
-              find.text(
-                scenario == 'consolidation' ? ScreenCopy.move : 'Migration',
-              ),
-              findsOneWidget,
-            );
+            expect(find.text('Type'), findsNothing);
             expect(find.text('Stays shielded'), findsOneWidget);
             expect(
               find.descendant(
@@ -2480,13 +2475,7 @@ void main() {
             lessThanOrEqualTo(titleParagraph.size.height + .01),
           );
         }
-        final oneTimeType = find.byWidgetPredicate(
-          (widget) =>
-              widget is KindRow &&
-              widget.kind == 'One-time address' &&
-              widget.caveat == 'Experimental',
-        );
-        expect(oneTimeType, findsNothing);
+        expect(find.text('Type'), findsNothing);
         expect(find.byType(KindChip), findsNothing);
         if (oneTime) {
           final caption = find.text(
@@ -2987,7 +2976,7 @@ void main() {
           expect(find.text('Sign vote'), findsOneWidget);
           expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
           expectRequestBodyTop(tester, bottom: 40, top: 16);
-          expect(find.byType(KindRow), findsNothing);
+          expect(find.text('Type'), findsNothing);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
@@ -3004,7 +2993,7 @@ void main() {
           await tester.tap(details);
           await tester.pumpAndSettle();
           expect(find.byType(RoundDetailsScreen), findsOneWidget);
-          expect(find.byType(KindRow), findsNothing);
+          expect(find.text('Type'), findsNothing);
           expect(find.text('Type'), findsNothing);
           expect(controller.review, same(frozen));
           expect(service.approvals, isEmpty);

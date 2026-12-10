@@ -48,6 +48,32 @@ class ChangeIndexUnusualWarning extends StatelessWidget {
   );
 }
 
+/// A fact and its warning share one card child and therefore one divider edge.
+class ReviewFactWithWarning extends StatelessWidget {
+  const ReviewFactWithWarning({
+    super.key,
+    required this.fact,
+    this.warning,
+    this.warningPadding = const EdgeInsets.symmetric(horizontal: 16),
+  });
+
+  final Widget fact;
+  final Widget? warning;
+  final EdgeInsetsGeometry warningPadding;
+
+  @override
+  Widget build(BuildContext context) => warning == null
+      ? fact
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            fact,
+            Padding(padding: warningPadding, child: warning!),
+          ],
+        );
+}
+
 /// Centers the small mark on the first line, independent of later wrapping.
 class _InlineReviewWarning extends StatelessWidget {
   const _InlineReviewWarning({required this.text, required this.style});

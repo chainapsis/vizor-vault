@@ -20,7 +20,6 @@ import '../../../core/design/widgets/review_parts.dart'
         DetailRow,
         DetailsLink,
         KindChip,
-        KindRow,
         PayeeCard,
         Section,
         sectionGap;
@@ -275,13 +274,18 @@ class SigningIntentReview extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   valueContent: ReviewPoolFlow(reviews: spends.toList()),
                 ),
-              DetailRow(
-                label: 'Stays in',
-                value:
-                    walletName ??
-                    (isPassphraseWallet
-                        ? ModelCopy.account0
-                        : accountName.signingLabel),
+              ReviewFactWithWarning(
+                fact: DetailRow(
+                  label: 'Stays in',
+                  value:
+                      walletName ??
+                      (isPassphraseWallet
+                          ? ModelCopy.account0
+                          : accountName.signingLabel),
+                ),
+                warning: changeIndexUnusual
+                    ? const ChangeIndexUnusualWarning()
+                    : null,
               ),
               if ((round?.network ?? review!.network) == SpendNetwork.testnet)
                 const DetailRow(
@@ -299,15 +303,9 @@ class SigningIntentReview extends StatelessWidget {
                             ? ScreenCopy.memoDataDetails
                             : memo.decodedText!,
                       ),
-              Column(
-                children: [
-                  DetailRow(label: 'Tx fee', value: formatZat(fee!)),
-                  if (feeAboveStandard)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16),
-                      child: NetworkFeeWarning(),
-                    ),
-                ],
+              ReviewFactWithWarning(
+                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
               if (noExpiry)
                 const DetailRow(
@@ -324,11 +322,6 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          if (changeIndexUnusual)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: ChangeIndexUnusualWarning(),
-            ),
         ],
         details: ReviewDetailsEntry(
           child: DetailsLink(
@@ -410,13 +403,19 @@ class SigningIntentReview extends StatelessWidget {
               ),
               if (round != null && round.roundCount > 1)
                 DetailRow(label: ScreenCopy.signingWith, value: selectedAlias),
-              DetailRow(label: 'Tx fee', value: formatZat(fee!)),
-              if (feeAboveStandard)
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: NetworkFeeWarning(),
+              ReviewFactWithWarning(
+                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+              ),
+              ReviewFactWithWarning(
+                fact: DetailRow(
+                  label: 'Change · yours',
+                  value: formatZat(change),
                 ),
-              DetailRow(label: 'Change · yours', value: formatZat(change)),
+                warning: changeIndexUnusual
+                    ? const ChangeIndexUnusualWarning()
+                    : null,
+              ),
               if (noExpiry)
                 const DetailRow(
                   label: ScreenCopy.expiry,
@@ -432,11 +431,6 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          if (changeIndexUnusual)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: ChangeIndexUnusualWarning(),
-            ),
         ],
         details: ReviewDetailsEntry(
           child: DetailsLink(
@@ -513,14 +507,18 @@ class SigningIntentReview extends StatelessWidget {
           ],
           Section(
             children: [
-              if (internalOnly) const KindRow(ScreenCopy.move),
-              DetailRow(
-                label: ScreenCopy.signingWith,
-                value:
-                    walletName ??
-                    (isPassphraseWallet
-                        ? ModelCopy.account0
-                        : accountName.signingLabel),
+              ReviewFactWithWarning(
+                fact: DetailRow(
+                  label: ScreenCopy.signingWith,
+                  value:
+                      walletName ??
+                      (isPassphraseWallet
+                          ? ModelCopy.account0
+                          : accountName.signingLabel),
+                ),
+                warning: changeIndexUnusual
+                    ? const ChangeIndexUnusualWarning()
+                    : null,
               ),
               DetailRow(
                 label: ScreenCopy.networkLabel,
@@ -529,12 +527,10 @@ class SigningIntentReview extends StatelessWidget {
                     ? ScreenCopy.zcashTestnet
                     : ScreenCopy.zcashMainnet,
               ),
-              DetailRow(label: 'Tx fee', value: formatZat(fee!)),
-              if (feeAboveStandard)
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: NetworkFeeWarning(),
-                ),
+              ReviewFactWithWarning(
+                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+              ),
               if (noExpiry)
                 const DetailRow(
                   label: ScreenCopy.expiry,
@@ -550,11 +546,6 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          if (changeIndexUnusual)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: ChangeIndexUnusualWarning(),
-            ),
         ],
         details: ReviewDetailsEntry(
           child: DetailsLink(
@@ -1067,18 +1058,27 @@ class SigningIntentReview extends StatelessWidget {
                     ),
                   const Divider(),
                 ],
-                IntentSummaryRow(
-                  label: ScreenCopy.networkFee,
-                  amountZat: fee,
-                  dense: singlePayment,
+                ReviewFactWithWarning(
+                  fact: IntentSummaryRow(
+                    label: ScreenCopy.networkFee,
+                    amountZat: fee,
+                    dense: singlePayment,
+                  ),
+                  warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+                  warningPadding: EdgeInsets.zero,
                 ),
-                if (feeAboveStandard) const NetworkFeeWarning(),
                 if (singlePayment && change > 0) ...[
                   const Divider(),
-                  IntentSummaryRow(
-                    label: ScreenCopy.backToYou,
-                    amountZat: change,
-                    dense: true,
+                  ReviewFactWithWarning(
+                    fact: IntentSummaryRow(
+                      label: ScreenCopy.backToYou,
+                      amountZat: change,
+                      dense: true,
+                    ),
+                    warning: changeIndexUnusual
+                        ? const ChangeIndexUnusualWarning()
+                        : null,
+                    warningPadding: EdgeInsets.zero,
                   ),
                 ],
                 const Divider(),
@@ -1090,24 +1090,25 @@ class SigningIntentReview extends StatelessWidget {
                   ),
                   const Divider(),
                 ],
-                VaultIdentifiedSemantics(
-                  identifier: VaultSemanticIds.reviewTotalDebit,
-                  child: IntentSummaryRow(
-                    label: ScreenCopy.intentTotal,
-                    amountZat: debit,
-                    strong: true,
-                    dense: singlePayment,
+                ReviewFactWithWarning(
+                  fact: VaultIdentifiedSemantics(
+                    identifier: VaultSemanticIds.reviewTotalDebit,
+                    child: IntentSummaryRow(
+                      label: ScreenCopy.intentTotal,
+                      amountZat: debit,
+                      strong: true,
+                      dense: singlePayment,
+                    ),
                   ),
+                  warning: changeIndexUnusual && !(singlePayment && change > 0)
+                      ? const ChangeIndexUnusualWarning()
+                      : null,
+                  warningPadding: EdgeInsets.zero,
                 ),
               ],
             ],
           ),
         ),
-        if (changeIndexUnusual)
-          const Padding(
-            padding: EdgeInsets.only(top: 12, left: 16, right: 16),
-            child: ChangeIndexUnusualWarning(),
-          ),
         if (voting != null) ...[
           const SizedBox(height: 12),
           Text(

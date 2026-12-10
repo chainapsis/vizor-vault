@@ -113,7 +113,7 @@ void main() {
             find.text('Hidden vault'),
             hidden ? findsOneWidget : findsNothing,
           );
-          expect(find.text('Type'), count == 1 ? findsOneWidget : findsNothing);
+          expect(find.text('Type'), findsNothing);
           expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
           final addresses = tester
               .widgetList<AddressBlock>(find.byType(AddressBlock))
