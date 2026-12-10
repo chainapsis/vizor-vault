@@ -40,6 +40,7 @@ final class UnifiedScanTests: XCTestCase {
     var events: [[String: Any]] = []
     var neutralCancels = 0
     var selectedCancels = 0
+    var selectedCancelUsers: [Bool] = []
     var cancelStatus: UInt32 = 0
     var adoptedLifetime: IOSQrLifetime?
     var adoptedOwner: IOSVaultStorageGate.Owner?
@@ -142,8 +143,9 @@ final class UnifiedScanTests: XCTestCase {
         self.roundAdoptedOwner = owner
         return .success(selected)
       },
-      cancelSelected: { _, _, _, completion in
+      cancelSelected: { _, _, _, userCancelled, completion in
         self.selectedCancels += 1
+        self.selectedCancelUsers.append(userCancelled)
         self.adoptedOwner?.close()
         completion(.success(()))
       },
@@ -1142,6 +1144,32 @@ final class UnifiedScanTests: XCTestCase {
     wait(for: [joined], timeout: 1)
     XCTAssertEqual(rig.selectedCancels, 1)
     XCTAssertFalse(rig.coordinator.hasOwner)
+  }
+
+  func testOnlyUnifiedUserCancelAsksSelectedAddressCleanupToOmitThePlate() throws {
+    enum Exit { case user, lifecycle, previewFailure }
+    for exit in [Exit.user, .lifecycle, .previewFailure] {
+      let rig = Rig(begin: begin())
+      let response = try rig.coordinator.start(id: id, purpose: .any).get()
+      _ = try enterPassiveAddress(rig, response: response)
+      switch exit {
+      case .user:
+        XCTAssertEqual(rig.coordinator.cancel(
+          startedCommand(response, method: "cancelUnifiedScan"))["status"] as? String, "revoked")
+      case .lifecycle: rig.coordinator.interrupt()
+      case .previewFailure: rig.coordinator.previewFailed(response["handle"] as! String)
+      }
+      let joined = expectation(description: "selected address cleanup joined")
+      let close = startedCommand(response, method: "acknowledgeUnifiedScanCancelledHidden")
+      rig.coordinator.acknowledgeCancelledHidden(close) { result in
+        if case .failure(let failure) = result { XCTFail("Unexpected cleanup failure: \(failure)") }
+        joined.fulfill()
+      }
+      wait(for: [joined], timeout: 1)
+      XCTAssertEqual(rig.selectedCancelUsers, [exit == .user],
+        "Only cancelUnifiedScan may ask the selected address owner to omit its plate (\(exit))")
+      XCTAssertFalse(rig.coordinator.hasOwner)
+    }
   }
 
   func testPassiveCleanupUsesExactRecordWithoutLegacyPresentationAssociation() throws {
