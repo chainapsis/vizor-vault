@@ -1948,7 +1948,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   private func lockVaultWallet(publicFramePainted: Bool = false, result: @escaping FlutterResult) {
-    guard lifecycleGate.ticketIfActive() != nil else {
+    // Lock is terminal cleanup, not protected-work admission. A prior Lock may
+    // still block admission precisely until this fresh exact receipt settles.
+    guard lifecycleGate.foregroundActive else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
     let root = storageGate.currentOwner
