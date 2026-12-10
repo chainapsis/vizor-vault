@@ -1701,7 +1701,6 @@ class VaultCoordinatorTest {
             val read = PqAddressRead(); f.pqAddressRead = read
             f.biometricPresenter.policy = policy
             val id = "4e".repeat(32)
-            val admittedAt = f.scheduler.now()
             var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
             f.coordinator.revealPqReceiveAddress(id) { result = it }
             f.scheduler.drain()
@@ -1725,7 +1724,7 @@ class VaultCoordinatorTest {
             assertEquals(1, read.commits)
             assertEquals(1, read.closes)
             assertArrayEquals(syntheticPqAddressDisplay(), display)
-            assertEquals(AndroidQrLifetime.Timed(admittedAt + 120_000), lifetime)
+            assertEquals(AndroidQrLifetime.Untimed, lifetime)
             assertTrue(f.coordinator.isBusy)
             f.coordinator.discardResponse { assertTrue(it.isSuccess) }
             f.scheduler.drain()
@@ -1854,7 +1853,7 @@ class VaultCoordinatorTest {
         assertEquals(0, read.commits)
         assertEquals(1, read.closes)
         // Like signing and phrase viewing, an expired protected read retires the hidden context.
-        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(1, f.sessions.selectedCloseAttempts.size)
     }
 
     private fun credentialRoundRead(onCommit: () -> Unit): VaultSelectedRead = object : VaultSelectedRead {

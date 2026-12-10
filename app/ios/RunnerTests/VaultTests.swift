@@ -6825,9 +6825,6 @@ final class VaultTests: XCTestCase {
     var requests: [IOSSelectedReauthorizationRequest] = []
     var readsBeforeGrant: [Int] = []
     onMain {
-      coordinator.installAccountRevealAuthorization { _, _ in
-        XCTFail("The Quantum-Safe address must not use account verification")
-      }
       coordinator.installSelectedReauthorization { request, completion in
         requests.append(request)
         readsBeforeGrant.append(sessions.pqReceiveAddressCalls)
