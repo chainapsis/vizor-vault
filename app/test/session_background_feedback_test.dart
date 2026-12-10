@@ -23,7 +23,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'automatic Lock retains the unconfirmed signed response notice',
+    'automatic full-selection Lock discards the former wallet response notice',
     () async {
       final service = RecordingSharedSpendService(canonicalRound: true)
         ..installChannel();
@@ -56,14 +56,27 @@ void main() {
       expect(app.requests.response, isNotNull);
       await app.hideRequestResponse(completedNormally: false);
       expect(app.requests.hasUnconfirmedResponse, isTrue);
+      app.onLifecycle(AppLifecycleState.paused);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(
+        app.requests.hasUnconfirmedResponse,
+        isTrue,
+        reason: 'Grace retains the same wallet selection',
+      );
       vault.sessions.locking();
       vault.sessions.locked();
       await settle();
-      expect(app.requests.hasUnconfirmedResponse, isTrue);
+      expect(app.requests.hasUnconfirmedResponse, isFalse);
       expect(app.requests.response, isNull);
       expect(app.requests.hasOwner, isFalse);
       vault.sessions.openBase();
       await app.refreshInventory();
+      expect(
+        app.requests.hasUnconfirmedResponse,
+        isFalse,
+        reason: 'The newly opened wallet cannot inherit old round notices',
+      );
       await app.lockWallet();
       expect(app.requests.hasUnconfirmedResponse, isFalse);
     },

@@ -4235,8 +4235,7 @@ mod tests {
         assert_poisoned_lock_drops_prepared_wallet(Some(3));
     }
 
-    #[test]
-    fn poisoned_lock_gate_still_erases_viewing_and_recovery_draft() {
+    fn assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(abi_step: bool) {
         let _serial = crate::global_c_abi_test_guard();
         call(6, [&[]; 8]);
         crate::install_viewing_for_test(material().as_slice());
@@ -4246,6 +4245,13 @@ mod tests {
             crate::vault_session_transition(1, 0, 0).status,
             VaultNativeStatus::Ok
         );
+        let ticket = if abi_step {
+            let claim = crate::vault_session_transition(2, 0, 0);
+            assert_eq!(claim.status, VaultNativeStatus::Ok);
+            claim.ticket
+        } else {
+            0
+        };
         assert!(
             std::panic::catch_unwind(|| {
                 let _gate = GATE.get().unwrap().lock().unwrap();
@@ -4253,7 +4259,11 @@ mod tests {
             })
             .is_err()
         );
-        let status = selection::lock();
+        let status = if abi_step {
+            crate::vault_session_transition(3, 1, ticket).status
+        } else {
+            selection::lock()
+        };
         let viewing = crate::vault_viewing_status();
         // Restore only the test-owned poison after recording the real cleanup.
         // Other tests share this process; normal admission never clears it.
@@ -4261,6 +4271,16 @@ mod tests {
         assert_eq!(status, VaultNativeStatus::Internal);
         assert_eq!(viewing, VaultNativeStatus::ViewingUnavailable);
         crate::vault_api::assert_draft_empty_for_test();
+    }
+
+    #[test]
+    fn poisoned_lock_gate_still_erases_viewing_and_recovery_draft() {
+        assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(false);
+    }
+
+    #[test]
+    fn poisoned_lock_gate_abi_step_erases_viewing_and_recovery_draft() {
+        assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(true);
     }
 
     #[test]

@@ -461,7 +461,6 @@ open class MainActivity : FlutterActivity() {
                     if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 } else if (result.status != 15) {
                     showWalletLockFailureGuidance()
-                    if (result.status == 5 && isForeground) retryWalletLockOnForeground()
                 }
             }
         }

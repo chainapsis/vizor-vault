@@ -92,7 +92,7 @@ pub(super) struct SessionControl {
 }
 
 impl SessionControl {
-    #[cfg(feature = "native-test-isolation")]
+    #[cfg(any(test, feature = "native-test-isolation"))]
     pub(super) fn reset_drained_native_test(&mut self) -> bool {
         if self.executor.is_some() || self.close.is_some() || !self.admissions.is_empty() {
             return false;
@@ -342,7 +342,16 @@ fn lock_step(id: u64, now: Option<u64>) -> VaultNativeStatus {
 
 fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
     let begun = (|| {
-        let mut gate = crate::wallet_api::transition_gate()?;
+        let mut gate = match crate::wallet_api::transition_gate() {
+            Ok(gate) => gate,
+            Err(status) => {
+                // A poisoned Gate has erased its own publications. Its failure
+                // must still retire the remaining secret owners in order.
+                let _ = invalidate_viewing(None, true);
+                crate::vault_api::reset_draft();
+                return Err(status);
+            }
+        };
         let mut owner = healthy_lock()?;
         if owner.session_control.lock_receipt == Some((id, owner.generation, owner.wallet_epoch)) {
             return Ok(None);
@@ -359,7 +368,7 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
             .zip(executor.deadline)
             .is_some_and(|(now, deadline)| now >= deadline)
         {
-            owner.session_control.release_executor(id, false);
+            owner.session_control.release_executor(id, true);
             return Err(VaultNativeStatus::Expired);
         }
         if executor.stepping {

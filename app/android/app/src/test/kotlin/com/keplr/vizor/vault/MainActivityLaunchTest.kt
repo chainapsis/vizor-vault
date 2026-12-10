@@ -386,7 +386,7 @@ class MainActivityLaunchTest {
         }
     }
 
-    @Test fun expiredForegroundLifecycleLockRetriesWithoutWaitingForAnotherResume() {
+    @Test fun expiredForegroundLifecycleLockPublishesFailureAndWaitsForRetry() {
         val activity = launchController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
         ReflectionHelpers.setField(activity, "isForeground", true)
@@ -399,8 +399,14 @@ class MainActivityLaunchTest {
         try {
             lock.invoke(activity)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertFalse("Foreground expiry must schedule a successor exact executor", TestSessionEnvironment.process.isDraining())
+            assertTrue("Expiry retains the fence until a user or foreground retry", TestSessionEnvironment.process.isDraining())
+            assertTrue(TestSessionEnvironment.process.state().flags and SessionCommand.LOCK_FAILURE != 0)
+            assertTrue(privacyCover(activity).held)
             assertNull(ReflectionHelpers.getField<Any?>(activity, "sessionLockTask"))
+            val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground").apply { isAccessible = true }
+            retry.invoke(activity)
+            assertFalse(TestSessionEnvironment.process.isDraining())
+            assertEquals(0, TestSessionEnvironment.process.state().flags and SessionCommand.LOCK_FAILURE)
         } finally { shutdown.invoke(activity) }
     }
 

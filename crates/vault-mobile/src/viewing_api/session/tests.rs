@@ -73,6 +73,31 @@ fn call(event: u32, now: u64, ticket: u64) -> VaultSessionTransitionResult {
     vault_session_transition(event, now, ticket)
 }
 
+#[test]
+fn native_test_reset_keeps_a_late_completed_close_callback_stale() {
+    let _global = crate::global_c_abi_test_guard();
+    let closed = call(SESSION_CLOSE_REQUEST, 0, 0);
+    assert_eq!(closed.status, VaultNativeStatus::Ok);
+    assert_ne!(closed.ticket, 0);
+    assert_eq!(
+        call(SESSION_CLOSE_STEP, 1, closed.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    assert!(
+        healthy_lock()
+            .unwrap()
+            .session_control
+            .reset_drained_native_test()
+    );
+    // Swift can deliver the old main-queue continuation after XCTest reset.
+    // It must receive stale cancellation, never an unknown-handle cleanup fault.
+    assert_eq!(
+        call(SESSION_CLOSE_STEP, 2, closed.ticket).status,
+        VaultNativeStatus::ViewingStale
+    );
+    assert_eq!(call(SESSION_STATE, 2, 0).flags & SESSION_CLEANUP_FAULT, 0);
+}
+
 fn lock_claim(now: u64) -> u64 {
     let claimed = call(SESSION_LOCK_CLAIM, now, 0);
     assert_eq!(claimed.status, VaultNativeStatus::Ok);
@@ -489,6 +514,7 @@ fn lock_expiry_keeps_a_retryable_fence_but_close_failure_is_sticky() {
     );
     let state = call(SESSION_STATE, 0, 0);
     assert_ne!(state.flags & SESSION_LOCK_PENDING, 0);
+    assert_ne!(state.flags & SESSION_LOCK_FAILURE, 0);
     assert_eq!(
         state.flags & (SESSION_LOCK_IN_FLIGHT | SESSION_CLEANUP_FAULT),
         0
