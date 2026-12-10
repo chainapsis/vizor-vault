@@ -21,6 +21,7 @@ import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
@@ -449,14 +450,22 @@ class _PreparationState extends State<_Preparation>
               identifier: VaultSemanticIds.actionRetry,
               onPressed: controller.busy ? null : _rerun,
             ),
-          VaultButton(
-            label: recheck ? 'Continue anyway' : 'Continue',
-            kind: recheck ? VaultButtonKind.plain : VaultButtonKind.primary,
-            identifier: controller.setupMode == RecoveryMode.restore
-                ? VaultSemanticIds.setupRestore
-                : VaultSemanticIds.setupCreate,
-            onPressed: !done || !confirmed ? null : launch,
-          ),
+          if (recheck)
+            VaultTextAction(
+              label: 'Continue anyway',
+              identifier: controller.setupMode == RecoveryMode.restore
+                  ? VaultSemanticIds.setupRestore
+                  : VaultSemanticIds.setupCreate,
+              onPressed: !done || !confirmed ? null : launch,
+            )
+          else
+            VaultButton(
+              label: 'Continue',
+              identifier: controller.setupMode == RecoveryMode.restore
+                  ? VaultSemanticIds.setupRestore
+                  : VaultSemanticIds.setupCreate,
+              onPressed: !done || !confirmed ? null : launch,
+            ),
         ],
       );
     },
@@ -494,7 +503,7 @@ class _PreparationState extends State<_Preparation>
       ],
     ),
     actions: [
-      ResultAction(
+      VaultTextAction(
         label: 'Check again',
         identifier: VaultSemanticIds.actionRetry,
         onPressed: controller.busy ? null : _rerun,

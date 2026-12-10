@@ -7,6 +7,7 @@ import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/theme/theme.dart';
@@ -208,7 +209,7 @@ class RequestRefusalPage extends StatelessWidget {
             identifier: VaultSemanticIds.settingsOfflineUpdate,
             onPressed: update,
           ),
-          VaultButton.plain(
+          VaultTextAction(
             label: ScreenCopy.backToHome,
             identifier: exitIdentifier,
             onPressed: close,
@@ -231,7 +232,7 @@ class RequestRefusalPage extends StatelessWidget {
           identifier: VaultSemanticIds.settingsOfflineUpdate,
           onPressed: update,
         ),
-        VaultButton.plain(
+        VaultTextAction(
           label: ScreenCopy.backToHome,
           identifier: exitIdentifier,
           onPressed: close,
