@@ -1,1 +1,7 @@
 #include "../../../crates/vault-mobile/include/vault_mobile.h"
+#include <TargetConditionals.h>
+
+#if DEBUG && TARGET_OS_SIMULATOR
+// Linked only by the Debug/testable Simulator host, never by the device app.
+uint32_t vault_test_reset_session_state(void);
+#endif

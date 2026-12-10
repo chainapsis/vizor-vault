@@ -22,6 +22,10 @@ internal interface ScanCaptureResources {
     fun appWorkDrained(record: ScanCaptureRecord) {}
     /** Capture/view/use only; implementations must not close the selected custody owner. */
     fun releasePresentation(record: ScanCaptureRecord)
+    /** Transient inactivity turns a lit torch off without publishing its state. */
+    fun pauseTorch() {}
+    /** Reports the actual torch state once the preview may be presented again. */
+    fun republishTorch() {}
 }
 
 /** Read-only preview metadata; never grants frame ingress, custody or a selection ACK. */
@@ -246,6 +250,10 @@ internal class ScanCaptureRecord(
     private fun stop(owner: ScanCaptureResources?) {
         if (owner != null) try { owner.stop(this) } catch (_: Exception) { failCleanup() }
     }
+
+    /** Torch metadata only; never admits frames, custody or a selection. */
+    fun pauseTorch() = synchronized(gate) { resources }?.pauseTorch()
+    fun republishTorch() = synchronized(gate) { resources }?.republishTorch()
 
     fun noteFailure(code: VaultFailureCode) = synchronized(gate) { if (firstFailure == null) firstFailure = code }
     fun revokePending() {

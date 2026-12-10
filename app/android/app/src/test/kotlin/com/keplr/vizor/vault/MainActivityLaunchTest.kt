@@ -340,6 +340,8 @@ class MainActivityLaunchTest {
             nativeAccess = SyntheticVaultNative())
         ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(coordinator))
         activity.lifecycleWalletLock = { false }
+        // This case owns the background failure; foreground retry is exercised below.
+        ReflectionHelpers.setField(activity, "isForeground", false)
         val clockReads = java.util.concurrent.atomic.AtomicInteger()
         activity.lifecycleWalletLockNow = {
             if (clockReads.getAndIncrement() == 0) 0L else 120_000L
@@ -352,22 +354,26 @@ class MainActivityLaunchTest {
             .apply { isAccessible = true }
         val shutdown = MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
             .apply { isAccessible = true }
+        val privacy = privacyCover(activity)
+        val events = mutableListOf<AppPrivacyTuple>()
+        val engine = Any()
+        privacy.bind(engine, events::add)
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        clockReads.set(0)
         try {
+            val initialEvents = events.size
             lock.invoke(activity)
             executor.submit {}.get(1, java.util.concurrent.TimeUnit.SECONDS)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
             assertTrue(TestSessionEnvironment.process.isDraining())
-            val privacy = privacyCover(activity)
             assertTrue(privacy.held)
-            val events = mutableListOf<AppPrivacyTuple>()
-            val engine = Any()
-            privacy.bind(engine, events::add)
-            privacy.attach(engine) {}
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue("Retirement and its unchanged failure must both publish guidance", events.size >= initialEvents + 2)
             privacy.ready(engine, events.last())
             assertTrue("Pixel readiness cannot release native lock admission", TestSessionEnvironment.process.isDraining())
             activity.lifecycleWalletLock = { true }
+            ReflectionHelpers.setField(activity, "isForeground", true)
             retry.invoke(activity)
             assertFalse(TestSessionEnvironment.process.isDraining())
             assertEquals(AppPrivacyState.LOCKED, events.last().state)
@@ -376,6 +382,24 @@ class MainActivityLaunchTest {
             val cleanup = checkNotNull(TestSessionEnvironment.process.begin())
             TestSessionEnvironment.process.complete(cleanup, true)
         }
+    }
+
+    @Test fun expiredForegroundLifecycleLockRetriesWithoutWaitingForAnotherResume() {
+        val activity = launchController().get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        activity.lifecycleWalletLockNow = { if (reads.getAndIncrement() == 0) 0L else 120_000L }
+        activity.lifecycleWalletLock = { true }
+        activity.lifecycleWalletLockPause = {}
+        val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
+        val shutdown = MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply { isAccessible = true }
+        try {
+            lock.invoke(activity)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertFalse("Foreground expiry must schedule a successor exact executor", TestSessionEnvironment.process.isDraining())
+            assertNull(ReflectionHelpers.getField<Any?>(activity, "sessionLockTask"))
+        } finally { shutdown.invoke(activity) }
     }
 
     private fun privacyCover(activity: MainActivity): AppPrivacyCover =

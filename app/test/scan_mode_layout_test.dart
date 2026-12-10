@@ -105,23 +105,24 @@ void main() {
               lessThanOrEqualTo(viewport.size.height - 34),
             );
             expect(actionRect.width, greaterThanOrEqualTo(96));
+            // Only the address scan keeps a caption above Cancel.
             expect(
-              find
-                  .text(
-                    address
-                        ? ScreenCopy.addressQrOnly
-                        : ScreenCopy.scanSigningSafety,
-                  )
-                  .hitTestable(),
-              findsOneWidget,
+              find.text(ScreenCopy.addressQrOnly).hitTestable(),
+              address ? findsOneWidget : findsNothing,
             );
             if (firstFrame == null) {
               firstFrame = frameRect;
               firstAction = actionRect;
             } else {
-              expect(frameRect.width, firstFrame.width);
-              expect(frameRect.left, firstFrame.left);
-              expect(actionRect, firstAction);
+              // The request scan has no caption, so a height-constrained
+              // address frame, and the Cancel pill that matches its width,
+              // may be narrower. Both stay centered on the same row.
+              expect(frameRect.width, lessThanOrEqualTo(firstFrame.width));
+              expect(frameRect.center.dx, closeTo(firstFrame.center.dx, .01));
+              expect(actionRect.top, firstAction!.top);
+              expect(actionRect.height, firstAction.height);
+              expect(actionRect.width, frameRect.width);
+              expect(actionRect.center.dx, closeTo(firstAction.center.dx, .01));
             }
             final camera = tester.element(find.byKey(cameraKey));
             final cameraRect = tester.getRect(find.byKey(cameraKey));
