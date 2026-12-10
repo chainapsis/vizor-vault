@@ -256,6 +256,7 @@ final class IOSPrivateWorkRegistration {
   private let detach: (IOSPrivateWorkRegistration) -> Void
   private var retirementApplied = false
   private var ended = false
+  private var cleanupConfirmed = false
 
   init(work: IOSPrivateWork, ticket: UInt64, retire: @escaping (IOSPrivateWorkRetirement) -> Void,
        detach: @escaping (IOSPrivateWorkRegistration) -> Void) {
@@ -295,12 +296,15 @@ final class IOSPrivateWorkRegistration {
   func fault() { work.fault() }
 
   /// Only the exact payload/authorization/resource cleanup receipt calls this.
-  func end(confirmed: Bool) {
-    guard !ended else { return }
+  @discardableResult
+  func end(confirmed: Bool) -> Bool {
+    guard !ended else { return cleanupConfirmed }
     ended = true
     if !confirmed { work.fault() }
     retire = nil
     detach(self)
     work.end(ticket)
+    cleanupConfirmed = confirmed && !work.faulted
+    return cleanupConfirmed
   }
 }

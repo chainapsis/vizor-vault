@@ -17,7 +17,7 @@ class CredentialOperationAdmissionTest {
         }
         override fun notImplemented() { calls++ }
     }
-    private fun registry() = CredentialOperationRegistry({ true }, {}, { _, _ -> },
+    private fun registry() = CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
         { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
 
     @Test fun preAdmissionCustodyErrorsRetainTheirExactTypedCodeAndFixedDetails() {

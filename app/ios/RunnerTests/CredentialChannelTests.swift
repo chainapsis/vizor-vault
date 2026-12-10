@@ -490,7 +490,7 @@ final class WordDisplayTests: XCTestCase {
     borrow.observe { _ in ended += 1 }
     XCTAssertEqual(reads, 0)
     // Unrelated credential work can settle while this reply is parked.
-    let credentials = IOSCredentialOperationOwner(safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+    let credentials = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
     var credentialDone = false
     XCTAssertTrue(credentials.begin(id: String(repeating: "b", count: 64), current: { true }, cancel: { _, _ in false }) { _ in credentialDone = true })
     credentials.complete(id: String(repeating: "b", count: 64), value: nil)
@@ -691,7 +691,7 @@ private final class OperationHarness {
   var revocations: [String] = []
   var replies: [[String: Any]] = []
   var prompt: IOSCredentialPrompt!
-  lazy var owner = IOSCredentialOperationOwner(safe: { [unowned self] in safe },
+  lazy var owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { [unowned self] in safe },
     selectedSession: { "0200000000000000" }, now: { [unowned self] in clock },
     sendRevoked: { [unowned self] _, reason in revocations.append(reason) })
 

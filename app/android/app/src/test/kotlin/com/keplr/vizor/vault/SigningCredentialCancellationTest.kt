@@ -88,7 +88,7 @@ class SigningCredentialCancellationTest {
             scheduler.drain()
         }
 
-        private fun newChild(digit: String) = CredentialOperationOwner(digit.repeat(64), steps::add,
+        private fun newChild(digit: String) = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, digit.repeat(64), steps::add,
             { foreground }, { foreground }, {}, { _, _ -> }, {})
 
         fun finish() {

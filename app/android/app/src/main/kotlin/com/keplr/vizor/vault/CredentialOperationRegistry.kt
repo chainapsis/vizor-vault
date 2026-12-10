@@ -2,6 +2,7 @@ package com.keplr.vizor.vault
 
 /** One engine's admitted operation and latest terminal receipt, with no route or renderer. */
 internal class CredentialOperationRegistry(
+    private val workEffects: PrivateWorkEffects,
     private val safe: () -> Boolean,
     private val protect: () -> Unit,
     private val revoked: (String, String) -> Unit,
@@ -17,9 +18,11 @@ internal class CredentialOperationRegistry(
         current: () -> Boolean, cancelParent: () -> Unit): CredentialOperationOwner {
         if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
+        require(CredentialOperationProtocol.operation(operation))
         active?.close()
+        active = null
         lateinit var owner: CredentialOperationOwner
-        owner = CredentialOperationOwner(operation, initialReply,
+        owner = CredentialOperationOwner(workEffects, operation, initialReply,
             current = { !detached && active === owner && current() }, safe = safe,
             protect = protect, revoked = revoked, cancelParent = cancelParent,
             settled = { if (detached && active === it) { it.close(); active = null } })

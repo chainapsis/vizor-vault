@@ -360,7 +360,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var credentialMessenger: FlutterBinaryMessenger?
   private weak var privacyWindow: UIWindow?
   private var credentialBackgroundEpoch: UInt64 = 0
+  private let privateWorkEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
   private lazy var credentialOperations = IOSCredentialOperationOwner(
+    workEffects: privateWorkEffects,
     safe: { [weak self] in
       guard let self else { return false }
       return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
@@ -2880,6 +2882,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private func retireSensitiveState() {
     installCredentialCover()
+    privateWorkEffects.applyRetirements()
     multiWalletMutationLock.lock()
     credentialBackgroundEpoch &+= 1
     multiWalletMutationLock.unlock()
@@ -2943,6 +2946,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func willResignActive() {
     privacyCover.require(republish: lifecycleGate.foregroundActive)
     autoLock.didResignActive()
+    privateWorkEffects.applyRetirements()
     revokeQrKeepAwake()
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()

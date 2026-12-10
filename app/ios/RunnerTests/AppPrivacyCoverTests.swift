@@ -154,7 +154,7 @@ final class AppPrivacyCoverTests: XCTestCase {
     h.bind()
     let id = String(repeating: "3", count: 64)
     var reply: Any?
-    let operation = IOSCredentialOperationOwner(safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+    let operation = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
     XCTAssertTrue(operation.begin(id: id, current: { true }, cancel: { _, _ in false }, reply: { reply = $0 }))
     operation.didAdmitSecurityOwner()
     operation.complete(id: id, value: ["status": "changed"])
@@ -178,7 +178,7 @@ final class AppPrivacyCoverTests: XCTestCase {
       var revoked: [String: Any]?
       var cancellations = 0
       var revocations: [String] = []
-      let operation = IOSCredentialOperationOwner(safe: { h.safe }, selectedSession: { nil },
+      let operation = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { h.safe }, selectedSession: { nil },
         sendRevoked: { _, reason in revocations.append(reason) })
       XCTAssertTrue(operation.begin(id: id, current: { root.isCurrent }, cancel: { _, _ in
         cancellations += 1

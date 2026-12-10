@@ -12728,6 +12728,124 @@ private extension IOSVaultCoordinator {
 }
 
 
+final class PrivateCredentialWorkTests: XCTestCase {
+  private func onMain(_ body: () -> Void) {
+    if Thread.isMainThread { body() } else { DispatchQueue.main.sync(execute: body) }
+  }
+
+  func testRustRetirementWaitsForTheExactPurposeAndCannotRetireItsSuccessor() {
+    onMain {
+      let work = IOSTestPrivateWork()
+      var kinds: [UInt32] = [], cancellations = 0
+      var reasons: [String] = []
+      let effects = IOSPrivateWorkEffects { kinds.append($0); return work }
+      let owner = IOSCredentialOperationOwner(workEffects: effects, safe: { true }, selectedSession: { nil },
+        sendRevoked: { _, reason in reasons.append(reason) })
+      let first = String(repeating: "1", count: 64), second = String(repeating: "2", count: 64)
+      XCTAssertTrue(owner.begin(id: first, current: { true }, cancel: { _, _ in cancellations += 1; return true }, reply: { _ in }))
+      let ticket = work.pending.first!
+      XCTAssertEqual(kinds, [VAULT_WORK_CREDENTIAL])
+      effects.applyRetirements()
+      XCTAssertEqual(cancellations, 0)
+      work.retirements[ticket] = .lock
+      effects.applyRetirements(); effects.applyRetirements()
+      XCTAssertEqual(cancellations, 1)
+      XCTAssertEqual(reasons, ["lock"])
+      XCTAssertEqual(work.pending, Set([ticket]))
+      owner.complete(id: first, value: ["status": "cancelled"])
+      XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertTrue(owner.begin(id: second, current: { true }, cancel: { _, _ in XCTFail("Successor was not retired"); return true }, reply: { _ in }))
+      effects.applyRetirements()
+      XCTAssertEqual(owner.operationID, second)
+      owner.complete(id: second, value: ["status": "completed"])
+      XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertFalse(work.faulted)
+    }
+  }
+
+  func testRustRefusalDoesNotAdmitACredentialParent() {
+    onMain {
+      let work = IOSTestPrivateWork(); work.refuseBegin = true
+      let owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in work },
+        safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+      var reply: [String: Any]?
+      XCTAssertFalse(owner.begin(id: String(repeating: "1", count: 64), current: { true },
+        cancel: { _, _ in XCTFail("No parent admitted"); return true }, reply: { reply = $0 as? [String: Any] }))
+      XCTAssertEqual(reply?["code"] as? String, "busy")
+      XCTAssertNil(owner.operationID)
+      XCTAssertTrue(work.pending.isEmpty)
+    }
+  }
+
+  func testUncertainPurposeCleanupPoisonsTheSharedRegistry() {
+    onMain {
+      let work = IOSTestPrivateWork()
+      let owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in work },
+        safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+      let id = String(repeating: "1", count: 64)
+      var reply: [String: Any]?
+      XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { _, _ in true }, reply: { reply = $0 as? [String: Any] }))
+      owner.complete(id: id, value: FlutterError(code: "vault_storage", message: nil, details: nil))
+      XCTAssertEqual(reply?["code"] as? String, "cleanupUncertain")
+      XCTAssertTrue(work.faulted)
+      XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertFalse(owner.begin(id: String(repeating: "2", count: 64), current: { true }, cancel: { _, _ in true }, reply: { _ in }))
+    }
+  }
+
+  func testFailedRegistryEndCannotPublishAHealthyCompletion() {
+    onMain {
+      let work = IOSTestPrivateWork(); work.failEnd = true
+      let owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in work },
+        safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+      let id = String(repeating: "1", count: 64)
+      var reply: [String: Any]?
+      XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { _, _ in true }, reply: { reply = $0 as? [String: Any] }))
+      owner.complete(id: id, value: ["status": "completed"])
+      XCTAssertEqual(reply?["code"] as? String, "cleanupUncertain")
+      XCTAssertTrue(work.faulted)
+      XCTAssertNil(owner.operationID)
+    }
+  }
+
+  func testPromptSettlementReentryEndsOnlyTheOriginalCredentialTicket() throws {
+    var failure: Error?
+    onMain {
+      do {
+        let work = IOSTestPrivateWork()
+        let owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in work },
+          safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+        let id = String(repeating: "1", count: 64)
+        var terminal: [[String: Any]] = []
+        XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { _, _ in true }, reply: {
+          if let value = $0 as? [String: Any], value["next"] as? String != "needCredential" { terminal.append(value) }
+        }))
+        let prompt = IOSCredentialPrompt(purpose: .unlock, completion: { _ in })
+        try owner.bind(prompt, current: { true }, settled: { owner.complete(id: id, value: ["status": "completed"]) })
+        owner.complete(id: id, value: ["status": "completed"])
+        XCTAssertTrue(work.pending.isEmpty)
+        XCTAssertFalse(work.faulted)
+        XCTAssertNil(owner.operationID)
+        owner.complete(id: id, value: ["status": "completed"])
+        XCTAssertTrue(work.pending.isEmpty)
+        XCTAssertFalse(work.faulted)
+        // The initial challenge consumed its own reply. A late exact revoke
+        // observer sees the single healthy retained terminal, not a rewrite.
+        let packet = try XCTUnwrap(IOSCredentialWirePacket(FlutterStandardMethodCodec.sharedInstance().encode(
+          FlutterMethodCall(methodName: "revoke", arguments: ["version": 1, "operation": id]))))
+        defer { packet.finish() }
+        let fields = try XCTUnwrap(packet.methodCall()).1
+        owner.handle("revoke", fields: fields, packet: packet) {
+          if let value = $0 as? [String: Any] { terminal.append(value) }
+        }
+        XCTAssertEqual(terminal.count, 1)
+        XCTAssertEqual(terminal.first?["next"] as? String, "done")
+      } catch { failure = error }
+    }
+    if let failure { throw failure }
+  }
+}
+
 final class PrivateWorkEffectsTests: XCTestCase {
   func testRetirementRetainsExactDebtUntilResourceCleanup() {
     let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }

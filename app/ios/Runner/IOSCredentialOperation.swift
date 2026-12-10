@@ -18,7 +18,9 @@ final class IOSCredentialOperationOwner {
     var revoked = false
     var admitted = false
     var terminal: [String: Any]?
+    var completing = false
     var biometricEnrollmentRetired = false
+    var work: IOSPrivateWorkRegistration?
     init(id: String, current: @escaping () -> Bool, cancel: @escaping (Bool, String?) -> Bool, reply: @escaping Reply) {
       self.id = id; self.current = current; self.cancel = cancel; self.reply = reply
     }
@@ -29,15 +31,17 @@ final class IOSCredentialOperationOwner {
   private let selectedSession: () -> String?
   private let sendRevoked: (String, String) -> Void
   private let now: () -> TimeInterval
+  private let workEffects: IOSPrivateWorkEffects
   private var active: Operation?
   // Only settled public receipts survive replacement; no input or capability does.
   private var terminals: [(String, [String: Any])] = []
 
-  init(safe: @escaping () -> Bool, selectedSession: @escaping () -> String?,
+  init(workEffects: IOSPrivateWorkEffects, safe: @escaping () -> Bool, selectedSession: @escaping () -> String?,
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        sendRevoked: @escaping (String, String) -> Void) {
     self.safe = safe; self.selectedSession = selectedSession
     self.now = now; self.sendRevoked = sendRevoked
+    self.workEffects = workEffects
   }
 
   static func validID(_ value: String) -> Bool {
@@ -65,7 +69,13 @@ final class IOSCredentialOperationOwner {
     guard Self.validID(id) else { reply(Self.failure(String(repeating: "0", count: 64), "invalidRequest")); return false }
     guard active == nil else { reply(Self.failure(id, "busy")); return false }
     guard !terminals.contains(where: { $0.0 == id }) else { reply(Self.failure(id, "staleOperation")); return false }
-    active = Operation(id: id, current: current, cancel: cancel, reply: reply)
+    let operation = Operation(id: id, current: current, cancel: cancel, reply: reply)
+    guard let work = workEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self, weak operation] reason in
+      guard let self, let operation, self.active === operation else { return }
+      self.revoke(reason: reason == .lock ? "lock" : reason == .unknown ? "selectionReplaced" : "background")
+    }) else { reply(Self.failure(id, "busy")); return false }
+    operation.work = work
+    active = operation
     return true
   }
 
@@ -225,7 +235,8 @@ final class IOSCredentialOperationOwner {
 
   func complete(id: String, value: Any?, cancelledChild: Bool = false) {
     precondition(Thread.isMainThread)
-    guard let operation = active, operation.id == id else { return }
+    guard let operation = active, operation.id == id, !operation.completing else { return }
+    operation.completing = true
     operation.eraseToken()
     operation.biometricEnrollmentRetired = operation.biometricEnrollmentRetired ||
       operation.prompt?.biometricEnrollmentRetired == true
@@ -248,8 +259,14 @@ final class IOSCredentialOperationOwner {
       rawTerminal = done(id, outcome: cancelled ? "cancelled" : "completed", value: payload,
         retired: !cancelled && operation.biometricEnrollmentRetired)
     }
-    let terminal = FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(rawTerminal).count <=
+    var terminal = FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(rawTerminal).count <=
       IOSCredentialWirePacket.maximumBytes ? rawTerminal : Self.failure(id, "unavailable")
+    let payload = value as? [String: Any]
+    let cleanupConfirmed = rawTerminal["code"] as? String != "cleanupUncertain" &&
+      payload?["code"] as? String != "vault_storage" && purposeError != "storage"
+    let cleanupSettled = operation.work?.end(confirmed: cleanupConfirmed) == true
+    if !cleanupSettled { terminal = Self.failure(id, "cleanupUncertain") }
+    operation.work = nil
     operation.terminal = terminal
     let reply = operation.reply; operation.reply = nil
     let waiters = operation.revocationWaiters; operation.revocationWaiters.removeAll()
@@ -258,7 +275,7 @@ final class IOSCredentialOperationOwner {
     if terminals.count > 8 { terminals.removeFirst() }
     // Only the original general-purpose start reply may retain its pre-admission
     // typed failure. Secret-channel calls always receive the closed step union.
-    if !operation.admitted, value is FlutterError || purposeError != nil { reply?(value) }
+    if cleanupSettled && !operation.admitted, value is FlutterError || purposeError != nil { reply?(value) }
     else { reply?(terminal) }
     waiters.forEach { $0(terminal) }
   }

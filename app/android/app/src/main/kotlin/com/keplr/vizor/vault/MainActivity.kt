@@ -468,6 +468,7 @@ open class MainActivity : FlutterActivity() {
     }
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
+    private val privateWorkEffects = PrivateWorkEffects(::RustPrivateWork)
     internal val nativeVault: AndroidVaultCoordinator by lazy { createNativeVault(
         rustAdmission,
         { nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY) },
@@ -2085,6 +2086,7 @@ open class MainActivity : FlutterActivity() {
         credentialFlutterEngine = flutterEngine
         lateinit var operationTransport: CredentialOperationChannel
         val registry = CredentialOperationRegistry(
+            workEffects = privateWorkEffects,
             safe = { credentialFlutterEngine === flutterEngine && isForeground && screenIsInteractive() && !isDestroyed && !isFinishing },
             protect = { if (credentialFlutterEngine === flutterEngine) appPrivacyCover.protectForOsTransition() },
             revoked = { operation, reason ->
@@ -2913,6 +2915,7 @@ open class MainActivity : FlutterActivity() {
         launchDrawHold?.close()
         homePresentationEffects?.pause()
         autoLockOwner?.pause()
+        privateWorkEffects.applyRetirements()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
         retirePrivateForInactivity(cameraPermissionTransition, stopped = false)
@@ -2923,6 +2926,7 @@ open class MainActivity : FlutterActivity() {
         retirePrivateForInactivity(preserveNativeVault = false, stopped = true)
         cameraPermission.background()
         autoLockOwner?.stop(this)
+        privateWorkEffects.applyRetirements()
         super.onStop()
     }
 

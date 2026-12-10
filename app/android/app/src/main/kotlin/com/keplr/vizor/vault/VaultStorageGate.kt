@@ -202,6 +202,7 @@ internal class PrivateWorkRegistration(
     private var retire: ((PrivateWorkRetirement) -> Unit)? = retire
     private var retirementApplied = false
     private var ended = false
+    private var cleanupConfirmed = false
     val faulted: Boolean get() = work.faulted
     val live: Boolean get() = !ended && work.retirement(ticket) == PrivateWorkRetirement.LIVE
 
@@ -236,12 +237,14 @@ internal class PrivateWorkRegistration(
     fun fault() = work.fault()
 
     /** Invoke only after this owner's payload, authorization and resources settled. */
-    fun end(confirmed: Boolean) {
-        if (ended) return
+    fun end(confirmed: Boolean): Boolean {
+        if (ended) return cleanupConfirmed
         ended = true
         if (!confirmed) work.fault()
         retire = null
         detach(this)
         work.end(ticket)
+        cleanupConfirmed = confirmed && !work.faulted
+        return cleanupConfirmed
     }
 }

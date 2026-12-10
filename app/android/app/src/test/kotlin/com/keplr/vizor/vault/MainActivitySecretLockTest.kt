@@ -855,7 +855,7 @@ class MainActivitySecretLockTest {
             var locks = 0; var cancellations = 0
             f.activity.lifecycleWalletLock = { locks++; true }
             val driver = CredentialOperationTestDriver()
-            val registry = CredentialOperationRegistry({ true }, {}, { _, _ -> },
+            val registry = CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
                 { it(CredentialOperationReply.Attached) },
                 { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.RELEASED) })
             set(f.activity, "credentialOperations", registry)
@@ -910,7 +910,7 @@ class MainActivitySecretLockTest {
             org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
             var locks = 0; var cancellations = 0
             f.activity.lifecycleWalletLock = { locks++; true }
-            val registry = CredentialOperationRegistry({ true }, {}, { _, _ -> },
+            val registry = CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
                 { it(CredentialOperationReply.Attached) },
                 { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.RELEASED) })
             set(f.activity, "credentialOperations", registry)

@@ -11,7 +11,7 @@ internal class CredentialActivityTestClient(private val activity: MainActivity) 
         private set
     private var result: MethodChannel.Result? = null
     private var sequence = 0
-    val registry = CredentialOperationRegistry({ true }, {}, { _, _ -> },
+    val registry = CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
         { it(CredentialOperationReply.Attached) },
         { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.RELEASED) })
 

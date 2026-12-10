@@ -7,9 +7,10 @@ internal class TestPrivateWork : PrivateWork {
     val phases = mutableMapOf<Long, PrivateWorkPhase>()
     val retirements = mutableMapOf<Long, PrivateWorkRetirement>()
     var failEnd = false
+    var refuseBegin = false
     override var faulted = false
         private set
-    override fun begin(): Long? = if (faulted) null else (++last).also { pending.add(it) }
+    override fun begin(): Long? = if (faulted || refuseBegin) null else (++last).also { pending.add(it) }
     override fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean {
         if (ticket !in pending || retirement(ticket) != PrivateWorkRetirement.LIVE) return false
         phases[ticket] = phase
