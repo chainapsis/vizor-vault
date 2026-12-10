@@ -73,8 +73,82 @@ void main() {
     expect(native.reads.length, 1);
     expect(controller.words, isNull);
   });
+  test('transient conceal drains its one-use display without cancelling the parent', () async {
+    controller.dispose();
+    controller = WordDisplayController(
+      native,
+      WordDisplayRequest.setup('b' * 64, 1, 4),
+      cancelNative: native.cancel,
+      isCurrent: () => current,
+    );
+    final run = controller.run();
+    await flushWords();
+    final owner = controller.words!;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    expect(owner.disposed, isTrue);
+    expect(controller.words, isNull);
+    expect(native.cancellations, 0);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(
+      native.reads.length,
+      1,
+      reason: 'Consumed words must never be replayed',
+    );
+    native.end(WordDisplayEnd.suspended);
+    expect((await run).reason, WordDisplayEnd.suspended);
+    controller.dispose();
+    expect(native.cancellations, 0);
+  });
+
+  for (final background in [false, true]) {
+    test(
+      'setup consume inactive awaits the exact native terminal before deciding parent retirement; background=$background',
+      () async {
+        controller.dispose();
+        controller = WordDisplayController(
+          native,
+          WordDisplayRequest.setup('b' * 64, 1, 4),
+          cancelNative: native.cancel,
+          isCurrent: () => current,
+        );
+        native.heldConsume = Completer<WordDisplayReply>();
+        final run = controller.run();
+        final ended = expectLater(
+          run,
+          background
+              ? throwsA(
+                  isA<WordDisplayTerminationFailure>().having(
+                    (error) => error.code,
+                    'code',
+                    'vault_phrase_interrupted',
+                  ),
+                )
+              : completion(
+                  isA<WordDisplayTerminal>().having(
+                    (reply) => reply.reason,
+                    'reason',
+                    WordDisplayEnd.suspended,
+                  ),
+                ),
+        );
+        await flushWords();
+        native.heldConsume!.complete(
+          const WordDisplayFailure(WordDisplayFailureCode.inactive),
+        );
+        await flushWords();
+        native.delivered!.dispose();
+        expect(controller.words, isNull);
+        expect(controller.suspended, isTrue);
+        expect(native.cancellations, 0);
+        native.end(
+          background ? WordDisplayEnd.interrupted : WordDisplayEnd.suspended,
+        );
+        await ended;
+        expect(native.cancellations, background ? 1 : 0);
+      },
+    );
+  }
   for (final state in [
-    AppLifecycleState.inactive,
     AppLifecycleState.hidden,
     AppLifecycleState.paused,
     AppLifecycleState.detached,
@@ -119,6 +193,23 @@ void main() {
       },
     );
   }
+  test('suspended consume joins the parked terminal before a fresh display is allowed', () async {
+    native.heldConsume = Completer<WordDisplayReply>();
+    var settled = false;
+    final run = controller.run()..then((_) => settled = true);
+    await flushWords();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    native.delivered!.dispose();
+    native.heldConsume!.complete(
+      const WordDisplayTerminal(WordDisplayEnd.suspended),
+    );
+    await flushWords();
+    expect(settled, isFalse);
+    expect(native.cancellations, 0);
+    native.end(WordDisplayEnd.suspended);
+    expect((await run).reason, WordDisplayEnd.suspended);
+    expect(native.reads, hasLength(1));
+  });
   for (final replacement in [false, true]) {
     test(
       'late consume after ${replacement ? 'selection replacement' : 'native global cover'} is emptied',
@@ -133,11 +224,12 @@ void main() {
           native.covers.add(const PrivacyCover(2, 1, PrivacyState.open));
         }
         native.heldConsume!.complete(owner);
+        if (!replacement) native.end(WordDisplayEnd.suspended);
         await run;
         expect(owner.disposed, isTrue);
         expect(controller.words, isNull);
         expect(native.reads.length, 1);
-        expect(native.cancellations, 1);
+        expect(native.cancellations, replacement ? 1 : 0);
       },
     );
   }

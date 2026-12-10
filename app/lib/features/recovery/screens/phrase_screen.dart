@@ -114,6 +114,32 @@ class _PhraseScreenState extends State<PhraseScreen> {
       );
     }
     final message = controller.phraseMessage;
+    if (message == AppMessage.phraseInterrupted && !controller.phraseBusy) {
+      return Semantics(
+        identifier: VaultSemanticIds.screenPhrase,
+        container: true,
+        child: VaultResult(
+          variant: VaultResultVariant.closeOnly,
+          title: ScreenCopy.viewingStopped,
+          detail: AppCopy.message(AppMessage.phraseInterrupted),
+          handlesSystemBack: false,
+          primaryAction: VaultResultAction(
+            label: ScreenCopy.viewWords,
+            identifier: VaultSemanticIds.phraseApprove,
+            onPressed: controller.canViewRecoveryWords
+                ? () => unawaited(_approve())
+                : null,
+          ),
+          secondaryActions: [
+            VaultResultAction(
+              label: ScreenCopy.close,
+              identifier: VaultSemanticIds.phraseClose,
+              onPressed: controller.closePhraseView,
+            ),
+          ],
+        ),
+      );
+    }
     final failure =
         controller.storageProblem.primaryPhraseCode != null ||
         (!controller.phraseBusy &&

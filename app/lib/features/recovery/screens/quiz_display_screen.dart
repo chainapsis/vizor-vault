@@ -12,6 +12,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/quiz_display_contract.dart';
 import '../../../core/native/word_display_contract.dart';
 import '../../setup/native/recovery_client.dart';
@@ -432,12 +433,21 @@ class SetupQuizDisplayScreen extends StatefulWidget {
   State<SetupQuizDisplayScreen> createState() => _SetupQuizDisplayScreenState();
 }
 
-class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen> {
+class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
+    with WidgetsBindingObserver {
   QuizDisplayController? _quiz;
   VoidCallback? _unregister;
+  SetupFlowSnapshot? _resumeFrame;
+  bool _resuming = false;
+  bool _retryResume = false;
+  StreamSubscription<PrivacyCover>? _privacyResume;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _privacyResume = widget.client.privacyCovers.listen((_) {
+      unawaited(_resumeDisplay());
+    });
     final client = widget.client;
     if (client is! QuizDisplayClient) {
       scheduleMicrotask(() {
@@ -460,13 +470,53 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen> {
       onFailure: (failure) => widget.flow.failQuiz(widget.frame, failure),
       onComplete: (frame) => widget.flow.completeQuiz(widget.frame, frame),
       onPublished: () => widget.flow.quizPublished(widget.frame),
+      onSuspended: (current) async {
+        _resumeFrame = current;
+        _resumeDisplay();
+      },
     );
     _unregister = widget.registerWordRetirement?.call(quiz.retire);
     unawaited(quiz.run());
   }
 
+  Future<void> _resumeDisplay() async {
+    final current = _resumeFrame;
+    if (!mounted ||
+        current == null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    if (_resuming) {
+      _retryResume = true;
+      return;
+    }
+    _resuming = true;
+    try {
+      if (await widget.flow.resumeDisplay(widget.frame, current: current)) {
+        _resumeFrame = null;
+      }
+    } finally {
+      _resuming = false;
+      if (_retryResume) {
+        _retryResume = false;
+        unawaited(_resumeDisplay());
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _resumeDisplay();
+    } else if (state != AppLifecycleState.inactive) {
+      _resumeFrame = null;
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_privacyResume?.cancel());
     _unregister?.call();
     _quiz?.dispose();
     super.dispose();

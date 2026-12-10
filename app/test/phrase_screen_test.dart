@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/reveal_consent.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/recovery/screens/phrase_screen.dart';
 import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
@@ -23,12 +24,99 @@ import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/word_display_actor.dart';
 
 void main() {
   setUpAll(() async {
     await loadCaptureFonts();
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
+
+  testWidgets(
+    'transient phrase interruption stays on the route and showing again starts fresh authentication',
+    (tester) async {
+      const viewport = (
+        name: 'ios-375-light-1',
+        size: Size(375, 812),
+        textScale: 1.0,
+        brightness: Brightness.light,
+      );
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final boundary = GlobalKey();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final rig = RetirementRig();
+      final words = WordDisplayActor();
+      final freshAuthentication = Completer<PhraseOutcome>();
+      rig.phrase.onLaunch = () async => rig.phrase.launches.length == 1
+          ? PhraseOutcome.readAuthorized
+          : await freshAuthentication.future;
+      addTearDown(() async {
+        await words.dispose();
+        await rig.dispose();
+      });
+      await rig.app.refreshInventory();
+      rig.app.selectSection(AppSection.settings);
+      rig.app.openPhraseView();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+          home: RepaintBoundary(
+            key: boundary,
+            child: ListenableBuilder(
+              listenable: rig.app,
+              builder: (_, _) => PhraseScreen(
+                controller: rig.app,
+                accountName: rig.app.accountDisplayName,
+                preparing: const SizedBox.shrink(),
+                wordClient: words,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(rig.phrase.launches, hasLength(1));
+      final firstId = rig.phrase.launches.single;
+      final oldWords = words.delivered!;
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(oldWords.disposed, isTrue);
+      words.end(WordDisplayEnd.interrupted);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.phraseView);
+      expect(rig.phrase.launches, [firstId]);
+      expect(words.reads, hasLength(1));
+      if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isNotEmpty) {
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'phrase-transient-stopped',
+          viewport: viewport,
+          primaryControls: const [],
+          evidence: const {
+            'scope': 'Synthetic interrupted phrase flow after disposal; no phrase or authentication input',
+          },
+        );
+      }
+      expect(vaultControl(VaultSemanticIds.phraseApprove), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.phraseClose), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.phraseApprove));
+      await tester.pumpAndSettle();
+      expect(rig.phrase.launches, hasLength(2));
+      expect(rig.phrase.launches.last, isNot(firstId));
+      expect(words.reads, hasLength(1));
+      freshAuthentication.complete(PhraseOutcome.cancelled);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final (platform, brightness, scale) in [
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android])

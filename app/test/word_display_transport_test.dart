@@ -241,7 +241,23 @@ void main() {
     () async {
       for (final r in [request, setup]) {
         for (final reason in WordDisplayEnd.values) {
-          if (!r.setup && reason == WordDisplayEnd.continued) continue;
+          if (!r.setup &&
+              const {
+                WordDisplayEnd.continued,
+                WordDisplayEnd.suspended,
+              }.contains(reason)) {
+            await reply({
+              ...r.fields,
+              'status': 'ended',
+              'reason': reason.name,
+              'cleanup': 'settled',
+            });
+            await expectLater(
+              client.awaitWordTerminal(r),
+              throwsA(isA<CredentialFailure>()),
+            );
+            continue;
+          }
           for (final cleanup in ['settled', 'uncertain']) {
             await reply({
               ...r.fields,

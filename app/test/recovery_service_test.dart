@@ -34,6 +34,65 @@ void main() {
       throwsA(isA<NativeFailure>().having((v) => v.code, 'code', code));
   tearDown(() => mockCredentialMethods(messenger, channel, null));
 
+  for (final quiz in [false, true]) {
+    test(
+      'resumeDisplay sends only the existing parent correlation; quiz=$quiz',
+      () async {
+        final owner = SetupFlowSnapshot(
+          id: id,
+          generation: 7,
+          revision: 10,
+          phase: quiz ? SetupFlowPhase.quizReady : SetupFlowPhase.wordsReady,
+          round: quiz ? 4 : null,
+          triesLeft: quiz ? 2 : null,
+        );
+        final response = <String, Object>{
+          'version': 1,
+          'id': id,
+          'generation': 7,
+          'revision': 11,
+          'phase': owner.phase.name,
+          if (quiz) ...{'round': 4, 'triesLeft': 2},
+        };
+        final client = PlatformRecoveryClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        );
+        mockCredentialMethods(messenger, channel, (call) async {
+          expect(call.method, 'continueSetupFlow');
+          final fields = Map.of(call.arguments as Map)..remove('operation');
+          expect(fields, {
+            'version': 1,
+            'id': id,
+            'generation': 7,
+            'revision': 10,
+            'action': 'resumeDisplay',
+          });
+          return Map.of(response);
+        });
+        final next = await client.resumeDisplay(owner);
+        expect(next.generation, 7);
+        expect(next.revision, 11);
+        for (final invalid in <Map<String, Object>>[
+          {...response, 'revision': 10},
+          {...response, 'generation': 8},
+          {...response, 'words': <String>[]},
+          if (quiz) {...response, 'round': 6},
+          if (quiz) {...response, 'triesLeft': 3},
+        ]) {
+          mockCredentialMethods(
+            messenger,
+            channel,
+            (_) async => Map.of(invalid),
+          );
+          await expectLater(
+            client.resumeDisplay(owner),
+            fails('invalid_recovery_result'),
+          );
+        }
+      },
+    );
+  }
+
   test(
     'begin sends only exact public correlation mode and measured profile',
     () async {

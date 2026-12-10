@@ -150,12 +150,14 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   final _focus = FocusNode(debugLabel: 'RecoveryWord');
   RecoveryInputBinding? _binding;
   CredentialToken? _token;
+  int? _selectionEpochAtAdmission;
   VoidCallback? _unregister;
   VoidCallback? _unregisterProgress;
   PrivacyCoverController? _privacy;
   var _started = false;
   var _retired = false;
   var _submitted = false;
+  var _inactive = false;
   var _invalidWords = false;
   var _viewEntered = false;
   var _shake = 0;
@@ -169,6 +171,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   bool get _current =>
       mounted && !_retired && widget.flow.ownsRestoreInput(widget.frame);
   bool get _editable => _current && !_submitted && _token != null;
+  bool get _concealed => _inactive || _privacy?.covered == true;
+  bool get _interactive => _editable && !_concealed;
 
   @override
   void initState() {
@@ -196,15 +200,44 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   void _privacyChanged() {
     if (!_current) return;
     if (_privacy?.covered == true && _started) {
-      _retire();
-      unawaited(widget.flow.cancel());
+      if ((_selectionEpochAtAdmission != null &&
+              _privacy?.current?.selectionEpoch !=
+                  _selectionEpochAtAdmission) ||
+          const {
+            PrivacyState.lockUnconfirmed,
+            PrivacyState.unavailable,
+          }.contains(_privacy?.current?.state)) {
+        _retire();
+        unawaited(widget.flow.cancel());
+      } else {
+        _conceal();
+      }
     } else if (!_started && _privacy?.covered == false) {
       _started = true;
       unawaited(_begin());
+    } else if (!_concealed) {
+      setState(() {});
+      _restoreFocus();
     }
   }
 
+  void _conceal() {
+    _viewEntered = false;
+    _dismissEntered();
+    _focus.unfocus();
+    if (mounted) setState(() {});
+  }
+
+  void _restoreFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_interactive && !_draft.complete && !_viewEntered) {
+        _focus.requestFocus();
+      }
+    });
+  }
+
   Future<void> _begin() async {
+    _selectionEpochAtAdmission = _privacy?.current?.selectionEpoch;
     final binding = RecoveryInputBinding.forFrame(widget.frame);
     _binding = binding;
     try {
@@ -215,11 +248,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         return;
       }
       setState(() => _token = token);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_editable && !_draft.complete && !_viewEntered) {
-          _focus.requestFocus();
-        }
-      });
+      _restoreFocus();
     } on NativeFailure catch (failure) {
       if (_current) {
         _retire();
@@ -248,13 +277,21 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed || !_current) return;
-    _retire();
-    unawaited(widget.flow.cancel());
+    if (!_current) return;
+    if (state == AppLifecycleState.inactive) {
+      _inactive = true;
+      _conceal();
+    } else if (state == AppLifecycleState.resumed) {
+      setState(() => _inactive = false);
+      _restoreFocus();
+    } else {
+      _retire();
+      unawaited(widget.flow.cancel());
+    }
   }
 
   void _acceptWord() {
-    if (!_editable) return;
+    if (!_interactive) return;
     if (_draft.acceptTypedWord()) {
       _wordAccepted();
     } else {
@@ -293,7 +330,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   }
 
   Future<void> _showEntered() async {
-    if (!_editable || _viewEntered || _draft.count == 0) return;
+    if (!_interactive || _viewEntered || _draft.count == 0) return;
     _focus.unfocus();
     setState(() => _viewEntered = true);
     final position = await showModalBottomSheet<int>(
@@ -329,16 +366,14 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     _enteredRoute = null;
     if (!_current) return;
     setState(() => _viewEntered = false);
-    if (position != null && _editable) _draft.editFrom(position);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_editable && !_draft.complete) _focus.requestFocus();
-    });
+    if (position != null && _interactive) _draft.editFrom(position);
+    _restoreFocus();
   }
 
   Future<void> _submit() async {
     final token = _token;
     final binding = _binding;
-    if (!_editable || !_draft.complete || token == null || binding == null) {
+    if (!_interactive || !_draft.complete || token == null || binding == null) {
       return;
     }
     if (!widget.flow.beginRestoreSubmission(widget.frame)) return;
@@ -427,12 +462,12 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       }
       final count = _submitted ? 24 : _draft.count;
       final complete = _submitted || _draft.complete;
-      final enabled = _editable && !_viewEntered;
+      final enabled = _interactive && !_viewEntered;
       final suggestions = enabled && !complete
           ? _draft.suggestions
           : const <int>[];
       void choose(int slot, int index) {
-        if (!_editable || _viewEntered) return;
+        if (!_interactive || _viewEntered) return;
         if (_draft.chooseSuggestion(slot, expectedIndex: index)) {
           _wordAccepted();
         }
@@ -505,7 +540,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                           // outgoing editor or last-word paint survives submit.
                           if (live)
                             Visibility(
-                              visible: !_viewEntered,
+                              visible: !_viewEntered && !_concealed,
                               maintainSize: true,
                               maintainState: true,
                               maintainAnimation: true,
