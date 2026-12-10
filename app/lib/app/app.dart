@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/copy/shell_copy.dart';
 import '../core/design/theme/vault_icons.dart';
-import '../core/design/widgets/note.dart';
+import '../core/design/widgets/vault_result.dart';
 import '../core/design/widgets/task_components.dart';
 import '../core/native/privacy_event_client.dart';
 import '../core/native/credential_operation_client.dart';
@@ -102,7 +102,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   final _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<void>? _screenshotsBlocked;
   bool _screenshotSheetOpen = false;
-  bool _screenshotSheetPending = false;
   late final _connectionState = ConnectionStateController(
     widget.connectionStateService ?? const PlatformConnectionStateClient(),
   );
@@ -158,7 +157,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
     );
     _credentials.addListener(_releaseInitialFrameWhenReady);
-    _credentials.addListener(_showPendingScreenshotBlocked);
     _privacy = PrivacyCoverController(
       _secretClient,
       clearInput: () {
@@ -191,28 +189,29 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   /// Native kept the current flow; this only explains the blank image. It is a
   /// route above the current screen, so no flow, owner or deadline changes.
-  /// PIN/password entry and the privacy cover sit above the navigator, so the
-  /// sheet waits until they close instead of being dropped.
+  /// Events during PIN/password entry or the privacy cover are dropped rather
+  /// than replayed over the screen the person reaches afterward.
   void _showScreenshotBlocked() {
-    if (_screenshotSheetOpen) return;
-    if (_privacy.covered || _credentials.hasOpaquePresentation) {
-      _screenshotSheetPending = true;
+    if (_screenshotSheetOpen ||
+        _privacy.covered ||
+        _credentials.hasOpaquePresentation) {
       return;
     }
     final context = _navigatorKey.currentState?.overlay?.context;
     if (context == null) return;
-    _screenshotSheetPending = false;
     _screenshotSheetOpen = true;
     unawaited(
-      showVaultDetailsSheet<void>(
+      showVaultSheet<void>(
         context,
-        title: ShellCopy.screenshotBlockedTitle,
-        child: Semantics(
+        builder: (context, onClose) => Semantics(
           key: const ValueKey('screenshot-blocked-sheet'),
           liveRegion: true,
-          child: const Note(
-            ShellCopy.screenshotBlockedBody,
-            icon: VaultIcons.screenshotOff,
+          child: VaultResult(
+            variant: VaultResultVariant.notice,
+            title: ShellCopy.screenshotBlockedTitle,
+            detail: ShellCopy.screenshotBlockedBody,
+            noticeIcon: VaultIcons.screenshotOff,
+            onClose: onClose,
           ),
         ),
       ).whenComplete(() => _screenshotSheetOpen = false),
@@ -223,14 +222,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     final tuple = _privacy.current;
     if (tuple != null) _appController.onNativePrivacyCover(tuple);
     _releaseInitialFrameWhenReady();
-    _showPendingScreenshotBlocked();
-  }
-
-  void _showPendingScreenshotBlocked() {
-    if (!_screenshotSheetPending) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _screenshotSheetPending) _showScreenshotBlocked();
-    });
   }
 
   void _schedulePresentationReadiness() {
@@ -293,7 +284,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     unawaited(_screenshotsBlocked?.cancel());
     _appController.removeListener(_releaseInitialFrameWhenReady);
     _credentials.removeListener(_releaseInitialFrameWhenReady);
-    _credentials.removeListener(_showPendingScreenshotBlocked);
     _privacy.removeListener(_privacyChanged);
     _privacy.dispose();
     _credentials.dispose();

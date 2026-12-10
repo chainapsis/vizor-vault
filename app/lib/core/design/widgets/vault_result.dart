@@ -70,9 +70,11 @@ class VaultResult extends StatelessWidget {
     this.onClose,
     this.handlesSystemBack = true,
     this.noticeTitleReservation,
+    this.noticeIcon,
   }) : assert(
          variant != VaultResultVariant.preSignRefusal || supportDetails == null,
-       );
+       ),
+       assert(variant == VaultResultVariant.notice || noticeIcon == null);
 
   final VaultResultVariant variant;
   final String title;
@@ -85,6 +87,7 @@ class VaultResult extends StatelessWidget {
   final VoidCallback? onClose;
   final bool handlesSystemBack;
   final String? noticeTitleReservation;
+  final IconData? noticeIcon;
 
   ResultTone get _tone => switch (variant) {
     VaultResultVariant.retry => ResultTone.warn,
@@ -102,7 +105,7 @@ class VaultResult extends StatelessWidget {
         : null,
     icon: switch (variant) {
       VaultResultVariant.retry => VaultIcons.alert,
-      VaultResultVariant.notice ||
+      VaultResultVariant.notice => noticeIcon ?? VaultIcons.infoI,
       VaultResultVariant.closeOnly ||
       VaultResultVariant.preSignRefusal => VaultIcons.infoI,
       VaultResultVariant.recoveryBlocked => VaultIcons.close,

@@ -165,8 +165,10 @@ confirmed shield every surface keeps its flow, owners, deadlines and cover
 state, including recovery-word display, the backup quiz, restore input,
 extra-word entry and PIN/password entry or change, as Vizor Wallet's seed
 screens only warn. Native sends only a value-free `screenshotBlocked {version:1}`
-event. Flutter shows one informational sheet; while the privacy cover or the
-credential route is up, the sheet waits until they close.
+event. Flutter shows one informational sheet on ordinary screens. Events while
+the privacy cover or credential route is up are dropped, with no deferred sheet
+after the protected surface closes. This changes only the informational route;
+native shield confirmation, cover state and revocation remain unchanged.
 
 A pending, failed, disabled or detached shield fails closed to the termination
 that predates it: private presentation is retired and an idle screen is
@@ -1230,23 +1232,25 @@ or substitute debug/JIT artifacts.
 
 ## Platform installation and updates
 
-Choose distribution independently per platform. First trust anchor, publisher
+Vault distribution uses the App Store on iOS and Google Play on Android.
+First trust anchor, publisher
 identity, artifact verification, signing/provisioning identity, dependency
 verification, reproducibility and signing-key operations are separate controls.
-Connectivity before seed creation may support initial installation. Never
-reconnect a seed-bearing device, enable ADB, add a network updater or transfer
-packages over QR under the current model. QR-only applies to product data;
-verified offline package media is a separate distribution input.
+Store installation and updates may briefly require connectivity, including on
+a phone with an existing vault. Before updating, check the 24-word backup.
+Afterward turn Airplane Mode on and Wi-Fi, Bluetooth and Location Services off
+before signing. Do not enable ADB, add an in-app network updater or transfer
+packages over QR. QR-only applies to product data; store distribution is a
+separate input. No Android sideload distribution lane is selected.
 
 For every selected lane, record eligibility, trust anchor, verifier/tool
 identity, required connectivity/media, signing/provisioning expiry, update and
 downgrade behavior, vault preservation, replacement recovery and unsupported
-conditions. Android sideload verifies independently pinned APK certificate,
-hash, package/version and any separately signed release manifest before media
-removal and offline seed generation; updates keep package/certificate and
-increase project `versionCode`. iOS documents the exact Store, development or
-Ad Hoc eligibility, registration, PPQ/connectivity, certificate/profile
-lifetime, relaunch and update/recovery behavior. Do not claim Android/iOS
+conditions. Store updates retain the application identity and advance the
+platform version. Document Google Play and App Store eligibility, publisher
+verification, required connectivity, relaunch and update/recovery behavior.
+Development or Ad Hoc provisioning is development evidence, not the selected
+product distribution lane. Do not claim Android/iOS
 distribution parity before physical evidence.
 
 A compromised publisher/build/signing identity may deliver code that exfiltrates

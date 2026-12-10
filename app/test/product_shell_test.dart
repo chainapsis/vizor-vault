@@ -12,6 +12,8 @@ import 'support/vault_icon_finders.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
@@ -262,22 +264,28 @@ void main() {
       ),
     );
   });
-  testWidgets(
-    'iOS screenshot shield event explains the blank image and keeps setup',
-    (tester) async {
+  for (final viewport in captureViewports.where((v) => v.name == '390-light')) {
+    testWidgets('screenshot shield notice keeps setup ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final boundary = GlobalKey();
       final controller = _controller(ProductNative());
       addTearDown(controller.dispose);
       final screenshots = StreamController<void>.broadcast(sync: true);
       addTearDown(screenshots.close);
 
       await tester.pumpWidget(
-        VaultApp(
-          credentialClient: appCredentialClient(),
-          connectionStateService: ConnectionFake(),
-          passphraseService: PassphraseFake(),
-          controller: controller,
-          vaultService: MemoryVaultService(),
-          screenshotBlockedEvents: screenshots.stream,
+        RepaintBoundary(
+          key: boundary,
+          child: VaultApp(
+            credentialClient: appCredentialClient(),
+            connectionStateService: ConnectionFake(),
+            passphraseService: PassphraseFake(),
+            controller: controller,
+            vaultService: MemoryVaultService(),
+            screenshotBlockedEvents: screenshots.stream,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -300,6 +308,38 @@ void main() {
       expect(find.text(ShellCopy.screenshotBlockedTitle), findsOneWidget);
       expect(find.text(ShellCopy.screenshotBlockedBody), findsOneWidget);
       expect(
+        tester.widget<VaultResult>(find.byType(VaultResult)).variant,
+        VaultResultVariant.notice,
+      );
+      expect(
+        tester
+            .widget<VaultSheetContents>(find.byType(VaultSheetContents))
+            .title,
+        ShellCopy.notice,
+      );
+      final mark = find.byType(ResultBadge);
+      expect(tester.widget<ResultBadge>(mark).icon, VaultIcons.screenshotOff);
+      expect(
+        tester.getCenter(mark).dx,
+        closeTo(
+          tester.getCenter(find.text(ShellCopy.screenshotBlockedTitle)).dx,
+          1,
+        ),
+      );
+      expect(
+        tester.getBottomLeft(mark).dy,
+        lessThan(
+          tester.getTopLeft(find.text(ShellCopy.screenshotBlockedTitle)).dy,
+        ),
+      );
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'screenshot-blocked-notice',
+        viewport: viewport,
+        primaryControls: const ['Close'],
+      );
+      expect(
         find.textContaining('recording or mirroring', findRichText: true),
         findsNothing,
       );
@@ -320,8 +360,8 @@ void main() {
       screenshots.add(null);
       await tester.pumpAndSettle();
       expect(sheet, findsOneWidget, reason: 'A later screenshot informs again');
-    },
-  );
+    });
+  }
   testWidgets('setup screens hint at more content at narrow large text', (
     tester,
   ) async {
