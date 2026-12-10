@@ -868,7 +868,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   }
 
   func call(_ method: String, arguments: Any?, completion: @escaping (Any?) -> Void) {
-    let contextMethods: Set<String> = ["revealAccount", "revealReceiveAddress", "readAccountReveal", "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState", "startSigningScan", "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "startVaultAddressScan", "verifyVaultAddress"]
+    let contextMethods: Set<String> = ["revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "readAccountReveal", "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState", "startSigningScan", "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "startVaultAddressScan", "verifyVaultAddress"]
     var arguments = arguments
     if contextMethods.contains(method), var fields = arguments as? [String: Any],
        fields["contextKind"] == nil, let context = sessionState?["context"] as? [String: Any] {
@@ -12154,12 +12154,10 @@ final class VaultTests: XCTestCase {
     })
     defer { closeBridgePhrase(context) }
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
-    switchSelectedNetwork(context.coordinator, context.store, to: .testnet)
+    switchBridgeNetwork(context, to: .testnet)
     defer {
       XCTAssertEqual(vault_pq_transparent_signing_policy_set(0), 0)
-      if IOSVaultNetwork.selected != .mainnet {
-        switchSelectedNetwork(context.coordinator, context.store, to: .mainnet)
-      }
+      if IOSVaultNetwork.selected != .mainnet { switchBridgeNetwork(context, to: .mainnet) }
       XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
     }
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
@@ -12521,6 +12519,27 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(handle.withBytes { $0.count }, file: file, line: line)
     }
     return value
+  }
+
+  /// Testnet needs the vault's credential through the bridge; Mainnet does not.
+  private func switchBridgeNetwork(_ context: BridgePhraseContext, to target: IOSVaultNetwork) {
+    let session: IOSWalletSelectionSession
+    do { session = try context.store.selectionSession() }
+    catch { XCTFail("Selection session was unavailable before switch: \(error)"); return }
+    let switched = expectation(description: "bridge switched to \(target.label)")
+    onMain {
+      context.messenger.call("networkSwitch", arguments: [
+        "version": 2, "target": target.rawValue, "session": session.wire,
+      ]) { value in
+        XCTAssertEqual((value as? [String: Any])?["network"] as? Int, Int(target.rawValue))
+        switched.fulfill()
+      }
+    }
+    if target == .testnet {
+      waitForWalletPIN(in: context.presenter)
+      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
+    }
+    wait(for: [switched], timeout: 8)
   }
 
   private func switchSelectedNetwork(
