@@ -250,19 +250,12 @@ final class IOSVaultBiometrics {
     }
   }
 
+  /// The protected item is a non-secret presence proof. Check its length on
+  /// the OS-returned immutable CFData without copying it into an app-owned
+  /// buffer; ARC releases that object.
   private static func protectedItemLength(_ result: CFTypeRef?) -> Int? {
     guard let result, CFGetTypeID(result) == CFDataGetTypeID() else { return nil }
     return CFDataGetLength(unsafeBitCast(result, to: CFData.self))
-  }
-
-  /// The protected item is a non-secret presence proof. Still erase the
-  /// returned CFData this read owns, without a bridged Data copy, on every exit.
-  private static func eraseProtectedItem(_ result: CFTypeRef?) {
-    guard let result, CFGetTypeID(result) == CFDataGetTypeID() else { return }
-    let data = unsafeBitCast(result, to: CFData.self)
-    let count = CFDataGetLength(data)
-    guard count > 0, let bytes = CFDataGetBytePtr(data) else { return }
-    _ = memset_s(UnsafeMutableRawPointer(mutating: bytes), count, 0, count)
   }
 
   static func validatedPolicyDomainState(_ state: Data?) throws -> Data {
@@ -399,7 +392,6 @@ final class IOSVaultBiometrics {
     guard current() else { throw IOSVaultFailure.cancelled }
     var result: CFTypeRef?
     let status = copyItem(attributes as CFDictionary, &result)
-    defer { Self.eraseProtectedItem(result) }
     guard current() else { throw IOSVaultFailure.cancelled }
     switch status {
     case errSecSuccess:
@@ -442,7 +434,6 @@ final class IOSVaultBiometrics {
     attributes[kSecUseAuthenticationContext as String] = context
     var result: CFTypeRef?
     let status = copyItem(attributes as CFDictionary, &result)
-    defer { Self.eraseProtectedItem(result) }
     guard current() else { throw IOSVaultFailure.cancelled }
     if status == errSecSuccess {
       guard Self.protectedItemLength(result) == 32 else { throw IOSVaultFailure.storage }

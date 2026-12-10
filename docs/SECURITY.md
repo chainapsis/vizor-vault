@@ -465,7 +465,9 @@ Typed text can remain in Dart memory until reused and cannot be reliably wiped.
 Engine/IME copies and codec internals cannot be reliably erased either.
 Android holds the root, the 80-byte protected record and the PIN in heap
 `ByteArray`s cleared with `fill(0)`; copies the JVM garbage collector already
-moved can remain.
+moved can remain. The iOS biometric presence item is never copied into an
+app-owned buffer; its OS-returned immutable CFData is a non-secret presence
+proof that is released, not erased.
 Zeroization claims apply only to explicitly owned mutable buffers. Accessibility value exclusion,
 keyboard configuration and global capture protection require actual platform
 verification. Host widget tests alone do not establish OS/IME/service behavior,
