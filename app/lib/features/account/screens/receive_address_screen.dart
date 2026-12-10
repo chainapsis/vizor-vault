@@ -491,8 +491,6 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
     maxSide: _largePlate,
     quietZoneInPlate: true,
     platePadding: 12,
-    // The Quantum-Safe code sits in the seal's dark frame.
-    plateFrame: display.quantumSafe ? QuantumSafeSeal.frame : null,
     semanticsIdentifierForPosition: (_) => VaultSemanticIds.receiveAddressQr,
     frameOpacity: opacity,
   );
