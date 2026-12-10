@@ -532,7 +532,9 @@ final class IOSVaultAddressScan {
     operation = nil
     if case .failure = cleanup { current.storageOwner.block() }
     let callbacks = current.waiters; current.waiters.removeAll()
+    let replyExclusion = current.storageOwner.retainTerminalReply()
     let finish = {
+      defer { replyExclusion?.close() }
       if self.hasCleanupFault { current.protect(self.protect) }
       callbacks.forEach { $0(self.hasCleanupFault ? .failure(.storage) : cleanup.map { true }) }
     }

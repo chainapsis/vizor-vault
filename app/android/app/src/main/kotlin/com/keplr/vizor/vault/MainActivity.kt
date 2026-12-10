@@ -226,47 +226,51 @@ open class MainActivity : FlutterActivity() {
             val workKind = when (kind) {
                 ScopeKind.SHARED_SPEND -> RustPrivateWork.SIGNING_ROUND
                 ScopeKind.UNIFIED -> RustPrivateWork.UNIFIED_SCAN
-                ScopeKind.ACCOUNT, ScopeKind.PHRASE -> RustPrivateWork.SECRET_REVEAL
-                ScopeKind.RECOVERY -> RustPrivateWork.SETUP
+                ScopeKind.ACCOUNT, ScopeKind.PHRASE -> RustPrivateWork.CREDENTIAL
+                // Empty-store bootstrap Lock must finish before the new setup registration.
+                ScopeKind.RECOVERY -> null
                 ScopeKind.ADDRESS -> RustPrivateWork.ADDRESS_SCAN
                 ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> RustPrivateWork.CREDENTIAL
                 else -> null
             }
-            if (workKind != null && privateWorkEffects.bind(workKind, it.owner,
-                dispatch = { task -> runOnUiThread { task() } },
-                protect = { appPrivacyCover.protectForOsTransition() },
-                retire = { reason -> if (nativeScope === it) when (it.kind) {
-                    ScopeKind.RECOVERY -> {
-                        val parent = setupFlow?.takeIf { _ -> setupScope === it }
-                        if (parent == null) finishScope(it, reason != PrivateWorkRetirement.UNKNOWN)
-                        else parent.cancel(if (reason == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE
-                            else VaultFailureCode.RECOVERY_INTERRUPTED)
-                    }
-                    ScopeKind.ACCOUNT -> {
-                        coverAccountDisplay()
-                        qrPresentation.revoke(it.id)
-                        accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to it.id))
-                        if (accountRevealId == it.id) {
-                            accountRevealId = null
-                            nativeVault.cancel { cleanup -> finishScope(it, cleanup.isSuccess) }
-                        }
-                    }
-                    ScopeKind.PHRASE -> wordDisplay?.interrupt()
-                    ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> {
-                        it.credential?.retire(if (reason == PrivateWorkRetirement.LOCK) "lock" else "background")
-                        if (it.kind == ScopeKind.WALLET) {
-                            walletFlow?.close()
-                            if (biometricConfiguration?.scope === it) cancelBiometricConfigurationForLifecycle()
-                        } else if (it.kind == ScopeKind.PASSPHRASE) extraWordInput?.close()
-                    }
-                    else -> interruptScanOwners()
-                } }) == null) {
+            if (workKind != null && bindScopeWork(it, workKind) == null) {
                 it.owner.close()
                 if (nativeScope === it) nativeScope = null
                 throw VaultFailure(VaultFailureCode.BUSY)
             }
         }
     }
+    private fun bindScopeWork(scope: NativeScope, workKind: Int): PrivateWorkRegistration? =
+        privateWorkEffects.bind(workKind, scope.owner,
+                dispatch = { task -> runOnUiThread { task() } },
+                protect = { appPrivacyCover.protectForOsTransition() },
+                retire = { reason -> if (nativeScope === scope) when (scope.kind) {
+                    ScopeKind.RECOVERY -> {
+                        val parent = setupFlow?.takeIf { _ -> setupScope === scope }
+                        if (parent == null) finishScope(scope, reason != PrivateWorkRetirement.UNKNOWN)
+                        else parent.cancel(if (reason == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE
+                            else VaultFailureCode.RECOVERY_INTERRUPTED)
+                    }
+                    ScopeKind.ACCOUNT -> {
+                        coverAccountDisplay()
+                        qrPresentation.revoke(scope.id)
+                        accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to scope.id))
+                        if (accountRevealId == scope.id) {
+                            accountRevealId = null
+                            nativeVault.cancel { cleanup -> finishScope(scope, cleanup.isSuccess) }
+                        }
+                    }
+                    ScopeKind.PHRASE -> wordDisplay?.interrupt()
+                    ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> {
+                        scope.credential?.retire(if (reason == PrivateWorkRetirement.LOCK) "lock" else "background")
+                        if (scope.kind == ScopeKind.WALLET) {
+                            walletFlow?.close()
+                            if (biometricConfiguration?.scope === scope) cancelBiometricConfigurationForLifecycle()
+                        } else if (scope.kind == ScopeKind.PASSPHRASE) extraWordInput?.close()
+                    }
+                    else -> interruptScanOwners()
+                } })
+
     private fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
         val capture = currentCapture?.takeIf { it.source.rootGeneration == scope.captureRootGeneration }
@@ -1607,7 +1611,8 @@ open class MainActivity : FlutterActivity() {
             val recoveryNative = createRecoveryNative {
                 rustAdmission.dispatch(ownerTicket) { resetNativeOwner() } ?: false
             }
-            val setupWork = checkNotNull(scope.owner.privateWork)
+            val setupWork = bindScopeWork(scope, RustPrivateWork.SETUP)
+                ?: throw VaultFailure(VaultFailureCode.BUSY)
             if (!setupWork.phase(PrivateWorkPhase.RETAINED)) throw VaultFailure(VaultFailureCode.INACTIVE)
             val accepted = SetupFlowOwner(setupWork, request.id, setupBiometricName(), setupBiometricAvailability(),
                 startNative = start@{ method, biometrics ->
@@ -2039,7 +2044,8 @@ open class MainActivity : FlutterActivity() {
         phraseAuthorizationReady = {
             if (wordDisplay === display && !display.isTerminal && !custodyFault && wordDisplaySafe(engine)) {
                 phraseAuthorizationReady = null
-                publish()
+                val root = nativeScope?.takeIf { it.kind == ScopeKind.PHRASE && it.id == display.request.id }?.owner
+                if (root?.privateWork?.phase(PrivateWorkPhase.PRIVATE) == true) publish()
             }
         }
         phraseAuthorizationReady?.invoke()
@@ -2897,6 +2903,8 @@ open class MainActivity : FlutterActivity() {
             val accepted = completion.getOrThrow()
             val lifetime = accepted.second
             val display = runCatching {
+                if (scope.owner.privateWork?.phase(PrivateWorkPhase.PRIVATE) != true)
+                    throw VaultFailure(VaultFailureCode.CANCELLED)
                 if (!isForeground) throw VaultFailure(VaultFailureCode.CANCELLED)
                 lifetime.failure(SystemClock.elapsedRealtime())?.let { throw VaultFailure(it) }
                 accepted.first ?: throw VaultFailure(VaultFailureCode.NATIVE)

@@ -721,7 +721,11 @@ callback drain. Both bridges bind address, reveal, signing, unified scan,
 credential and setup work to their actual native owner. Captured credentials
 and their retained parent capabilities have separate exact registrations.
 Setup reports its private entry/display/quiz and retained public checkpoints
-before advancing. Native applies Rust's retirement decisions outside Rust
+before advancing. Empty-store bootstrap cleanup runs while the physical root
+remains exclusive, before the new setup registration is admitted. Pending
+account/phrase authorization uses a retained credential parent, which enters
+a private phase before publishing the authorized disclosure; actual word
+borrows have their own reveal registrations. Native applies retirement outside Rust
 locks; foreground UI and OS-resource gates still constrain publication.
 
 Capture records, nested storage-root uses and hidden acknowledgements retain

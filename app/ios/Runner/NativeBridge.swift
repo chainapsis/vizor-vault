@@ -1504,16 +1504,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
         message: "Setup is unavailable now.")); return
     }
-    weak var registeredSetup: IOSSetupFlowOwner?
-    guard let setupWork = privateWorkEffects.bind(VAULT_WORK_SETUP, root: root,
-      protect: { [weak self] in self?.recoveryAdmission.latchFault(); self?.privacyCover.require() },
-      retire: { [weak root] reason in
-        if let owner = registeredSetup { owner.interrupt(reason == .unknown ? .storage : .recoveryInterrupted) }
-        else { root?.close() }
-      }) else {
-      preflight.close(); root.close()
-      result(Self.flutterError(code: "vault_busy", message: "Setup is unavailable now.")); return
-    }
     let ownerTicket = rustAdmission.ticket()
     rustQueue.async {
       let inventory = preflight.isCurrent ? self.inspectVaultInventory() : .unavailable
@@ -1573,6 +1563,18 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               message: "Setup did not begin."))
             return
           }
+        // Bootstrap retires the old context. Only now admit the new setup work;
+        // the physical root and preflight use have remained exclusive throughout.
+        weak var registeredSetup: IOSSetupFlowOwner?
+        guard let setupWork = self.privateWorkEffects.bind(VAULT_WORK_SETUP, root: root,
+          protect: { [weak self] in self?.recoveryAdmission.latchFault(); self?.privacyCover.require() },
+          retire: { [weak controller] reason in
+            if let owner = registeredSetup { owner.interrupt(reason == .unknown ? .storage : .recoveryInterrupted) }
+            else { controller?.interrupt() }
+          }) else {
+          controller.interrupt()
+          result(Self.flutterError(code: "vault_busy", message: "Setup did not begin.")); return
+        }
         let generation = Self.setupFlowGeneration + 1
         guard setupWork.phase(.retained) else {
           controller.close()
@@ -1939,7 +1941,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   private func lockVaultWallet(publicFramePainted: Bool = false, result: @escaping FlutterResult) {
-    guard let foreground = lifecycleGate.ticketIfActive() else {
+    guard lifecycleGate.ticketIfActive() != nil else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
     let root = storageGate.currentOwner
@@ -1951,7 +1953,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           !busy || privateWorkEffects.hasWork || sessionLockTask != nil else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
-    let epoch = credentialBackgroundEpoch
     let skipPlate = publicFramePainted && lifecycleGate.foregroundActive && !privacyCover.requiresCover &&
       !privateWorkEffects.hasWork
     let lease: UInt64
@@ -1976,8 +1977,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     func finish() {
       guard let closed = receipt, reply != nil, closed.status != 0 || cleanup != nil else { return }
       let callback = reply; reply = nil
-      guard self.lifecycleGate.isCurrent(foreground), self.credentialBackgroundEpoch == epoch,
-            self.sessionLockTask == nil || self.sessionLockTask == lease,
+      guard self.sessionLockTask == nil || self.sessionLockTask == lease,
             closed.status != 15,
             closed.status != 0 || self.sessionTransitions.isCurrent(lease) else {
         callback?(Self.flutterError(code: "vault_inactive", message: "Wallet lock was interrupted.")); return
@@ -2919,6 +2919,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func resetSensitiveState() {
+    installCredentialCover()
     autoLock.lockImmediately()
     retireSensitiveState()
   }
@@ -4191,7 +4192,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       presented = owner
       rustAdmission.transition { phrasePresenter = owner }
-      guard privateWorkEffects.bind(VAULT_WORK_SECRET_REVEAL, root: root,
+      guard privateWorkEffects.bind(VAULT_WORK_CREDENTIAL, root: root,
         protect: { [weak self] in self?.recoveryAdmission.latchFault(); self?.privacyCover.require() },
         retire: { [weak owner] _ in owner?.interrupt() }) != nil else {
         owner.interrupt(.busy); return
@@ -4210,6 +4211,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
                 self.lifecycleGate.ticketIfActive() != nil,
                 !self.privacyCover.requiresCover else { return }
           self.phraseAuthorizationReady = nil
+          guard root.privateWork?.phase(.privateContent) == true else { return }
           authenticated = true
           result(["version": 1, "id": id, "status": "readAuthorized"])
         }
@@ -4320,7 +4322,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           return try self.multiWallet.capacityReached()
         }
         DispatchQueue.main.async {
-          guard use.isCurrent, self.lifecycleGate.isCurrent(ticket),
+          guard use.isCurrent, root.privateWork?.live == true, self.lifecycleGate.isCurrent(ticket),
                 self.rustAdmission.isCurrent(ownerTicket) else {
             use.close(); root.close()
             result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted.")); return
@@ -4343,7 +4345,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               self.testBeforeWalletAdditionTransfer?()
               #endif
               let isCurrent = {
-                use.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
+                use.isCurrent && root.privateWork?.live == true && self.lifecycleGate.isCurrent(ticket) &&
                   self.rustAdmission.isCurrent(ownerTicket)
               }
               var transfer = Result {
@@ -4359,7 +4361,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
                 catch { transfer = .failure(IOSVaultFailure.storage) }
               }
               DispatchQueue.main.async {
-                let deliveredCurrent = use.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
+                let deliveredCurrent = use.isCurrent && root.privateWork?.live == true && self.lifecycleGate.isCurrent(ticket) &&
                   self.rustAdmission.isCurrent(ownerTicket)
                 if case .failure(let error) = transfer,
                    (error as? IOSVaultFailure) == .storage {
@@ -4764,7 +4766,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         root.close()
       }
     }
-    guard privateWorkEffects.bind(VAULT_WORK_SECRET_REVEAL, root: root,
+    guard privateWorkEffects.bind(VAULT_WORK_CREDENTIAL, root: root,
       protect: { [weak self] in self?.recoveryAdmission.latchFault(); self?.privacyCover.require() },
       retire: { [weak self, weak root] _ in
         guard let self, self.accountStorageOwner === root else { return }
@@ -4783,7 +4785,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       case .failure(let failure): failed(failure); return
       case .success(let value): buffer = value.0; qrLifetime = value.1
       }
-      guard self.accountRevealId == id, root.privateWork?.live == true else { failed(.cancelled); return }
+      guard self.accountRevealId == id, root.privateWork?.phase(.privateContent) == true else { failed(.cancelled); return }
       var conversionFailure: IOSVaultFailure = .native
       let display = buffer?.withBytes { bytes -> Data? in
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
@@ -4960,8 +4962,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           expectedSession: expectedSession, current: current))
       } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
       DispatchQueue.main.async {
+        let current = owner.privateWork?.live == true
         if case .failure(.storage) = outcome { use.block() }
-        use.close(); owner.close(); completion(outcome)
+        use.close(); owner.close()
+        if owner.privateWork?.faulted == true { completion(.failure(.storage)) }
+        else { completion(current ? outcome : .failure(.cancelled)) }
       }
     }
   }

@@ -134,6 +134,15 @@ final class IOSVaultStorageGate {
         return Use(gate: gate, owner: self)
       }
     }
+    /// Exclusion only while the exact public terminal reply returns. Unlike a
+    /// child use, this cannot read storage or delay the private cleanup receipt.
+    func retainTerminalReply() -> Use? {
+      gate.synchronized {
+        guard gate.owner === self else { return nil }
+        gate.observations += 1
+        return Use(gate: gate, owner: nil)
+      }
+    }
     func block() { gate.synchronized { if gate.owner === self { gate.fault = true } } }
     func abandon() {
       let completion: (() -> Void)? = gate.synchronized {

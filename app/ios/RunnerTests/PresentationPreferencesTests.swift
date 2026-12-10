@@ -565,7 +565,8 @@ final class AutoLockTests: XCTestCase {
     let admission = IOSRustAdmission()
     let vault = IOSVaultCoordinator(testKeychain: PresentationPreferencesEmptyKeychain(),
       testExpectations: PresentationPreferencesEmptyExpectations(), admission: admission)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
+    let effects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
+    let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: vault, admission: admission)
     try onMain {
       let store = IOSVaultPresentationStore(directory: path)
       try store.writeAutoLockDelay(30)
@@ -573,17 +574,21 @@ final class AutoLockTests: XCTestCase {
       bridge.testProtectedDataAvailable = { true }
       bridge.testAllScenesBackground = { true }
       bridge.testMultiWalletBackgroundLock = { selectionLock.fulfill() }
+      bridge.didBecomeActive()
       let flow = IOSWalletPasscodeChangeFlow(worker: DispatchQueue(label: "auto-lock-test"),
         presenter: { _ in },
         oldAttempt: { _, _, _ in XCTFail("Background cannot verify a credential"); throw IOSVaultFailure.storage },
         newAttempt: { _, _, _ in XCTFail("Background cannot commit a credential"); throw IOSVaultFailure.storage },
         release: { _ in })
+      let root = try vault.storageGate.reserveOwner()
+      XCTAssertNotNil(effects.bind(VAULT_WORK_CREDENTIAL, root: root,
+        protect: { XCTFail("Exact cancellation must drain cleanly") }, retire: { _ in flow.cancel() }))
       flow.start { result in
+        root.close()
         if case .failure(.cancelled) = result { cancelled.fulfill() }
         else { XCTFail("Expected exact credential cancellation") }
       }
       bridge.testInstallWalletPasscodeChange(flow, requestId: "public-auto-lock-test")
-      bridge.didBecomeActive()
       bridge.didEnterBackground()
       bridge.didEnterBackground()
     }
