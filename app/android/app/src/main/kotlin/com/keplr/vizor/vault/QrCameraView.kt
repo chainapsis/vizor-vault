@@ -312,6 +312,21 @@ internal class QrCameraView(
         } catch (_: Exception) { result.error("torch_unavailable", null, null) }
     }
 
+    /** Like iOS on resign: turn the torch off and publish nothing until [republishTorch]. */
+    override fun pauseTorch() {
+        if (Looper.myLooper() != Looper.getMainLooper() || closed) return
+        val bound = camera ?: return
+        lastTorchState = null
+        try { bound.cameraControl.enableTorch(false) } catch (_: Exception) { }
+    }
+
+    /** The preview gate drops state changes while covered; report the current fact. */
+    override fun republishTorch() {
+        if (Looper.myLooper() != Looper.getMainLooper() || closed || disposed) return
+        lastTorchState = null
+        publishTorchState()
+    }
+
     private fun closeTorch() {
         val bound = camera ?: return
         torchObserver?.let { bound.cameraInfo.torchState.removeObserver(it) }

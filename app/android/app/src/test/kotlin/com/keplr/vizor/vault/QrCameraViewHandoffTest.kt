@@ -62,12 +62,12 @@ class QrCameraViewHandoffTest {
         private val endpoint: CaptureCallbackEndpoint
         val preview: PreviewView
         val stream: MutableLiveData<PreviewView.StreamState>
+        val tuples = mutableListOf<AppPrivacyTuple>()
+        val engine = Any()
         init {
             activityField("isForeground", true)
             activity.setContentView(android.widget.FrameLayout(activity))
             controller.visible()
-            val tuples = mutableListOf<AppPrivacyTuple>()
-            val engine = Any()
             privacy = AppPrivacyCover(activity, { true }, { true })
             activityField("appPrivacyCover\$delegate", lazyOf(privacy))
             privacy.bind(engine, tuples::add)
@@ -122,6 +122,12 @@ class QrCameraViewHandoffTest {
         }
         fun observeTorch() = QrCameraView::class.java.getDeclaredMethod("observeTorch")
             .apply { isAccessible = true }.invoke(view)
+        /** Flutter's public-frame proof through MainActivity's cover release path. */
+        fun readyPrivacy(): CredentialOperationReply = (MainActivity::class.java
+            .getDeclaredMethod("readyAppPrivacy", Any::class.java, AppPrivacyTuple::class.java)
+            .apply { isAccessible = true }.invoke(activity, engine, tuples.last()) as CredentialOperationReply)
+            .also { shadowOf(Looper.getMainLooper()).idle() }
+        fun torchStates() = messages.filter { it.method == "torchState" }.map { it.arguments }
         fun assertOneFrame() {
             assertEquals(listOf("firstVideoFrame"), messages.map { it.method })
             assertEquals(mapOf("version" to 1, "viewId" to 5), messages.single().arguments)
@@ -215,6 +221,58 @@ class QrCameraViewHandoffTest {
             assertFalse(hardware.state.hasObservers())
             assertEquals("camera_inactive", f.requestTorch(true))
             assertFalse(f.messages.any { it.method == "result" })
+        }
+    }
+
+    @Test fun transientInactivityTurnsALitTorchOffAndOnlyTheCoverReleaseRepublishesIt() {
+        PreviewFixture().use { f ->
+            val hardware = TorchCamera()
+            f.viewField("camera", hardware.camera)
+            f.observeTorch()
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertNull(f.requestTorch(true))
+            assertEquals(TorchState.ON, hardware.state.value)
+            val before = f.torchStates()
+            // onPause: foreground ends, the cover is held, and the retained capture pauses its torch.
+            f.activityField("isForeground", false)
+            f.privacy.protectForOsTransition()
+            f.record.pauseTorch()
+            assertEquals(false, hardware.writes.last())
+            assertEquals(TorchState.OFF, hardware.state.value)
+            assertEquals("Nothing is published while covered", before, f.torchStates())
+            assertEquals("camera_inactive", f.requestTorch(true))
+            // onResume: still covered until Flutter proves a public frame.
+            f.activityField("isForeground", true)
+            f.privacy.safeReturn()
+            f.record.republishTorch()
+            assertEquals(before, f.torchStates())
+            assertEquals("released", f.readyPrivacy().fields()["status"])
+            val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
+            assertEquals(before + listOf(off), f.torchStates())
+            // A later proof while already released does not repeat it.
+            f.readyPrivacy()
+            assertEquals(before + listOf(off), f.torchStates())
+            assertFalse(hardware.writes.drop(2).contains(true))
+        }
+    }
+
+    @Test fun aFocusOnlyIntervalTurnsALitTorchOffAndRepublishesOnReturn() {
+        PreviewFixture().use { f ->
+            val hardware = TorchCamera()
+            f.viewField("camera", hardware.camera)
+            f.observeTorch()
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertNull(f.requestTorch(true))
+            val before = f.torchStates()
+            // The notification shade can take window focus without pausing the Activity.
+            f.activity.onWindowFocusChanged(false)
+            assertEquals(false, hardware.writes.last())
+            assertEquals(TorchState.OFF, hardware.state.value)
+            val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
+            assertEquals(before + listOf(off), f.torchStates())
+            f.activity.onWindowFocusChanged(true)
+            assertEquals("Flutter resumes after focus returns; native reports again",
+                before + listOf(off, off), f.torchStates())
         }
     }
 

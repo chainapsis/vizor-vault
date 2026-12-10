@@ -245,6 +245,71 @@ void main() {
     }
   }
 
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('resume never shows a lit flashlight from before inactivity', (
+      tester,
+    ) async {
+      _viewport(tester, const Size(375, 812));
+      final semantics = tester.ensureSemantics();
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      final scan = _Scan(tester);
+      await scan.mount(
+        (camera) => SharedScanPresentation(
+          requestViewfinder: true,
+          camera: camera,
+          message: ScreenCopy.scanARequest,
+          onCancel: () async {},
+        ),
+      );
+      Future<void> lifecycle(AppLifecycleState state) async {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pumpAndSettle();
+      }
+
+      await scan.state(available: true, enabled: true);
+      expect(scan.toggled, Tristate.isTrue);
+      // Native turns the torch off without a message while inactive (the
+      // notification shade, Control Center), so the old "on" is not reused.
+      await lifecycle(AppLifecycleState.inactive);
+      expect(_flashlight, findsNothing);
+      expect(_frameTap, findsNothing);
+      await lifecycle(AppLifecycleState.resumed);
+      expect(_flashlight, findsNothing);
+      expect(find.text(ScreenCopy.scanFlashlightHintOn), findsNothing);
+      // Its republish after return shows the actual state.
+      await scan.state(available: true, enabled: false);
+      await tester.pumpAndSettle();
+      expect(scan.toggled, Tristate.isFalse);
+      expect(
+        find.text(ScreenCopy.scanFlashlightHint).hitTestable(),
+        findsOneWidget,
+      );
+
+      // A republish that arrives before Flutter resumes is held, then shown.
+      await scan.state(available: true, enabled: true);
+      await lifecycle(AppLifecycleState.inactive);
+      await scan.state(available: true, enabled: false);
+      expect(_flashlight, findsNothing);
+      await lifecycle(AppLifecycleState.resumed);
+      expect(_flashlight.hitTestable(), findsOneWidget);
+      expect(scan.toggled, Tristate.isFalse);
+
+      // Actual background closes the presentation; no state returns.
+      await lifecycle(AppLifecycleState.inactive);
+      await lifecycle(AppLifecycleState.hidden);
+      await lifecycle(AppLifecycleState.inactive);
+      await scan.state(available: true, enabled: false);
+      await lifecycle(AppLifecycleState.resumed);
+      expect(_flashlight, findsNothing);
+      expect(scan.writes, isEmpty);
+      semantics.dispose();
+    }, variant: TargetPlatformVariant({platform}));
+  }
+
   testWidgets('a busy write or a verifying scan does not toggle again', (
     tester,
   ) async {

@@ -100,6 +100,31 @@ class MainActivityTransientInactivityTest {
         assertTrue(f.events.none { it["phase"] == "error" || it["phase"] == "revoked" })
     }
 
+    private class TorchRecorder : ScanCaptureResources {
+        val calls = mutableListOf<String>()
+        override fun stop(record: ScanCaptureRecord) {}
+        override fun releasePresentation(record: ScanCaptureRecord) {}
+        override fun pauseTorch() { calls += "pause" }
+        override fun republishTorch() { calls += "republish" }
+    }
+
+    @Test fun transientPauseAndFocusLossTurnTheRetainedScanTorchOff() {
+        val f = Fixture()
+        val alias = f.scanning()
+        val admission = f.cameras.reserve(5, alias)!!
+        val torch = TorchRecorder()
+        f.set("currentCapture", ScanCaptureRecord(
+            ScanCaptureSource(1, f.id, alias, admission.generation, admission), torch))
+        f.lifecycle("onPause")
+        assertTrue(f.cameras.hasOwner)
+        assertEquals(listOf("pause"), torch.calls)
+        f.lifecycle("onResume")
+        assertEquals("The cover is still held; its release republishes", listOf("pause"), torch.calls)
+        f.activity.onWindowFocusChanged(false)
+        f.activity.onWindowFocusChanged(true)
+        assertEquals(listOf("pause", "pause", "republish"), torch.calls)
+    }
+
     @Test fun transientPauseKeepsTheImmutableReviewAndApprovalStillNeedsAFreshRequest() {
         val f = Fixture()
         val review = f.reviewed()
