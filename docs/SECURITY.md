@@ -1024,8 +1024,6 @@ native publication follow the
 contract, with its own file, pending marker and native policy. Changing either
 setting never changes the other. Only a
 [post-quantum payment or move-in](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response),
-a
-[request for public keys](../crates/vault-protocol/PROTOCOL.md#vv-pq-keys-request-and-vv-pq-keys-response),
 the Quantum-Safe address on My address or the account QR with Quantum storage
 keys uses this setting, and a fault reading it never refuses an ordinary request.
 With the setting off, the first scanned frame is refused with
@@ -1037,17 +1035,13 @@ All are limited to Testnet because upstream key derivation is provisional.
 Rust refuses Mainnet at scan, at review and when the seed is used. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
 cleanup and response rules are those of a signing round. Native code cannot tell a
-payment or move-in from one; a request for keys has its own purpose, which carries no
-amount. Post-quantum types and dependencies stay inside `vault-pq`, `vault-store`
-and the post-quantum modules of `vault-mobile`.
+payment or move-in from one. Post-quantum types and dependencies stay inside
+`vault-pq`, `vault-store` and the post-quantum modules of `vault-mobile`.
 
-A request for public keys spends nothing. The seed is opened only after approval,
-and only public keys leave. They let the wallet make the account's addresses and
-see every payment to them, which the review says. Its approval is a hash in its
-own domain, so it cannot approve a payment, nor a payment's approval it.
-The account QR with Quantum storage keys hands keys 0 and 1 to the wallet in the
-same way, and only when the user chooses it on Connect Vizor Wallet, which says
-that Quantum storage payments are public on chain.
+The account QR with Quantum storage keys spends nothing; only public keys 0 and 1
+leave. They let the wallet make the account's Quantum storage addresses and see
+every payment to them, so the Vault shows them only when the user chooses it on
+Connect Vizor Wallet, which says that Quantum storage payments are public on chain.
 
 An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
 account data names a post-quantum key, so ownership needs the seed, and opening
@@ -1257,11 +1251,10 @@ Explicit ownership transfer makes the receiver responsible for cleanup.
 
 The Security log stores at most 20 events per base vault, newest insertion
 first. Each event is a fixed kind and int64 UTC epoch-millisecond device time.
-Allowed kinds are creation, restoration, completed signing, shared public keys,
-detected network/radio signals, ignored online warning and confirmed setting
-changes. No amounts, addresses, request/review IDs, payloads, vault names, output
-counts or credential values are allowed. Device-clock changes do not reorder
-entries.
+Allowed kinds are creation, restoration, completed signing, detected
+network/radio signals, ignored online warning and confirmed setting changes. No
+amounts, addresses, request/review IDs, payloads, vault names, output counts or
+credential values are allowed. Device-clock changes do not reorder entries.
 This is best-effort local activity, not a complete, append-only,
 rollback-resistant or tamper-proof audit log. Hidden vaults have no log.
 
