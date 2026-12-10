@@ -317,27 +317,52 @@ fn snapshot(status: VaultNativeStatus, ticket: u64, changed: bool) -> VaultSessi
 /// The final fence validates that same executor before publishing a receipt.
 fn lock_step(id: u64, now: Option<u64>) -> VaultNativeStatus {
     let status = lock_step_inner(id, now);
-    if !matches!(status, VaultNativeStatus::Ok | VaultNativeStatus::Pending)
-        && let Ok(_gate) = crate::wallet_api::transition_gate()
-        && let Ok(mut owner) = healthy_lock()
-    {
-        owner.session_control.release_executor(id, true);
+    if !matches!(status, VaultNativeStatus::Ok | VaultNativeStatus::Pending) {
+        retire_failed_lock(Some(id));
     }
     status
 }
 
+/// A failed Lock cannot retain Gate capabilities or a recovery draft merely
+/// because viewing/round retirement was refused. Only its current executor may
+/// retire them; a failed claim still needs the live Lock fence. Poison remains
+/// terminal for the process. Detached payloads drop after all owner guards.
+fn retire_failed_lock(id: Option<u64>) {
+    let retired = match crate::wallet_api::transition_gate() {
+        Ok(mut gate) => {
+            let retired = match healthy_lock() {
+                Ok(mut owner) => {
+                    if id.map_or_else(
+                        || !owner.session_control.lock_pending,
+                        |id| !owner.session_control.owns_executor(id),
+                    ) {
+                        return;
+                    }
+                    if let Some(id) = id {
+                        owner.session_control.release_executor(id, true);
+                    }
+                    gate.invalidate_for_lock()
+                }
+                // A poisoned custody owner permits erasure, never admission.
+                Err(_) => gate.invalidate_for_lock(),
+            };
+            drop(gate);
+            Some(retired)
+        }
+        Err(_) => {
+            // The poisoned Gate erased itself; finish the remaining owners.
+            let _ = invalidate_viewing(None, true);
+            crate::vault_api::reset_draft();
+            None
+        }
+    };
+    drop(retired);
+    cleanup_if_poisoned();
+}
+
 fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
     let begun = (|| {
-        let mut gate = match crate::wallet_api::transition_gate() {
-            Ok(gate) => gate,
-            Err(status) => {
-                // A poisoned Gate has erased its own publications. Its failure
-                // must still retire the remaining secret owners in order.
-                let _ = invalidate_viewing(None, true);
-                crate::vault_api::reset_draft();
-                return Err(status);
-            }
-        };
+        let mut gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
         if owner.session_control.lock_receipt == Some((id, owner.generation, owner.wallet_epoch)) {
             return Ok(None);
@@ -354,7 +379,6 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
             .zip(executor.deadline)
             .is_some_and(|(now, deadline)| now >= deadline)
         {
-            owner.session_control.release_executor(id, true);
             return Err(VaultNativeStatus::Expired);
         }
         if executor.stepping {
@@ -795,7 +819,14 @@ pub extern "C" fn vault_session_transition(
         };
         match action {
             Ok((ticket, changed)) => snapshot(VaultNativeStatus::Ok, ticket, changed),
-            Err(status) => snapshot(status, 0, false),
+            Err(status) => {
+                if matches!(event, SESSION_LOCK_FENCE | SESSION_LOCK_CLAIM)
+                    && status != VaultNativeStatus::Pending
+                {
+                    retire_failed_lock(None);
+                }
+                snapshot(status, 0, false)
+            }
         }
     })
     .unwrap_or_else(|_| VaultSessionTransitionResult::failure(VaultNativeStatus::Internal))

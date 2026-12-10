@@ -4235,7 +4235,7 @@ mod tests {
         assert_poisoned_lock_drops_prepared_wallet(Some(3));
     }
 
-    fn assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(abi_step: bool) {
+    fn assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(event: Option<u32>) {
         let _serial = crate::global_c_abi_test_guard();
         call(6, [&[]; 8]);
         crate::install_viewing_for_test(material().as_slice());
@@ -4245,7 +4245,7 @@ mod tests {
             crate::vault_session_transition(1, 0, 0).status,
             VaultNativeStatus::Ok
         );
-        let ticket = if abi_step {
+        let ticket = if event == Some(3) {
             let claim = crate::vault_session_transition(2, 0, 0);
             assert_eq!(claim.status, VaultNativeStatus::Ok);
             claim.ticket
@@ -4259,10 +4259,9 @@ mod tests {
             })
             .is_err()
         );
-        let status = if abi_step {
-            crate::vault_session_transition(3, 1, ticket).status
-        } else {
-            selection::lock()
+        let status = match event {
+            Some(event) => crate::vault_session_transition(event, 1, ticket).status,
+            None => selection::lock(),
         };
         let viewing = crate::vault_viewing_status();
         // Restore only the test-owned poison after recording the real cleanup.
@@ -4275,12 +4274,125 @@ mod tests {
 
     #[test]
     fn poisoned_lock_gate_still_erases_viewing_and_recovery_draft() {
-        assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(false);
+        assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(None);
     }
 
     #[test]
     fn poisoned_lock_gate_abi_step_erases_viewing_and_recovery_draft() {
-        assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(true);
+        assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(Some(3));
+    }
+
+    #[test]
+    fn poisoned_lock_gate_abi_fence_erases_viewing_and_recovery_draft() {
+        assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(Some(1));
+    }
+
+    #[test]
+    fn poisoned_lock_gate_abi_claim_erases_viewing_and_recovery_draft() {
+        assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(Some(2));
+    }
+
+    fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let _prepared = staged_action(&root, &added.doc, &added.counter, b"012345", 1, &[]);
+        assert!(gate().unwrap().entry.is_some());
+        assert_eq!(crate::vault_custody_create().status, VaultNativeStatus::Ok);
+        let claim = crate::vault_session_transition(2, if failure == 2 { u64::MAX } else { 0 }, 0);
+        if failure == 3 {
+            assert_eq!(claim.status, VaultNativeStatus::Ok);
+            assert_eq!(
+                crate::vault_session_transition(3, 1, claim.ticket + 1).status,
+                VaultNativeStatus::ViewingStale
+            );
+            assert!(
+                gate().unwrap().entry.is_some(),
+                "A stale executor cannot erase the current executor's owner"
+            );
+            assert_eq!(
+                crate::vault_session_transition(3, 2, claim.ticket).status,
+                VaultNativeStatus::Ok
+            );
+            crate::vault_api::assert_draft_empty_for_test();
+            return;
+        }
+        let status = if failure == 2 {
+            claim.status
+        } else {
+            assert_eq!(claim.status, VaultNativeStatus::Ok);
+            if failure == 0 {
+                crate::viewing_api::owner()
+                    .lock()
+                    .unwrap()
+                    .round
+                    .set_worker_fault_for_test(true);
+            }
+            crate::vault_session_transition(3, if failure == 1 { 120_000 } else { 1 }, claim.ticket)
+                .status
+        };
+        assert_eq!(
+            status,
+            if failure == 1 {
+                VaultNativeStatus::Expired
+            } else {
+                VaultNativeStatus::Internal
+            }
+        );
+        assert!(
+            gate().unwrap().entry.is_none(),
+            "A failed managed Lock must erase prepared Gate authorization"
+        );
+        crate::vault_api::assert_draft_empty_for_test();
+        let state = crate::vault_session_transition(8, 120_001, 0);
+        assert_ne!(
+            state.flags & 1,
+            0,
+            "A failed Lock retains its admission fence"
+        );
+        if failure == 0 {
+            assert!(
+                crate::viewing_api::owner()
+                    .lock()
+                    .unwrap()
+                    .round
+                    .worker_faulted()
+            );
+            assert_ne!(
+                crate::vault_session_transition(12, 120_001, claim.ticket).status,
+                VaultNativeStatus::Ok
+            );
+            let retry = crate::vault_session_transition(2, 120_002, 0);
+            assert_eq!(retry.status, VaultNativeStatus::Ok);
+            assert_eq!(
+                crate::vault_session_transition(3, 120_003, retry.ticket).status,
+                VaultNativeStatus::Internal
+            );
+        }
+    }
+
+    #[test]
+    fn failed_managed_lock_round_preflight_erases_gate_and_draft() {
+        assert_failed_managed_lock_erases_gate_and_draft(0);
+    }
+
+    #[test]
+    fn failed_managed_lock_expiry_erases_gate_and_draft() {
+        assert_failed_managed_lock_erases_gate_and_draft(1);
+    }
+
+    #[test]
+    fn failed_managed_lock_claim_overflow_erases_gate_and_draft() {
+        assert_failed_managed_lock_erases_gate_and_draft(2);
+    }
+
+    #[test]
+    fn failed_managed_lock_stale_step_preserves_the_current_executor() {
+        assert_failed_managed_lock_erases_gate_and_draft(3);
     }
 
     #[test]
