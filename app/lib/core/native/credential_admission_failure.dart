@@ -28,6 +28,7 @@ const credentialAdmissionCodes = {
   'vault_wallet_full',
   'vault_phrase_interrupted',
   'vault_screen_capture_active',
+  'vault_screenshot_taken',
   'vault_recovery_screenshot_exposure',
   'vault_recovery_interrupted',
   'vault_invalid_input',

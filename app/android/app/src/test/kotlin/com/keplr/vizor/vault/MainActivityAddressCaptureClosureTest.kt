@@ -14,6 +14,41 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class MainActivityAddressCaptureClosureTest {
+    @Test fun userAddressCancelRemainsDistinctFromInterruptAndCleanupFailure() {
+        val user = Fixture()
+        user.addresses.cancelAndDrain(user.id, userCancelled = true) {}
+        assertEquals(listOf(true), user.revocations)
+        assertEquals(0, user.protections)
+        user.addresses.interrupt()
+        assertTrue(user.protections > 0)
+        assertEquals(1, user.revocations.size)
+        val fault = Fixture(); fault.nativeCancelStatus = 99
+        fault.addresses.cancelAndDrain(fault.id, userCancelled = true) {}
+        assertTrue(fault.addresses.hasCleanupFault)
+        assertTrue(fault.protections > 0)
+        val interrupted = Fixture(); interrupted.addresses.interrupt()
+        assertEquals(listOf(false), interrupted.revocations)
+        val expired = Fixture(timed = true); expired.scheduler.clock += 1_000
+        expired.addresses.cancelAndDrain(expired.id, userCancelled = true) {}
+        assertEquals(listOf(false), expired.revocations)
+    }
+
+    @Test fun transientPauseStillDiscardsAStandaloneAddressScan() {
+        val f = Fixture()
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        assertTrue(AndroidAutoLock.deviceSafe(f.activity))
+        val idle = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(), f.scheduler,
+            Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session")
+            } as VaultNativeSessions, { f.owner }, {})
+        MainActivity::class.java.getDeclaredField("nativeVault\$delegate").apply { isAccessible = true }.set(f.activity, lazyOf(idle))
+        MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true }.set(f.activity, true)
+        MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(f.activity)
+        f.scheduler.drain()
+        assertEquals(listOf(false), f.revocations)
+    }
+
     private class Reply : MethodChannel.Result {
         var value: Any? = null; var error: String? = null
         var onSuccess: () -> Unit = {}
@@ -21,14 +56,17 @@ class MainActivityAddressCaptureClosureTest {
         override fun error(code: String, message: String?, details: Any?) { error = code }
         override fun notImplemented() = fail("Unexpected method")
     }
-    private class Fixture {
+    private class Fixture(val timed: Boolean = false) {
         val id = "12".repeat(32); val source = "23".repeat(32); val selected = "34".repeat(32)
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val use = owner.acquireUse()
         val record: ScanCaptureRecord
         val scheduler = RoundScheduler()
         val addresses: AndroidVaultAddressScan
         var releases = 0
+        var nativeCancelStatus = 0
+        var protections = 0
+        val revocations = mutableListOf<Boolean>()
         init {
             val registry = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
             check(registry.beginScan(source, CameraPurpose.UNIFIED)); val physical = registry.reserve(3, source)!!
@@ -52,12 +90,13 @@ class MainActivityAddressCaptureClosureTest {
             MainActivity::class.java.getDeclaredField("currentCapture").apply { isAccessible = true }.set(activity, record)
             val vault = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(),
             scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                    arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+                    arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session") } as VaultNativeSessions,
                 { owner }, {})
             addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
                 { error("No new scan") }, { addressClassification() }, { false }, { registry.clearHandle(it)?.invoke() },
-                { 0 }, {}, { 2 })
-            val lease = AndroidQrLifetimeLease(ByteArray(32) { 0x34 }, AndroidQrLifetime.Untimed)
+                { nativeCancelStatus }, { _, userCancelled -> revocations.add(userCancelled) }, { protections++ }, { 2 }, TestPrivateWork())
+            val lease = AndroidQrLifetimeLease(ByteArray(32) { 0x34 }, if (timed) AndroidQrLifetime.Timed(scheduler.now() + 100) else AndroidQrLifetime.Untimed)
             try {
                 addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),
                     UnifiedCaptureStop(source, physical).transfer(physical), 2).getOrThrow()

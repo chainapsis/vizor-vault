@@ -3,28 +3,8 @@ import XCTest
 @testable import Runner
 
 final class PassphraseTests: XCTestCase {
-  func testEdgeBackUsesTheSharedDistanceFlickAndReversalThresholds() {
-    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 63, velocity: 0))
-    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 64, velocity: 0))
-    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 15, velocity: 700))
-    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 16, velocity: 500))
-    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 80, velocity: -101))
-    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 80, velocity: -100))
-    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: -80, velocity: 0))
-  }
-
-  func testConfirmationAvailabilityMatchesBIP39NFKDWithoutTrimmingOrCaseFolding() {
-    XCTAssertFalse(IOSPassphraseConfirmation.matches("", ""))
-    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", ""))
-    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", "different"))
-    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", "Public"))
-    XCTAssertFalse(IOSPassphraseConfirmation.matches(" public ", "public"))
-    XCTAssertTrue(IOSPassphraseConfirmation.matches(" ", " "))
-    XCTAssertTrue(IOSPassphraseConfirmation.matches("Caf\u{00e9}", "Cafe\u{0301}"))
-    XCTAssertTrue(IOSPassphraseConfirmation.matches("\u{fb03}", "ffi"))
-    XCTAssertTrue(IOSPassphraseConfirmation.matches("\u{ff21}", "A"))
-    XCTAssertFalse(IOSPassphraseConfirmation.matches(String(repeating: "x", count: 1025),
-      String(repeating: "x", count: 1025)))
+  private func input(_ value: String) -> IOSPassphraseUTF8? {
+    Array(value.utf8).withUnsafeBufferPointer { IOSPassphraseUTF8($0) }
   }
 
   private func submit(
@@ -40,26 +20,30 @@ final class PassphraseTests: XCTestCase {
 
   func testUTF8AdapterPreservesUnicodeWhitespaceAndEmptyInputExactly() throws {
     for value in ["", "  spaced\n", "秘密", "e\u{301}", "é", "🛡️"] {
-      let buffer = try XCTUnwrap(IOSPassphraseUTF8(value))
+      let buffer = try XCTUnwrap(input(value))
       defer { buffer.close() }
       let encoded = try XCTUnwrap(buffer.withBytes { Data(buffer: $0) })
       XCTAssertEqual(encoded, value.data(using: .utf8))
     }
   }
 
-  func testUTF8AdapterRejectsOversizedInputBeforeEncodingWithoutTruncation() throws {
-    let admitted = String(repeating: "a", count: IOSPassphraseUTF8.maximumUTF16Units)
-    let buffer = try XCTUnwrap(IOSPassphraseUTF8(admitted))
+  func testRawAdapterRejectsOversizedBorrowWithoutTruncation() throws {
+    let admitted = String(repeating: "a", count: 256)
+    let buffer = try XCTUnwrap(input(admitted))
     defer { buffer.close() }
-    XCTAssertEqual(buffer.withBytes { $0.count }, IOSPassphraseUTF8.maximumUTF16Units)
-    XCTAssertNil(IOSPassphraseUTF8(admitted + "a"))
+    XCTAssertEqual(buffer.withBytes { $0.count }, 256)
+    XCTAssertNil(input(admitted + "a"))
   }
 
-  func testStatusRequestRequiresExactIntegerVersionPacket() {
-    XCTAssertTrue(IOSPassphraseRequest.parsesStatus(["version": NSNumber(value: 1)]))
-    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(["version": true]))
-    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(["version": 1, "id": "extra"]))
-    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(nil))
+  func testContextReplyMetadataRequiresIntegerVersion() throws {
+    for (version, copied) in [(NSNumber(value: 1), true), (NSNumber(value: true), false),
+                              (NSNumber(value: 1.5), false)] {
+      let bytes = try XCTUnwrap(IOSSessionSnapshot.metadata(method: "fixture", arguments: nil,
+        reply: ["version": version]))
+      let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+      let reply = try XCTUnwrap(fields["reply"] as? [String: Any])
+      XCTAssertEqual(reply["version"] != nil, copied)
+    }
   }
 
   func testContextOwnerKeepsOneTokenAcrossMismatchAndPreparedCommit() throws {
@@ -70,8 +54,8 @@ final class PassphraseTests: XCTestCase {
       id: "owner", token: &token,
       cancel: { _ in cancelled += 1; return 0 })
     XCTAssertTrue(withUnsafeBytes(of: token.bytes) { $0.allSatisfy { $0 == 0 } })
-    let first = try XCTUnwrap(IOSPassphraseUTF8("e\u{301}"))
-    let second = try XCTUnwrap(IOSPassphraseUTF8("é"))
+    let first = try XCTUnwrap(input("e\u{301}"))
+    let second = try XCTUnwrap(input("é"))
     XCTAssertEqual(submit(owner, first, second) { _, left, right in
       submitted = [Data(buffer: left), Data(buffer: right)]; return 16
     }, 16)
@@ -92,7 +76,7 @@ final class PassphraseTests: XCTestCase {
     let owner = IOSPassphraseContextOwner(
       id: "owner", token: &token,
       cancel: { _ in cancelled += 1; return 0 })
-    let value = try XCTUnwrap(IOSPassphraseUTF8("same"))
+    let value = try XCTUnwrap(input("same"))
     XCTAssertEqual(submit(owner, value, value) { _, _, _ in 0 }, 0)
     XCTAssertEqual(owner.prepare { _ in 0 }, 0)
     XCTAssertFalse(owner.commit { _ in 5 })

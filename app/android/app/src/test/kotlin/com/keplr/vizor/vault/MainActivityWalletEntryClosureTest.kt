@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35])
 class MainActivityWalletEntryClosureTest {
     private class Fixture {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
         private val kindType = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }

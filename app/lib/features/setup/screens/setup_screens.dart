@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../connectivity/native/connection_state_client.dart';
 import '../../connectivity/presentation/device_check_projection.dart';
-import '../../connectivity/widgets/device_check_groups.dart';
+import '../widgets/setup_device_check_groups.dart';
 import '../native/recovery_client.dart';
 import '../native/screen_lock_advice_client.dart';
 import '../../../app/app_controller.dart';
@@ -21,6 +21,7 @@ import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
@@ -70,6 +71,7 @@ class _Preparation extends StatefulWidget {
 class _PreparationState extends State<_Preparation>
     with WidgetsBindingObserver {
   ScreenLockAdvice _lock = ScreenLockAdvice.unknown;
+  bool _lockResolved = false;
   int _epoch = 0;
   int _resolved = 0;
   Timer? _checkTimer;
@@ -89,6 +91,8 @@ class _PreparationState extends State<_Preparation>
       ScreenLockAdvice.notSet => ConnectionSetting.off,
       ScreenLockAdvice.unknown => ConnectionSetting.unknown,
     },
+    phonePasscodePending: !_lockResolved,
+    observationPending: !(widget.connections?.hasObservation ?? true),
     setup: true,
   );
 
@@ -153,6 +157,17 @@ class _PreparationState extends State<_Preparation>
   }
 
   bool get _done => _resolved >= 3 && !controller.signer.busy;
+
+  void _openSettings(ConnectionSettingsTarget target) {
+    final connections = widget.connections;
+    if (connections == null || controller.busy) return;
+    unawaited(
+      controller.openPreparationSettings(() async {
+        await connections.openSettings(target: target);
+        return connections.settingsFailure == null;
+      }),
+    );
+  }
 
   bool get _needsManualConfirmation {
     final checks = _projection;
@@ -233,13 +248,16 @@ class _PreparationState extends State<_Preparation>
     final epoch = ++_epoch;
     ScreenLockAdvice lock;
     try {
-      lock = await widget.screenLockAdvice.read();
+      lock = await widget.screenLockAdvice.read().timeout(
+        const Duration(milliseconds: 1500),
+      );
     } catch (_) {
       lock = ScreenLockAdvice.unknown;
     }
     if (mounted && epoch == _epoch) {
       setState(() {
         _lock = lock;
+        _lockResolved = true;
       });
       _observationsChanged();
     }
@@ -265,7 +283,9 @@ class _PreparationState extends State<_Preparation>
       final data = widget.connections?.observation;
       final radioRisk = data?.homeBlockingCauses.isNotEmpty ?? false;
       final checks = _projection;
-      final confirmed = controller.setupConfirmationsComplete(checks.manual);
+      final confirmed =
+          !checks.pending &&
+          controller.setupConfirmationsComplete(checks.manual);
       final checking = widget.checking;
       final ready = controller.recoveryProfiles.isNotEmpty;
       final pending = controller.signer.busy;
@@ -284,26 +304,14 @@ class _PreparationState extends State<_Preparation>
           onBack: () => unawaited(controller.goBack()),
           handlesSystemBack: false,
           content: [
-            ...DeviceCheckGroups(
+            ...SetupDeviceCheckGroups(
               checks: checks,
-              setup: true,
               preparing: true,
               confirmed: controller.setupConfirmed,
               onToggle: controller.busy
                   ? null
                   : controller.toggleSetupConfirmation,
-              onOpenConnectionSettings:
-                  !ios && widget.connections != null && !controller.busy
-                  ? () => unawaited(
-                      controller.openPreparationSettings(() async {
-                        final connections = widget.connections!;
-                        await connections.openSettings(
-                          target: ConnectionSettingsTarget.connections,
-                        );
-                        return connections.settingsFailure == null;
-                      }),
-                    )
-                  : null,
+              onOpenSettings: ios || controller.busy ? null : _openSettings,
             ).sections,
             if (!ios) ...[
               const SizedBox(height: 24),
@@ -363,8 +371,8 @@ class _PreparationState extends State<_Preparation>
                           color: context.colors.surfaceSunken,
                           shape: BoxShape.circle,
                         ),
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.4,
+                        child: Icon(
+                          VaultIcons.timer,
                           color: context.colors.inkSecondary,
                         ),
                       )
@@ -403,15 +411,16 @@ class _PreparationState extends State<_Preparation>
               ),
             const SizedBox(height: 24),
           ],
-          ...DeviceCheckGroups(
+          ...SetupDeviceCheckGroups(
             checks: checks,
-            setup: true,
+            preparing: false,
             confirmed: controller.setupConfirmed,
             onToggle: controller.busy
                 ? null
                 : controller.toggleSetupConfirmation,
             pending: pending,
             resolved: _resolved,
+            onOpenSettings: ios || controller.busy ? null : _openSettings,
           ).sections,
           AnimatedSize(
             duration: VaultMotion.base,
@@ -441,14 +450,22 @@ class _PreparationState extends State<_Preparation>
               identifier: VaultSemanticIds.actionRetry,
               onPressed: controller.busy ? null : _rerun,
             ),
-          VaultButton(
-            label: recheck ? 'Continue anyway' : 'Continue',
-            kind: recheck ? VaultButtonKind.plain : VaultButtonKind.primary,
-            identifier: controller.setupMode == RecoveryMode.restore
-                ? VaultSemanticIds.setupRestore
-                : VaultSemanticIds.setupCreate,
-            onPressed: !done || !confirmed ? null : launch,
-          ),
+          if (recheck)
+            VaultTextAction(
+              label: 'Continue anyway',
+              identifier: controller.setupMode == RecoveryMode.restore
+                  ? VaultSemanticIds.setupRestore
+                  : VaultSemanticIds.setupCreate,
+              onPressed: !done || !confirmed ? null : launch,
+            )
+          else
+            VaultButton(
+              label: 'Continue',
+              identifier: controller.setupMode == RecoveryMode.restore
+                  ? VaultSemanticIds.setupRestore
+                  : VaultSemanticIds.setupCreate,
+              onPressed: !done || !confirmed ? null : launch,
+            ),
         ],
       );
     },
@@ -476,16 +493,17 @@ class _PreparationState extends State<_Preparation>
             ),
           const SizedBox(height: 24),
         ],
-        ...DeviceCheckGroups(
+        ...SetupDeviceCheckGroups(
           checks: checks,
-          setup: true,
+          preparing: true,
           confirmed: controller.setupConfirmed,
           onToggle: controller.busy ? null : controller.toggleSetupConfirmation,
+          onOpenSettings: ios || controller.busy ? null : _openSettings,
         ).sections,
       ],
     ),
     actions: [
-      ResultAction(
+      VaultTextAction(
         label: 'Check again',
         identifier: VaultSemanticIds.actionRetry,
         onPressed: controller.busy ? null : _rerun,

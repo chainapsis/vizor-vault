@@ -45,9 +45,11 @@ final class CredentialContext {
     this.signing,
     this.accept,
     this.resultPresentation,
+    this.hiddenVault = false,
   });
   final CredentialFlow flow;
   final CredentialVaultLabel? vault;
+  final bool hiddenVault;
   final CredentialSigningHeader? signing;
   final bool Function(CredentialResult)? accept;
 
@@ -79,11 +81,12 @@ final class CredentialFormState {
   bool get combinedPassword =>
       method == CredentialMethod.password && purpose == CredentialPurpose.set;
   Set<CredentialAction> get actions => {
-    isSetup ||
-            (flow == CredentialFlow.change &&
-                purpose == CredentialPurpose.confirm)
-        ? CredentialAction.back
-        : CredentialAction.cancel,
+    if (flow != CredentialFlow.unlock)
+      isSetup ||
+              (flow == CredentialFlow.change &&
+                  purpose == CredentialPurpose.confirm)
+          ? CredentialAction.back
+          : CredentialAction.cancel,
     if (flow == CredentialFlow.unlock)
       method == CredentialMethod.pin
           ? CredentialAction.switchToPassword

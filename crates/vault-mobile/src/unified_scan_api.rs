@@ -318,10 +318,7 @@ mod tests {
     fn transfer_preserves_exact_lifetime_and_retires_expired_or_stale_neutral() {
         let _guard = crate::global_c_abi_test_guard();
         let _payload = install_viewing();
-        assert_eq!(
-            crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-            VaultNativeStatus::Ok
-        );
+        qr_lifetime::finite_captures_for_test(true);
         let neutral = vault_unified_scan_begin();
         assert_eq!(neutral.status, VaultNativeStatus::Ok);
         let captured = {

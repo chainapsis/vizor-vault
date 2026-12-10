@@ -43,7 +43,6 @@ fi
 if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-verify-java-prerequisite.py
   python3 -I -B scripts/generate-vault-icons.py --check
-  python3 -I -B scripts/generate-setup-progress.py --check
   python3 scripts/test-check-clean-source.py
   python3 scripts/test-crate-boundaries.py
   python3 scripts/test-verify-ios-native-vault.py
@@ -62,7 +61,6 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-verify-ios-intake-budgets.py
   python3 scripts/test-verify-android-byte-boundaries.py
   python3 scripts/test-verify-ios-byte-boundaries.py
-  python3 scripts/test_generate_wallet_start_table.py
   cargo fmt --all -- --check
   cargo test --locked -p vault-mobile
   cargo test --locked -p vault-core

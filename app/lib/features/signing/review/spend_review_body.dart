@@ -9,7 +9,7 @@ import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import 'review_details_components.dart';
-import 'review_route.dart';
+import 'review_layout.dart';
 import 'spend_review_details.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -46,9 +46,8 @@ class SigningRoundReviewBody extends StatelessWidget {
       );
     }
     if (review.members.length == 1) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      return SigningReviewLayout(
+        keyRows: [
           SpendReviewBody(
             review: review.members.single.review.review,
             accountName: accountName,
@@ -56,7 +55,6 @@ class SigningRoundReviewBody extends StatelessWidget {
             isPassphraseWallet: isPassphraseWallet,
             showSigningAccount: showSigningAccount,
             detailsSemanticsIdentifier: detailsSemanticsIdentifier,
-            changeIndexUnusualOverride: review.changeIndexUnusual,
           ),
           if (review.intermediates.isNotEmpty)
             _RoundDependencies(review: review),
@@ -109,14 +107,12 @@ class SigningRoundReviewBody extends StatelessWidget {
                 ),
               ),
             if (member.changeIndexUnusual)
-              SpendRetainedSummary(outputs: outputs, changeIndexUnusual: true),
+              SpendRetainedSummary(outputs: outputs),
             SpendReviewDetails(
               review: spend,
               outputs: outputs,
               outputIndexOffset: outputOffset,
               isPassphraseWallet: isPassphraseWallet,
-              showFeeWarning: false,
-              changeIndexUnusualOverride: member.changeIndexUnusual,
             ),
           ],
         ),
@@ -125,9 +121,8 @@ class SigningRoundReviewBody extends StatelessWidget {
     }
     // Native aggregate totals already remove dependent intermediate funding.
     // Never sum member inputs or retained intermediate outputs here.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return SigningReviewLayout(
+      keyRows: [
         if (showSigningAccount)
           ..._signingFacts(accountLabel, review.network, isPassphraseWallet),
         if (review.externalOutgoingZat > 0)
@@ -137,7 +132,6 @@ class SigningRoundReviewBody extends StatelessWidget {
             key: const ValueKey('review-action-amount'),
           ),
         _sheetAmount(ScreenCopy.networkFee, review.feeZat),
-        if (review.feeAboveStandard) const NetworkFeeWarning(),
         _sheetAmount(
           ScreenCopy.intentTotal,
           review.totalLeavingZat,
@@ -195,9 +189,8 @@ class _VotingRoundReviewBody extends StatelessWidget {
   final bool isPassphraseWallet, showSigningAccount;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
+  Widget build(BuildContext context) => SigningReviewLayout(
+    keyRows: [
       if (showSigningAccount)
         ..._signingFacts(
           accountLabel,
@@ -257,7 +250,6 @@ class SpendReviewBody extends StatelessWidget {
     this.showSigningAccount = true,
     this.actionOverride,
     this.detailsSemanticsIdentifier,
-    this.changeIndexUnusualOverride,
   });
 
   final SpendReview review;
@@ -268,7 +260,6 @@ class SpendReviewBody extends StatelessWidget {
   final bool showResult, showFee, showDebit, showSigningAccount;
   final String? actionOverride;
   final String? detailsSemanticsIdentifier;
-  final bool? changeIndexUnusualOverride;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -294,8 +285,6 @@ class SpendReviewBody extends StatelessWidget {
           showSigningAccount: showSigningAccount,
           showFee: showFee,
           showDebit: showDebit,
-          changeIndexUnusual:
-              changeIndexUnusualOverride ?? review.changeIndexUnusual,
         ),
         SpendReviewDetails(
           review: review,
@@ -305,9 +294,6 @@ class SpendReviewBody extends StatelessWidget {
             walletName: walletName,
           ),
           isPassphraseWallet: isPassphraseWallet,
-          showFeeWarning: !showFee,
-          changeIndexUnusualOverride: changeIndexUnusualOverride,
-          showChangeIndexWarning: false,
         ),
       ],
     ),

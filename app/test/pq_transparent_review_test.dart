@@ -424,7 +424,6 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('review-action-amount'))).top,
       ),
     );
-    expect(find.text(ScreenCopy.pqTransparentSigningSetting), findsOneWidget);
     expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
   });
 

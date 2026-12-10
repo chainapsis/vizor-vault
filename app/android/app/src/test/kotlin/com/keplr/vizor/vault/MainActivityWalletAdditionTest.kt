@@ -46,8 +46,9 @@ private class ClaimedRecoveryFailureActivity : MainActivity() {
     override fun recoveryCustodyBusy(): Boolean = false
     override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner) =
         AndroidVaultInventory(VaultInventoryState.LOCKED)
-    override fun claimNativeWalletAdditionRecovery() {
+    override fun claimNativeWalletAdditionRecovery(): ByteArray {
         claims++
+        return ByteArray(8)
     }
     override fun resetNativeOwner(): Boolean = true
     override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
@@ -134,6 +135,34 @@ class MainActivityWalletAdditionTest {
     }
 
     @Test
+    fun publicAdditionPaintPreservesRequiredCoversAndLifecycleProtection() {
+        for (covered in listOf(false, true)) {
+            val controller = testMainActivityController(WalletAdditionActivity::class.java)
+            val activity = controller.get()
+            activity.setContentView(FrameLayout(activity))
+            MainActivity::class.java.getDeclaredField("isForeground").apply {
+                isAccessible = true
+                setBoolean(activity, true)
+            }
+            controller.visible()
+            val privacy = field<Lazy<AppPrivacyCover>>(activity, "appPrivacyCover\$delegate")!!.value
+            val events = mutableListOf<AppPrivacyTuple>()
+            val engine = Any()
+            privacy.bind(engine, events::add)
+            if (!covered) assertEquals("released", privacy.ready(engine, events.last()).fields()["status"])
+            val reply = Reply()
+            activity.handleBeginWalletAddition(mapOf("version" to 1, "publicFramePainted" to true), reply)
+            await(reply)
+            assertEquals(mapOf("version" to 1, "status" to "locked"), reply.value)
+            assertEquals(1, activity.transferCalls)
+            assertEquals(covered, privacy.held)
+            privacy.protectForOsTransition()
+            assertTrue(privacy.held)
+            shutdown(activity)
+        }
+    }
+
+    @Test
     fun claimedRecoveryFailureRevokesBeforeOwnerReleaseAndTerminalDelivery() {
         val activity = activity<ClaimedRecoveryFailureActivity>()
         val delivered = CountDownLatch(1)
@@ -157,7 +186,7 @@ class MainActivityWalletAdditionTest {
     }
 
     private inline fun <reified T : MainActivity> activity(): T =
-        Robolectric.buildActivity(T::class.java).get().also { activity ->
+        testMainActivityController(T::class.java).get().also { activity ->
             activity.setContentView(FrameLayout(activity))
             MainActivity::class.java.getDeclaredField("isForeground").apply {
                 isAccessible = true

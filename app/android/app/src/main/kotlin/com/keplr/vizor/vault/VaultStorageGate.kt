@@ -127,3 +127,23 @@ internal class AndroidVaultStorageGate {
         val process = AndroidVaultStorageGate()
     }
 }
+
+/// Rust keeps the process registry of admitted private work and its sticky
+/// cleanup-fault latch. Owners report into it and read the fault back.
+internal interface PrivateWork {
+    /// A nonzero ticket, or null while a fault is latched or the registry is full.
+    fun begin(): Long?
+    fun end(ticket: Long)
+    fun fault()
+    val faulted: Boolean
+}
+
+/// A bridge failure reads as faulted; the same library serves every call.
+internal class RustPrivateWork(private val kind: Int) : PrivateWork {
+    override fun begin() = runCatching { NativeBridge.workBegin(kind) }.getOrDefault(0L).takeIf { it != 0L }
+    override fun end(ticket: Long) { runCatching { NativeBridge.workEnd(ticket) } }
+    override fun fault() { runCatching { NativeBridge.workFault(kind) } }
+    override val faulted get() = runCatching { NativeBridge.workFaults() != 0 }.getOrDefault(true)
+
+    companion object { const val ADDRESS_SCAN = 1 }
+}

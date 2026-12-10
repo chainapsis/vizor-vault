@@ -5,13 +5,18 @@ class SceneDelegate: FlutterSceneDelegate {
   private var captureObserver: AccountCaptureObserver?
   private var displayClosedObserver: NSObjectProtocol?
   private var displayRevokedObserver: NSObjectProtocol?
+  private lazy var screenshotShield = IOSScreenshotShield(windowProvider: { [weak self] in self?.window })
 
   #if DEBUG
   var testNativeBridge: NativeBridge?
+  /// Overrides the live shield check so screenshot tests do not depend on
+  /// whether the simulator host window happened to accept the graft.
+  var testScreenshotShieldConfirmed: (() -> Bool)?
   @discardableResult func testInstallCaptureObserver() -> Bool {
     installCaptureObserver()
     return captureObserver != nil
   }
+  func testScreenshotTaken() { screenshotTaken() }
   #endif
 
   private var nativeBridge: NativeBridge {
@@ -30,6 +35,13 @@ class SceneDelegate: FlutterSceneDelegate {
                       options connectionOptions: UIScene.ConnectionOptions) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     window?.backgroundColor = IOSRecoveryStyle.ground
+    // App-wide from launch, like Android FLAG_SECURE. Until the window is
+    // hosted this reports pending and activation retries it. The simulator
+    // E2E build never attaches it: the signing UI gate reads response QRs
+    // from screenshots, and screenshots then take the unconfirmed route.
+    #if !(DEBUG && VAULT_APP_E2E && targetEnvironment(simulator))
+    screenshotShield.setEnabled(true)
+    #endif
   }
 
   override func sceneWillResignActive(_ scene: UIScene) {
@@ -46,6 +58,9 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
+    #if !(DEBUG && VAULT_APP_E2E && targetEnvironment(simulator))
+    screenshotShield.reassert()
+    #endif
     installCaptureObserver()
     nativeBridge.didBecomeActive()
     if captureObserver?.isSafe != true, nativeBridge.hasPrivatePresentation {
@@ -60,20 +75,8 @@ class SceneDelegate: FlutterSceneDelegate {
       let observer = AccountCaptureObserver(frame: .zero)
       observer.isUserInteractionEnabled = false
       observer.accessibilityElementsHidden = true
-      observer.onUnsafe = { [weak self] in
-        guard let self, self.nativeBridge.hasPrivatePresentation else { return }
-        if self.nativeBridge.hasDeliveredWordDisplay {
-          self.nativeBridge.wordDisplayWillCover(reason: "exposure")
-          self.installPrivacyCover()
-          self.nativeBridge.wordDisplayDidCover()
-          return
-        }
-        // The phrase observer knows whether words were visible. Do not replace
-        // its screenshot exposure result with a generic cancellation first.
-        guard !self.nativeBridge.hasPhrasePresentation else { return }
-        self.installPrivacyCover()
-        self.nativeBridge.revokePrivatePresentation()
-      }
+      observer.onUnsafe = { [weak self] in self?.screenshotTaken() }
+      nativeBridge.screenshotShieldConfirmed = { [weak self] in self?.screenshotShieldConfirmed == true }
       observer.onCaptureChange = { [weak self, weak observer] in
         guard let self, let observer else { return }
         if !observer.isSafe, self.nativeBridge.hasPrivatePresentation {
@@ -96,8 +99,48 @@ class SceneDelegate: FlutterSceneDelegate {
     }
   }
 
+  private var screenshotShieldConfirmed: Bool {
+    #if DEBUG
+    if let testScreenshotShieldConfirmed { return testScreenshotShieldConfirmed() }
+    #endif
+    return screenshotShield.isConfirmedAttached(to: window)
+  }
+
+  /// Screenshot notifications arrive after capture. A confirmed shield keeps
+  /// every flow and informs; an unconfirmed shield keeps the existing
+  /// termination. Recording/mirroring is handled separately.
+  private func screenshotTaken() {
+    let bridge = nativeBridge
+    switch IOSScreenshotRoute.decide(shieldConfirmed: screenshotShieldConfirmed,
+                                     privatePresentation: bridge.hasPrivatePresentation) {
+    case .ignore: return
+    case .inform: bridge.screenshotBlocked()
+    case .terminate: terminateForScreenshot()
+    }
+  }
+
+  private func terminateForScreenshot() {
+    if nativeBridge.hasRecoveryInput {
+      installPrivacyCover()
+      nativeBridge.recoveryInputScreenshotTaken()
+      return
+    }
+    if nativeBridge.hasDeliveredWordDisplay {
+      nativeBridge.wordDisplayWillCover(reason: "exposure")
+      installPrivacyCover()
+      nativeBridge.wordDisplayDidCover()
+      return
+    }
+    // The phrase observer knows whether words were visible. Do not replace
+    // its screenshot exposure result with a generic cancellation first.
+    guard !nativeBridge.hasPhrasePresentation else { return }
+    installPrivacyCover()
+    nativeBridge.revokePrivatePresentation(cause: .screenshot)
+  }
+
   private func removePrivacyCoverIfSafe() {
-    guard let window else { return }
+    nativeBridge.retryPrivacyCoverIfSafe()
+    guard let window, !nativeBridge.requiresPrivacyCover else { return }
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
       captureSafe: captureObserver?.isSafe == true,
       cleanupRequiresCover: nativeBridge.requiresPrivacyCover)

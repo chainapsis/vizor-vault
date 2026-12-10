@@ -11,7 +11,10 @@ import 'support/vault_icon_finders.dart';
 
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_text_action.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
@@ -43,13 +46,13 @@ import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/scanning/widgets/scan_permission_page.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/connection_state_fake.dart';
+import 'support/setup_check_expectations.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -105,6 +108,13 @@ class ProductNative implements CapabilityClient {
 
 VaultController _controller(ProductNative native) => VaultController(native);
 
+Future<void> _openHomeConnectionAdvice(WidgetTester tester) async {
+  final warning = vaultControl(VaultSemanticIds.homeConnectionWarning);
+  await tester.ensureVisible(warning);
+  await tester.tap(warning);
+  await tester.pumpAndSettle();
+}
+
 Future<void> _reachPreparation(
   WidgetTester tester, {
   bool restoring = false,
@@ -146,6 +156,8 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
           .hasAction(SemanticsAction.tap),
       isFalse,
     );
+    // Optional native lock advice can fall back to a personal confirmation.
+    await tester.pump(const Duration(milliseconds: 1500));
     await confirmPreparationChecks(tester);
     expect(action.hitTestable(), findsOneWidget);
     expect(
@@ -162,7 +174,6 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
       (widget) => widget is SetupPreparationScreen && widget.checking,
     );
     expect(readiness, findsOneWidget);
-    expect(find.text('Did you set your phone offline?'), findsNothing);
     final presentation = tester.widget<SetupPreparationScreen>(readiness);
     if (!presentation.controller.signer.busy) {
       // A public row resolves every 420ms after the actual probe. Settlement
@@ -171,7 +182,12 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
         await tester.pump(const Duration(milliseconds: 420));
       }
       await tester.pumpAndSettle();
-      expect(find.text('You confirm'), findsOneWidget);
+      expect(
+        find.text('You confirmed'),
+        presentation.controller.recoveryProfiles.isEmpty
+            ? findsNothing
+            : findsOneWidget,
+      );
     }
   } finally {
     handle.dispose();
@@ -229,9 +245,125 @@ void main() {
   }
 
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  setUp(
-    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
-  );
+  setUp(() {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    // These shell scenarios use unknown public lock advice. Resolve that OS
+    // query explicitly instead of relying on a spinner to advance its timeout.
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformCapabilityClient.channel,
+      (call) async {
+        if (call.method == 'readScreenLockAdvice') {
+          return {'version': 1, 'state': 'unknown'};
+        }
+        throw MissingPluginException();
+      },
+    );
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformCapabilityClient.channel,
+        null,
+      ),
+    );
+  });
+  for (final viewport in captureViewports.where((v) => v.name == '390-light')) {
+    testWidgets('screenshot shield notice keeps setup ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final boundary = GlobalKey();
+      final controller = _controller(ProductNative());
+      addTearDown(controller.dispose);
+      final screenshots = StreamController<void>.broadcast(sync: true);
+      addTearDown(screenshots.close);
+
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: VaultApp(
+            credentialClient: appCredentialClient(),
+            connectionStateService: ConnectionFake(),
+            passphraseService: PassphraseFake(),
+            controller: controller,
+            vaultService: MemoryVaultService(),
+            screenshotBlockedEvents: screenshots.stream,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
+        240,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+      await continueSetupLockThroughUi(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Two phones,\none wallet'), findsOneWidget);
+
+      screenshots.add(null);
+      await tester.pumpAndSettle();
+      screenshots.add(null);
+      await tester.pumpAndSettle();
+      final sheet = find.byKey(const ValueKey('screenshot-blocked-sheet'));
+      expect(sheet, findsOneWidget, reason: 'Repeated events show one sheet');
+      expect(find.text(ShellCopy.screenshotBlockedTitle), findsOneWidget);
+      expect(find.text(ShellCopy.screenshotBlockedBody), findsOneWidget);
+      expect(
+        tester.widget<VaultResult>(find.byType(VaultResult)).variant,
+        VaultResultVariant.notice,
+      );
+      expect(
+        tester
+            .widget<VaultSheetContents>(find.byType(VaultSheetContents))
+            .showTitle,
+        isFalse,
+      );
+      expect(find.text(ShellCopy.notice), findsNothing);
+      final mark = find.byType(ResultBadge);
+      expect(tester.widget<ResultBadge>(mark).icon, VaultIcons.screenshotOff);
+      expect(
+        tester.getCenter(mark).dx,
+        closeTo(
+          tester.getCenter(find.text(ShellCopy.screenshotBlockedTitle)).dx,
+          1,
+        ),
+      );
+      expect(
+        tester.getBottomLeft(mark).dy,
+        lessThan(
+          tester.getTopLeft(find.text(ShellCopy.screenshotBlockedTitle)).dy,
+        ),
+      );
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'screenshot-blocked-notice',
+        viewport: viewport,
+        primaryControls: const ['Close'],
+      );
+      expect(
+        find.textContaining('recording or mirroring', findRichText: true),
+        findsNothing,
+      );
+      expect(
+        find.text('Two phones,\none wallet', skipOffstage: false),
+        findsOneWidget,
+        reason: 'The setup step stays underneath the informational sheet',
+      );
+
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(find.text('Two phones,\none wallet'), findsOneWidget);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Disconnect from all networks'), findsOneWidget);
+
+      screenshots.add(null);
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget, reason: 'A later screenshot informs again');
+    });
+  }
   testWidgets('setup screens hint at more content at narrow large text', (
     tester,
   ) async {
@@ -266,13 +398,8 @@ void main() {
     expect(find.text('Two phones,\none wallet'), findsOneWidget);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(find.text('Turn on Airplane Mode'), findsOneWidget);
-    expect(
-      find.textContaining('Set a screen lock and keep this phone offline'),
-      findsNothing,
-    );
+    expect(find.text('Disconnect from all networks'), findsOneWidget);
     expect(find.byType(ShaderMask), findsWidgets);
-    expect(find.byType(CheckboxListTile), findsNothing);
     for (final task in ['Update the system', 'Have pen and paper']) {
       await tester.ensureVisible(find.text(task));
       await tester.pumpAndSettle();
@@ -361,6 +488,8 @@ void main() {
     );
     final controller = _controller(native);
     addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1500));
       controller.dispose();
     });
     await tester.pumpWidget(
@@ -423,11 +552,15 @@ void main() {
         find.byKey(const ValueKey('protection-heading-mark')),
         findsNothing,
       );
-      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Other options'), findsNothing);
       expect(find.text('Check again'), findsNothing);
       expect(tester.takeException(), isNull);
       pending.complete(native.observation);
+      await tester.pump();
+      for (var row = 0; row < 3; row++) {
+        await tester.pump(const Duration(milliseconds: 420));
+      }
       await tester.pumpAndSettle();
       expect(find.text('This phone is ready for Vizor Vault'), findsOneWidget);
       expect(native.probeCalls, 1);
@@ -527,9 +660,10 @@ void main() {
           VaultApp(
             credentialClient: appCredentialClient(),
             connectionStateService: ConnectionFake(),
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             controller: signer,
             vaultService: vault,
+
             recoveryService: recovery,
           ),
         );
@@ -613,9 +747,10 @@ void main() {
             VaultApp(
               credentialClient: appCredentialClient(),
               connectionStateService: ConnectionFake(),
-              passphraseService: PassphraseFake(),
+              passphraseService: PassphraseFake(sessions: vault.sessions),
               controller: signer,
               vaultService: vault,
+
               recoveryService: recovery,
             ),
           );
@@ -653,8 +788,6 @@ void main() {
           vault.onEntry = null;
           await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
           await tester.pumpAndSettle();
-          expect(find.text('Your Vault is Ready'), findsNothing);
-          expect(find.text('Name your vault'), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.screenAccountExport),
             findsNothing,
@@ -695,9 +828,10 @@ void main() {
           VaultApp(
             credentialClient: appCredentialClient(),
             connectionStateService: ConnectionFake(),
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             controller: signer,
             vaultService: vault,
+
             recoveryService: recovery,
           ),
         );
@@ -707,8 +841,6 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
         await continueSetupLockThroughUi(tester);
         await tester.pumpAndSettle();
-        expect(find.text('Your Vault is Ready'), findsNothing);
-        expect(find.text('Name your vault'), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.screenAccountExport),
           findsNothing,
@@ -771,7 +903,6 @@ void main() {
         expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Testnet'), findsNothing);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
-        expect(find.text('Create Wallet'), findsNothing);
         expect(find.text('Create wallet'), findsNothing);
       },
     );
@@ -791,7 +922,7 @@ void main() {
       VaultApp(
         credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         key: const ValueKey('locked'),
         controller: signer,
         vaultService: vault,
@@ -823,7 +954,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsOneWidget);
     expect(find.text('Vault'), findsOneWidget);
-    expect(find.text('Name and picture'), findsOneWidget);
+    // The shell fixture does not supply an avatar read.
+    expect(find.text(ShellCopy.imageUnavailableTapToRetry), findsOneWidget);
     expect(find.text('Secret passphrase'), findsNothing);
     expect(find.text('Connection'), findsNothing);
     expect(find.text('Privacy'), findsNothing);
@@ -837,7 +969,7 @@ void main() {
       VaultApp(
         credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         key: const ValueKey('inconsistent'),
         controller: signer,
         vaultService: vault,
@@ -855,7 +987,7 @@ void main() {
       VaultApp(
         credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         key: const ValueKey('missing'),
         controller: signer,
         vaultService: vault,
@@ -884,7 +1016,7 @@ void main() {
       );
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(() {
@@ -918,9 +1050,8 @@ void main() {
       expect(busyHome.onSettings, isNull);
       expect(busyHome.onConnect, isNull);
       expect(busyHome.onAddress, isNull);
-      expect(find.text(ShellCopy.loading), findsOneWidget);
+      expect(find.text('Preparing scanner…'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-scan-busy')), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsNothing);
       for (final id in [
         VaultSemanticIds.homeConnectWallet,
@@ -940,7 +1071,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.state(homeFinder), same(originalHome));
       expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
-      expect(find.text(ShellCopy.loading), findsNothing);
+      expect(find.text('Preparing scanner…'), findsNothing);
       app
         ..recoveryMessage = AppMessage.phraseInterrupted
         ..notifyListeners();
@@ -956,7 +1087,6 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(ShellCopy.notice), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(app.pendingHomeAttention, isNotNull);
       await tester.tap(
         vaultControl(VaultSemanticIds.actionClose).hitTestable(),
@@ -985,7 +1115,7 @@ void main() {
       VaultApp(
         credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         controller: signer,
         vaultService: vault,
       ),
@@ -1027,8 +1157,9 @@ void main() {
     );
     final app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       unifiedScanService: unified,
       unifiedCameraService: camera,
       waitForHiddenFrame: () async {},
@@ -1162,7 +1293,7 @@ void main() {
             child: VaultApp(
               credentialClient: appCredentialClient(),
               connectionStateService: ConnectionFake(),
-              passphraseService: PassphraseFake(),
+              passphraseService: PassphraseFake(sessions: vault.sessions),
               controller: signer,
               vaultService: vault,
             ),
@@ -1231,7 +1362,7 @@ void main() {
         VaultApp(
           credentialClient: appCredentialClient(),
           connectionStateService: ConnectionFake(),
-          passphraseService: PassphraseFake(),
+          passphraseService: PassphraseFake(sessions: vault.sessions),
           controller: signer,
           vaultService: vault,
         ),
@@ -1466,9 +1597,9 @@ void main() {
 
     for (final brightness in Brightness.values) {
       for (final compact in [false, true]) {
-        for (final origin in VaultSetupOrigin.values) {
+        for (final origin in const ['created', 'restored']) {
           testWidgets(
-            'draft Home replaces the introductory card and ring: ${brightness.name} $compact ${origin.name}',
+            'draft Home replaces the introductory card and ring: ${brightness.name} $compact $origin',
             (tester) async {
               tester.platformDispatcher.accessibilityFeaturesTestValue =
                   const FakeAccessibilityFeatures(disableAnimations: true);
@@ -1488,19 +1619,10 @@ void main() {
                   .widget<ProductShell>(find.byType(ProductShell))
                   .controller;
               final tile = vaultControl(VaultSemanticIds.homeConnectWallet);
-              app
-                ..connectionIntroductionPending = true
-                ..setupMetadata = VaultSetupMetadata(
-                  origin: origin,
-                  month: '2026-10',
-                );
+              app.connectionIntroductionPending = true;
               app.notifyListeners();
               await tester.pump();
               expect(tester.widget<Semantics>(tile).properties.enabled, isTrue);
-              expect(
-                find.byKey(const ValueKey('home-guidance-introduction')),
-                findsNothing,
-              );
               await tester.ensureVisible(tile);
               await tester.pumpAndSettle();
               final plate = tester.widget<AnimatedContainer>(
@@ -1545,10 +1667,6 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const ValueKey('home-guidance-introduction')),
-          findsNothing,
-        );
-        expect(
           find.text('Vault setup completed. Keep your secret passphrase safe.'),
           findsNothing,
         );
@@ -1568,7 +1686,7 @@ void main() {
     );
 
     testWidgets(
-      'additional-wallet Welcome Back clears old guidance through fresh entry',
+      'additional-wallet explanation Back keeps Settings and existing guidance hidden',
       (tester) async {
         await pumpLockedHome(tester);
         final app = tester
@@ -1607,8 +1725,8 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
-        expect(app.section, AppSection.home);
-        expect(app.recoveryMessage, isNull);
+        expect(app.section, AppSection.settings);
+        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
         expect(find.text(guidance), findsNothing);
       },
     );
@@ -1657,10 +1775,6 @@ void main() {
           ..notifyListeners();
         await tester.pumpAndSettle();
 
-        expect(
-          find.byKey(const ValueKey('home-guidance-introduction')),
-          findsNothing,
-        );
         expect(
           find.text(AppCopy.message(AppMessage.phraseInterrupted)),
           findsOneWidget,
@@ -1831,7 +1945,7 @@ void main() {
           tester
               .getSize(find.byKey(const ValueKey('home-lock-artwork')))
               .height,
-          286,
+          160,
         );
         final connect = tester.getRect(
           vaultControl(VaultSemanticIds.homeConnectWallet),
@@ -1924,10 +2038,6 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
-      expect(vaultControl('vault.settings.theme'), findsNothing);
-      expect(find.text('Theme'), findsNothing);
-      expect(find.text('Home image'), findsNothing);
-      expect(vaultControl('vault.settings.home_image'), findsNothing);
       expect(vaultControl(VaultSemanticIds.settingsName), findsOneWidget);
     });
 
@@ -1978,7 +2088,10 @@ void main() {
       );
       expect(profile.hitTestable(), findsOneWidget);
       expect(
-        find.descendant(of: profile, matching: find.text('Name and picture')),
+        find.descendant(
+          of: profile,
+          matching: find.text(ShellCopy.imageUnavailableTapToRetry),
+        ),
         findsOneWidget,
       );
       expect(find.text('Network'), findsNothing);
@@ -1997,7 +2110,6 @@ void main() {
         tester.widget<Semantics>(experimental).properties.label,
         'One-time address signing',
       );
-      expect(find.text('For small amounts only.'), findsOneWidget);
       final remove = vaultControl(VaultSemanticIds.retirementEntry);
       await tester.ensureVisible(remove);
       await tester.pumpAndSettle();
@@ -2018,12 +2130,6 @@ void main() {
           return switch (call.method) {
             'oneTimeAddressVerificationRead' => read.future,
             'pqTransparentSigningRead' => {'version': 1, 'enabled': false},
-            'qrAutoCloseRead' => {
-              'version': 1,
-              'enabled': true,
-              'revision': 1,
-              'retryRequired': false,
-            },
             'appVersion' => {
               'version': 1,
               'name': 'host test',
@@ -2077,13 +2183,6 @@ void main() {
             case 'oneTimeAddressVerificationSet':
               writes++;
               return {'version': 1, 'enabled': true};
-            case 'qrAutoCloseRead':
-              return {
-                'version': 1,
-                'enabled': true,
-                'revision': 1,
-                'retryRequired': false,
-              };
             case 'appVersion':
               return {
                 'version': 1,
@@ -2181,20 +2280,14 @@ void main() {
             controller: signer,
             connectionStateService: service,
             vaultService: vault,
-            passphraseService: PassphraseFake(),
+
+            passphraseService: PassphraseFake(sessions: vault.sessions),
           ),
         ),
       );
       await tester.pumpAndSettle();
       return vault;
     }
-
-    StatusRow checkRow(WidgetTester tester, String label) =>
-        tester.widget<StatusRow>(
-          find.byWidgetPredicate(
-            (widget) => widget is StatusRow && widget.label == label,
-          ),
-        );
 
     void expectCompleteRadioLabels(WidgetTester tester) {
       for (final row in [
@@ -2221,6 +2314,7 @@ void main() {
           'usbDebugging': 'unknown',
         });
         await mount(tester, ConnectionFake()..result = warning);
+        await _openHomeConnectionAdvice(tester);
         final app = tester
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
@@ -2230,8 +2324,8 @@ void main() {
         await tester.ensureVisible(ignore);
         await tester.pumpAndSettle();
         final oldIgnore = tester
-            .widget<VaultButton>(
-              vaultControlAncestor<VaultButton>(
+            .widget<VaultTextAction>(
+              vaultControlAncestor<VaultTextAction>(
                 VaultSemanticIds.homeIgnoreConnectionWarning,
               ),
             )
@@ -2266,7 +2360,7 @@ void main() {
         final service = ConnectionFake()
           ..result = const ConnectionObservation(
             support: ConnectionSupport.observed,
-            airplaneMode: ConnectionSetting.off,
+            airplaneMode: ConnectionSetting.on,
             wifi: ConnectionSetting.on,
             bluetooth: ConnectionSetting.unknown,
             usbDebugging: UsbDebuggingSetting.unknown,
@@ -2274,7 +2368,12 @@ void main() {
         await mount(tester, service, locked: false, scale: 2);
         await _reachPreparation(tester);
         expectCompleteRadioLabels(tester);
-        expect(checkRow(tester, 'Turn off Wi-Fi').value, 'On');
+        expectSetupObservationRows(
+          tester,
+          service.result,
+          preparing: true,
+          phonePasscodeKnown: false,
+        );
         expect(
           vaultControl(VaultSemanticIds.setupConfirmBluetooth),
           findsOneWidget,
@@ -2283,12 +2382,12 @@ void main() {
           vaultControl(VaultSemanticIds.setupConfirmLocation),
           findsOneWidget,
         );
-        final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
+        final settings = vaultControl('vault.connection.setting.wifi');
         await tester.ensureVisible(settings);
         await tester.pumpAndSettle();
         await tester.tap(settings);
         await tester.pumpAndSettle();
-        expect(service.targets, [ConnectionSettingsTarget.connections]);
+        expect(service.targets, [ConnectionSettingsTarget.wifi]);
         await _confirmAndCheck(tester);
         expect(find.text('Continue anyway'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -2321,45 +2420,12 @@ void main() {
               );
               await _reachPreparation(tester);
               expectCompleteRadioLabels(tester);
-              for (final (label, value, id) in [
-                (
-                  'Turn on Airplane Mode',
-                  observation.airplaneMode,
-                  VaultSemanticIds.setupConfirmAirplane,
-                ),
-                (
-                  'Turn off Wi-Fi',
-                  observation.wifi,
-                  VaultSemanticIds.setupConfirmWifi,
-                ),
-                (
-                  'Turn off Bluetooth',
-                  observation.bluetooth,
-                  VaultSemanticIds.setupConfirmBluetooth,
-                ),
-                (
-                  'Turn off Location Services',
-                  observation.locationServices,
-                  VaultSemanticIds.setupConfirmLocation,
-                ),
-              ]) {
-                if (value == ConnectionSetting.unknown) {
-                  expect(vaultControl(id), findsOneWidget);
-                  expect(
-                    find.byWidgetPredicate(
-                      (w) => w is StatusRow && w.label == label,
-                    ),
-                    findsNothing,
-                  );
-                } else {
-                  expect(vaultControl(id), findsNothing);
-                  expect(
-                    checkRow(tester, label).value,
-                    value == ConnectionSetting.on ? 'On' : 'Off',
-                  );
-                }
-              }
-              expect(find.text('Check manually'), findsNothing);
+              expectSetupObservationRows(
+                tester,
+                observation,
+                preparing: true,
+                phonePasscodeKnown: false,
+              );
               expect(
                 find.text('Turn off USB debugging before signing.'),
                 findsNothing,
@@ -2467,7 +2533,6 @@ void main() {
         );
         pending.complete(quietConnections);
         await tester.pumpAndSettle();
-        expect(find.text('Open connection settings'), findsNothing);
         expect(vault.inspections, inspections);
         expect(vault.authenticatedInspections, 1);
         expect(app.requests, same(requests));
@@ -2524,6 +2589,7 @@ void main() {
           }
           final action = home ? 'Scan request' : 'Check this phone';
           if (home) {
+            await _openHomeConnectionAdvice(tester);
             final app = tester
                 .widget<ProductShell>(find.byType(ProductShell))
                 .controller;

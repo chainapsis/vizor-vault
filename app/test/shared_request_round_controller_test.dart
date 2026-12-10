@@ -161,83 +161,134 @@ void main() {
     },
   );
 
-  testWidgets('round screen plays the 32, 64 and 128 frame cycles', (
-    tester,
-  ) async {
-    late final RecordingSharedSpendService service;
-    service = RecordingSharedSpendService(
-      canonicalRound: true,
-      roundReviewBuilder: (id) {
-        final review = service.defaultRoundReview(id);
-        review['projected_response_geometry'] = {
-          ...review['projected_response_geometry'] as Map<String, dynamic>,
-          'fragment_count': 32,
+  for (final coarseCounts in [
+    <int>[64, 128],
+    <int>[128],
+    <int>[],
+  ]) {
+    testWidgets(
+      'round screen completes 32 frames with one help step for $coarseCounts',
+      (tester) async {
+        const primaryCount = 32;
+        final repairSlot = coarseCounts.fold(
+          primaryCount,
+          (slot, count) => slot + count,
+        );
+        late final RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          canonicalRound: true,
+          roundReviewBuilder: (id) {
+            final review = service.defaultRoundReview(id);
+            review['projected_response_geometry'] = {
+              ...review['projected_response_geometry'] as Map<String, dynamic>,
+              'fragment_count': primaryCount,
+            };
+            return review;
+          },
+        )..installChannel();
+        service.transformReply = (method, reply) {
+          final value = Map<Object?, Object?>.from(reply as Map);
+          if (method == 'finishSharedSpend') {
+            value['frameCount'] = primaryCount;
+            value['coarserFrameCounts'] = coarseCounts;
+          }
+          if (method == 'sharedSpendResponseFrame') {
+            final index = value['index'] as int;
+            value['count'] = index < primaryCount || index >= repairSlot
+                ? primaryCount
+                : index < primaryCount + coarseCounts.first
+                ? coarseCounts.first
+                : coarseCounts.last;
+          }
+          return value;
         };
-        return review;
-      },
-    )..installChannel();
-    service.transformReply = (method, reply) {
-      final value = Map<Object?, Object?>.from(reply as Map);
-      if (method == 'finishSharedSpend') {
-        value['frameCount'] = 32;
-        value['coarserFrameCounts'] = [64, 128];
-      }
-      if (method == 'sharedSpendResponseFrame') {
-        final index = value['index'] as int;
-        value['count'] = index < 32
-            ? 32
-            : index < 96
-            ? 64
-            : 128;
-      }
-      return value;
-    };
-    final controller = SharedRequestController(
-      service,
-      waitForHiddenFrame: () async {},
-      camera: _AllowedCamera(),
-    );
-    addTearDown(() async {
-      if (controller.hasOwner) await controller.close(terminal: true);
-      controller.dispose();
-      await service.dispose();
-    });
-    await tester.pumpWidget(_screen(controller));
-    await _reachRoundReviewWidget(tester, controller, service);
-    await controller.approve();
-    await _pumpWidgetFrames(tester);
-    expect(controller.phase, RequestPhase.responded);
-    final player = tester.widget<LazyQrFramePlayer>(
-      find.byType(LazyQrFramePlayer),
-    );
-    expect(player.maximumFrameCount, 128);
-    expect(player.frameInterval, const Duration(milliseconds: 250));
-    expect(player.source.frameCount, 32);
-    expect(service.frameRequests.single.index, 0);
-    final fallback = find.text('Scan not working?');
-    for (final (count, slot) in [(64, 32), (128, 96)]) {
-      await tester.ensureVisible(fallback);
-      await tester.tap(fallback);
-      await _pumpWidgetFrames(tester);
-      expect(
-        tester
-            .widget<LazyQrFramePlayer>(find.byType(LazyQrFramePlayer))
-            .source
-            .frameCount,
-        count,
-      );
-      expect(find.text('Part 1 of $count'), findsOneWidget);
-      expect(service.frameRequests.last.index, slot);
-    }
-    expect(fallback.hitTestable(), findsNothing);
-    expect(service.approvals, hasLength(1));
-    await tester.pumpWidget(const SizedBox.shrink());
-    final closing = controller.close(terminal: true);
-    await _pumpWidgetFrames(tester);
-    await closing;
-  });
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+        );
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await tester.pumpWidget(_screen(controller));
+        await _reachRoundReviewWidget(tester, controller, service);
+        await controller.approve();
+        await _pumpWidgetFrames(tester);
+        expect(controller.phase, RequestPhase.responded);
+        final player = tester.widget<LazyQrFramePlayer>(
+          find.byType(LazyQrFramePlayer),
+        );
+        expect(player.maximumFrameCount, 128);
+        expect(player.frameInterval, const Duration(milliseconds: 250));
+        expect(player.source.frameCount, primaryCount);
+        expect(service.frameRequests.single.index, 0);
+        expect(find.textContaining('Part '), findsNothing);
+        expect(find.byKey(const ValueKey('qr-frame-next')), findsNothing);
 
-  testWidgets('response instruction and plate stay put through all densities', (
+        Future<void> expectFullCycle(int count, int offset) async {
+          final slots = [
+            for (var index = 0; index < count; index++) offset + index,
+            // The first cycle's repair frames come after all of its parts.
+            if (offset == 0)
+              for (var index = 0; index < count; index++) repairSlot + index,
+          ];
+          final start = service.frameRequests.length;
+          for (var tick = 0; tick < slots.length; tick++) {
+            await tester.pump(const Duration(milliseconds: 250));
+            await tester.pump();
+          }
+          expect(
+            service.frameRequests.skip(start).map((request) => request.index),
+            [...slots.skip(1), slots.first],
+          );
+          expect(controller.phase, RequestPhase.responded);
+        }
+
+        await expectFullCycle(primaryCount, 0);
+        final displayId = controller.response!.displayId;
+        final fallback = find.text('Scan not working?');
+        await tester.ensureVisible(fallback);
+        await tester.tap(fallback);
+        await _pumpWidgetFrames(tester);
+        final count = coarseCounts.isNotEmpty
+            ? coarseCounts.first
+            : primaryCount;
+        final slot = coarseCounts.isNotEmpty ? primaryCount : 0;
+        final helpedSource = controller.responseSource!;
+        expect(
+          tester
+              .widget<LazyQrFramePlayer>(find.byType(LazyQrFramePlayer))
+              .source
+              .frameCount,
+          count,
+        );
+        expect(find.text('Part 1 of $count'), findsOneWidget);
+        expect(service.frameRequests.last.index, slot);
+        await expectFullCycle(count, slot);
+        // Help exposes one coarser cycle without truncating the native slot table.
+        controller.advanceResponseQrDensity();
+        expect(controller.responseSource, same(helpedSource));
+        expect(controller.response!.coarserFrameCounts, coarseCounts);
+        expect(controller.response!.displayId, displayId);
+        expect(
+          service.frameRequests.every(
+            (request) => request.displayId == displayId,
+          ),
+          isTrue,
+        );
+        expect(fallback.hitTestable(), findsNothing);
+        expect(service.approvals, hasLength(1));
+        await tester.pumpWidget(const SizedBox.shrink());
+        final closing = controller.close(terminal: true);
+        await _pumpWidgetFrames(tester);
+        await closing;
+      },
+    );
+  }
+
+  testWidgets('response instruction and plate stay put when help opens', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -296,20 +347,21 @@ void main() {
     expect(find.text('Part 1 of 1').hitTestable(), findsNothing);
     final initialInstruction = tester.getRect(instruction);
     final initialPlate = tester.getRect(plate);
-    final heading = find.text(ScreenCopy.scanResponse);
-    expect(find.text(ScreenCopy.stepTwoOfTwo), findsOneWidget);
+    final heading = find.text(ScreenCopy.signed);
+    expect(find.text(ScreenCopy.stepTwoOfTwo), findsNothing);
     final initialHeading = tester.getRect(heading);
     expect(initialHeading.bottom, lessThan(initialPlate.top));
     expect(initialInstruction.top, greaterThan(initialPlate.bottom));
 
-    for (final count in [2, 3]) {
-      await tester.tap(fallback);
-      await _pumpWidgetFrames(tester);
-      expect(find.text('Part 1 of $count'), findsOneWidget);
-      expect(tester.getRect(instruction), initialInstruction);
-      expect(tester.getRect(plate), initialPlate);
-      expect(tester.getRect(heading), initialHeading);
-    }
+    await tester.tap(fallback);
+    await _pumpWidgetFrames(tester);
+    expect(find.text('Part 1 of 2'), findsOneWidget);
+    expect(tester.getRect(instruction), initialInstruction);
+    expect(tester.getRect(plate), initialPlate);
+    expect(tester.getRect(heading), initialHeading);
+    final helpedSource = controller.responseSource!;
+    controller.advanceResponseQrDensity();
+    expect(controller.responseSource, same(helpedSource));
     expect(fallback.hitTestable(), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -377,7 +429,9 @@ void main() {
       await controller.approve();
       await _pumpWidgetFrames(tester);
       expect(controller.phase, RequestPhase.responded);
-      expect(find.text('Request 1 of 3'), findsOneWidget);
+      expect(find.text('Signed 1 of 3'), findsOneWidget);
+      expect(find.text('Request 1 of 3'), findsNothing);
+      expect(find.text(ScreenCopy.signed), findsNothing);
 
       await controller.hideResponse(completedNormally: true);
       await controller.start();
@@ -415,8 +469,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('Shield funds'), findsOneWidget);
-    expect(find.text('Transparent'), findsOneWidget);
-    expect(find.text('Shielded'), findsOneWidget);
+    expect(find.text('Mixed'), findsOneWidget);
+    expect(find.text('Ironwood'), findsOneWidget);
     expect(find.byKey(const ValueKey('review-pool-direction')), findsOneWidget);
     expect(find.text('Review payment'), findsNothing);
     expect(find.text('Review transactions'), findsNothing);

@@ -9,6 +9,8 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/motion/reveal.dart';
+import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
@@ -128,6 +130,24 @@ void main() {
       final display = _display('q');
       native.complete(display);
       await _paint(tester);
+      expect(
+        tester
+            .widget<VaultPageTransition>(find.byType(VaultPageTransition))
+            .animate,
+        isTrue,
+      );
+      final pageFade = find
+          .ancestor(
+            of: find.byType(ReceiveAddressScreen),
+            matching: find.byType(Reveal),
+          )
+          .first;
+      expect(tester.widget<Reveal>(pageFade).enabled, isTrue);
+      await tester.pump(const Duration(milliseconds: 100));
+      final opacity = find
+          .descendant(of: pageFade, matching: find.byType(Opacity))
+          .first;
+      expect(tester.widget<Opacity>(opacity).opacity, inExclusiveRange(0, 1));
       await tester.pumpAndSettle();
       expect(rig.app.waitingForReceiveAddress, isFalse);
       expect(rig.app.accountDisplay, same(display));

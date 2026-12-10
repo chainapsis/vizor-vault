@@ -30,7 +30,7 @@ class CaptureProviderRegistrationTest {
         override fun isDone() = false
     }
     private class Fixture {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner()
         val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
         private val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader,

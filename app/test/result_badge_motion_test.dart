@@ -34,6 +34,8 @@ Future<void> _pump(
   WidgetTester tester, {
   ResultTone tone = ResultTone.ok,
   IconData? icon,
+  Duration? glyphDelay,
+  double size = 72,
   bool reduced = false,
   bool accessibleNavigation = false,
   int rebuild = 0,
@@ -51,7 +53,12 @@ Future<void> _pump(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ResultBadge(tone: tone, icon: icon),
+                ResultBadge(
+                  tone: tone,
+                  icon: icon,
+                  glyphDelay: glyphDelay,
+                  size: size,
+                ),
                 Text('Unrelated rebuild $rebuild'),
                 TextButton(onPressed: () {}, child: const Text('Close')),
               ],
@@ -178,6 +185,65 @@ void _expectGlyph(WidgetTester tester, ResultTone tone, int ms) {
 }
 
 void main() {
+  testWidgets(
+    'bare information mark retains neutral stroke timing and interruption',
+    (tester) async {
+      await _pump(tester, tone: ResultTone.neutral, icon: VaultIcons.infoI);
+      final badge = find.byType(ResultBadge);
+      final clips = find.descendant(of: badge, matching: find.byType(ClipPath));
+      final fades = find.descendant(of: badge, matching: find.byType(Opacity));
+      Path mask() =>
+          tester.widget<ClipPath>(clips).clipper!.getClip(const Size(36, 36));
+      expect(clips, findsOneWidget);
+      expect(fades, findsNothing);
+      expect(mask().getBounds().isEmpty, isTrue);
+      await tester.pump(const Duration(milliseconds: 90));
+      _expectFrame(tester, 90);
+      expect(mask().getBounds().isEmpty, isTrue);
+      await tester.pump(const Duration(milliseconds: 90));
+      _expectFrame(tester, 180);
+      expect(mask().contains(const Offset(18, 8)), isTrue);
+      expect(mask().contains(const Offset(18, 18)), isTrue);
+      await _pump(tester, tone: ResultTone.warn);
+      _expectFrame(tester, 0, reduced: true);
+      expect(find.byIcon(VaultIcons.infoI), findsNothing);
+      await _pump(
+        tester,
+        tone: ResultTone.neutral,
+        icon: VaultIcons.infoI,
+        reduced: true,
+      );
+      expect(clips, findsNothing);
+      _expectFrame(tester, 0, reduced: true);
+      expect(find.byIcon(VaultIcons.infoI), findsOneWidget);
+      expect(_badgeAnimating(tester), isFalse);
+    },
+  );
+
+  testWidgets('neutral notice keeps its prior glyph delay at forty points', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      tone: ResultTone.neutral,
+      icon: VaultIcons.infoI,
+      glyphDelay: VaultMotion.stagger,
+      size: 40,
+    );
+    final badge = find.byType(ResultBadge);
+    expect(tester.getSize(badge), const Size.square(40));
+    final clips = find.descendant(of: badge, matching: find.byType(ClipPath));
+    Path mask() =>
+        tester.widget<ClipPath>(clips).clipper!.getClip(const Size(20, 20));
+    await tester.pump(VaultMotion.stagger);
+    expect(mask().getBounds().isEmpty, isTrue);
+    await tester.pump(VaultMotion.stagger);
+    expect(mask().getBounds().isEmpty, isFalse);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(clips, findsNothing);
+    expect(find.byIcon(VaultIcons.infoI), findsOneWidget);
+  });
+
   for (final tone in ResultTone.values) {
     testWidgets('draw samples retain circle geometry for ${tone.name}', (
       tester,

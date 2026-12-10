@@ -41,10 +41,7 @@ pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
 pub use pq_transparent_policy::vault_pq_transparent_signing_policy_set;
-pub use qr_lifetime::{
-    VaultQrLifetimeLeaseResult, VaultQrLifetimePolicyResult, vault_qr_lifetime_policy,
-    vault_qr_lifetime_policy_set,
-};
+pub use qr_lifetime::VaultQrLifetimeLeaseResult;
 pub use round_abi::{
     VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
     VaultRoundHiddenAcknowledgeResult, VaultRoundHiddenResult, VaultRoundLeaseResult,
@@ -64,16 +61,23 @@ pub use vault_api::{
     vault_custody_render_account, vault_custody_restore, vault_custody_validate,
     vault_custody_words,
 };
+pub use viewing_api::private_work::{
+    VAULT_WORK_ADDRESS_SCAN, vault_work_begin, vault_work_end, vault_work_fault, vault_work_faults,
+    vault_work_pending,
+};
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
-    VaultPassphraseContextStateResult, VaultViewingInstallResult,
-    vault_custody_passphrase_context_prepare, vault_custody_viewing_install_prepare,
-    vault_passphrase_context_begin, vault_passphrase_context_cancel,
-    vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,
-    vault_passphrase_context_commit, vault_passphrase_context_status,
-    vault_passphrase_context_submit, vault_viewing_install_begin, vault_viewing_install_cancel,
-    vault_viewing_install_commit, vault_viewing_invalidate, vault_viewing_status,
+    VaultAutoLockResult, VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
+    VaultPassphraseContextStateResult, VaultPrivacyCoverResult, VaultSessionSnapshotResult,
+    VaultSessionTransitionResult, VaultViewingInstallResult, VaultWalletContextCheckResult,
+    vault_auto_lock_event, vault_custody_passphrase_context_prepare,
+    vault_custody_viewing_install_prepare, vault_passphrase_context_begin,
+    vault_passphrase_context_cancel, vault_passphrase_context_close_begin,
+    vault_passphrase_context_close_commit, vault_passphrase_context_commit,
+    vault_passphrase_context_status, vault_passphrase_context_submit, vault_privacy_transition,
+    vault_session_snapshot, vault_session_transition, vault_viewing_install_begin,
+    vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
+    vault_viewing_status, vault_wallet_context_check,
 };
 pub use wallet_api::vault_wallet_call;
 
@@ -96,9 +100,10 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 use network_api::selected_network;
 pub use network_api::{
-    VaultNetworkStateResult, VaultNetworkSwitchResult, vault_network_bind_current,
-    vault_network_state, vault_network_switch_begin, vault_network_switch_cancel,
-    vault_network_switch_commit, vault_network_switch_prepare, vault_network_wallet_removed,
+    VaultNetworkAuthorizationResult, VaultNetworkStateResult, VaultNetworkSwitchResult,
+    vault_network_authorization_begin, vault_network_bind_current, vault_network_state,
+    vault_network_switch_begin, vault_network_switch_cancel, vault_network_switch_commit,
+    vault_network_switch_prepare, vault_network_wallet_removed,
 };
 use viewing_api::network as network_api;
 
@@ -206,7 +211,7 @@ pub(crate) struct ProcessOwnerTestGuard {
 
 #[cfg(test)]
 fn reset_process_owner_for_test() {
-    qr_lifetime::reset_for_test();
+    qr_lifetime::finite_captures_for_test(false);
     one_time_policy::POLICY.reset_for_test();
     pq_transparent_policy::POLICY.reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));

@@ -32,7 +32,7 @@ class MainActivityNetworkChannelTest {
     }
 
     private fun dispatch(method: String, arguments: Any?, reply: Reply): Boolean {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         return ReflectionHelpers.callInstanceMethod(activity, "handleNetworkChannelCall",
             ClassParameter.from(MethodCall::class.java, MethodCall(method, arguments)),
             ClassParameter.from(MethodChannel.Result::class.java, reply))
@@ -67,12 +67,11 @@ class MainActivityNetworkChannelTest {
         }
     }
 
-    @Test fun productionDispatcherReachesExistingForegroundAdmission() {
+    @Test fun productionDispatcherRefusesANetworkCallWithoutCredentialOwnership() {
         val reply = Reply()
-        // The activity has not resumed: a valid request reaches the real gate
-        // and is rejected before custody or a Rust activation token is reserved.
+        // A raw call cannot bypass the operation-scoped credential admission.
         assertTrue(dispatch("networkSwitch", request(), reply))
-        assertEquals(listOf("vault_inactive"), reply.errors)
+        assertEquals(listOf("vault_unavailable"), reply.errors)
         assertEquals(0, reply.successes + reply.missing)
     }
 }

@@ -55,7 +55,7 @@ enum IOSSigningRoundRequest {
           let index = source["index"] as? NSNumber,
           CFGetTypeID(index) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: index.objCType)),
-          index.int64Value >= 0, index.int64Value < Int64(32 + 64 + 128)
+          index.int64Value >= 0, index.int64Value < Int64(32 + 64 + 128 + 32)
     else { return nil }
     return (id, displayId, index.intValue)
   }
@@ -546,7 +546,8 @@ final class IOSSigningRoundMetadata {
     func countForSlot(_ index: Int) -> Int? {
       guard index >= 0 else { return nil }
       var position = index
-      for count in [frameCount] + coarserFrameCounts {
+      // Repair frames for the first cycle come last.
+      for count in [frameCount] + coarserFrameCounts + [frameCount] {
         if position < count { return count }
         position -= count
       }
@@ -1008,6 +1009,15 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning,
           foreground(), current.storageOwner.isCurrent else { return false }
+    return true
+  }
+
+  /// A live scanning stage stays paused across transient inactivity; its
+  /// original deadline still applies.
+  func canPauseCamera(_ alias: String) -> Bool {
+    guard !hasCleanupFault, let current = operation, let stage = current.stage,
+          stage.alias == alias, stage.phase == .scanning, current.storageOwner.isCurrent,
+          stage.lifetime.failure(now: now()) == nil else { return false }
     return true
   }
 

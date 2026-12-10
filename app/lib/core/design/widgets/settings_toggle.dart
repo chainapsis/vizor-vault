@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,33 +22,15 @@ class VaultSettingsToggle extends StatefulWidget {
 }
 
 class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
-  Timer? _progressDelay;
-  bool _showProgress = false, _showFocus = false;
+  bool _showFocus = false;
   double? _drag;
 
   bool get _enabled => widget.available && widget.onChanged != null;
 
   @override
-  void initState() {
-    super.initState();
-    _updateProgress();
-  }
-
-  void _updateProgress() {
-    _progressDelay?.cancel();
-    _showProgress = false;
-    if (widget.changing) {
-      _progressDelay = Timer(const Duration(milliseconds: 300), () {
-        if (mounted) setState(() => _showProgress = true);
-      });
-    }
-  }
-
-  @override
   void didUpdateWidget(VaultSettingsToggle oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_enabled || oldWidget.value != widget.value) _drag = null;
-    if (oldWidget.changing != widget.changing) _updateProgress();
   }
 
   void _request(bool value) {
@@ -130,13 +110,6 @@ class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
                       ),
                     ),
                   ),
-                  if (_showProgress)
-                    const IgnorePointer(
-                      child: SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -145,10 +118,4 @@ class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
       ),
     ),
   );
-
-  @override
-  void dispose() {
-    _progressDelay?.cancel();
-    super.dispose();
-  }
 }

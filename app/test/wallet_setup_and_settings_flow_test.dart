@@ -55,12 +55,6 @@ void main() {
             'session': '0500000000000000',
           },
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-          'qrAutoCloseRead' => {
-            'version': 1,
-            'enabled': false,
-            'revision': 0,
-            'retryRequired': false,
-          },
           'oneTimeAddressVerificationRead' => {'version': 1, 'enabled': false},
           'pqTransparentSigningRead' => {'version': 1, 'enabled': false},
           'readScreenLockAdvice' => {'version': 1, 'state': 'set'},
@@ -90,8 +84,9 @@ void main() {
         signer,
         connections: connections,
         vaultService: vault,
+
         recoveryService: recovery,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         accountService: account,
         accountDisplayNameStore: _Names(),
         accountAvatarStore: MemoryAvatarStore(),
@@ -129,6 +124,13 @@ void main() {
         devicePixelRatio: 3,
       );
       Future<void> tap(String id) async {
+        if (id == VaultSemanticIds.setupCreate &&
+            controller.stage == AppStage.protection) {
+          for (var category = 0; category < 3; category++) {
+            await tester.pump(const Duration(milliseconds: 420));
+          }
+          await tester.pumpAndSettle();
+        }
         final control = vaultControl(id);
         if (!control.hitTestable().evaluate().any((_) => true)) {
           await Scrollable.ensureVisible(
@@ -161,12 +163,10 @@ void main() {
       await confirmPreparationChecks(tester);
       await tap(VaultSemanticIds.setupCheckProtection);
       expect(find.text('Vizor Vault checks'), findsOneWidget);
-      expect(find.text('You confirm'), findsOneWidget);
-      expect(find.text('Readiness check result'), findsNothing);
+      expect(find.text('You confirmed'), findsOneWidget);
       await shot('readiness');
       await tap(VaultSemanticIds.setupCreate);
       await continueSetupLockThroughUi(tester);
-      expect(find.text('Vault setup cancelled.'), findsNothing);
       expect(controller.recoveryMessage, isNull);
       expect(controller.stage, AppStage.protection);
       expect(vault.state, VaultState.empty);
@@ -178,8 +178,6 @@ void main() {
       };
       await tap(VaultSemanticIds.setupCreate);
       await continueSetupLockThroughUi(tester);
-      expect(find.text('Name your vault'), findsNothing);
-      expect(find.text('Your Vault is Ready'), findsNothing);
       expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);
       expect(controller.accountDisplayName.customLabel, isNull);
       expect(find.text('Scan request'), findsOneWidget);
@@ -198,7 +196,6 @@ void main() {
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsEntry);
       expect(find.text('Name and picture'), findsOneWidget);
-      expect(controller.qrAutoClose.available, isTrue);
       expect(controller.oneTimeAddressVerification.available, isTrue);
       expect(find.text('Vault'), findsOneWidget);
       expect(find.text('Security'), findsOneWidget);

@@ -108,6 +108,7 @@ void main() {
         }
 
         await frame({'startInset': 0.0, 'endInset': 340.0});
+        final restingBottom = platform == TargetPlatform.android ? 50.0 : 34.0;
         for (final t in [0.0, .125, .25, .5, .75, .875, 1.0]) {
           tester.view.viewInsets = FakeViewPadding(bottom: 340 * t);
           await tester.pump();
@@ -117,7 +118,10 @@ void main() {
           );
           expect(
             tester.getRect(find.byType(VaultButton)).bottom,
-            closeTo(812 - 340 * t - (34 - 22 * t), .01),
+            closeTo(
+              812 - 340 * t - (restingBottom + (12 - restingBottom) * t),
+              .01,
+            ),
           );
         }
         await frame({'startInset': 340.0, 'endInset': 0.0});

@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 class QrCameraViewHandoffTest {
     /** Exact native owner/registry with synthetic STREAMING, never a camera or protected storage. */
     private class PreviewFixture : AutoCloseable {
-        private val controller = Robolectric.buildActivity(MainActivity::class.java)
+        private val controller = testMainActivityController()
         val activity = controller.get()
         val privacy: AppPrivacyCover
         val gate = AndroidVaultStorageGate()
@@ -68,10 +68,12 @@ class QrCameraViewHandoffTest {
             controller.visible()
             val tuples = mutableListOf<AppPrivacyTuple>()
             val engine = Any()
-            privacy = AppPrivacyCover(activity, { true }, { true })
+            privacy = AppPrivacyCover(activity, { true }, { true }, driver = TestPrivacyDriver(AppPrivacyState.OPEN))
             activityField("appPrivacyCover\$delegate", lazyOf(privacy))
             privacy.bind(engine, tuples::add)
-            privacy.nativeState(AppPrivacyState.OPEN)
+            privacy.attach(engine) {}
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            privacy.testNativeState(AppPrivacyState.OPEN)
             assertEquals("released", privacy.ready(engine, tuples.last()).fields()["status"])
             check(cameras.beginScan("11".repeat(32), CameraPurpose.UNIFIED))
             physical = cameras.reserve(5, "11".repeat(32))!!
@@ -82,7 +84,7 @@ class QrCameraViewHandoffTest {
             activityField("currentCapture", record)
             installScope(1)
             val addresses = AndroidVaultAddressScan(activity.nativeVault, RoundScheduler(), { true }, { false },
-                { error("No native scan") }, { error("No native address classification") }, { false }, {}, { 0 }, {}, { 2 })
+                { error("No native scan") }, { error("No native address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork())
             activityField("addressScans\$delegate", lazyOf(addresses))
             endpoint = CaptureCallbackEndpoint(physical.token, 1, record, view, manager.acquire()!!)
             viewField("endpoint", endpoint)
@@ -170,6 +172,28 @@ class QrCameraViewHandoffTest {
                 else -> null
             }
         } as Camera
+    }
+
+    @Test fun aQueuedFrameDroppedAtTransientInactivityIsReadAgainAfterResume() {
+        PreviewFixture().use { f ->
+            val last = QrCameraView::class.java.getDeclaredField("lastFragment").apply { isAccessible = true }
+            val analyzing = QrCameraView::class.java.getDeclaredField("analyzing")
+                .apply { isAccessible = true }.get(f.view) as AtomicBoolean
+            for (kind in CameraDeliveryKind.entries - CameraDeliveryKind.FATAL - CameraDeliveryKind.PREFLIGHT) {
+                // analyze() recorded the fragment for dedup and queued its main delivery.
+                last.set(f.view, "ur:test-request/static"); analyzing.set(true)
+                // Transient onPause clears foreground but keeps a retained scan's admission.
+                f.activityField("isForeground", false)
+                assertTrue(f.cameras.isActive(f.physical))
+                f.view.receiveFrame(CameraDelivery(kind, f.physical, bytes = byteArrayOf(1), text = "t1"))
+                assertNull("$kind delivery dropped while inactive must release dedup", last.get(f.view))
+                assertFalse(analyzing.get())
+                // Resume: the same admission is live again and the same QR passes the dedup check.
+                f.activityField("isForeground", true)
+                assertTrue(f.activity.isCameraActive(f.physical))
+                assertNotEquals("ur:test-request/static", last.get(f.view))
+            }
+        }
     }
 
     @Test fun torchDefaultsOffReportsHardwareStateAndSwitchesOffBeforeClose() {
@@ -376,7 +400,7 @@ class QrCameraViewHandoffTest {
     }
 
     private class Fixture {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         private val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader,
             arrayOf(BinaryMessenger::class.java)) { _, _, _ -> null } as BinaryMessenger
         val view = QrCameraView(activity, messenger, 5, null, null)

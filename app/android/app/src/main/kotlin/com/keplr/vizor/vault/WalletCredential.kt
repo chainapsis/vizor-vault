@@ -138,7 +138,7 @@ internal fun strictlyClosePendingBiometricMaterial(
 }
 
 internal object AndroidVaultBiometrics {
-    enum class Outcome { NOT_CONFIGURED, SUCCESS, CANCELLED, INVALIDATED, UNAVAILABLE, STORAGE }
+    enum class Outcome { NOT_CONFIGURED, SUCCESS, CANCELLED, INVALIDATED, UNAVAILABLE, LOCKED_OUT, STORAGE }
 
     internal fun providerFailure(failure: Exception): Outcome =
         if (failure is UserNotAuthenticatedException) Outcome.UNAVAILABLE else Outcome.STORAGE
@@ -151,9 +151,9 @@ internal object AndroidVaultBiometrics {
         BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> Outcome.CANCELLED
         BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
         BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS,
-        BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> Outcome.UNAVAILABLE
         BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
-        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.UNAVAILABLE
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.LOCKED_OUT
         else -> Outcome.STORAGE
     }
 
@@ -655,7 +655,7 @@ internal object AndroidVaultBiometrics {
             else completed(authenticationResult(outcome, authenticated != null), authenticated)
         }
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle("Unlock Vizor Vault")
+            .setTitle("Authenticate with Vizor Vault")
             .setSubtitle(reason)
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> finish(Outcome.CANCELLED, null) }

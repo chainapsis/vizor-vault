@@ -167,9 +167,11 @@ void main() {
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsOneWidget);
-      expect(find.byType(ResultSupportContents), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNWidgets(2));
       final scanFailure = app.pendingHomeAttention!.occurrence;
-      await tester.tap(find.text(ScreenCopy.close));
+      await tester.tap(
+        find.bySemanticsIdentifier(VaultSemanticIds.actionClose).last,
+      );
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsNothing);
       expect(app.pendingHomeAttention!.occurrence, same(scanFailure));
@@ -288,55 +290,55 @@ void main() {
         'other-wallet',
         'binding_mismatch',
         ScreenCopy.otherWalletRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'wrong-network',
         'network_mismatch',
         ScreenCopy.wrongNetwork,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'unsupported-version',
         'unsupported_version',
         ScreenCopy.updateRequestRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'one-time-off',
         'one_time_address_verification_disabled',
         ScreenCopy.oneTimeOffRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
       ),
       (
         'unreadable-qr',
         'invalid_input',
         ScreenCopy.unreadableQrRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'request-size',
         'resource_limit',
         ScreenCopy.requestSizeRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'sapling',
         'unsupported_address',
         ScreenCopy.saplingRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
       ),
       (
         'upgrade-expiry',
         'consensus_branch_expiry',
         ScreenCopy.upgradeExpiryRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
       ),
       (
         'expiry-out-of-range',
         'expiry_out_of_range',
         ScreenCopy.expiryOutOfRangeRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
       ),
     ]) {
       testWidgets(
@@ -401,13 +403,7 @@ void main() {
           expect(find.byType(ResultScaffold), findsOneWidget);
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
-          final homeActions = const {
-            'binding_mismatch',
-            'network_mismatch',
-            'unsupported_version',
-            'one_time_address_verification_disabled',
-          }.contains(code);
-          final exitLabel = homeActions
+          final exitLabel = code == 'unsupported_version'
               ? ScreenCopy.backToHome
               : ScreenCopy.close;
           final exit = find.bySemanticsIdentifier(
@@ -419,7 +415,7 @@ void main() {
             find
                 .bySemanticsIdentifier(VaultSemanticIds.actionClose)
                 .hitTestable(),
-            homeActions ? findsOneWidget : findsNothing,
+            code == 'unsupported_version' ? findsOneWidget : findsNothing,
           );
           expect(
             find.bySemanticsIdentifier(VaultSemanticIds.actionScanRequest),
@@ -429,6 +425,7 @@ void main() {
             expect(find.byType(VaultLogoMetal), findsOneWidget);
             expect(find.byType(ResultBadge), findsNothing);
           } else {
+            expect(find.byType(VaultLogoMetal), findsNothing);
             expect(
               tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
               tone,
@@ -445,7 +442,6 @@ void main() {
               exitLabel,
               if (code == 'invalid_input' || code == 'network_mismatch')
                 ScreenCopy.scanAgain,
-              if (code == 'binding_mismatch') ScreenCopy.lockVault,
               if (code == 'one_time_address_verification_disabled')
                 ScreenCopy.refusalOpenSettings,
               if (code == 'unsupported_version') ScreenCopy.howToUpdate,
@@ -463,6 +459,7 @@ void main() {
           expect(find.text(ShellCopy.supportCode(code)), findsNothing);
           expect(support, findsNothing);
           expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
+          expect(find.text(ScreenCopy.lockVault), findsNothing);
           final action = find.bySemanticsIdentifier(
             VaultSemanticIds.actionRetry,
           );
@@ -544,7 +541,6 @@ void main() {
     await mount(tester, rig, connections: connection);
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.textContaining('Airplane Mode is off.'), findsNothing);
-    expect(find.text('Open connection settings'), findsNothing);
     expect(
       find.textContaining('Connection settings could not be opened.'),
       findsNothing,

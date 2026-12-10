@@ -1,3 +1,5 @@
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
+
 import 'support/setup_test_steps.dart';
 
 import 'package:vizor_vault/core/copy/vault_copy.dart';
@@ -18,7 +20,6 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -75,29 +76,38 @@ Future<(Future<void>, VoidCallback)> retiredChildCleanup(
 
 class RetirementRig {
   RetirementRig({
-    QrAutoCloseClient? qrAutoCloseService,
     CustodyObservationNative? native,
     RecoveryClient? recoveryClient,
+    ExperimentalSettingClient? oneTimeAddressVerificationService,
     ConnectionStateController? connections,
     Future<void> Function()? waitForHiddenFrame,
-  }) {
+    Future<bool> Function()? prepareExplicitLock,
+    MemoryVaultService? vaultService,
+  }) : vault =
+           vaultService ??
+           MemoryVaultService(
+             state: VaultState.locked,
+             profile: 'android-strongbox',
+           ) {
     signer = VaultController(native ?? CustodyObservationNative());
     request.installChannel();
     app = AppController(
       signer,
       connections: connections,
-      passphraseService: passphrase,
+      passphraseService: passphrase..sessions = vault.sessions,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
       vaultService: vault,
-      qrAutoCloseService: qrAutoCloseService,
+
       waitForHiddenFrame: waitForHiddenFrame,
+      prepareExplicitLock: prepareExplicitLock,
       recoveryService: recoveryClient ?? recovery,
+      oneTimeAddressVerificationService: oneTimeAddressVerificationService,
       phraseService: phrase,
       accountService: account,
-      retirementService: retirement,
+      retirementService: retirement..sessions = vault.sessions,
       networkService: RemovalNetworkService(),
-      walletSelectionEvents: walletSelections,
+
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
@@ -105,12 +115,9 @@ class RetirementRig {
     );
   }
   late final VaultController signer;
-  final vault = MemoryVaultService(
-    state: VaultState.locked,
-    profile: 'android-strongbox',
-  );
+  final MemoryVaultService vault;
   final retirement = RecordingRetirementService();
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   final passphrase = PassphraseFake();
   final names = EditorStore()
     ..stored = AccountDisplayName.fromLocalInput('Main');
@@ -372,8 +379,6 @@ void main() {
     final selectedEntry = Completer<VaultEntryResult>();
     rig.vault.onEntry = () => selectedEntry.future;
     rig.walletSelections.retire(1);
-    // Actual background retires the selected base wallet too.
-    rig.passphrase.selected = WalletContextKind.base;
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await settle();
     expect(rig.vault.inspections, reads);
@@ -564,7 +569,9 @@ void main() {
       await pending;
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
-      expect(rig.app.hasViewingContext, isFalse);
+      // A later admitted snapshot may still describe a Rust context; the
+      // contradictory receipt cannot reopen private UI or change that fact.
+      expect(rig.app.canManageWallet, isFalse);
     },
   );
 

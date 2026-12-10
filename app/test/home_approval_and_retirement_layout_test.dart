@@ -7,7 +7,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
-import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter/services.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -25,7 +24,6 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/vault_semantic_finders.dart';
-import 'support/vault_icon_finders.dart';
 
 const _surfaceViewports = <CaptureViewport>[
   (
@@ -64,8 +62,9 @@ const _surfaceViewports = <CaptureViewport>[
     app: AppController(
       signer,
       vaultService: vault,
+
       networkService: RemovalNetworkService(),
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       retirementService: retirement,
       accountService: RecordingAccountService(),
     ),
@@ -132,12 +131,6 @@ void main() {
       final refresh = rig.app.refreshInventory();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(
-        find.text(
-          'Finish the current action on this phone before scanning or changing settings.',
-        ),
-        findsNothing,
-      );
       expect(rig.app.inventoryBusy, isTrue);
       expect(rig.app.busy, isTrue);
       expect(rig.app.stage, AppStage.shell);
@@ -151,13 +144,14 @@ void main() {
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsNothing);
       final progress = find.descendant(
         of: find.byKey(const ValueKey('home-scan-busy')),
-        matching: findVaultIcon(VaultGlyph.hourglass),
+        matching: find.text('Preparing scanner…'),
       );
       // Capture viewports request reduced motion, so the compact slot is static.
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(progress, findsOneWidget);
-      expect(tester.getSize(progress), const Size(16, 16));
-      expect(find.text(ShellCopy.loading), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('home-scan-busy'))).height,
+        54,
+      );
       await rig.app.openUnifiedScan();
       expect(rig.app.stage, AppStage.shell);
       await captureDesignSurface(
@@ -177,7 +171,7 @@ void main() {
       expect(tester.state(homeFinder), same(homeState));
       expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
       expect(tester.widget<HomeContent>(homeFinder).onScan, isNotNull);
-      expect(find.text(ShellCopy.loading), findsNothing);
+      expect(find.text('Preparing scanner…'), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
     });
 
@@ -309,7 +303,6 @@ void main() {
       expect(rig.app.retirementBusy, isTrue);
       expect(find.bySemanticsLabel('Removing vault…'), findsOneWidget);
       expect(find.text('Remove this vault?'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(find.bySemanticsIdentifier(VaultSemanticIds.toast), findsNothing);
       await captureDesignSurface(
@@ -334,7 +327,6 @@ void main() {
       expect(find.text('Removal cancelled'), findsNothing);
       expect(find.text('Your vault remains on this phone.'), findsNothing);
       expect(find.text('Remove this vault?'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Slide to remove').hitTestable(), findsOneWidget);
       expect(
         vaultControl(VaultSemanticIds.retirementKeep).hitTestable(),

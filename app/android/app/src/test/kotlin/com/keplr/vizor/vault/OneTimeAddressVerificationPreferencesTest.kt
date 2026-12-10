@@ -31,7 +31,7 @@ class OneTimeAddressVerificationPreferencesTest {
         initial.beginExperimentalMutation(preference)
         assertTrue(initial.writeExperimental(preference, true))
         assertEquals(
-            QrAutoCloseCommitDurability.CONFIRMED,
+            PresentationCommitDurability.CONFIRMED,
             initial.commitExperimentalMutation(preference),
         )
         assertTrue(store().readExperimental(preference))
@@ -40,7 +40,7 @@ class OneTimeAddressVerificationPreferencesTest {
         disabling.beginExperimentalMutation(preference)
         assertFalse(disabling.writeExperimental(preference, false))
         assertEquals(
-            QrAutoCloseCommitDurability.CONFIRMED,
+            PresentationCommitDurability.CONFIRMED,
             disabling.commitExperimentalMutation(preference),
         )
         assertFalse(store().readExperimental(preference))
@@ -108,7 +108,7 @@ class OneTimeAddressVerificationPreferencesTest {
         store.beginExperimentalMutation(preference)
         assertFalse(store.writeExperimental(preference, false))
         assertEquals(
-            QrAutoCloseCommitDurability.CONFIRMED,
+            PresentationCommitDurability.CONFIRMED,
             store.commitExperimentalMutation(preference),
         )
         assertFalse(this.store().readExperimental(preference))
@@ -152,7 +152,7 @@ class OneTimeAddressVerificationPreferencesTest {
         failing.beginExperimentalMutation(preference)
         failing.writeExperimental(preference, false)
         assertEquals(
-            QrAutoCloseCommitDurability.CONFIRMED,
+            PresentationCommitDurability.CONFIRMED,
             failing.commitExperimentalMutation(preference),
         )
         assertFalse(store().readExperimental(preference))
@@ -181,7 +181,7 @@ class OneTimeAddressVerificationPreferencesTest {
                 assertFalse(readForAdmission(AndroidVaultPresentationStore(directory)))
             } else {
                 assertEquals(
-                    QrAutoCloseCommitDurability.UNCERTAIN,
+                    PresentationCommitDurability.UNCERTAIN,
                     failing.commitExperimentalMutation(preference),
                 )
                 assertFalse(Files.exists(directory.resolve("one-time-address-verification.pending")))
@@ -195,22 +195,22 @@ class OneTimeAddressVerificationPreferencesTest {
         val initial = store()
         val sentinel = Files.createDirectories(path()).resolve("unrelated-public-fixture")
         Files.write(sentinel, byteArrayOf(1, 2, 3))
-        initial.enableQrAutoClose()
+        initial.writeAutoLockDelay(60)
         val unrelated = listOf(
             "unrelated-public-fixture",
-            "qr-auto-close.v1",
+            "auto-lock.v1",
         ).associateWith { Files.readAllBytes(path().resolve(it)) }
 
         initial.beginExperimentalMutation(preference)
         assertTrue(initial.writeExperimental(preference, true))
         assertEquals(
-            QrAutoCloseCommitDurability.CONFIRMED,
+            PresentationCommitDurability.CONFIRMED,
             initial.commitExperimentalMutation(preference),
         )
         initial.beginExperimentalMutation(preference)
         assertFalse(initial.writeExperimental(preference, false))
         assertEquals(
-            QrAutoCloseCommitDurability.CONFIRMED,
+            PresentationCommitDurability.CONFIRMED,
             initial.commitExperimentalMutation(preference),
         )
 

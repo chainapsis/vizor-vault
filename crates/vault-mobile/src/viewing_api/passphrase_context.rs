@@ -14,6 +14,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             || owner.pending_hidden.is_some()
             || owner.active_hidden.is_some()
             || owner.closing_hidden.is_some()
+            || super::network::mutation_pending(&owner)
         {
             return Err(VaultNativeStatus::Pending);
         }
@@ -22,13 +23,13 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             return Err(VaultNativeStatus::Pending);
         }
         let target_generation = owner.generation.wrapping_add(1);
+        owner.locked_hidden_close = None;
         owner.pending_hidden = Some(PendingHiddenContext {
             opened_at: Instant::now(),
             token: Zeroizing::new(token),
             target_generation,
             authorization: None,
             staged: None,
-            other_staged: None,
         });
         Ok(VaultNativeToken { bytes: token })
     })
@@ -152,7 +153,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
         if payload.is_null() || len != PAYLOAD_BYTES {
             return VaultNativeStatus::InvalidInput;
         }
-        let (authorization, retained_base, target_generation, other_base) = {
+        let (authorization, retained_base, target_generation) = {
             let owner = match healthy_lock() {
                 Ok(value) => value,
                 Err(_) => return VaultNativeStatus::Internal,
@@ -176,13 +177,12 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
                 Arc::clone(authorization),
                 Arc::clone(base),
                 pending.target_generation,
-                network::other_cached_base(&owner),
             )
         };
-        let identities = {
+        let identity = {
             // SAFETY: The exact length was checked above, and the caller
             // contract keeps this payload valid and unchanged without concurrent
-            // mutation throughout both borrows in this call.
+            // mutation during this borrow.
             let material = match vault_api::selected_material(unsafe {
                 std::slice::from_raw_parts(payload, len)
             }) {
@@ -196,39 +196,11 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
             if !fresh_base.matches(&retained_base) {
                 return VaultNativeStatus::BindingMismatch;
             }
-            let identity = match material
-                .into_process_viewing_identity_with_passphrase(&authorization.passphrase)
+            match material.into_process_viewing_identity_with_passphrase(&authorization.passphrase)
             {
                 Ok(value) => Arc::new(value),
                 Err(_) => return VaultNativeStatus::Internal,
-            };
-            let other = if let Some((network, retained)) = other_base {
-                // SAFETY: The same caller-owned payload remains valid and
-                // unchanged without concurrent mutation for this second borrow.
-                let material = match vault_api::material_for_network(
-                    unsafe { std::slice::from_raw_parts(payload, len) },
-                    network,
-                ) {
-                    Ok(value) => value,
-                    Err(status) => return status,
-                };
-                let base = match material.process_viewing_identity() {
-                    Ok(value) => value,
-                    Err(_) => return VaultNativeStatus::Internal,
-                };
-                if !base.matches(&retained) {
-                    return VaultNativeStatus::BindingMismatch;
-                }
-                match material
-                    .into_process_viewing_identity_with_passphrase(&authorization.passphrase)
-                {
-                    Ok(value) => Some(Arc::new(value)),
-                    Err(_) => return VaultNativeStatus::Internal,
-                }
-            } else {
-                None
-            };
-            (identity, other)
+            }
         };
         let mut owner = match healthy_lock() {
             Ok(value) => value,
@@ -259,8 +231,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
             return VaultNativeStatus::Pending;
         }
         let pending = owner.pending_hidden.as_mut().expect("validated above");
-        pending.staged = Some(identities.0);
-        pending.other_staged = identities.1;
+        pending.staged = Some(identity);
         VaultNativeStatus::Ok
     }))
     .unwrap_or(VaultNativeStatus::Internal)
@@ -313,7 +284,6 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
         owner.active_hidden = Some(ActiveHiddenContext {
             token: pending.token,
             identity: pending.staged.ok_or(VaultNativeStatus::Pending)?,
-            other_identity: pending.other_staged,
             authorization: pending.authorization.ok_or(VaultNativeStatus::Pending)?,
         });
         Ok(VaultNativeStatus::Ok)
@@ -371,8 +341,11 @@ pub extern "C" fn vault_passphrase_context_cancel(context: VaultNativeToken) -> 
     .unwrap_or_else(|status| status)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseContextCloseResult {
+pub fn vault_passphrase_context_close_begin() -> VaultPassphraseContextCloseResult {
+    close_begin_for_request(None)
+}
+
+pub(super) fn close_begin_for_request(expected: Option<u64>) -> VaultPassphraseContextCloseResult {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
         return VaultPassphraseContextCloseResult::failure(VaultNativeStatus::Internal);
@@ -380,10 +353,24 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
     let result = catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = healthy_lock()?;
+        if let Some(id) = expected {
+            if !owner.session_control.owns_close(id) {
+                return Err(VaultNativeStatus::ViewingStale);
+            }
+            if owner.session_control.lock_pending() || owner.wallet_transition {
+                return Err(VaultNativeStatus::Pending);
+            }
+        }
+
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
         if owner.closing_hidden.is_some() {
             let closing = owner.closing_hidden.as_mut().expect("checked above");
+            if closing.kind == ClosingKind::WalletLockClose {
+                return Ok(VaultNativeToken {
+                    bytes: *closing.token,
+                });
+            }
             if closing.kind != ClosingKind::ContextCancel {
                 return Err(VaultNativeStatus::Pending);
             }
@@ -415,6 +402,11 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
             } else if let Some(pending) = owner.pending_hidden.take() {
                 (pending.token, pending.authorization, pending.staged, false)
             } else {
+                if let Some((generation, token)) = owner.locked_hidden_close.as_ref()
+                    && *generation == owner.generation
+                {
+                    return Ok(VaultNativeToken { bytes: **token });
+                }
                 return Err(VaultNativeStatus::ViewingStale);
             };
         if selected_changed {
@@ -455,10 +447,7 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_passphrase_context_close_commit(
-    close: VaultNativeToken,
-) -> VaultNativeStatus {
+pub fn vault_passphrase_context_close_commit(close: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
         return VaultNativeStatus::Internal;
@@ -466,10 +455,22 @@ pub extern "C" fn vault_passphrase_context_close_commit(
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
         let Some(closing) = owner.closing_hidden.as_ref() else {
+            if owner
+                .locked_hidden_close
+                .as_ref()
+                .is_some_and(|(generation, token)| {
+                    *generation == owner.generation && **token == close.bytes
+                })
+            {
+                return Ok(VaultNativeStatus::Ok);
+            }
             return Err(VaultNativeStatus::ViewingStale);
         };
         if *closing.token != close.bytes {
             return Err(VaultNativeStatus::InvalidHandle);
+        }
+        if closing.kind == ClosingKind::WalletLockClose {
+            return Err(VaultNativeStatus::Pending);
         }
         if closing.kind != ClosingKind::ContextClose {
             return Err(VaultNativeStatus::ViewingStale);
@@ -497,16 +498,19 @@ pub extern "C" fn vault_passphrase_context_status() -> VaultPassphraseContextSta
                 VaultPassphraseContextStateResult {
                     status: VaultNativeStatus::Ok,
                     kind: 2,
+                    generation: owner.generation,
                 }
             } else if owner.pending_hidden.is_some() || owner.closing_hidden.is_some() {
                 VaultPassphraseContextStateResult {
                     status: VaultNativeStatus::Pending,
                     kind: u32::from(owner.base_ready.is_some()),
+                    generation: 0,
                 }
             } else if owner.base_ready.is_some() {
                 VaultPassphraseContextStateResult {
                     status: VaultNativeStatus::Ok,
                     kind: 1,
+                    generation: owner.generation,
                 }
             } else {
                 VaultPassphraseContextStateResult::failure(VaultNativeStatus::ViewingUnavailable)

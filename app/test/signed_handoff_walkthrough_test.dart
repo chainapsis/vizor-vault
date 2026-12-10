@@ -165,7 +165,6 @@ void main() {
         unified.emitCandidate();
         await _pumpSharedRoute(tester);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
-        expect(find.text('Start scan'), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
           findsOneWidget,
@@ -205,11 +204,6 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
-        expect(find.text('Show response again'), findsNothing);
-        expect(
-          find.text('Response shown. Finish in your wallet app.'),
-          findsNothing,
-        );
         expect(
           find.text(
             'The response QR was closed. Check your wallet app before signing this request again.',
@@ -266,15 +260,9 @@ void main() {
         expect(unified.starts, hasLength(2));
         expect(service.starts, isEmpty);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
-        expect(find.text('Start scan'), findsNothing);
-        expect(
-          find.text('Response shown. Finish in your wallet app.'),
-          findsNothing,
-        );
         await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
         await _pumpSharedRoute(tester);
         expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
-        expect(find.text('Show response again'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

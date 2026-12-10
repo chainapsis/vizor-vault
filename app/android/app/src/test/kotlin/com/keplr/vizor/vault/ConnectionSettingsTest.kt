@@ -59,7 +59,7 @@ class ConnectionSettingsTest {
     }
 
     @Test fun jsonAdmissionRejectsRetiredCommandsAndRetainsOnlyExactReset() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val call = MainActivity::class.java.getDeclaredMethod("nativeCall", ByteArray::class.java)
             .apply { isAccessible = true }
         for (op in listOf("open", "scanbegin", "displayaccount", "cancel", "scanframe", "review")) {
@@ -222,12 +222,8 @@ class ConnectionSettingsTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun queriesAndSettingsDoNotTouchBusyPreferenceOrPrivateOwners() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
-        val idField = MainActivity::class.java.getDeclaredField("qrPreferenceRequestId").apply { isAccessible = true }
-        val readyField = MainActivity::class.java.getDeclaredField("qrPreferencePolicyReady").apply { isAccessible = true }
-        idField.set(activity, "synthetic preference busy")
-        readyField.setBoolean(activity, false)
+    @Test fun queriesAndSettingsDoNotTouchPrivateOwners() {
+        val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate.process
         val owner = gate.reserveOwner()
         try {
@@ -239,8 +235,6 @@ class ConnectionSettingsTest {
             assertEquals(1, open(activity).successes)
             assertTrue(gate.hasForeignOwner(null))
             assertTrue(owner.isCurrent)
-            assertEquals("synthetic preference busy", idField.get(activity))
-            assertFalse(readyField.getBoolean(activity))
         } finally { owner.close() }
     }
 

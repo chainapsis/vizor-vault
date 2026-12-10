@@ -75,7 +75,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'addition discards the former route before showing its introduction $brightness',
+      'addition discards the former route before preparing a locked session $brightness',
       (tester) async {
         final rig = RetirementRig();
         addTearDown(rig.dispose);
@@ -109,7 +109,11 @@ void main() {
         await tester.pump();
         await starting;
         await tester.pump();
-        expect(find.byType(HowItWorksScreen), findsOneWidget);
+        expect(find.byType(HowItWorksScreen), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.setupCheckProtection),
+          findsOneWidget,
+        );
         expect(find.byType(HomeScreen), findsNothing);
         expect(rig.vault.authenticatedInspections, 1);
         expect(tester.takeException(), isNull);
@@ -118,7 +122,7 @@ void main() {
   }
 
   testWidgets(
-    'Android system Back from untouched addition Welcome requires fresh entry',
+    'Android system Back from addition explanation returns to open Settings',
     (tester) async {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
@@ -136,17 +140,18 @@ void main() {
       rig.vault.onEntry = () async => const VaultEntryCancelled();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.app.hasLockedVault, isFalse);
-      expect(rig.vault.authenticatedInspections, 2);
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.section, AppSection.settings);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.vault.authenticatedInspections, 1);
+      expect(rig.vault.walletLocks, 0);
       expect(rig.vault.walletAdditions, 0);
     },
   );
 
   for (final protection in [false, true]) {
     testWidgets(
-      'Android system Back leaves every prepared addition stage without retaining setup $protection',
+      'Android system Back leaves prepared addition on Welcome then revokes only on exit $protection',
       (tester) async {
         final rig = RetirementRig();
         addTearDown(rig.dispose);
@@ -162,12 +167,9 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(rig.app.stage, AppStage.checklist);
-        expect(rig.app.setupIntroductionPending, isTrue);
-        expect(find.byType(HowItWorksScreen), findsOneWidget);
-        expect(find.text('Add more vaults'), findsOneWidget);
+        expect(rig.app.setupIntroductionPending, isFalse);
+        expect(find.byType(HowItWorksScreen), findsNothing);
         if (protection) {
-          await tester.tap(vaultControl(VaultSemanticIds.setupHowContinue));
-          await tester.pumpAndSettle();
           expect(rig.app.setupIntroductionPending, isFalse);
           await checkPhoneThroughPreparation(tester);
           expect(rig.app.stage, AppStage.protection);
@@ -180,12 +182,6 @@ void main() {
             vaultControl(VaultSemanticIds.setupCheckProtection),
             findsOneWidget,
           );
-          await tester.binding.handlePopRoute();
-          await tester.pumpAndSettle();
-          expect(rig.app.stage, AppStage.checklist);
-          expect(rig.app.setupIntroductionPending, isTrue);
-          expect(find.byType(HowItWorksScreen), findsOneWidget);
-          expect(find.text('Add more vaults'), findsOneWidget);
         }
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();

@@ -219,7 +219,7 @@ void main() {
     await submitting;
     expect(controller.frame!.identity, same(identity));
     native.onRevoke = null;
-    await controller.perform(CredentialAction.cancel);
+    await controller.revoke(id(5));
     await successor;
   });
   test('ambiguous transport is never automatically compared again', () async {
@@ -322,7 +322,7 @@ void main() {
       false,
       null,
     );
-    await controller.perform(CredentialAction.cancel);
+    await controller.revoke(id(13));
     await next;
     expect(native.comparisons, 1);
     expect(native.readyCalls, isEmpty);

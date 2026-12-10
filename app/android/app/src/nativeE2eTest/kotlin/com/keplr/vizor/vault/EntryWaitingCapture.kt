@@ -63,14 +63,14 @@ internal class EntryWaitingCapture(
 
     private fun noPrivateOwner(): Boolean {
         val gate = AndroidVaultStorageGate.process
-        return common() && !WordDisplayUi(actor).isVisible() &&
+        return common() && !WordDisplayUi(actor).isVisible() && !ExtraWordUi(actor, activity).isVisible() &&
             (mainField("wordDisplay") as? WordDisplayOwner)?.borrowed != true && mainField("nativeScope") == null && mainField("walletFlow") == null &&
             !activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault &&
             !gate.hasForeignOwner(null) && !gate.removalPending && !gate.hasCleanupFault &&
             !mainFlag("getCustodyBusy") && !mainFlag("getCustodyFault") &&
             !privacy().held && (mainField("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork != true &&
-            views().none { it is AndroidRecoveryOverlay ||
-                it is AndroidPassphraseOverlay || it is NativeSecretWordCell }
+            mainField("recoveryOwner") == null && !RecoveryInputUi(actor, activity).isVisible() &&
+            !ExtraWordUi(actor, activity).isVisible()
     }
 
     private fun publicSnapshot(): Snapshot? {

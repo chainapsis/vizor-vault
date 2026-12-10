@@ -35,6 +35,16 @@ is public. The unauthenticated empty/nonempty startup hint may choose Welcome or
 credential entry under the native owner; it never authorizes Home,
 initialization or overwrite.
 
+A vault name has one rule, owned by `vault-store` and applied to every slot
+write and read on both platforms. Empty selects the default name. Otherwise it
+is NFC, at most 128 UTF-8 bytes and 48 Unicode scalars, has no leading or
+trailing whitespace, and contains no control, format (except ZWJ U+200D),
+line or paragraph separator, private-use, noncharacter or reserved
+default-ignorable scalar. Emoji, variation selectors and combining marks are
+allowed. Native code checks only the transport bounds (128 UTF-8 bytes,
+`invalid_argument`); a name refused by the rule reaches Flutter as
+`vault_invalid_input`.
+
 Each vault has one native credential:
 
 - A PIN is exactly six ASCII digits, including leading zeroes.
@@ -52,6 +62,28 @@ Explicit Lock, observed device lock and selection change retire them. Actual
 background follows [Auto-lock and background privacy](#auto-lock-and-background-privacy).
 Opening a vault never authorizes later signing or phrase display.
 
+OS and explicit Lock use `vault_session_transition`: Rust owns the admission
+fence, exact drain executor, 120-second attempt budget and completion receipt.
+Native schedules bounded drain steps and checks the exact receipt again before
+publishing completion. Abandonment or attempt expiry preserves a retryable
+fence; a late executor cannot invalidate or unlock a successor. Hidden-context
+close requests coalesce in the same owner with one frozen budget. Lock and
+selection replacement absorb their actual retirement, preserving the exact
+hidden-context receipt. Unknown cleanup results retain a sticky fault, while a
+known stale receipt cancels only its caller. Raw hidden-close tokens remain
+inside Rust. Existing OS work and camera cleanup must still acknowledge their
+own resources; a session receipt does not attest that asynchronous OS callbacks
+have drained. Trusted one-shot custody cleanup joins an existing managed Lock,
+but does not create an orphaned OS executor from its own counted worker.
+
+Transition mutation follows the [Rust lock order](../crates/AGENTS.md). Detach
+owned payloads under those guards, destroy them outside the guards, and
+revalidate the exact executor before the final receipt. Recovery drafts and
+their confirming leases retire in that exact executor's counted payload owner;
+fresh draft admission waits for the session fence. A bounded Rust permit
+protects Android's short native storage-use acquisition from concurrent Lock;
+no OS call runs while a Rust guard is held.
+
 ### Auto-lock and background privacy
 
 Auto-lock is one native-authoritative, app-wide preference: Immediately (0s),
@@ -66,15 +98,18 @@ Do not silently substitute a Dart preference, migrate development state, or
 persist an unlocked session/deadline. A change applies to the next background
 epoch; restart begins locked.
 
-One process-level native owner coalesces lifecycle callbacks and starts a
-sleep-inclusive monotonic deadline only on actual background, not transient
-inactivity during Control Center or a known OS prompt. A timer callback is not
-deadline authority: recheck expiry before foreground/protected admission.
+Native coalesces lifecycle callbacks and reports them with its sleep-inclusive
+monotonic clock to one process-level Rust owner, which starts the deadline only
+on actual background, not transient inactivity during Control Center or a known
+OS prompt. A timer callback is not deadline authority: recheck expiry before
+foreground/protected admission.
 Returning before expiry preserves only the already-open selected base-vault
 session, as confirmed by native readback. Flutter cannot infer that authority
 from its stored delay, an elapsed timer or public locked-storage inventory.
 Stale callbacks cannot affect a successor. Deny admission before entering the
-existing idempotent lock/drain path at expiry.
+existing idempotent lock/drain path at expiry. On iOS, actual background holds
+one OS background task until retirement cleanup and any immediate Lock drain
+settle or the OS expires it; it does not hold the process for a grace period.
 
 Observed phone/device lock overrides grace immediately. Android observes the
 dynamically registered `ACTION_SCREEN_OFF` non-interactive signal and rechecks
@@ -85,15 +120,11 @@ every physical quick-lock race was observed. Verify that boundary on the target
 phone and retain protection if it cannot be confirmed. Never use private OS
 notifications. Unlocking the phone does not open a vault.
 
-The global native snapshot/capture cover and Android `FLAG_SECURE` remain
-immediate. Clear and hide all in-progress PIN/password, revealed input, editing
-state, recovery/quiz/extra-word data and pending approvals on inactivity or
-background, including during grace. Retire scan/review/QR/phrase/account work
-and hidden passphrase contexts under their existing cleanup/drain rules; no
-protected action, input or approval resumes automatically. Grace delays only
-selection locking, never private-operation retirement. Explicit Lock, removal,
-selection replacement, capture-policy failure and storage faults still lock
-immediately. Keep protected-action deadlines and QR auto-close independent.
+Inactivity and background follow [transient inactivity](#transient-inactivity).
+Grace delays only selection locking, never private-operation retirement.
+Explicit Lock, removal, selection replacement, capture-policy failure and
+storage faults still lock immediately. Keep protected-action deadlines
+independent of QR presentation time.
 
 The native single writer commits every mutation through a temporary file,
 `fsync`, atomic replacement, directory `fsync` and exact readback before Rust
@@ -101,6 +132,73 @@ publishes changed selection or key state. Inventory may remove only abandoned
 `.wallet-<UUID>.tmp` files that are no-follow, current-UID, private, single-link
 regular files within the record cap while holding the writer lock. Never treat
 a committed name as temporary or claim forensic erasure from unlinking.
+
+### Transient inactivity
+
+The global native snapshot/capture cover and Android `FLAG_SECURE` apply
+immediately on any inactivity. Transient inactivity means the app is covered
+but not stopped, the phone is interactive and unlocked, and no capture is
+observed: Control Center or the notification shade, opening and closing the app
+switcher or Recents, or a system permission or authentication prompt. Android
+treats `onPause` with an interactive, unlocked screen as transient; iOS treats
+`willResignActive` until `didEnterBackground` as transient. Both platforms
+apply the same rule.
+
+Transient inactivity immediately discards typed PIN, password and extra-word
+values, revealed input, recovery-word display, quiz and restore input,
+standalone address scans and account QR disclosure, and revokes keep-awake and
+brightness leases. Behind the cover it keeps the exact admitted operation and
+unused token, the immutable signing review, an approval in progress (its typed
+input is still discarded), a published signing response QR, and unified and
+multi-frame signing scan progress with frame intake paused. On return,
+keep-awake and brightness are reacquired only for retained work that is still
+live, and capture resumes. Android keeps a retained camera bound until `onStop`
+but admits no frames while paused; iOS stops and restarts its capture session.
+
+Nothing continues automatically. Approval needs a fresh gesture after the
+cover is released. Every original monotonic deadline, including the 120-second
+protected-action cap and request lifetimes, is rechecked on return and never
+renewed; expired work closes. Actual background (Android `onStop`, iOS
+`didEnterBackground`), phone lock or screen off, capture-policy termination,
+explicit Lock and expiry retire all of the above under their existing
+cleanup/drain rules, including during Auto-lock grace. The selected hidden
+identity survives until actual stop or Lock.
+
+### iOS screenshot shield
+
+iOS has no documented API that excludes an app window from screenshots. From
+scene connection, native code grafts the scene window's layer into the private
+canvas of a hidden secure-text field. The technique is ported from Vizor
+Wallet, which took it from the open-source no_screenshot plugin. It is
+undocumented and can break with any iOS release. Validate screenshots,
+recording, rotation and iPad compatibility-mode geometry on each target device and OS before
+relying on it. A blank `simctl io screenshot` on the iOS 26.3 simulator is not
+device evidence. The simulator E2E build (`DEBUG && VAULT_APP_E2E` on the
+simulator) never attaches the shield, because the signing UI gate reads response
+QRs from screenshots; its screenshots take the unconfirmed route.
+One native constant is its kill switch. It is not an air-gap or
+a recording guarantee and does not replace the capture policy: recording and
+mirroring (`sceneCaptureState`, or `UIScreen.isCaptured` before iOS 17) keep
+the global cover and revocation above.
+
+`userDidTakeScreenshotNotification` arrives after the image exists. Native then
+checks the live layer structure, not a remembered status: the current scene
+window must still sit under the secure canvas with secure entry enabled. With a
+confirmed shield every surface keeps its flow, owners, deadlines and cover
+state, including recovery-word display, the backup quiz, restore input,
+extra-word entry and PIN/password entry or change, as Vizor Wallet's seed
+screens only warn. Native sends only a value-free `screenshotBlocked {version:1}`
+event. Flutter shows one informational sheet on ordinary screens. Events while
+the privacy cover or credential route is up are dropped, with no deferred sheet
+after the protected surface closes. This changes only the informational route;
+native shield confirmation, cover state and revocation remain unchanged.
+
+A pending, failed, disabled or detached shield fails closed to the termination
+that predates it: private presentation is retired and an idle screen is
+unchanged. Termination by screenshot reports `vault_screenshot_taken` (and the
+`screenshot` credential revocation reason), or the existing exposure cause where
+words may be visible, so copy never describes a screenshot as recording or
+mirroring. Android keeps `FLAG_SECURE`.
 
 ## Platform design principle and protection floor
 
@@ -127,13 +225,14 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-Roots, seeds, slot keys, entropy, derived keys, dictionary indices,
-passphrases/extra words, read grants and native setup tokens never cross Dart.
-Recovery words cross Dart only as individual display words under the
-recovery-word display and backup quiz exception below, and Dart never assembles
-a phrase string. Kotlin/Swift passes their secret bytes or opaque native
-sessions directly across the JNI/C ABI to Rust. PIN/app-password input and the
-recovery-word display/backup quiz have the limited Flutter exceptions below;
+Roots, seeds, slot keys, entropy, derived keys, read grants and native setup
+tokens never cross Dart. Recovery input has the bounded one-way dictionary-index
+exception below; extra-word input has its separate transient exception and is
+never returned from native. Recovery words cross Dart only as individual
+display words under the display/quiz exception; Dart never assembles a phrase
+string. Kotlin/Swift passes secret bytes or opaque native sessions directly
+across JNI/C ABI to Rust. PIN/app-password input, recovery-word input,
+recovery-word display/backup quiz and extra-word entry have the limited Flutter exceptions below;
 other Dart traffic remains opaque public handles, fixed statuses, non-secret
 review data and selected-vault display metadata.
 Entry and inventory responses expose no slot count, vault names, IDs or
@@ -194,6 +293,19 @@ Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
 cover in place before the first Flutter frame. The one global privacy tuple,
 matching opaque app frame and native recheck control that cover. Ordinary
 unlock and same-vault credential changes add no new rendered-frame dependency.
+Successful foreground setup settlement likewise observes the opened state without
+retiring the selection or adding a logo plate while already uncovered. A
+user Cancel/Back from a foreground scan may omit only that transient plate;
+preview removal, camera stop, revocation and exact hidden cleanup remain required.
+Interruption, expiry, background, screen lock and cleanup failure still protect immediately.
+An explicit foreground Lock retires wallet presentation immediately and may
+wait at most 100ms for a value-free, disabled opaque PIN frame. The existing
+Lock call may then carry `publicFramePainted: true`. Native omits only that
+Lock's transient logo plate while active and already uncovered; an existing
+required plate is never released by this flag. Lock executes in either case.
+OS background/capture protection, Auto-lock and failures remain immediate and
+independent, including after Lock begins. The flag grants no input capability,
+selection or custody authority and introduces no new privacy handshake.
 Native lifecycle and
 capture handlers cover and revoke first, independently of Dart callbacks;
 background or capture never restores an old input or authorization on resume.
@@ -263,6 +375,19 @@ on restart, independently of Dart progress. Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
 Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
 
+Back from revealed words, the quiz, confirmed backup, or a nonempty restore
+draft first asks whether to discard setup. Keeping it preserves the same owner
+and content; OS/capture/lifecycle retirement bypasses this prompt. Confirmed
+Back retires the local word/quiz surface before requesting exact native cleanup.
+Repeated cancellation joins one native receipt and does not republish the retired
+surface during widget disposal. Setup shows public Welcome immediately with
+its actions disabled through cleanup and any required inventory observation.
+After three seconds it offers public restart instructions; this timer does not close
+an owner, release the OS privacy cover, or grant another private action. A late
+authoritative receipt resumes the normal return. A failed or malformed cleanup
+receipt keeps custody blocked and opens recovery guidance without another read
+against the unconfirmed native storage owner.
+
 After implementation, cutover requires paired native/Flutter accessibility,
 capture and keyboard comparisons on the same public fixture, device/OS,
 viewport/scale/locale, IME/provider and tool/non-tool observer configuration:
@@ -275,12 +400,104 @@ autofill, learning and clipboard paths. Use the assigned physical iOS VoiceOver
 procedure and sanitized RAM-only observations, retaining no word image/audio/
 tree. Host tests do not establish this gate. No heap/owner-zero study is required.
 
-Recovery-word entry and passphrase/extra-word screens remain native. A
-same-condition accessibility comparison showed visible Flutter entry
-fields publishing typed text to accessibility-tool services where the native
-screens published none, and hiding the field from semantics removed its edit
-role. Moving an entry screen needs a Flutter input that exposes no typed value
-while staying editable.
+### Flutter recovery-word entry
+
+Recovery entry, its suggestions and indexed View entered editing sheet use Flutter.
+This input exception is separate from native-to-Dart word display. The public
+English BIP39 dictionary is fixed to the existing Rust dependency's ordered
+2,048 words. The transient owner holds at most 24 mutable dictionary indices and
+one lowercase ASCII prefix of at most eight characters. Never assemble a phrase
+string, serialize the owner, restore it, or add clipboard/undo/edit-history paths.
+
+Use the existing value-free `VaultSecretTextField` purpose button with a visibly
+clear prefix and excluded accessibility value. Block paste, selection and text
+actions; keep correction, suggestions and personalized learning disabled. The
+recovery field explicitly hides iOS keyboard accessories. Keep Flutter autofill
+disabled while applying the native recovery editor's `oneTimeCode` content type
+after the secure input is attached and before it becomes first responder. A
+retired, unfocused or replaced client must not show after that asynchronous OS
+setup. Do not enable an autofill configuration or group
+to obtain that native trait. This per-field policy excludes the app-password
+entry's existing keyboard accessory behavior. The suggestion buttons expose
+only their ordinal to accessibility, and entered-word
+cells expose only their position. Closing the sheet preserves an unfinished
+prefix; selecting a position erases that prefix and the selected word and tail,
+without prefilling an old word. The same-condition historical
+visible-Flutter-field experiment exposed typed text
+to Android accessibility-tool services. The purpose-button approach loses the
+native edit role; host semantics tests do not prove device/service behavior.
+The Android keyboard's microphone visibility must be checked with the actual
+provider because Flutter exposes no private IME option for the former native
+no-microphone hints. Do not claim dictation recording prevention on either OS.
+
+After the setup credential check, native publishes `restoreInput`. A fresh
+random input operation and 32-byte one-use capability bind the exact setup ID,
+generation and revision. `recoveryInput.submit` sends only 48 bytes of big-endian
+indices (each 0–2,047), once, through the existing 4 KiB secret channel. Native
+adopts synchronously before packet erasure and Rust checks the checksum and
+stores under the existing setup authorization, attempt budget and worker drain.
+Replies contain only fixed statuses and correlation metadata; no input returns
+from native. A checksum rejection consumes the capability and erases native
+indices; Start over creates an empty Dart owner and a fresh capability.
+
+Word 24 closes the keyboard on the same input page. Continue erases the Dart
+draft before awaiting native and keeps constant, inert page paint until the
+existing setup termination exchange settles. The existing app-wide privacy
+cover gates admission. New cover, inactivity, lock, cancellation, expiry or
+owner replacement retires input immediately and joins exact native cleanup.
+Unless the [screenshot shield](#ios-screenshot-shield) is confirmed, an iOS
+screenshot interrupts restore input with screenshot wording that does not claim
+words were captured: native cannot distinguish empty from partial Flutter input
+before submission. Do not add an input-progress
+RPC or per-route rendering acknowledgment to make that distinction.
+
+This approach leaves Dart/framework/IME memory residue that cannot be
+reliably zeroized. Erase every owned mutable index, token, submission and packet
+buffer on success, rejection and cancellation; reference retirement is not heap
+erasure. The extra-word entry exception is owned by its separate migration.
+
+### Flutter extra-word entry
+
+Flutter owns the hidden-vault entry page and its two transient, obscured fields.
+Use the value-excluded `VaultSecretTextField` input client. Its static purpose
+button activates editing; it deliberately exposes no native editable-text proxy
+or entered value. This changes the screen-reader field role and requires actual
+usability verification. It has no `EditableText`, undo history, restoration, autofill, clipboard actions,
+suggestions, personalized learning or handwriting. Input stays raw: do not trim,
+case-fold or normalize in Dart. Bound each field to 1024 well-formed UTF-16 units
+before retaining a platform edit and 256 raw UTF-8 bytes for submission. Active
+composition blocks submission. Rust retains NFKD comparison, its 1024-byte
+normalized bound, hidden-context selection, authentication and the shared
+attempt policy. Flutter cannot establish that an extra word is correct.
+
+Begin only after the existing global privacy cover is released. Bind each
+submission to the current native-issued 32-byte one-use capability and existing
+operation ID. Encode the pair once through the bounded secret channel. Clear
+and seal both editors synchronously before async work; wipe owned source,
+packet and native direct buffers on every exit. Keep the same page frame and
+disabled field shapes while checking, retaining only the two bounded UTF-16
+mask counts in the UI, never submitted text or counts in the route controller.
+Keep the counts behind the existing opaque cover during temporary inactivity
+(such as system authentication), so checking resumes with the same masks.
+Clear them on result, retry, cancellation, real background (`hidden`/`paused`)
+or exit. Typed values still retire immediately on inactivity or cover. A retry
+replaces only the field slots with fresh editors and a fresh
+capability. Privacy interruption, cancellation, Lock
+and disposal retire the editors/capability and request existing verified native
+cleanup. Ambiguous cleanup blocks further input and wallet actions.
+
+Typed text can remain in Dart memory until reused and cannot be reliably wiped.
+Engine/IME copies and codec internals cannot be reliably erased either.
+Android holds the root, the 80-byte protected record and the PIN in heap
+`ByteArray`s cleared with `fill(0)`; copies the JVM garbage collector already
+moved can remain. The iOS biometric presence item is never copied into an
+app-owned buffer; its OS-returned immutable CFData is a non-secret presence
+proof that is released, not erased.
+Zeroization claims apply only to explicitly owned mutable buffers. Accessibility value exclusion,
+keyboard configuration and global capture protection require actual platform
+verification. Host widget tests alone do not establish OS/IME/service behavior,
+screen-reader usability or physical-device custody acceptance. Public-fixture
+input is kept outside recordings and retained accessibility observations.
 
 ## Authorization and shared attempt budget
 
@@ -308,6 +525,10 @@ five minutes, the eighth fifteen minutes and every later failure one hour. One
 historical failure decays per elapsed hour. The native clock includes sleep and
 records boot identity. Reboot or same-boot clock regression restarts the
 remaining wait and, if a prior reset exists, restarts its one-hour cooldown.
+iOS has no public per-boot identifier, so its boot identity is the kernel boot
+time, which can move when the wall clock is set; such a change counts as a
+reboot. It never shortens a wait: the remaining wait restarts from the last
+checkpoint and failure decay restarts.
 Persist the advanced checkpoint before showing its countdown. Encrypt the
 128-byte checkpoint under the root key. Its authenticated reserved tail stores
 a reset-present marker and monotonic reset time; an all-zero tail means no prior
@@ -379,9 +600,11 @@ intent-bound one-use signing read grant remain mandatory.
 
 Biometrics are optional and OFF by default. Outside their Settings toggle they verify a separate per-vault
 challenge after the vault credential succeeds whenever that operation requires
-the second factor, on the same native operation and deadline. Cancellation,
-temporary lockout or provider error ends the operation without removing
-enrollment. Confirmed invalidation retires the second factor,
+the second factor, on the same native operation and deadline. During unlock,
+cancellation, temporary lockout and unavailable hardware return explicit retry
+guidance without automatic resubmission or retiring enrollment. Other protected
+actions end without removing enrollment or renewing their deadline. Confirmed
+invalidation retires the second factor and successful unlock reports that fact,
 allowing the already verified first factor to continue. Re-enrollment requires
 a successful OS prompt after the required vault credential in setup. Settings
 enrollment while that exact vault is open follows the exception below.
@@ -430,15 +653,55 @@ It never gates setup, Home, review or signing.
 
 An occupied store exposes only PIN/password entry under the native
 authorization owner. Addition starts from an opened vault's Settings action,
-which opens Welcome without retiring the selection; Back from Welcome locks
-the selection and returns to fresh
-credential entry. A full precheck can still return to the opened source's
-Settings without entering setup. Welcome reads public capacity,
+which opens the public addition explanation and Welcome without retiring the
+selection. Back returns through the explanation to Settings before native
+transfer, without authentication. A full precheck can likewise return to the
+opened source's Settings without entering setup. Welcome reads public capacity,
 then native atomically transfers the exact selected-vault action into a keyless,
 post-lock, one-use setup ticket and locks the selection.
 Both native recovery paths and Rust kind-6 reservation consume it. Locked
 inventory alone grants no setup authority. Empty storage retains ordinary
 Create/Restore. No setup token crosses Dart.
+
+Before recovery claims that ticket, Back from preparation returns to Welcome
+within the same locked addition session. Deliberate cancellation from credential
+setup, revealed words, the quiz, confirmed backup or restore input first drains
+the exact admitted native/Rust attempt. While cleanup is pending, public Welcome
+has no actionable setup authority. Only confirmed cancellation with no durable
+publication, unchanged selection/network activation and healthy storage/capacity
+may issue one fresh pending setup ticket for that same addition session. The
+consumed ticket is never revived; duplicate or stale completion cannot issue
+another ticket. Keep going retains the current attempt and issues no ticket.
+Errors, malformed receipts or uncertain cleanup issue no successor.
+
+The retry permission lives only in native/Rust and holds no key or permission
+to open, read, sign with or modify the existing vault. No ticket or retry
+capability crosses Dart. After exact cleanup, an explicit Create or Import
+from the same Welcome may consume the new ticket without asking for the
+existing vault's credential. Recheck capacity at admission and final add. The
+source vault remains locked throughout all retries; cancellation never opens
+Home or reuses a consumed claim.
+
+Exiting the addition through Welcome Back or another route, actual background,
+device lock or the existing auto-lock retirement, selection or network
+replacement, storage/capacity failure, uncertain cleanup or process death
+revokes all remaining retry permission. Forward navigation from Welcome into
+its setup flow is not an exit from this addition session. A completion arriving
+after retirement must drain without issuing a successor. Return to the existing
+vault uses ordinary fresh credential entry and its normal Home proof. After
+revocation, another addition requires fresh authorization; public inventory or
+a remembered Dart mode never restores permission. Temporary OS credential
+prompt inactivity follows the existing lifecycle classification and cannot
+extend or revive a retired session.
+
+An addition transfer may reuse explicit Lock's `publicFramePainted` hint only
+after Flutter has painted its opaque, callback-free public Welcome.
+The initial Welcome drops any outgoing private page before that frame and waits
+at most 100ms; absent current paint proof, the transfer uses the required cover.
+The hint omits only the transfer's transient logo plate, grants no native
+authority and cannot release an existing OS, capture, background or fault cover.
+Native transfer admission, retirement, capacity and stale-result checks remain
+mandatory. Transfer failure restores the required cover.
 
 Setup confirms and checks the new credential before word display or optional
 biometric enrollment. The method-page biometric switch is the explicit
@@ -466,7 +729,9 @@ new vault. A holder of one credential can fill available slots and infer prior
 occupancy from successful additions; this is an accepted limitation.
 
 Credential changes verify the current credential and any biometric, then probe
-the replacement against every other slot under the shared budget. Adding a
+the replacement against every other slot under the shared budget. The verified
+current credential opens one 120-second change window; when it ends, native
+closes the change as expired whatever phase is shown. Adding a
 vault likewise refuses a credential that opens another slot.
 
 Removal requires a distinct native final intent, the exact selected vault's
@@ -508,7 +773,7 @@ never triggers a broad-reset fallback.
 
 Actual background, phone lock, capture-policy termination, explicit discard,
 expiry or owner replacement conceals content and retires the exact operation.
-Mere inactive presentation, including Control Center, is not actual background.
+[Transient inactivity](#transient-inactivity) is not actual background.
 Terminal cleanup waits behind running native work, erases owned answers and
 buffers, detaches the exact owner and reaches its acknowledgement before
 replacement custody. An unknown begin, delivery or cancellation result, or
@@ -516,6 +781,13 @@ failed cleanup, latches a custody/storage fault; never broad-reset a possibly
 different owner. Mutex poison is process-sticky. Only terminal cleanup may
 detach and erase poisoned state, and the process must restart before further
 custody work.
+
+Receive-address verification reports its exact work registration and cleanup
+faults to the Rust viewing owner. An unknown registration-end receipt is a
+cleanup fault, including when the other cleanup already succeeded; the hidden
+acknowledgement must report that failure. Lock and owner replacement cannot
+clear the fault. The [registry contract](ARCHITECTURE.md#private-work-cleanup-registry)
+does not replace other features' existing native cleanup gates.
 
 Signing and recovery work use serial native workers. Expensive validation and
 signing occur outside viewing/session locks; generation checks fence
@@ -541,7 +813,9 @@ read secrets, initialize/delete keys, repair storage, reset sessions or launch
 authentication. `locked` means admissible occupied storage, not an authenticated
 document or session. Only definite not-found establishes absence. Provider,
 authentication, decode and unknown-format errors preserve data and fail closed;
-they are never empty storage or a credential mismatch.
+they are never empty storage or a credential mismatch. Inventory does not read
+the attempt checkpoint, so an unusable one never makes storage `corrupt`; it
+follows the attempt-budget rule after authentication.
 
 `vaultInspect` accepts only `{version: 2}` and returns exactly `opened` after
 confirming the selected slot key and live viewing identity, `observed` for a
@@ -583,8 +857,18 @@ has no key, deletion, migration, network or retirement authority.
 
 Build one production app without a network build flag. It starts on Mainnet;
 Settings > Experimental may explicitly select Testnet for the same open vault.
-The choice is process-only and is never persisted. Disable the switch while a
-hidden vault is open: the current iOS selection gate refuses that context.
+Enabling Testnet requires fresh authorization with that vault's PIN/password and
+the biometric factor required by its signing policy. Native code owns the prompt
+and Rust verifies a one-use challenge bound to the selected wallet/session,
+custody generation and source activation. Network-switch begin consumes this
+proof even when the target is already cached. Neither a Dart toggle, an unlocked
+phone nor earlier signing authorization can supply it. Cancellation, failure,
+expiry and selection replacement leave the previous network selected. Returning
+from Testnet to Mainnet needs no credential or biometric prompt.
+The choice is process-only and is never persisted. A hidden vault and a
+network switch never overlap: Rust refuses switch authorization and begin while
+a hidden vault is open and refuses opening one while a switch is pending, and
+Settings disables the switch for an open hidden vault.
 The switch also requires an open, idle viewing session with no live request,
 address or scan owner. One canonical Mainnet custody record derives both networks by
 explicit native ZIP32 intent; QR bytes never select a network or custody
@@ -593,7 +877,7 @@ identities. An empty store cannot switch.
 
 Cold entry installs Mainnet viewing data. Same-process Lock preserves the
 process network. The first uncached switch reads the same selected slot once
-under the network-switch token without a vault credential or OS prompt,
+under the network-switch token after the required Testnet authorization,
 validates source identity and generation, derives the target and erases owned
 spending material. At most two base viewing contexts remain in memory; no UFVK
 is persisted or exposed to Dart. Cached switches perform no protected read.
@@ -645,15 +929,10 @@ hidden-vault spending authority. No UFVK or raw account payload reaches Dart or
 storage; only bounded QR matrices do. Account QR presentation is private wallet
 data and uses the same revocation, hidden-frame ACK and cleanup barriers.
 
-The current creation flow stores local `YYYY-MM`; restore records no wallet-start
-choice. Mainnet account
-QR key 22 is informational and outside identity/hash, derived only for the
-selected base vault. Hidden contexts and Testnet omit it. Use the pinned public
-header table and Sapling floor described in
-[PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md); do not
-extrapolate beyond its last entry. A start height is a scan hint, not proof of
-creation time or chain tip, and a too-late value can miss funds. Birthday data
-is private wallet data.
+Creation and restore store the local `YYYY-MM` of setup. No screen shows it, and no
+date or start height leaves the Vault: an offline clock and a fixed table cannot be
+trusted to find every payment, so the importing wallet asks. Birthday data is private
+wallet data.
 
 ## Review, signing and QR presentation
 
@@ -663,6 +942,12 @@ validate request/network/account binding, input ownership, outputs and
 commitments, change ownership, amount, fee, supported pool policy and all
 resource bounds. Unknown or unsupported transactions fail closed. Never expose
 generic blind/hash signing.
+
+Real shielded spends, including the account-bound governance authorization,
+require a non-zero spend-authorization randomizer before approval. Verify the
+randomized key against that randomizer and the selected account as usual.
+Already-authorized zero-value dummy padding retains its independently verified
+dummy identity and signature; it is not a real account spend.
 
 After approval, native code consumes the exact lease, performs one freshly
 authorized protected read, compares the full fresh identity and generations,
@@ -679,20 +964,23 @@ reassembly, decoding, parsing, action execution and rendering. Request IDs and
 checksums are transport bindings, not peer authentication. Vizor must verify
 the signed response against its original PCZT and all scoped key relations.
 
-### Optional QR auto-close boundary
+### QR presentation and protected actions
 
 Image ownership and capture/hidden acknowledgements follow the
 [native scan presentation handoff](QR_TRANSPORT.md#native-scan-presentation-handoff).
 
-QR auto-close is one native app-wide preference, OFF by default. A captured
-Untimed/Timed policy remains fixed across retained responses and dependent
-continuation; Settings affects only new exchanges. Changing either direction
-uses exact native commit/readback, requires no authentication and reads no
-custody material. Untimed review/display retains no seed or spending key.
-Protected reads, authentication and signing keep a 120-second action cap.
+QR presentation does not expire with elapsed time and has no auto-close
+preference. Explicit exit, background, replacement and privacy revocation still
+retire the exact owner through cleanup and hidden-frame acknowledgement.
+Untimed review/display retains no seed or spending key. Protected reads,
+authentication and signing keep a 120-second action cap.
 Recovery/passphrase input, authentication-retry-ready state and successful
 phrase display have no app timer, but their protected actions and cleanup
 budgets remain finite. Follow [QR presentation lifetime](QR_TRANSPORT.md#qr-presentation-lifetime).
+Extra-word input reserves only its platform capability and scope; start the
+Rust passphrase context on submission. Retire an unsuccessful input attempt
+before admitting a fresh capability, so correction time does not consume the
+120-second protected-action budget.
 
 ### Experimental one-time address verification
 
@@ -825,7 +1113,7 @@ zeroizing transient owner. Only approved QR matrices cross Dart; raw keys,
 response bytes and UR text never enter logs, exceptions, clipboard or durable
 storage. Vizor removes proof-generation keys before persisting working/proven
 PCZTs or checkpoints. These are owned-buffer guarantees only.
-Upstream Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPrivKey` values are accepted under the dependency-copy exception; their app-owned byte encodings still require zeroizing owners.
+App-held Orchard `SpendingKey`/`SpendAuthorizingKey` values live in inline key slots erased on drop. Copies inside upstream Orchard code (ZIP-32 derivation intermediates, FVK derivation and the randomized `rsk` during signing) and transparent `AccountPrivKey` values are accepted under the dependency-copy exception; their app-owned byte encodings still require zeroizing owners.
 
 ## Recovery, phrase access and hidden passphrases
 
@@ -889,8 +1177,9 @@ remain residual risks.
 
 iOS shows a black shield until active safe presentation, rechecks scene/window
 capture before disclosure, hides words/accessibility content before dismissal
-and terminates on unknown/captured state, screenshot notification, inactivity
-or disappearance. Screenshot notification is post-capture. Trusted VoiceOver
+and terminates on unknown/captured state, screenshot notification without a
+confirmed [screenshot shield](#ios-screenshot-shield), inactivity or
+disappearance. Screenshot notification is post-capture. Trusted VoiceOver
 services may read individual words.
 
 A hidden passphrase vault is memory-only and retains the base recovery profile.
@@ -902,8 +1191,29 @@ read. Account disclosure uses only viewing identity. Persist no verifier,
 registry, passphrase, derived key or last-selected marker. Actual background or
 Lock begins retirement of the hidden session. Cancellation and close retain the
 exact native token until all pending workers and claims drain; an expired open
-status alone is not cleanup proof. The same hidden identity spans authorized
-network switches.
+status alone is not cleanup proof.
+
+A full wallet Lock may absorb a hidden close. Rust retains one zeroizing
+acknowledgement bound to the exact retired hidden token and viewing generation.
+The close remains pending until that Lock's full drain succeeds; only that
+completed Lock can confirm a concurrent or later close. A successor generation,
+generic viewing invalidation or unknown token cannot use the acknowledgement.
+Unexpected close failures still fail closed. Native reads hidden selection from
+Rust rather than maintaining another selected-hidden identity.
+
+Wallet-data channel reads bind the displayed base/hidden kind to the native
+process-local viewing generation. Native checks that identity before admission
+and again before returning data, and retains it across an operation's follow-up
+reads. Flutter accepts the reply only for the same currently displayed identity.
+This observation is not an authorization token and is never persisted or added
+to QR wire data. Retention across a temporary pause follows
+[transient inactivity](#transient-inactivity).
+An identity refusal before scan admission does not create a session to cancel.
+A publication-time identity change is `vault_context_changed`, which is not
+proof that native never admitted work; retain exact cleanup in that case.
+Transport or malformed-start uncertainty still blocks admission. Flutter
+re-reads native context after a refused viewing read, and real storage failures
+retain their storage code even when context observation is unavailable.
 
 Recovery is paper backup only. Exclude seed QR, clipboard, share sheet, cloud
 backup, device transfer and automatic digital backup. Recover invalid or missing
@@ -917,7 +1227,11 @@ correlatable request/review hashes as private. Exclude them from production
 logs, exceptions, diagnostics, analytics, remote crash reports, state
 restoration and unneeded persistence. Fixtures use synthetic data only.
 Production failure text is fixed and value-free; debug output does not justify
-release leakage. Voting contexts, padding and blinding follow the same rule:
+release leakage. Request-account mismatch refusals say only that this vault
+cannot sign, nothing was signed, and the account should be checked in the wallet
+app. They must not imply another vault exists or offer credential switching or
+Lock; normal dismissal stays available.
+Voting contexts, padding and blinding follow the same rule:
 clear directly owned fields, partial decoders, parser scratch, canonical
 encoding/digest buffers and retained payloads on rejection and cancellation.
 Explicit ownership transfer makes the receiver responsible for cleanup.
@@ -967,9 +1281,10 @@ allowed. No forensic-erasure claim follows deletion.
 
 Observed offline risks block new Scan, Connect/account QR, My address,
 address-verification and recovery-phrase entry until the person explicitly chooses **Ignore until
-Vizor Vault locks**. Blocking causes are enabled Wi-Fi, Bluetooth or Location
-Services on Android, and a detected network path or enabled Location Services
-on iOS. Airplane Mode and USB-debugging advice are not Home blocking causes.
+Vizor Vault locks**. Blocking causes are Airplane Mode off and enabled Wi-Fi,
+Bluetooth or Location Services on Android, and a detected network path or
+enabled Location Services on iOS. iOS cannot read Airplane Mode; its detected
+path covers cellular. USB-debugging advice is not a Home blocking cause.
 The ignore choice is memory-only and bound to the opened
 wallet presentation epoch; an offline observation, Lock or wallet retirement
 invalidates it. Keep connection status visible on Home and scans after that choice;
@@ -1026,23 +1341,25 @@ or substitute debug/JIT artifacts.
 
 ## Platform installation and updates
 
-Choose distribution independently per platform. First trust anchor, publisher
+Vault distribution uses the App Store on iOS and Google Play on Android.
+First trust anchor, publisher
 identity, artifact verification, signing/provisioning identity, dependency
 verification, reproducibility and signing-key operations are separate controls.
-Connectivity before seed creation may support initial installation. Never
-reconnect a seed-bearing device, enable ADB, add a network updater or transfer
-packages over QR under the current model. QR-only applies to product data;
-verified offline package media is a separate distribution input.
+Store installation and updates may briefly require connectivity, including on
+a phone with an existing vault. Before updating, check the 24-word backup.
+Afterward turn Airplane Mode on and Wi-Fi, Bluetooth and Location Services off
+before signing. Do not enable ADB, add an in-app network updater or transfer
+packages over QR. QR-only applies to product data; store distribution is a
+separate input. No Android sideload distribution lane is selected.
 
 For every selected lane, record eligibility, trust anchor, verifier/tool
 identity, required connectivity/media, signing/provisioning expiry, update and
 downgrade behavior, vault preservation, replacement recovery and unsupported
-conditions. Android sideload verifies independently pinned APK certificate,
-hash, package/version and any separately signed release manifest before media
-removal and offline seed generation; updates keep package/certificate and
-increase project `versionCode`. iOS documents the exact Store, development or
-Ad Hoc eligibility, registration, PPQ/connectivity, certificate/profile
-lifetime, relaunch and update/recovery behavior. Do not claim Android/iOS
+conditions. Store updates retain the application identity and advance the
+platform version. Document Google Play and App Store eligibility, publisher
+verification, required connectivity, relaunch and update/recovery behavior.
+Development or Ad Hoc provisioning is development evidence, not the selected
+product distribution lane. Do not claim Android/iOS
 distribution parity before physical evidence.
 
 A compromised publisher/build/signing identity may deliver code that exfiltrates

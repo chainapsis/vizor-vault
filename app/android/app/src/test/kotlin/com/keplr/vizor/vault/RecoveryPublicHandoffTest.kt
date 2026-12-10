@@ -26,7 +26,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class RecoveryPublicHandoffTest {
-    private class Fixture(mode: AndroidRecoverySession.Mode) : AutoCloseable {
+    private class Fixture(mode: AndroidRecoverySession.Mode, biometrics: Boolean = false,
+        method: WalletCredentialMethod = WalletCredentialMethod.PIN) : AutoCloseable {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         val root = FrameLayout(activity)
@@ -47,19 +48,27 @@ class RecoveryPublicHandoffTest {
             AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode).also(prepareSession)
         }
         val phases = mutableListOf<SetupBackupPhase>()
+        val notices = mutableListOf<Boolean>()
+        var sessions = 0
+        var safe = true
+        var afterCredential: () -> Unit = {}
+        var afterCredentialCancelled: () -> Unit = {}
         val results = mutableListOf<Result<Unit>>()
         val checkedSetup = CheckedRecoverySetup()
         val coordinator = checkedSetup.coordinator
-        lateinit var overlay: AndroidRecoveryOverlay
+        lateinit var overlay: AndroidRecoveryOwner
         init {
             activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath)
             root.addView(flutter)
             activity.setContentView(root)
-            overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.TEE, coordinator,
-                mode = mode,
-                publicPhase = { phase, _ ->
+            overlay = AndroidRecoveryOwner(activity, { sessions++; session }, AndroidVaultProfile.TEE, coordinator,
+                mode = mode, setupMethod = method, setupUseBiometrics = biometrics, safe = { safe },
+                credentialAccepted = { afterCredential() },
+                credentialCancelled = { afterCredentialCancelled() },
+                publicPhase = { phase, later ->
                     assertTrue(overlay.detachForPublic())
                     phases.add(phase)
+                    notices.add(later)
                 }, completion = results::add)
         }
         fun show() { checkedSetup.present(overlay, root); settle() }
@@ -96,6 +105,45 @@ class RecoveryPublicHandoffTest {
         }
     }
 
+    @Test fun repeatedSetBackCanSwitchBothCredentialMethodsWithoutStartingRecovery() {
+        for (initial in WalletCredentialMethod.entries) {
+            Fixture(AndroidRecoverySession.Mode.RESTORE, method = initial).use { f ->
+                val other = if (initial == WalletCredentialMethod.PIN)
+                    WalletCredentialMethod.PASSWORD else WalletCredentialMethod.PIN
+                var returns = 0
+                for ((index, method) in listOf(initial, other, initial, other).withIndex()) {
+                    val driver = CredentialOperationTestDriver((index + 1).toString().repeat(64))
+                    f.afterCredentialCancelled = { returns++; driver.owner.completed("cancelled") }
+                    if (index == 0) f.overlay.start(driver.owner)
+                    else f.overlay.restartCredential(driver.owner, method, false)
+                    f.settle()
+                    assertEquals("set", driver.fields["purpose"])
+                    assertEquals(if (method == WalletCredentialMethod.PIN) "pin" else "password", driver.fields["method"])
+                    assertEquals(0, f.sessions)
+                    assertEquals(0, f.checkedSetup.checks)
+                    assertTrue(f.phases.isEmpty())
+                    assertTrue(f.results.isEmpty())
+                    if (index < 3) {
+                        val revoked = mutableListOf<CredentialOperationStep>()
+                        driver.owner.revoke(revoked::add)
+                        f.settle()
+                        assertEquals(1, revoked.size)
+                        assertEquals(index + 1, returns)
+                        assertTrue(f.overlay.isPubliclyDetached)
+                    } else {
+                        f.overlay.cancelSetup(VaultFailureCode.CANCELLED)
+                        f.settle()
+                        assertEquals(VaultFailureCode.CANCELLED,
+                            (f.results.single().exceptionOrNull() as VaultFailure).code)
+                        assertEquals(3, returns)
+                        driver.complete(f.results.single())
+                    }
+                    driver.owner.close()
+                }
+            }
+        }
+    }
+
     @Test fun revealPublishesWordsReadyWithoutNativeWordsOrAnAutomaticQuiz() {
         Fixture(AndroidRecoverySession.Mode.CREATE).use { f ->
             f.show()
@@ -104,7 +152,7 @@ class RecoveryPublicHandoffTest {
             assertEquals(listOf(SetupBackupPhase.INTRODUCTION, SetupBackupPhase.WORDS_READY), f.phases)
             assertTrue(f.overlay.isPubliclyDetached)
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.flutter.importantForAccessibility)
-            assertTrue(descendants(f.root).none { it is NativeSecretWordCell || it is EditText })
+            assertTrue(descendants(f.root).none { it is EditText })
             assertEquals(0, f.native.wordReads)
             assertEquals(0, f.native.challenges)
             val words = f.overlay.consumePublicWords(WordDisplayRequest("1".repeat(64), 1, 2))
@@ -130,18 +178,17 @@ class RecoveryPublicHandoffTest {
             f.show()
             assertEquals(listOf(SetupBackupPhase.INTRODUCTION), f.phases)
             assertTrue(f.overlay.isPubliclyDetached)
-            assertNull(f.overlay.parent)
+            assertEquals(1, f.root.childCount)
             assertEquals(0, f.native.aborts)
-            assertTrue(descendants(f.root).none { it is NativeSecretWordCell || it is EditText })
+            assertTrue(descendants(f.root).none { it is EditText })
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.flutter.importantForAccessibility)
             f.action("revealWords")
             assertEquals(SetupBackupPhase.WORDS_READY, f.phases.last())
-            assertTrue(descendants(f.root).none { it is NativeSecretWordCell })
+            assertTrue(descendants(f.root).none { it is EditText })
             f.beginQuiz()
             repeat(3) { f.answer(1) }
             assertEquals(SetupBackupPhase.EXHAUSTED, f.phases.last())
             assertTrue(f.overlay.isPubliclyDetached)
-            assertFalse(f.overlay.handleBack())
             assertEquals(0, f.native.aborts)
             f.action("showWordsAgain")
             f.beginQuiz()
@@ -149,7 +196,7 @@ class RecoveryPublicHandoffTest {
             assertEquals(SetupBackupPhase.CONFIRMED, f.phases.last())
             assertTrue(f.session.quizVerified)
             assertTrue(f.overlay.isPubliclyDetached)
-            assertTrue(descendants(f.root).none { it is NativeSecretWordCell || (it.tag as? String)?.startsWith("backup-option-") == true })
+            assertTrue(descendants(f.root).none { (it.tag as? String)?.startsWith("backup-option-") == true })
             assertEquals(1, f.native.creates)
             assertEquals(0, f.native.aborts)
             assertEquals(0, f.native.resets)
@@ -186,23 +233,51 @@ class RecoveryPublicHandoffTest {
         }
     }
 
-    @Test fun restoreFinalWordChecksumFailureAndSingleContinueRemainNative() {
+    @Test fun restoreChecksumRejectionConsumesItsTokenAndAllowsOnlyAFreshInput() {
         Fixture(AndroidRecoverySession.Mode.RESTORE).use { f ->
-            f.prepareSession = { session ->
-                repeat(24) { session.replacePrefix(f.native.dictionaryWords[0]); session.select(0) }
-            }
             f.native.restoreStatus = 1
             f.show()
+            assertEquals(listOf(SetupBackupPhase.RESTORE_INPUT), f.phases)
+            val first = f.overlay.beginInput("1".repeat(64))
+            assertFalse(f.overlay.submitInput("1".repeat(64), first, ByteArray(48)))
+            assertEquals(0, f.session.selectedCount)
+            assertNull(f.session.wordIndex(0))
+            assertFalse(f.overlay.cancelInput("1".repeat(64)))
+            val second = f.overlay.beginInput("2".repeat(64))
+            assertFalse(f.overlay.cancelInput("1".repeat(64)))
+            assertTrue(f.overlay.cancelInput("2".repeat(64)))
+            first.fill(0); second.fill(0)
+        }
+    }
+
+    @Test fun unavailableOptionalEnrollmentKeepsOneCheckedAuthorizationAndPublishesTheNoticeOnce() {
+        Fixture(AndroidRecoverySession.Mode.CREATE, biometrics = true).use { f ->
+            org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
+                f.activity.getSystemService(android.hardware.biometrics.BiometricManager::class.java))
+                .setCanAuthenticate(false)
+            f.show()
+            assertEquals(1, f.checkedSetup.checks)
+            assertEquals(1, f.sessions)
+            assertEquals(listOf(SetupBackupPhase.INTRODUCTION), f.phases)
+            assertEquals(listOf(true), f.notices)
+            f.overlay.resume()
+            assertEquals(1, f.sessions)
+            assertEquals(1, f.phases.size)
+        }
+    }
+
+    @Test fun credentialCompletionWaitsForTheSameForegroundBeforeCreatingExactlyOneSession() {
+        Fixture(AndroidRecoverySession.Mode.RESTORE).use { f ->
+            f.afterCredential = { f.safe = false }
+            f.show()
+            assertEquals(1, f.checkedSetup.checks)
+            assertEquals(0, f.sessions)
             assertTrue(f.phases.isEmpty())
-            assertEquals(1, descendants(f.overlay).filterIsInstance<NativeSecretWordCell>().size)
-            val primary = f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
-            assertEquals("Continue", primary.text.toString())
-            primary.performClick(); f.settle()
-            assertSame(f.root, f.overlay.parent)
-            assertTrue(f.phases.isEmpty())
-            assertEquals("Start over", f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary).text.toString())
-            assertEquals(1, descendants(f.overlay).filterIsInstance<NativeSecretWordCell>().size)
-            assertTrue(descendants(f.overlay).filterIsInstance<TextView>().none { it.text.toString() == "Backup confirmed" })
+            f.safe = true
+            f.overlay.resume()
+            f.overlay.resume()
+            assertEquals(1, f.sessions)
+            assertEquals(listOf(SetupBackupPhase.RESTORE_INPUT), f.phases)
         }
     }
 

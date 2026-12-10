@@ -76,7 +76,7 @@ void main() {
           Future.error(const NativeFailure('vault_network_mismatch'));
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(app.dispose);
@@ -160,7 +160,12 @@ void main() {
     tester,
   ) async {
     final signer = VaultController(CustodyObservationNative());
-    addTearDown(signer.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      // Startup may have briefly mounted Prepare and started public advice.
+      await tester.pump(const Duration(milliseconds: 1500));
+      signer.dispose();
+    });
     await tester.pumpWidget(
       VaultApp(
         credentialClient: appCredentialClient(),

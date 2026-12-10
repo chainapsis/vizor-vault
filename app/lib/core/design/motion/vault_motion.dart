@@ -212,9 +212,12 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
         color: _reveal
             ? Theme.of(context).scaffoldBackgroundColor
             : Colors.transparent,
-        child: widget.fadePage
-            ? Reveal(enabled: _reveal, offset: 0, child: widget.child)
-            : widget.child,
+        // A fade policy change must not remount an otherwise retained page.
+        child: Reveal(
+          enabled: widget.fadePage && _reveal,
+          offset: 0,
+          child: widget.child,
+        ),
       ),
     ),
   );
@@ -259,9 +262,13 @@ class VaultSectionStack extends StatefulWidget {
     super.key,
     required this.index,
     required this.children,
+    this.fadePage = true,
   });
   final int index;
   final List<Widget> children;
+
+  /// Pages with persistent navigation chrome reveal their own content.
+  final bool fadePage;
 
   @override
   State<VaultSectionStack> createState() => _VaultSectionStackState();
@@ -291,7 +298,8 @@ class _VaultSectionStackState extends State<VaultSectionStack> {
               // A scanner return remounts the shell over the already visible
               // Home. Only an actual section switch needs an entrance fade.
               child: Reveal(
-                enabled: _changedSection && i == widget.index,
+                enabled:
+                    widget.fadePage && _changedSection && i == widget.index,
                 offset: 0,
                 child: child,
               ),
@@ -323,6 +331,7 @@ class _VaultBodyRevealState extends State<VaultBodyReveal>
     value: 1,
   );
   bool get _allowed =>
+      VaultRevealScope.enabledOf(context) &&
       !VaultMotion.reduced(context) &&
       (WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);

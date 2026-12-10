@@ -150,6 +150,10 @@ final class IOSRecoverySession {
 
   deinit { _ = close() }
 
+  #if DEBUG
+  var testIndicesErased: Bool { (0..<indices.count).allSatisfy { indices[$0] == 0 } }
+  #endif
+
   func requireLive() throws {
     guard phase != .closed else { throw IOSVaultFailure.cancelled }
   }
@@ -249,6 +253,27 @@ final class IOSRecoverySession {
     try takeDraft(indices.borrow { native.restore($0) })
     erasePrefix()
     phase = .readyToProtect
+  }
+
+  /// One synchronous channel borrow; Rust remains the checksum authority.
+  func adoptRestoreIndices(_ bytes: UnsafeBufferPointer<UInt8>) throws {
+    try requireLive()
+    guard mode == .restore, phase == .entering, selectedCount == 0, token == nil,
+          bytes.count == 48,
+          (0..<24).allSatisfy({ bytes[$0 * 2] < 8 }) else { throw IOSVaultFailure.invalidInput }
+    for index in 0..<48 { indices[index] = bytes[index] }
+    selectedCount = 24
+    do {
+      try beginConfirmation()
+    } catch IOSVaultFailure.corrupt {
+      // Only a checksum rejection stays ready for the owner's restart;
+      // every other failure ends this one-shot submission.
+      throw IOSVaultFailure.corrupt
+    } catch {
+      indices.erase(); selectedCount = 0
+      throw error
+    }
+    indices.erase(); selectedCount = 0
   }
 
   func beginQuiz() throws {
@@ -372,27 +397,16 @@ final class IOSRecoverySession {
     guard (isRestore || (phase == .backupConfirmed && quizComplete)), let token else {
       throw IOSVaultFailure.bindingMismatch
     }
-    // The passcode controller may return to the exact 24-word draft after
-    // admission. Re-read those indices from the still-owned Rust draft before
-    // transfer so both creation and restoration retain one native-only,
-    // read-only presentation without reconstructing a phrase.
-    do { try readWords() }
-    catch { let cleanup = close(); throw cleanup.failure ?? error }
     phase = .committing
     let accepted = isRestore
       ? restored(token)
       : confirmed(token, UnsafeRawBufferPointer(start: nil, count: 0))
-    // The committer owns the native draft after admission, but the recovery
-    // controller retains its native word indices while passcode setup is
-    // pending. Back can therefore reveal the same draft without reconstructing
-    // or exporting the phrase. Final completion/cancellation closes the session
-    // and erases these buffers.
+    // The credential is chosen before recovery entry, so no Back path can
+    // reveal the draft after admission. The committer owns the native draft;
+    // this session keeps no word indices.
     if accepted {
       eraseToken()
-      // Only the 24 word indices remain for the explicit passcode Back path.
-      quizOptions.erase()
-      quizComplete = false
-      erasePrefix()
+      eraseBuffers()
     }
     else if let failure = close().failure { throw failure }
     return accepted

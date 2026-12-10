@@ -52,14 +52,14 @@ class MainActivitySecretLockTest {
     }
 
     private class Fixture(activityClass: Class<out MainActivity> = MainActivity::class.java) {
-        private val controller = Robolectric.buildActivity(activityClass)
+        private val controller = testMainActivityController(activityClass)
         val activity = controller.get()
         val parent = FrameLayout(activity)
         val scheduler = RoundScheduler()
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
-                    if (method.name == "beginPassphraseClose") ByteBuffer.allocate(36).putInt(15).array()
+                arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
+                    if (method.name == "sessionTransition") testSessionReply(sessionArguments)
                     else error("No native session")
                 } as VaultNativeSessions,
             { error("No custody owner") }, {})
@@ -86,7 +86,7 @@ class MainActivitySecretLockTest {
             receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
         }
         fun showWindow() { controller.visible() }
-        fun showRecovery(overlay: AndroidRecoveryOverlay, checkedSetup: CheckedRecoverySetup) {
+        fun showRecovery(overlay: AndroidRecoveryOwner, checkedSetup: CheckedRecoverySetup) {
             // Credential transitions wait for a drawn frame on an attached window.
             controller.visible()
             checkedSetup.present(overlay, parent)
@@ -102,50 +102,20 @@ class MainActivitySecretLockTest {
         assertEquals(visible, decor.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()))
     }
 
-    @Test fun overlaySystemBackHidesImeBeforeDispatchingExistingNavigation() {
-        val f = Fixture()
-        f.showWindow()
-        ReflectionHelpers.callInstanceMethod<Void>(f.activity.applicationInfo, "setEnableOnBackInvokedCallback",
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
-        val owner = MainActivity::class.java.declaredClasses.single { it.simpleName == "RecoveryBack" }
-        val instance = owner.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
-        val register = owner.declaredMethods.single { it.name == "register" }.apply { isAccessible = true }
-        var dispatched = 0
-        val close: () -> Unit = { dispatched++ }
-        val lease = register.invoke(instance, f.activity, close) as AutoCloseable
-        try {
-            // Robolectric retains Activity callbacks on its unattached proxy.
-            val callbacks = ReflectionHelpers.getField<List<android.util.Pair<android.window.OnBackInvokedCallback, Int>>>(
-                f.activity.onBackInvokedDispatcher, "mCallbacks")
-            val callback = callbacks.single { it.second == android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY }.first
-            setImeVisible(f.activity, true)
-            callback.onBackInvoked()
-            assertEquals("The visible IME must consume Back before the native owner", 0, dispatched)
-            setImeVisible(f.activity, false)
-            callback.onBackInvoked()
-            assertEquals("Once the IME is hidden, retain the existing owner navigation", 1, dispatched)
-        } finally { lease.close() }
-    }
-
-    @Test @Config(sdk = [32])
+    @Test @Config(sdk = [32], shadows = [RecoveryFlutterBackShadow::class])
     @Suppress("DEPRECATION")
-    fun legacySystemBackHidesImeBeforeClosingNativeExtraWordEntry() {
-        val f = Fixture()
-        var completions = 0
-        val overlay = AndroidPassphraseOverlay(f.activity, "public-back-test", f.coordinator, { true }) { completions++ }
-        f.parent.addView(overlay)
-        set(f.activity, "passphraseOverlay", overlay)
-        f.showWindow()
+    fun recoveryBackHidesImeBeforeForwardingToFlutter() {
+        val f = Fixture(); f.showWindow()
+        RecoveryFlutterBackShadow.forwarded = 0
         setImeVisible(f.activity, true)
         f.activity.onBackPressed()
-        assertSame("Back must preserve the current native input owner while hiding the IME", f.parent, overlay.parent)
-        assertEquals(0, completions)
+        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
         setImeVisible(f.activity, false)
         f.activity.onBackPressed()
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertNull(overlay.parent)
-        assertEquals(1, completions)
+        assertEquals(1, RecoveryFlutterBackShadow.forwarded)
     }
+
+
 
     @Test fun screenOffReleasesQrAndScanWakeGrantsWithoutActivityPause() {
         val f = Fixture()
@@ -223,16 +193,16 @@ class MainActivitySecretLockTest {
                     }
                 }
             }
-            lateinit var overlay: AndroidRecoveryOverlay
-            overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-                mode = AndroidRecoverySession.Mode.CREATE,
+            lateinit var overlay: AndroidRecoveryOwner
+            overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+                mode = AndroidRecoverySession.Mode.CREATE, safe = { true },
                 publicPhase = { actual, _ ->
                     assertEquals(phase, actual)
                     assertTrue(overlay.detachForPublic())
                 }) {}
             try {
                 f.showRecovery(overlay, checkedSetup)
-                set(f.activity, "recoveryOverlay", overlay)
+                set(f.activity, "recoveryOwner", overlay)
                 assertTrue(overlay.isPubliclyDetached)
                 RecoveryFlutterBackShadow.forwarded = 0
                 f.activity.onBackPressed()
@@ -279,17 +249,17 @@ class MainActivitySecretLockTest {
         val native = SyntheticRecoveryNative()
         val checkedSetup = CheckedRecoverySetup()
         val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
-        val overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-            mode = AndroidRecoverySession.Mode.RESTORE,
-            publicPhase = { _, _ -> fail("Restore must stay native") }) {}
+        val overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            mode = AndroidRecoverySession.Mode.RESTORE, safe = { true },
+            publicPhase = { phase, _ -> assertEquals(SetupBackupPhase.RESTORE_INPUT, phase) }) {}
         f.showRecovery(overlay, checkedSetup)
-        set(f.activity, "recoveryOverlay", overlay)
+        set(f.activity, "recoveryOwner", overlay)
         f.activity.onBackPressed()
-        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
-        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+        assertEquals(1, RecoveryFlutterBackShadow.forwarded)
+        assertEquals(AndroidRecoverySession.Phase.ENTERING, session.phase)
         assertEquals(0, native.creates)
         assertEquals("An empty restore editor has no custody token to abort", 0, native.aborts)
-        assertNull(overlay.parent)
+        overlay.close()
         checkedSetup.close()
     }
 
@@ -342,9 +312,9 @@ class MainActivitySecretLockTest {
                 action
             } as VaultProtectedStore
             val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, called, _ ->
-                check(called.name == "beginPassphraseClose")
-                ByteBuffer.allocate(36).putInt(15).array()
+                arrayOf(VaultNativeSessions::class.java)) { _, called, sessionArguments ->
+                check(called.name == "sessionTransition")
+                testSessionReply(sessionArguments)
             } as VaultNativeSessions
             val biometric = object : WalletBiometricPresenter {
                 override fun captureSigningAuthorization(): WalletSigningAuthorization =
@@ -492,11 +462,11 @@ class MainActivitySecretLockTest {
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
         val walletId = ByteArray(16) { 7 }
-        val presentation = ByteArray(154).apply {
+        val presentation = ByteArray(149).apply {
             val name = "Public fixture".encodeToByteArray()
             ByteBuffer.wrap(this).putShort(name.size.toShort()).put(name)
             this[131] = 1
-            for (index in 146..153) this[index] = 1
+            for (index in 141..148) this[index] = 1
         }
         LockTestDictionaryBridge.selectedCredential = byteArrayOf(1) + walletId
         LockTestDictionaryBridge.selectedPresentation = presentation
@@ -530,9 +500,9 @@ class MainActivitySecretLockTest {
             action
         } as VaultProtectedStore
         val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-            arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
-            check(method.name == "beginPassphraseClose")
-            ByteBuffer.allocate(36).putInt(15).array()
+            arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
+            check(method.name == "sessionTransition")
+            testSessionReply(sessionArguments)
         } as VaultNativeSessions
         val scheduler = object : VaultScheduler by f.scheduler {
             override fun now() = android.os.SystemClock.elapsedRealtime()
@@ -766,14 +736,14 @@ class MainActivitySecretLockTest {
             }
         } as VaultProtectedStore
         val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-            arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
-            check(method.name == "beginPassphraseClose")
-            ByteBuffer.allocate(36).putInt(15).array()
+            arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
+            check(method.name == "sessionTransition")
+            testSessionReply(sessionArguments)
         } as VaultNativeSessions
         val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
             sessions, { owner }, {}, nativeAccess = SyntheticVaultNative())
         val renderer = CredentialOperationTestDriver()
-        val privacy = AppPrivacyCover(f.activity, { true }, { true })
+        val privacy = AppPrivacyCover(f.activity, { true }, { true }, driver = TestPrivacyDriver())
         renderer.protect = privacy::protectForOsTransition
         val flow = AndroidWalletFlow(f.activity, coordinator, java.util.concurrent.Executor { it.run() }, 1,
             renderer.operation, renderer.owner) {
@@ -851,63 +821,28 @@ class MainActivitySecretLockTest {
         val checkedSetup = CheckedRecoverySetup()
         val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
         var completions = 0
-        val overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-            mode = AndroidRecoverySession.Mode.RESTORE, publicPhase = { _, _ -> }) {
+        val overlay = AndroidRecoveryOwner(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            mode = AndroidRecoverySession.Mode.RESTORE, safe = { true }, publicPhase = { _, _ -> }) {
             assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
             completions++
         }
         f.showRecovery(overlay, checkedSetup)
-        set(f.activity, "recoveryOverlay", overlay)
-        val input = descendants(overlay).filterIsInstance<EditText>().single()
-        input.setText("aaaa")
+        set(f.activity, "recoveryOwner", overlay)
+        val token = overlay.beginInput("9".repeat(64))
         f.lock()
-        assertEquals("", input.text.toString())
+        assertFalse(overlay.restoreInputActive)
+        assertFalse(overlay.cancelInput("9".repeat(64)))
+        token.fill(0)
         assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
-        assertNull(overlay.parent)
+        assertFalse(overlay.isPubliclyDetached)
         f.lock()
         assertEquals(1, completions)
         checkedSetup.close()
     }
 
-    @Test fun screenOffClearsBothPassphraseFieldsWithoutActivityPause() {
-        val f = Fixture()
-        var completions = 0
-        val overlay = AndroidPassphraseOverlay(f.activity, "public-lock-test", f.coordinator, { true }) {
-            completions++
-        }
-        f.parent.addView(overlay)
-        set(f.activity, "passphraseOverlay", overlay)
-        val inputs = descendants(overlay).filterIsInstance<EditText>()
-        assertEquals(2, inputs.size)
-        inputs.forEach { it.setText("public synthetic input") }
-        f.lock()
-        assertTrue(inputs.all { it.text.isEmpty() })
-        f.scheduler.drain()
-        assertNull(overlay.parent)
-        f.lock()
-        assertEquals(1, completions)
-    }
 
-    @Test fun inactiveRetirementErasesPrivateInputWithoutLockingTheSelectedWalletDuringGrace() {
-        val f = Fixture()
-        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
-        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
-        var locks = 0
-        f.activity.lifecycleWalletLock = { locks++; true }
-        val overlay = AndroidPassphraseOverlay(f.activity, "public-grace-test", f.coordinator, { true }) {}
-        f.parent.addView(overlay)
-        set(f.activity, "passphraseOverlay", overlay)
-        val fields = descendants(overlay).filterIsInstance<EditText>()
-        fields.forEach { it.setText("public synthetic input") }
-        MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }.invoke(f.activity, false, false)
-        assertTrue(fields.all { it.text.isEmpty() })
-        f.scheduler.drain()
-        assertNull(overlay.parent)
-        assertFalse(f.coordinator.isBusy)
-        assertFalse(f.coordinator.hasCleanupFault)
-        assertEquals(0, locks)
-    }
+
+
 
     @Test fun temporaryInactivePreservesOperationButActualStopRevokesBothCredentialMethods() {
         for (method in WalletCredentialMethod.entries) {
@@ -944,6 +879,28 @@ class MainActivitySecretLockTest {
             assertEquals(0, locks)
             assertFalse(AndroidVaultStorageGate.process.hasCleanupFault)
         }
+    }
+
+    @Test fun backgroundBeforePreviewMountRetainsTheExactNoCameraStopUntilOwnerCleanup() {
+        val f = Fixture()
+        val scan = UnifiedScanCoordinatorTest.Fixture(withCapture = false, queuedMain = true)
+        set(f.activity, "cameraAdmissions", scan.cameras)
+        set(f.activity, "unifiedScans\$delegate", lazyOf(scan.coordinator))
+        scan.start()
+        val retire = MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity",
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        retire.invoke(f.activity, false, false)
+        retire.invoke(f.activity, false, true)
+        assertFalse(scan.coordinator.allowsCamera(scan.alias))
+        scan.scheduler.drain()
+        assertFalse(scan.coordinator.hasCleanupFault)
+        assertEquals(1, scan.nativeCancelled)
+        scan.hidden { it.getOrThrow() }
+        scan.scheduler.drain()
+        assertFalse(scan.coordinator.hasOwner)
+        assertFalse(scan.cameras.hasOwner)
+        assertFalse(scan.root.isCurrent)
+        assertEquals(0, scan.stops + scan.releasedViews)
     }
 
     @Test fun settingIoFailureRevokesActiveInputWithoutWaitingForActivityPause() {
@@ -1031,6 +988,8 @@ class MainActivitySecretLockTest {
         val privacy = cover(f.activity)
         var tuple: AppPrivacyTuple? = null
         privacy.bind(engine) { tuple = it }
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         val display = WordDisplayOwner(WordDisplayRequest("d".repeat(64)), engine, { null },
             { error("Ready must not read or open a W borrow") }, { _, done -> done(true) }, {})
         set(f.activity, "wordDisplay", display)
@@ -1069,6 +1028,8 @@ class MainActivitySecretLockTest {
         val privacy = cover(f.activity)
         var tuple: AppPrivacyTuple? = null
         privacy.bind(engine) { tuple = it }
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(AppPrivacyReadyStatus.RELEASED,
             (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
         val request = WordDisplayRequest("c".repeat(64))
@@ -1121,6 +1082,8 @@ class MainActivitySecretLockTest {
         var tuple: AppPrivacyTuple? = null
         var publications = 0
         privacy.bind(engine) { tuple = it; publications++ }
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(AppPrivacyReadyStatus.RELEASED,
             (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
         val request = WordDisplayRequest("d".repeat(64))

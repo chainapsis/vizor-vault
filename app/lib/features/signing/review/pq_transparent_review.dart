@@ -112,10 +112,6 @@ class PqTransparentReview extends StatelessWidget {
       ],
       Section(
         children: [
-          const KindRow(
-            ScreenCopy.pqTransparentSigningSetting,
-            caveat: 'Experimental',
-          ),
           if (review.isMoveIn)
             const DetailRow(
               label: ScreenCopy.from,

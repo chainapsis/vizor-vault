@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
@@ -16,7 +17,17 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/motion/vault_motion.dart';
+import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
+import 'package:vizor_vault/features/wallet/screens/extra_word_screen.dart';
+import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -29,6 +40,35 @@ import 'support/request_fakes.dart' show RequestCamera;
 import 'support/shared_spend_fixture_service.dart';
 import 'support/visual_capture_helpers.dart' show loadCaptureFonts;
 import 'support/vault_semantic_finders.dart';
+
+final class _ExtraInput implements ExtraWordInputClient {
+  final submitted = Completer<ExtraWordInput?>();
+  final terminal = Completer<bool>();
+  int cancels = 0;
+  @override
+  Future<ExtraWordInput> begin(String id) async => ExtraWordInput(
+    CredentialToken.parse(Uint8List.fromList(List.filled(32, 1)))!,
+    ExtraWordFeedback.none,
+  );
+  @override
+  Future<ExtraWordInput?> submit(
+    String id,
+    CredentialToken token,
+    ExtraWordPayload payload,
+  ) {
+    final bytes = token.take();
+    bytes.fillRange(0, bytes.length, 0);
+    payload.encodeOnce((_, _) => ByteData(0));
+    return submitted.future;
+  }
+
+  @override
+  Future<bool> awaitOpened(String id) => terminal.future;
+  @override
+  Future<void> cancelInput(String id) async {
+    cancels += 1;
+  }
+}
 
 void main() {
   WalletSelectionController.observe('0100000000000000');
@@ -76,7 +116,8 @@ void main() {
     app = AppController(
       signer,
       vaultService: vault,
-      passphraseService: passphrase,
+
+      passphraseService: passphrase..sessions = vault.sessions,
       sharedSpendService: request,
       requestCameraService: camera,
       accountDisplayNameStore: names,
@@ -114,6 +155,53 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final checking in [false, true]) {
+    testWidgets('shell system Back fences extra word checking=$checking', (
+      tester,
+    ) async {
+      await tester.runAsync(app.openPassphraseWallet);
+      app.selectSection(AppSection.settings);
+      final input = _ExtraInput();
+      final opened = app.extraWords.run('public-shell-input', input);
+      app.extraWords.admit();
+      await host(tester);
+      expect(find.byType(ExtraWordScreen), findsOneWidget);
+      if (checking) {
+        await tester.tap(find.bySemanticsLabel('Extra word'));
+        tester.testTextInput.enterText('Public fixture');
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel('Confirm extra word'));
+        tester.testTextInput.enterText('Public fixture');
+        await tester.pump();
+        await tester.tap(
+          find.byWidgetPredicate(
+            (widget) => widget is VaultButton && widget.label == 'Open',
+          ),
+        );
+        await tester.pump();
+        expect(app.extraWords.phase, ExtraWordPhase.checking);
+        expect(find.byType(VaultRetiredSecretField), findsNWidgets(2));
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(input.cancels, checking ? 0 : 1);
+      expect(app.section, AppSection.settings);
+      if (checking) {
+        expect(app.extraWords.phase, ExtraWordPhase.checking);
+        expect(find.byType(ExtraWordScreen), findsOneWidget);
+        input.submitted.complete(null);
+        input.terminal.complete(false);
+        await tester.pump();
+      } else {
+        input.terminal.complete(false);
+      }
+      expect(await opened, false);
+      app.extraWords.release();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Home announces the passphrase context exactly once', (
     tester,
   ) async {
@@ -132,6 +220,54 @@ void main() {
     }
   });
 
+  testWidgets('closing retains inert hidden Settings until base adoption', (
+    tester,
+  ) async {
+    await tester.runAsync(app.openPassphraseWallet);
+    await host(tester);
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pumpAndSettle();
+    final closed = Completer<void>();
+    final observed = Completer<AccountDisplayName?>();
+    passphrase.onClose = () => closed.future;
+    names.onLoad = () => observed.future;
+    final closing = app.closePassphraseWallet();
+    await tester.pump();
+    final settingsReveal = find.ancestor(
+      of: find.bySemanticsIdentifier(VaultSemanticIds.screenSettings),
+      matching: find.byType(VaultBodyReveal),
+    );
+    expect(settingsReveal, findsNothing);
+    expect(app.hasViewingContext, isFalse);
+    expect(find.text('Hidden vault'), findsOneWidget);
+    expect(find.text('Close hidden vault'), findsOneWidget);
+    expect(find.byType(WalletEntryPublicScreen), findsNothing);
+    // This is the existing confirmed base profile, never hidden account data.
+    expect(find.text('Daily spending'), findsOneWidget);
+    closed.complete();
+    await tester.pump();
+    expect(find.text('Hidden vault'), findsNWidgets(2));
+    expect(app.busy, isTrue);
+    passphrase.selected = WalletContextKind.base;
+    observed.complete(AccountDisplayName.fromLocalInput('Daily spending'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await closing;
+    await tester.pumpAndSettle();
+    expect(find.text('Hidden vault'), findsNothing);
+    expect(find.text('Daily spending'), findsOneWidget);
+    expect(app.busy, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('credential context labels the selected hidden vault', () async {
+    expect(app.credentialContext(CredentialFlow.account).hiddenVault, isFalse);
+    await app.openPassphraseWallet();
+    expect(app.credentialContext(CredentialFlow.account).hiddenVault, isTrue);
+  });
+
   testWidgets('compact hidden wallet header remains clear of the dial', (
     tester,
   ) async {
@@ -146,6 +282,66 @@ void main() {
       vaultControl(VaultSemanticIds.actionScanRequest),
     );
     expect(dial.top, greaterThanOrEqualTo(badge.bottom + 12));
+  });
+
+  for (final code in ['vault_expired', 'vault_cancelled', 'vault_denied']) {
+    testWidgets('failed close $code cannot retain hidden paint indefinitely', (
+      tester,
+    ) async {
+      await tester.runAsync(app.openPassphraseWallet);
+      await host(tester);
+      final status = Completer<AccountDisplayName?>();
+      passphrase.onClose = () async {
+        passphrase.selected = WalletContextKind.base;
+        throw NativeFailure(code);
+      };
+      names.onLoad = () => status.future;
+      final closing = app.closePassphraseWallet();
+      try {
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 15));
+        expect(app.closingPassphrasePresentation, isFalse);
+        expect(app.stage, AppStage.storageBlocked);
+        expect(app.canManageWallet, isFalse);
+        expect(app.canManageWallet, isFalse);
+      } finally {
+        status.complete(AccountDisplayName.fromLocalInput('Daily spending'));
+        for (var i = 0; i < 8; i++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+        }
+        await closing;
+      }
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.canManageWallet, isFalse);
+      expect(app.homeShowsPassphraseBadge, isFalse);
+    });
+  }
+
+  testWidgets('late base metadata cannot replace expired close presentation', (
+    tester,
+  ) async {
+    await tester.runAsync(app.openPassphraseWallet);
+    await host(tester);
+    final status = Completer<AccountDisplayName?>();
+    names.onLoad = () => status.future;
+    final closing = app.closePassphraseWallet();
+    await tester.pump();
+    expect(app.canManageWallet, isFalse);
+    await tester.pump(const Duration(seconds: 15));
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.canManageWallet, isFalse);
+    expect(app.canManageWallet, isFalse);
+    status.complete(AccountDisplayName.fromLocalInput('Daily spending'));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    await closing;
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.canManageWallet, isFalse);
+    expect(app.closingPassphrasePresentation, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   for (final scale in [1.0, 2.0]) {
@@ -306,6 +502,8 @@ class _Names implements AccountDisplayNameClient {
   final _store = EditorStore();
   set stored(AccountDisplayName value) => _store.stored = value;
   int get saves => _store.saves;
+  set onLoad(Future<AccountDisplayName?> Function() read) =>
+      _store.onLoad = read;
   @override
   Future<void> save(AccountDisplayName value) => _store.save(value);
   @override

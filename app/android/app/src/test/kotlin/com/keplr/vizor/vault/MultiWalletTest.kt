@@ -277,7 +277,7 @@ class MultiWalletTest {
 
     @Test
     fun presentationContainsNoEntropyAndRequiresCanonicalFields() {
-        val bytes = ByteArray(154)
+        val bytes = ByteArray(149)
         bytes[1] = 4
         "Test".encodeToByteArray()
             .copyInto(bytes, 2)
@@ -286,39 +286,26 @@ class MultiWalletTest {
         bytes[132] = 2
         bytes[133] = 1
         "2023-03".encodeToByteArray().copyInto(bytes, 134)
-        bytes[141] = 1
-        ByteBuffer.wrap(bytes, 142, 4).putInt(202303)
-        byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1).copyInto(bytes, 146)
+        byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1).copyInto(bytes, 141)
         val info = WalletPresentation.decode(bytes)
         assertEquals(
             "Test",
             info.name
         )
         assertEquals("03", info.avatarId)
-        assertEquals(WalletStartChoice.Month(202303), info.walletStart)
+        assertEquals("2023-03", info.month)
         assertEquals("0807060504030201", info.session)
+        expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes.copyOf(154)) }
         bytes[130] = 16
         expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes) }
         bytes[130] = 3
-        bytes.fill(0, 146, 154)
-        expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes) }
-        expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(ByteArray(149)) }
-
-        bytes[146] = 8
-        bytes[141] = 0
-        expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes) }
-        bytes[141] = 2
-        ByteBuffer.wrap(bytes, 142, 4).putInt(419199)
+        bytes.fill(0, 141, 149)
         expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes) }
     }
 
     @Test
-    fun presentationRejectsWalletStartThatDoesNotMatchOriginOrSetupMonth() {
-        fun presentation(
-            origin: Int,
-            setupMonth: String?,
-            walletStart: WalletStartChoice,
-        ): ByteArray = ByteArray(154).also { bytes ->
+    fun presentationRequiresKnownOriginAndCanonicalOrEmptyMonth() {
+        fun presentation(origin: Int, setupMonth: String?): ByteArray = ByteArray(149).also { bytes ->
             bytes[1] = 4
             "Test".encodeToByteArray().copyInto(bytes, 2)
             bytes[130] = 3
@@ -328,90 +315,25 @@ class MultiWalletTest {
                 bytes[133] = 1
                 setupMonth.encodeToByteArray().copyInto(bytes, 134)
             }
-            walletStart.encode().copyInto(bytes, 141)
-            byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1).copyInto(bytes, 146)
+            byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1).copyInto(bytes, 141)
         }
 
-        for ((origin, setupMonth, choice) in listOf(
-            Triple(1, "2026-11", WalletStartChoice.Month(202610)),
-            Triple(1, "2026-11", WalletStartChoice.Height(419_200)),
-            Triple(0, null, WalletStartChoice.Height(419_200)),
-            Triple(2, null, WalletStartChoice.Month(202610)),
-            Triple(2, "2026-11", WalletStartChoice.Month(202612)),
-        )) {
+        for ((origin, setupMonth) in listOf(3 to "2026-11", 2 to "2026-13")) {
             expect(VaultFailureCode.CORRUPT) {
-                WalletPresentation.decode(presentation(origin, setupMonth, choice))
+                WalletPresentation.decode(presentation(origin, setupMonth))
             }
         }
 
-        WalletPresentation.decode(presentation(0, null, WalletStartChoice.None))
-        WalletPresentation.decode(presentation(1, "2026-11", WalletStartChoice.None))
-        WalletPresentation.decode(presentation(2, "2026-11", WalletStartChoice.None))
-        WalletPresentation.decode(presentation(2, "2026-11", WalletStartChoice.Month(202611)))
-        WalletPresentation.decode(presentation(2, null, WalletStartChoice.Height(4_294_967_295L)))
+        WalletPresentation.decode(presentation(0, null))
+        WalletPresentation.decode(presentation(1, "2026-11"))
+        WalletPresentation.decode(presentation(2, "2026-11"))
+        WalletPresentation.decode(presentation(2, null))
 
-        val absentMonthWithBytes = presentation(2, null, WalletStartChoice.Height(419_200))
+        val absentMonthWithBytes = presentation(2, null)
         absentMonthWithBytes[140] = 1
         expect(VaultFailureCode.CORRUPT) {
             WalletPresentation.decode(absentMonthWithBytes)
         }
     }
 
-    @Test
-    fun walletStartPreviewUsesOnlyFieldSixAndAcceptsEmptyOrBigEndianHeight() {
-        val calls = mutableListOf<Pair<Int, List<ByteArray>>>()
-        var extra = ByteBuffer.allocate(4).putInt(3_493_200).array()
-        val client = object : WalletNativeClient {
-            override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
-                calls += command to supplied.map(ByteArray::copyOf)
-                return WalletReply(0, 0, ByteArray(32), ByteArray(0), ByteArray(0), extra.copyOf())
-            }
-            override fun clock(context: android.content.Context) = error("unused")
-            override fun cancel(token: ByteArray, originalDocument: ByteArray?) = error("unused")
-            override fun lock() = error("unused")
-        }
-        val session = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
-        assertEquals(3_493_200L, WalletPresentation.previewEffectiveHeight(session, client))
-        assertEquals(19, calls.single().first)
-        assertEquals(7, calls.single().second.size)
-        assertTrue(calls.single().second.take(6).all(ByteArray::isEmpty))
-        assertArrayEquals(session, calls.single().second[6])
-
-        calls.clear()
-        extra = ByteArray(0)
-        assertNull(WalletPresentation.previewEffectiveHeight(session, client))
-        extra = ByteArray(3)
-        expect(VaultFailureCode.CORRUPT) { WalletPresentation.previewEffectiveHeight(session, client) }
-    }
-
-    @Test
-    fun lifecycleLockAdmissionCoalescesAndAStaleDrainCannotReleaseNewWork() {
-        val admission = WalletLockAdmission()
-        val first = checkNotNull(admission.begin())
-        assertNull(admission.begin())
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        admission.complete(first, true)
-        admission.admit { Unit }
-
-        val second = checkNotNull(admission.begin())
-        admission.complete(first, true)
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        admission.complete(second, false)
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        val retry = checkNotNull(admission.begin())
-        assertSame(second, retry)
-        admission.complete(retry, true)
-        admission.admit { Unit }
-        admission.admit { Unit }
-
-        val abandoned = checkNotNull(admission.begin())
-        assertTrue(admission.abandon(abandoned))
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        val recreatedActivityRetry = checkNotNull(admission.begin())
-        assertNotSame(abandoned, recreatedActivityRetry)
-        assertFalse(admission.complete(abandoned, true))
-        expect(VaultFailureCode.BUSY) { admission.admit { Unit } }
-        assertTrue(admission.complete(recreatedActivityRetry, true))
-        admission.admit { Unit }
-    }
 }

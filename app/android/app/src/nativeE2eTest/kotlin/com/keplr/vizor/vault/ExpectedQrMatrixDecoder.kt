@@ -13,8 +13,9 @@ internal object ExpectedQrMatrixDecoder {
     }
 
     fun requireUr(decoded: String): String {
-        check(decoded.startsWith("ur:"))
-        return decoded
+        val fragment = CameraFramePolicy.lowercaseUr(decoded)
+        check(fragment.startsWith("ur:"))
+        return fragment
     }
 
     fun decode(size: Int, modules: String): String {

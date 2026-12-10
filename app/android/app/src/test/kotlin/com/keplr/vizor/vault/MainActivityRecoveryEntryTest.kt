@@ -38,7 +38,7 @@ private class MissingPermitRecoveryEntryActivity : MainActivity() {
         AndroidVaultInventory(VaultInventoryState.LOCKED)
     override fun recoveryCustodyFault(): Boolean = false
     override fun recoveryCustodyBusy(): Boolean = false
-    override fun claimNativeWalletAdditionRecovery() {
+    override fun claimNativeWalletAdditionRecovery(): ByteArray {
         claimCalls++
         throw VaultFailure(VaultFailureCode.CANCELLED)
     }
@@ -47,12 +47,19 @@ private class MissingPermitRecoveryEntryActivity : MainActivity() {
 private class PublicSetupEntryActivity : MainActivity() {
     var claims = 0
     var revokes = 0
+    var renewals = 0
+    var renewalFails = false
     override fun inspectNativeInventory() = AndroidVaultInventory(VaultInventoryState.LOCKED)
     override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner) =
         AndroidVaultInventory(VaultInventoryState.LOCKED)
     override fun recoveryCustodyFault() = false
     override fun recoveryCustodyBusy() = false
-    override fun claimNativeWalletAdditionRecovery() { claims++ }
+    override fun claimNativeWalletAdditionRecovery(): ByteArray { claims++; return ByteArray(8) { claims.toByte() } }
+    override fun renewNativeWalletAddition(attempt: ByteArray, owner: AndroidVaultStorageGate.Owner) {
+        check(owner.isCurrent); check(attempt.contentEquals(ByteArray(8) { claims.toByte() }))
+        renewals++
+        if (renewalFails) throw VaultFailure(VaultFailureCode.STORAGE)
+    }
     override fun revokeNativeWalletAddition(current: () -> Boolean) { check(current()); revokes++ }
     override fun resetNativeOwner() = true
     override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative = SyntheticRecoveryNative()
@@ -86,7 +93,7 @@ class MainActivityRecoveryEntryTest {
 
     @Test
     fun productionRecoveryEntryRequiresAdditionPermissionForOccupiedStorage() {
-        val activity = Robolectric.buildActivity(RecoveryEntryActivity::class.java).get()
+        val activity = testMainActivityController(RecoveryEntryActivity::class.java).get()
         MainActivity::class.java.getDeclaredField("isForeground").apply {
             isAccessible = true
             setBoolean(activity, true)
@@ -106,7 +113,7 @@ class MainActivityRecoveryEntryTest {
         assertNull(allowed.error)
         assertEquals(1, activity.presentations)
 
-        val occupiedActivity = Robolectric.buildActivity(MissingPermitRecoveryEntryActivity::class.java).get()
+        val occupiedActivity = testMainActivityController(MissingPermitRecoveryEntryActivity::class.java).get()
         MainActivity::class.java.getDeclaredField("isForeground").apply {
             isAccessible = true
             setBoolean(occupiedActivity, true)
@@ -122,7 +129,7 @@ class MainActivityRecoveryEntryTest {
             AndroidVaultStorageGate.process.observationTicket(),
         )
         assertNull(
-            MainActivity::class.java.getDeclaredField("recoveryOverlay").apply {
+            MainActivity::class.java.getDeclaredField("recoveryOwner").apply {
                 isAccessible = true
             }.get(occupiedActivity),
         )
@@ -138,7 +145,7 @@ class MainActivityRecoveryEntryTest {
 
     @Test
     fun directOccupiedRecoveryPresentationAlsoRequiresTheNativePermission() {
-        val activity = Robolectric.buildActivity(MissingPermitRecoveryEntryActivity::class.java).get()
+        val activity = testMainActivityController(MissingPermitRecoveryEntryActivity::class.java).get()
         MainActivity::class.java.getDeclaredField("isForeground").apply {
             isAccessible = true
             setBoolean(activity, true)
@@ -151,14 +158,14 @@ class MainActivityRecoveryEntryTest {
         assertEquals("vault_cancelled", reply.error)
         assertEquals(1, activity.claimCalls)
         assertNull(
-            MainActivity::class.java.getDeclaredField("recoveryOverlay").apply {
+            MainActivity::class.java.getDeclaredField("recoveryOwner").apply {
                 isAccessible = true
             }.get(activity),
         )
     }
 
     @Test fun publicLockRetainsAdmissionUntilExactCancelAndStaleCancelCannotRetireSuccessor() {
-        val activity = Robolectric.buildActivity(PublicSetupEntryActivity::class.java).get()
+        val activity = testMainActivityController(PublicSetupEntryActivity::class.java).get()
         activity.setContentView(FrameLayout(activity))
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
         fun begin(id: String): Map<*, *> {
@@ -182,7 +189,8 @@ class MainActivityRecoveryEntryTest {
         assertNull(AndroidVaultStorageGate.process.observationTicket())
         val cancelled = command("cancelSetupFlow", first).value as Map<*, *>
         assertEquals("cancelled", cancelled["phase"])
-        assertEquals(1, activity.revokes)
+        assertEquals(0, activity.revokes)
+        assertEquals(1, activity.renewals)
         assertNotNull(AndroidVaultStorageGate.process.observationTicket())
         assertEquals(cancelled, command("readSetupFlow", first).value)
         val terminalWait = Reply()
@@ -198,17 +206,47 @@ class MainActivityRecoveryEntryTest {
         assertEquals("vault_cancelled", futureWait.error)
         val next = begin("cd".repeat(32))
         assertEquals("absent", (command("cancelSetupFlow", first).value as Map<*, *>)["phase"])
-        assertEquals(1, activity.revokes)
+        assertEquals(0, activity.revokes)
+        assertEquals(1, activity.renewals)
         assertNull(AndroidVaultStorageGate.process.observationTicket())
         assertEquals("lockChoice", (command("readSetupFlow", next).value as Map<*, *>)["phase"])
         command("cancelSetupFlow", next)
         assertEquals(2, activity.claims)
-        assertEquals(2, activity.revokes)
+        assertEquals(0, activity.revokes)
+        assertEquals(2, activity.renewals)
         assertNotNull(AndroidVaultStorageGate.process.observationTicket())
     }
 
+    @Test fun failedRetryIssuanceRevokesAndReportsStorage() {
+        val activity = testMainActivityController(PublicSetupEntryActivity::class.java).get()
+        activity.setContentView(FrameLayout(activity))
+        MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
+        val begin = Reply()
+        activity.handleSetupFlow("beginSetupFlow", mapOf("version" to 1, "id" to "ef".repeat(32),
+            "mode" to "create", "profile" to "android-tee"), begin)
+        await(begin)
+        val snapshot = begin.value as Map<*, *>
+        activity.renewalFails = true
+        try {
+            val cancel = Reply()
+            activity.handleSetupFlow("cancelSetupFlow", mapOf("version" to 1, "id" to snapshot["id"],
+                "generation" to snapshot["generation"]), cancel)
+            await(cancel)
+            assertEquals("failed", (cancel.value as Map<*, *>)["phase"])
+            assertEquals(1, activity.renewals)
+            assertEquals(1, activity.revokes)
+            assertTrue(AndroidVaultStorageGate.process.hasCleanupFault)
+        } finally {
+            // This test deliberately poisons the process singleton. Keep that
+            // production fault sticky until the assertion, then isolate tests.
+            AndroidVaultStorageGate::class.java.getDeclaredField("fault").apply {
+                isAccessible = true; setBoolean(AndroidVaultStorageGate.process, false)
+            }
+        }
+    }
+
     @Test fun publicLockChoiceRetainsAdmissionUntilActualCancellationWithoutAFrameReply() {
-        val activity = Robolectric.buildActivity(PublicSetupEntryActivity::class.java).get()
+        val activity = testMainActivityController(PublicSetupEntryActivity::class.java).get()
         activity.setContentView(FrameLayout(activity))
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
         val begin = Reply()

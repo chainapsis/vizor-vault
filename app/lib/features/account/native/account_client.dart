@@ -1,3 +1,4 @@
+import '../../../core/wallet/wallet_context.dart';
 import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/credential_operation_start.dart';
@@ -19,11 +20,9 @@ class AccountDisplay {
   AccountDisplay._(
     this.frames,
     this.coarserFrames,
-    this.lifetime,
-    this.walletStartHeight, {
+    this.lifetime, {
     this.receiveAddress,
   });
-  final int? walletStartHeight;
   final String? receiveAddress;
   final List<QrFrame> frames;
   final List<List<QrFrame>> coarserFrames;
@@ -93,7 +92,6 @@ class AccountDisplay {
       List.unmodifiable([QrFrame.fromNative(source['frame'])]),
       const [],
       lifetime,
-      null,
       receiveAddress: address,
     );
   }
@@ -112,10 +110,8 @@ class AccountDisplay {
         'network',
         'accountIndex',
         'frames',
-        'walletStartHeight',
       };
       final rawFrames = source['frames'];
-      final height = source['walletStartHeight'];
       final rawCoarser = source['coarserFrames'];
       if (!keys.every(source.containsKey) ||
           source.keys.any(
@@ -128,11 +124,6 @@ class AccountDisplay {
           source['network'] != kSignerNetwork ||
           source['accountIndex'] is! int ||
           source['accountIndex'] != 0 ||
-          (height != null &&
-              (height is! int ||
-                  height < 419200 ||
-                  height > 0xffffffff ||
-                  kSignerNetwork != 'mainnet')) ||
           rawFrames is! List ||
           rawFrames.length != 2 ||
           rawCoarser is! List ||
@@ -159,7 +150,6 @@ class AccountDisplay {
           coarser.map((value) => List<QrFrame>.unmodifiable(value)),
         ),
         lifetime,
-        height as int?,
       );
     } catch (_) {
       for (final level in [frames, ...coarser]) {
@@ -193,11 +183,14 @@ abstract interface class ReceiveAddressAccountClient implements AccountClient {
 }
 
 class PlatformAccountClient implements ReceiveAddressAccountClient {
+  final WalletContextIdentity? Function() selectedContext;
   static const _channel = PlatformCapabilityClient.channel;
   final PlatformPrivacyEventClient _privacy;
   final CredentialOperationRunner? credentialOperations;
-  PlatformAccountClient({this.credentialOperations})
-    : _privacy = PlatformPrivacyEventClient.instance;
+  PlatformAccountClient({
+    this.credentialOperations,
+    required this.selectedContext,
+  }) : _privacy = PlatformPrivacyEventClient.instance;
   @override
   Stream<String> get privacyRevocations =>
       _privacy.forOperation(PrivateOperation.account);
@@ -214,23 +207,24 @@ class PlatformAccountClient implements ReceiveAddressAccountClient {
     String id, {
     required bool receiveAddress,
   }) async {
+    final context = WalletContextCall(selectedContext);
     try {
       final receipt = await runCredentialOperation(
         credentialOperations,
         CredentialFlow.account,
         receiveAddress ? 'revealReceiveAddress' : 'revealAccount',
-        {'version': 1, 'id': id},
+        context.arguments({'version': 1, 'id': id}),
       );
       final value = receipt.value != null
           ? credentialPurposeValue(receipt)
           : receipt.outcome == CredentialOutcome.completed
           ? await _channel.invokeMapMethod<String, dynamic>(
               'readAccountReveal',
-              {'version': 1, 'id': id},
+              context.arguments({'version': 1, 'id': id}),
             )
           : throw const NativeFailure('vault_cancelled');
       return AccountDisplay.fromReply(
-        value,
+        context.unwrap(value),
         id: id,
         receiveAddress: receiveAddress,
       );

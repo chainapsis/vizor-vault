@@ -57,6 +57,7 @@ enum OutputCase {
     Transparent,
     TransparentZero,
     Tex,
+    ZeroSpendRandomizer,
 }
 
 fn build(network: NetworkId, scope: Scope, own_padding: bool) -> Pczt {
@@ -263,6 +264,18 @@ fn build_with_rng(
                 .find(|action| action["output"]["value"] == 0)
                 .unwrap();
             output["output"]["enc_ciphertext"] = json!({"Encrypted": vec![0x42u8; 580]});
+        })
+    } else {
+        updated
+    };
+    let updated = if matches!(outputs, OutputCase::ZeroSpendRandomizer) {
+        let rk = match scope {
+            Scope::External => sapling.fvk().vk.ak.to_bytes(),
+            Scope::Internal => sapling.to_internal_fvk().vk.ak.to_bytes(),
+        };
+        altered(updated, |wire| {
+            wire["sapling"]["spends"][0]["alpha"] = json!(vec![0u8; 32]);
+            wire["sapling"]["spends"][0]["rk"] = json!(rk);
         })
     } else {
         updated
@@ -595,6 +608,33 @@ fn sapling_validation_refuses_missing_or_changed_input_facts() {
             json["sapling"]["spends"][0][field] = other["sapling"]["spends"][0][field].clone();
         });
         assert!(validate_public(pczt).is_err(), "changed {field}");
+    }
+}
+
+#[test]
+fn sapling_real_spend_requires_nonzero_randomizer_in_both_scopes() {
+    for scope in [Scope::External, Scope::Internal] {
+        validate_public(build(NetworkId::Testnet, scope, true)).unwrap();
+        let zero = build_outputs(
+            NetworkId::Testnet,
+            scope,
+            true,
+            OutputCase::ZeroSpendRandomizer,
+        );
+        let (dfvk, _) = keys(Network::TestNetwork);
+        let fvk = match scope {
+            Scope::External => dfvk.fvk().clone(),
+            Scope::Internal => dfvk.to_internal_fvk(),
+        };
+        Verifier::new(zero.clone())
+            .with_sapling::<(), _>(|bundle| {
+                bundle.spends()[0].verify_rk(Some(&fvk)).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            matches!(validate_public(zero), Err(SpendError::InvalidCommitment(reason)) if reason == "zero spend randomizer")
+        );
     }
 }
 

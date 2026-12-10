@@ -93,7 +93,7 @@ void main() {
           await controller.submit(_payload(method));
           expect(actor.comparisons, 1);
           expect(controller.frame!.feedback, CredentialFeedback.mismatch);
-          await controller.perform(CredentialAction.cancel);
+          await controller.revoke(_operation);
           await terminal;
         },
       );
@@ -135,7 +135,7 @@ void main() {
       expect(controller.frame!.remainingMs, 0);
       expect(actor.comparisons, 1);
       expect(actor.issued, 2);
-      await controller.perform(CredentialAction.cancel);
+      await controller.revoke(_operation);
       await terminal;
     });
   }

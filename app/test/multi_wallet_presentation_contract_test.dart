@@ -33,13 +33,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Unlock wallet'), findsNothing);
       expect(find.text('Wallet locked'), findsNothing);
-      expect(find.text('Enter this vault’s PIN or password'), findsNothing);
-      expect(find.text('Storage could not be checked'), findsOneWidget);
+      expect(find.text('Enter this vault’s PIN or password'), findsOneWidget);
+      expect(find.text('Storage could not be checked'), findsNothing);
+      expect(
+        find.text('Unlock was cancelled. Try again to open a vault.'),
+        findsOneWidget,
+      );
+      expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
       expect(rig.app.hasLockedVault, isFalse);
     },
   );
   testWidgets(
-    'untouched adding Welcome Back returns to native entry after Lock',
+    'untouched addition explanation Back returns to Settings without Lock',
     (tester) async {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
@@ -58,11 +63,12 @@ void main() {
       rig.vault.onEntry = () async => const VaultEntryCancelled();
       await tester.tap(back);
       await tester.pumpAndSettle();
-      expect(rig.app.walletEntryState, WalletEntryState.closed);
-      expect(rig.app.hasLockedVault, isFalse);
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.vault.walletLocks, 1);
-      expect(rig.vault.authenticatedInspections, 2);
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.section, AppSection.settings);
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.vault.authenticatedInspections, 1);
     },
   );
   testWidgets('wallet status screens have only approved copy and actions', (
@@ -358,7 +364,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(rig.vault.unlockSettingsReads, reads + 1);
     expect(
-      find.descendant(of: unlock, matching: find.text('Password')),
+      find.descendant(
+        of: unlock,
+        matching: find.text('Password, then Face ID'),
+      ),
       findsOneWidget,
     );
   });

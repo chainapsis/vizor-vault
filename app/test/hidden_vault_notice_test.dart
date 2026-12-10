@@ -20,11 +20,19 @@ import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/account_name_fakes.dart';
+import 'support/account_avatar_fakes.dart';
+
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 Future<
   ({AppController app, PassphraseFake passphrase, MemoryVaultService vault})
 >
-mountSettings(WidgetTester tester) async {
+mountSettings(
+  WidgetTester tester, {
+  GlobalKey? captureKey,
+  bool readyProfile = false,
+}) async {
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     PlatformCapabilityClient.channel,
     (call) async {
@@ -48,11 +56,17 @@ mountSettings(WidgetTester tester) async {
   );
   final app = AppController(
     signer,
-    passphraseService: passphrase,
+    passphraseService: passphrase..sessions = vault.sessions,
     vaultService: vault,
+
     accountService: RecordingAccountService(),
     addressService: RecordingAddressService(),
     sharedSpendService: RecordingSharedSpendService(),
+    accountDisplayNameStore: readyProfile
+        ? (EditorStore()
+            ..stored = AccountDisplayName.fromLocalInput('Public vault'))
+        : null,
+    accountAvatarStore: readyProfile ? MemoryAvatarStore() : null,
   );
   addTearDown(app.dispose);
   addTearDown(signer.dispose);
@@ -63,7 +77,10 @@ mountSettings(WidgetTester tester) async {
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(Brightness.light),
-      home: ProductShell(controller: app),
+      home: RepaintBoundary(
+        key: captureKey,
+        child: ProductShell(controller: app),
+      ),
     ),
   );
   await tester.pumpAndSettle();

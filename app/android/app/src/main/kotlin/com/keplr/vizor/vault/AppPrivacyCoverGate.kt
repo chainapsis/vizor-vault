@@ -1,85 +1,109 @@
 package com.keplr.vizor.vault
 
-/** OS/window privacy facts only. Releasing pixels cannot settle a custody operation. */
+/** Only the issued window context and OS effects live here; Rust owns proof policy. */
 internal class AppPrivacyCoverGate(
-    initial: AppPrivacyTuple,
-    private val nextCoverEpoch: () -> Long,
-    private val nextSelectionEpoch: () -> Long,
+    private val driver: PrivacyTransitionDriver,
+    private val faulted: () -> Boolean,
     private val protect: () -> Unit,
     private val release: () -> Unit,
     private val publish: (AppPrivacyTuple) -> Unit,
 ) {
-    var current = initial
-        private set
-    var held = true
-        private set
-    private var exhausted = false
+    private var context = 0L
+    val current: AppPrivacyTuple? get() = snapshot()?.tuple
+    val held: Boolean get() = snapshot()?.held ?: true
 
-    init { protect() }
+    init { protect(); bind(attached = false, alreadyInstalled = true) }
 
-    /** Inactive/background/capture and safe return each invalidate old frame proof. */
-    fun requireProtection() = transition(current.state, selectionRetired = false)
+    private fun facts(inventory: PrivacyInventory = PrivacyInventory.DEFERRED) =
+        inventory.code or if (faulted()) PrivacyCommand.NATIVE_FAULT else 0
 
-    /** Invalidate old frame proof before borrow observers run; the opaque cover is already installed. */
+    private fun call(event: Int, flags: Int = 0, tuple: AppPrivacyTuple? = null): PrivacyTransitionResult? =
+        runCatching { driver.call(event, context, flags, tuple) }.getOrNull()
+
+    private fun snapshot() = if (context == 0L) null else call(PrivacyCommand.SNAPSHOT)
+
+    private fun reprotect(alreadyInstalled: Boolean = false) {
+        if (!alreadyInstalled) protect()
+        if (context == 0L) return
+        val fenced = call(PrivacyCommand.PROTECT, facts() or PrivacyCommand.FORCE)
+        if (fenced == null) context = 0L
+        else apply(fenced, alreadyInstalled = true)
+    }
+
+    private fun apply(result: PrivacyTransitionResult?, alreadyInstalled: Boolean = false) {
+        if (result == null) {
+            // A one-shot transport failure may have followed a committed Rust
+            // effect. Re-establish the physical barrier in Rust without treating
+            // an unknown reply as successful removal.
+            reprotect(alreadyInstalled)
+            return
+        }
+        if (result.install && !alreadyInstalled) protect()
+        // Installation can synchronously settle a word borrow and issue a newer proof.
+        if (result.publish && result.owner == context && snapshot()?.tuple == result.tuple)
+            publish(result.tuple)
+    }
+
+    private fun bind(attached: Boolean, alreadyInstalled: Boolean) {
+        val result = runCatching { driver.call(PrivacyCommand.BIND, 0,
+            facts() or if (attached) PrivacyCommand.ATTACH else 0, null) }.getOrNull()
+        if (result != null) context = result.owner
+        apply(result, alreadyInstalled)
+    }
+
+    fun attach() { protect(); bind(attached = true, alreadyInstalled = true) }
+    fun bindWindow() { protect(); bind(attached = false, alreadyInstalled = true) }
+    fun requireProtection(force: Boolean = false) {
+        protect()
+        if (context == 0L) return
+        apply(call(PrivacyCommand.PROTECT,
+            facts() or if (force) PrivacyCommand.FORCE else 0), alreadyInstalled = true)
+    }
+    fun detach() {
+        protect()
+        if (context != 0L) apply(call(PrivacyCommand.DETACH, facts()), alreadyInstalled = true)
+        context = 0L
+    }
     fun wordBorrowSettled() {
-        if (!held || exhausted) return
-        try {
-            val epoch = nextCoverEpoch()
-            check(epoch > current.coverEpoch)
-            current = current.copy(coverEpoch = epoch)
-            publish(current)
-        } catch (_: Exception) { exhausted = true }
+        if (context != 0L) apply(call(PrivacyCommand.WORD_SETTLED, facts()))
     }
+    fun observeInventory(inventory: PrivacyInventory, selectionRetired: Boolean = false) =
+        apply(call(PrivacyCommand.OBSERVE, facts(inventory) or
+            if (selectionRetired) PrivacyCommand.SELECTION_RETIRED else 0))
+    fun selectionTransition(selectionRetired: Boolean = false) =
+        observeInventory(PrivacyInventory.DEFERRED, selectionRetired)
+    fun observeOperationSettlement(inventory: PrivacyInventory, osSafe: Boolean) =
+        apply(call(PrivacyCommand.SETTLE, facts(inventory) or
+            if (osSafe) PrivacyCommand.OS_SAFE or PrivacyCommand.SURFACES_SAFE else 0))
 
-    fun nativeState(state: AppPrivacyState, selectionRetired: Boolean = false) {
-        if (exhausted || state == current.state && !selectionRetired) return
-        if (current.state == AppPrivacyState.LOCKED && state == AppPrivacyState.OPEN && !selectionRetired) {
-            // Successful unlock updates a fact without installing a cover or a ready dependency.
-            current = current.copy(state = state)
-            publish(current)
-        } else transition(state, selectionRetired)
+    fun ready(tuple: AppPrivacyTuple, engineCurrent: () -> Boolean, osSafe: () -> Boolean,
+        nativeSecretSurfacesSafe: () -> Boolean, wordBorrowOpen: () -> Boolean): CredentialOperationReply.Privacy {
+        if (!engineCurrent() || context == 0L) return unsafe()
+        val captured = context
+        fun eligibility(removed: Boolean = false) = facts() or
+            (if (engineCurrent() && osSafe()) PrivacyCommand.OS_SAFE else 0) or
+            (if (nativeSecretSurfacesSafe()) PrivacyCommand.SURFACES_SAFE else 0) or
+            (if (wordBorrowOpen()) PrivacyCommand.WORD_BORROW else 0) or
+            (if (removed) PrivacyCommand.DID_REMOVE else 0)
+        val begun = call(PrivacyCommand.READY, eligibility(), tuple)
+        apply(begun)
+        if (captured != context || !engineCurrent()) return unsafe()
+        if (begun?.reply != 1) return reply(begun)
+        val removed = runCatching { release(); true }.getOrDefault(false)
+        if (captured != context || !engineCurrent()) return unsafe()
+        val finished = call(PrivacyCommand.REMOVED, eligibility(removed), tuple)
+        val released = removed && finished?.reply == 2 && finished.tuple == tuple &&
+            finished.owner == captured && finished.flags and 17 == 16
+        if (!released) {
+            reprotect()
+        } else apply(finished)
+        if (finished?.reply == 2 && !released) return unsafe()
+        return reply(finished)
     }
-
-    private fun transition(state: AppPrivacyState, selectionRetired: Boolean) {
-        held = true
-        try {
-            protect()
-            if (exhausted) return
-            val cover = nextCoverEpoch()
-            val selection = if (selectionRetired) nextSelectionEpoch() else current.selectionEpoch
-            check(cover > current.coverEpoch && selection >= current.selectionEpoch &&
-                (!selectionRetired || selection > current.selectionEpoch))
-            current = AppPrivacyTuple(cover, selection, state)
-            publish(current)
-        } catch (_: Exception) {
-            // A failed/overflowed generation can never accept an old proof.
-            exhausted = true
-        }
+    private fun unsafe() = CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE)
+    private fun reply(result: PrivacyTransitionResult?) = when (result?.reply) {
+        2 -> CredentialOperationReply.Privacy(AppPrivacyReadyStatus.RELEASED)
+        4 -> CredentialOperationReply.Privacy(AppPrivacyReadyStatus.STALE, snapshot()?.tuple ?: result.tuple)
+        else -> unsafe()
     }
-
-    /** Called only by the exact engine/window adapter after checking OS and native word shields. */
-    fun ready(tuple: AppPrivacyTuple, engineCurrent: Boolean, osSafe: Boolean,
-        nativeSecretSurfacesSafe: Boolean, wordBorrowOpen: Boolean = false): CredentialOperationReply.Privacy {
-        if (!engineCurrent || exhausted || wordBorrowOpen) return status(AppPrivacyReadyStatus.UNSAFE)
-        if (tuple != current) return stale()
-        if (!osSafe || !nativeSecretSurfacesSafe) {
-            if (!held) {
-                requireProtection()
-                return if (exhausted) status(AppPrivacyReadyStatus.UNSAFE) else stale()
-            }
-            return status(AppPrivacyReadyStatus.UNSAFE)
-        }
-        if (held) {
-            // Failure leaves the owner covered and cannot grant custody access.
-            try { release() } catch (_: Exception) {
-                try { protect() } catch (_: Exception) { exhausted = true }
-                return status(AppPrivacyReadyStatus.UNSAFE)
-            }
-            held = false
-        }
-        return status(AppPrivacyReadyStatus.RELEASED)
-    }
-
-    private fun status(value: AppPrivacyReadyStatus) = CredentialOperationReply.Privacy(value)
-    private fun stale() = CredentialOperationReply.Privacy(AppPrivacyReadyStatus.STALE, current)
 }

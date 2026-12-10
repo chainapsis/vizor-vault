@@ -13,7 +13,6 @@ import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/copy/screen_copy.dart';
 
 /// The current Home surface while a Vault-only status or notice is shown.
 /// Native admission, privacy and closing remain owned by the caller.
@@ -31,8 +30,6 @@ class HomeStatusContent extends StatelessWidget {
     this.scrollStorageKey,
     this.isHidden = false,
     this.isTestnet = false,
-    this.warning,
-    this.admittedWithRisk = false,
     this.unavailable,
   });
 
@@ -45,19 +42,12 @@ class HomeStatusContent extends StatelessWidget {
   final bool isHidden, isTestnet;
   final bool animateEntrance, scanBusy;
   final PageStorageKey<Object>? scrollStorageKey;
-  final VoidCallback? warning;
-  final bool admittedWithRisk;
   final Widget? unavailable;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     final type = context.type;
-    final availableHeight =
-        MediaQuery.sizeOf(context).height -
-        MediaQuery.paddingOf(context).vertical;
-    final showsWarning = warning != null;
-    final compactNotices = availableHeight <= 812 && showsWarning;
     return ColoredBox(
       color: colors.canvas,
       child: Stack(
@@ -80,12 +70,7 @@ class HomeStatusContent extends StatelessWidget {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: bounds.maxHeight),
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      24,
-                      compactNotices ? 23 : 39,
-                      24,
-                      16,
-                    ),
+                    padding: EdgeInsets.fromLTRB(24, 39, 24, 16),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -194,38 +179,25 @@ class HomeStatusContent extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                  if (showsWarning) ...[
-                                    const SizedBox(height: 16),
-                                    _NetworkNotice(
-                                      onPressed: warning!,
-                                      held: !admittedWithRisk,
-                                    ),
-                                  ],
                                 ],
                               ),
                             ),
-                            SizedBox(
-                              height: compactNotices
-                                  ? 16
-                                  : showsWarning
-                                  ? 24
-                                  : 36,
-                            ),
+                            const SizedBox(height: 36),
                             if (unavailable != null)
                               SizedBox(height: 320, child: unavailable)
                             else
                               ExcludeSemantics(
                                 child: SizedBox(
                                   key: const ValueKey('home-lock-artwork'),
-                                  width: compactNotices ? 186 : 228,
-                                  height: compactNotices ? 234 : 286,
+                                  width: 228,
+                                  height: 286,
                                   child: const CustomPaint(
                                     painter: _FlatLock(),
                                   ),
                                 ),
                               ),
                             if (unavailable == null) ...[
-                              SizedBox(height: compactNotices ? 47 : 71),
+                              SizedBox(height: 71),
                               Reveal(
                                 enabled: animateEntrance,
                                 index: 1,
@@ -235,26 +207,13 @@ class HomeStatusContent extends StatelessWidget {
                                     alignment: Alignment.centerRight,
                                     children: [
                                       VaultButton(
-                                        label: 'Scan request',
+                                        label: scanBusy
+                                            ? 'Preparing scanner…'
+                                            : 'Scan request',
                                         identifier:
                                             VaultSemanticIds.actionScanRequest,
                                         onPressed: onScan,
                                       ),
-                                      if (scanBusy)
-                                        const PositionedDirectional(
-                                          end: 12,
-                                          child: IgnorePointer(
-                                            child: SizedBox.square(
-                                              dimension: 16,
-                                              child: CircularProgressIndicator(
-                                                key: ValueKey(
-                                                  'home-scan-progress',
-                                                ),
-                                                strokeWidth: 2,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
                                     ],
                                   ),
                                 ),
@@ -364,68 +323,6 @@ class _ActionCard extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _NetworkNotice extends StatelessWidget {
-  const _NetworkNotice({required this.onPressed, required this.held});
-  final VoidCallback onPressed;
-  final bool held;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final title = held ? ScreenCopy.connectedToNetwork : ScreenCopy.online;
-    final text = held
-        ? ScreenCopy.connectedToNetwork
-        : ScreenCopy.connectedUntilVaultLocks;
-    return Pressable(
-      identifier: held
-          ? VaultSemanticIds.homeConnectionWarning
-          : VaultSemanticIds.homeConnectionNotice,
-      semanticLabel: text,
-      scale: .98,
-      onPressed: onPressed,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: ShapeDecoration(
-          color: c.warnSoft,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-        ),
-        child: Text.rich(
-          TextSpan(
-            children: [
-              WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: SizedBox.square(
-                    dimension: 8,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: c.warnInk,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              TextSpan(
-                text: title,
-                style: TextStyle(color: c.ink, fontWeight: FontWeight.w600),
-              ),
-              if (!held)
-                const TextSpan(text: ' · ${ScreenCopy.ignoredUntilYouLock}'),
-            ],
-            style: context.type.callout.copyWith(color: c.inkSecondary),
-          ),
-          textAlign: TextAlign.center,
         ),
       ),
     );

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
+
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
@@ -257,7 +259,6 @@ void main() {
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
         if (scenario == 'account' || scenario == 'phrase-retry') {
-          expect(find.byType(CheckboxListTile), findsNothing);
           if (scenario == 'phrase-retry') {
             expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
             expect(phrase.launches, hasLength(1));
@@ -290,6 +291,8 @@ void main() {
         }
         expect(tester.takeException(), isNull);
         if (scenario == 'request') await app.closeRequestReview();
+        await tester.pumpWidget(const SizedBox.shrink());
+        PadlockPreload.debugReset();
       });
     }
     testWidgets(

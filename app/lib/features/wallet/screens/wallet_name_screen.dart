@@ -254,13 +254,8 @@ class _WalletNamePageState extends State<WalletNamePage> {
         const SectionLabel('Picture'),
         if (avatars.replacementRequired)
           const Note(ScreenCopy.replaceUnavailableProfileMetadata)
-        else if (!avatars.available && !avatars.loading) ...[
+        else if (!avatars.available && !avatars.loading)
           const Note(ScreenCopy.profileImageReadFailed),
-          VaultButton.plain(
-            label: 'Try again',
-            onPressed: _saving ? null : widget.controller.refreshAccountAvatar,
-          ),
-        ],
         DecoratedBox(
           decoration: ShapeDecoration(
             color: c.surface,
@@ -341,9 +336,17 @@ class _WalletNamePageState extends State<WalletNamePage> {
       ],
       actions: [
         VaultButton(
-          label: 'Save',
+          label: !avatars.available && !avatars.replacementRequired
+              ? 'Try again'
+              : 'Save',
           identifier: VaultSemanticIds.settingsNameSave,
-          onPressed: _saving || !_valid ? null : _save,
+          onPressed: _saving || avatars.loading
+              ? null
+              : !avatars.available && !avatars.replacementRequired
+              ? widget.controller.refreshAccountAvatar
+              : !_valid
+              ? null
+              : _save,
         ),
       ],
     );

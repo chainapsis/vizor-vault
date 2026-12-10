@@ -103,9 +103,9 @@ final class _Rig {
     request.installChannel();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
-      walletSelectionEvents: walletSelections,
+
       accountService: account,
       phraseService: phrase,
       sharedSpendService: request,
@@ -126,7 +126,7 @@ final class _Rig {
     state: VaultState.locked,
     profile: 'android-strongbox',
   );
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
   final request = RecordingSharedSpendService();
@@ -342,6 +342,7 @@ void main() {
     expect(rig.app.stage, AppStage.unifiedScan);
     expect(rig.app.unified.hasOwner, isFalse);
     rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.walletSelections.retire(1);
     await _flush();
     presentation.complete();
     await closing;
@@ -403,6 +404,7 @@ void main() {
       final opening = rig.app.openUnifiedScan();
       await _flush();
       rig.app.onLifecycle(AppLifecycleState.detached);
+      rig.walletSelections.retire(1);
       permission.complete(true);
       await opening;
       expect(rig.app.hasLockedVault, isFalse);
@@ -1317,6 +1319,7 @@ void main() {
         if (lifecycleClose) {
           rig.app.onLifecycle(AppLifecycleState.inactive);
           rig.app.onLifecycle(AppLifecycleState.paused);
+          rig.walletSelections.retire(1);
         } else {
           closing = rig.app.goBack();
         }

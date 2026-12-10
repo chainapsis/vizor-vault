@@ -15,7 +15,7 @@ class EntryWaitingTestBridge {
         return ByteBuffer.allocate(60 + extra.size).putInt(0).putInt(0).putLong(0).put(ByteArray(32))
             .putInt(0).putInt(0).putInt(extra.size).put(extra).array()
     }
-    @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(8).putInt(0).putInt(1).array()
+    @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(0).putInt(1).putLong(1).array()
     companion object {
         @Volatile var opened = true
         @Volatile var selected = true

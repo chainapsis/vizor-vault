@@ -17,11 +17,16 @@ internal interface CredentialOperationEndpoint {
 internal class CredentialOperationChannel(
     private val messenger: BinaryMessenger,
     private val endpoint: CredentialOperationEndpoint,
+    private val publishSessionState: () -> Boolean,
+    private val sessionDeliveryFailed: () -> Unit,
     private val wordInterrupted: () -> Unit = {},
+    private val secretInput: ((String, Any?, (Map<String, Any?>) -> Unit) -> Unit)? = null,
     private val wordDisplay: ((String, WordDisplayRequest, (WordDisplayReply) -> Unit) -> Unit)? = null,
 ) : AutoCloseable {
     private val codec = StandardMethodCodec.INSTANCE
     private var closed = false
+    private var transportFaulted = false
+    private var peerAttached = false
     private val pending = mutableSetOf<PendingReply>()
 
     init {
@@ -30,7 +35,10 @@ internal class CredentialOperationChannel(
             var decoded: Any? = null
             try {
                 // Bounds, flat shape, duplicate keys and declared lengths precede codec allocation.
-                if (closed || !CredentialCodecBounds.methodCall(message)) response.send(null)
+                val method = CredentialCodecBounds.methodName(message)
+                val maxKeys = when (method) { "recoveryInput.submit" -> 7; "extraWord.submit" -> 5; else -> 6 }
+                val maxInputBytes = if (method == "extraWord.submit") 256 else 64
+                if (closed || transportFaulted || !CredentialCodecBounds.methodCall(message, maxKeys, maxInputBytes)) response.send(null)
                 else {
                     val call = codec.decodeMethodCall(message!!.asReadOnlyBuffer())
                     decoded = call.arguments
@@ -42,10 +50,16 @@ internal class CredentialOperationChannel(
                             else response.sendWords(WordDisplayReply.Failed(identity, WordDisplayFailure.INVALID_REQUEST))
                         } else if (wordDisplay == null) response.send(null)
                         else wordDisplay.invoke(call.method, request, response::sendWords)
+                    } else if (call.method.startsWith("recoveryInput.") || call.method.startsWith("extraWord.")) {
+                        if (secretInput == null) response.send(null)
+                        else secretInput.invoke(call.method, decoded, response::sendInput)
                     } else {
                         val command = CredentialOperationProtocol.parse(call.method, decoded)
                         if (command == null) response.send(null)
-                        else endpoint.receive(command, response::send)
+                        else {
+                            if (command == CredentialOperationCommand.PrivacyAttach) peerAttached = true
+                            endpoint.receive(command, response::send)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -59,14 +73,38 @@ internal class CredentialOperationChannel(
 
     private inner class PendingReply(private val binary: BinaryMessenger.BinaryReply) {
         private val sent = AtomicBoolean(false)
+        /** The purpose owner adopts input synchronously; this reply owns its byte arrays. */
+        fun sendInput(fields: Map<String, Any?>) {
+            var encoded: ByteBuffer? = null
+            var attempted = false
+            try {
+                if (!sent.compareAndSet(false, true)) return
+                pending.remove(this)
+                encoded = codec.encodeSuccessEnvelope(if (closed || !readySession { CredentialOperationProtocol.erase(fields) }) null else fields)
+                check(encoded.position() <= CredentialOperationProtocol.maxEnvelopeBytes)
+                attempted = true
+                binary.reply(encoded)
+            } catch (_: Exception) {
+                failTransport()
+                if (!attempted) {
+                    encoded?.let(::eraseEncoded)
+                    encoded = codec.encodeSuccessEnvelope(null)
+                    runCatching { binary.reply(encoded) }
+                }
+            } finally {
+                CredentialOperationProtocol.erase(fields)
+                encoded?.let(::eraseEncoded)
+            }
+        }
         fun sendWords(reply: WordDisplayReply) {
             var packet: ByteBuffer? = null
             var attempted = false
             try {
                 if (!sent.compareAndSet(false, true)) return
                 pending.remove(this)
-                packet = WordDisplayPacket.encode(if (closed)
-                    WordDisplayReply.Failed(reply.request, WordDisplayFailure.INACTIVE) else reply)
+                val ready = !closed && readySession { if (reply is WordDisplayReply.Words) reply.erase() }
+                packet = WordDisplayPacket.encode(if (!ready)
+                    WordDisplayReply.Failed(reply.request, if (closed) WordDisplayFailure.INACTIVE else WordDisplayFailure.UNAVAILABLE) else reply)
                 // Flutter 3.50.0: DartMessenger.Reply -> FlutterJNI -> JNI MallocMapping::Copy
                 // copies [0,position) synchronously before return; detach still reaches finally.
                 attempted = true
@@ -94,7 +132,7 @@ internal class CredentialOperationChannel(
             var encoded: ByteBuffer? = null
             try {
                 try {
-                    fields = if (closed) null else reply?.fields()
+                    fields = if (closed || !readySession()) null else reply?.fields()
                     encoded = codec.encodeSuccessEnvelope(fields)
                     check(encoded.position() <= CredentialOperationProtocol.maxEnvelopeBytes)
                 } catch (_: Exception) {
@@ -116,21 +154,26 @@ internal class CredentialOperationChannel(
     }
 
     fun privacyCover(tuple: AppPrivacyTuple) = event("privacyCover", tuple.fields())
+    fun sessionState(fields: Map<String, Any>): Boolean = event("sessionState", fields)
 
     fun operationRevoked(operation: String, reason: String) {
         require(CredentialOperationProtocol.operation(operation) && reason in CredentialOperationProtocol.revocationReasons)
         event("operationRevoked", mapOf("version" to 1, "operation" to operation, "reason" to reason))
     }
 
-    private fun event(method: String, fields: Map<String, Any>) {
-        if (closed) return
+    private fun event(method: String, fields: Map<String, Any>): Boolean {
+        if (closed || transportFaulted) return false
         var encoded: ByteBuffer? = null
         try {
+            if (method != "sessionState" && !readySession()) return false
             encoded = codec.encodeMethodCall(MethodCall(method, fields))
             check(encoded.position() <= CredentialOperationProtocol.maxEnvelopeBytes)
             // No event response, visual ACK or subscriber can hold a native operation result.
-            messenger.send(CredentialOperationProtocol.channel, encoded)
-        } catch (_: Exception) { failTransport() }
+            if (method == "sessionState" && peerAttached) messenger.send(CredentialOperationProtocol.channel, encoded) { reply ->
+                if (!closed && reply == null) { sessionDeliveryFailed(); failTransport() }
+            } else messenger.send(CredentialOperationProtocol.channel, encoded)
+            return !transportFaulted
+        } catch (_: Exception) { failTransport(); return false }
         finally {
             // PlatformViewAndroid::DispatchPlatformMessage synchronously copies this buffer.
             encoded?.let(::eraseEncoded)
@@ -148,8 +191,17 @@ internal class CredentialOperationChannel(
     }
 
     private fun failTransport() {
+        if (transportFaulted) return
+        transportFaulted = true
         runCatching(wordInterrupted)
         runCatching(endpoint::transportFailed)
+    }
+
+    private fun readySession(beforeFailure: () -> Unit = {}): Boolean {
+        if (!transportFaulted && runCatching(publishSessionState).getOrDefault(false) && !transportFaulted) return true
+        beforeFailure()
+        failTransport()
+        return false
     }
 
     private fun eraseEncoded(buffer: ByteBuffer) {

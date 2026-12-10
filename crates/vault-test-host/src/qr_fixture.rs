@@ -503,7 +503,7 @@ pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     )
 }
 
-/// Match the shared native response renderer's 400-byte transport profile.
+/// Pieces of 400 bytes. A receiver accepts any size.
 pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     crate::shared_spend_fixture::verify_response(bytes)?;
     write_message(

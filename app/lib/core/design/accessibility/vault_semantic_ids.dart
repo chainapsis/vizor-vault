@@ -101,7 +101,6 @@ abstract final class VaultSemanticIds {
   static const settingsLockWallet = 'vault.settings.lock_wallet';
   static const settingsAddWallet = 'vault.settings.add_wallet';
   static const settingsNameSave = 'vault.settings.name.save';
-  static const settingsQrAutoClose = 'vault.settings.qr_auto_close';
   static const settingsAutoLock = 'vault.settings.auto_lock';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';
@@ -166,6 +165,7 @@ abstract final class VaultSemanticIds {
   static const qrPause = 'vault.qr.pause';
   static const qrPlay = 'vault.qr.play';
   static const qrNextFrame = 'vault.qr.next_frame';
+  static const qrPreviousFrame = 'vault.qr.previous_frame';
 
   static const passphraseEntry = 'vault.passphrase.entry';
   static const passphraseClose = 'vault.passphrase.close';

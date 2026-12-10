@@ -22,22 +22,22 @@ protocol IOSSelectedWalletAuthorizationHost: AnyObject {
 final class IOSSelectedWalletAuthorizationPresenter {
   private enum Request {
     case protectedRead(IOSSelectedReauthorizationRequest)
-    case accountReveal(IOSAccountRevealAuthorizationRequest)
+    case verification(IOSSelectedWalletVerificationRequest)
 
     var material: Data {
       switch self {
       case .protectedRead(let request): return request.intent
-      case .accountReveal(let request): return request.lease
+      case .verification(let request): return request.lease
       }
     }
     var deadline: TimeInterval? {
       switch self {
       case .protectedRead(let request): return request.deadline
-      case .accountReveal(let request): return request.deadline
+      case .verification(let request): return request.deadline
       }
     }
-    var isReveal: Bool {
-      if case .accountReveal = self { return true }
+    var verificationOnly: Bool {
+      if case .verification = self { return true }
       return false
     }
     var isPhrase: Bool {
@@ -45,7 +45,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
       return false
     }
     var isCurrent: Bool {
-      if case .accountReveal(let request) = self { return request.isCurrent() }
+      if case .verification(let request) = self { return request.isCurrent() }
       return true
     }
   }
@@ -113,11 +113,11 @@ final class IOSSelectedWalletAuthorizationPresenter {
     authorize(.protectedRead(request), completion: completion)
   }
 
-  func authorizeAccountReveal(
-    _ request: IOSAccountRevealAuthorizationRequest,
+  func authorizeVerification(
+    _ request: IOSSelectedWalletVerificationRequest,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
-    authorize(.accountReveal(request)) { result in
+    authorize(.verification(request)) { result in
       switch result {
       case .success(let value) where value.isEmpty: completion(.success(()))
       case .success: completion(.failure(.storage))
@@ -131,7 +131,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
     completion: @escaping (Result<Data, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
-    guard flow == nil, request.material.count == (request.isReveal ? 32 : 33),
+    guard flow == nil, request.material.count == (request.verificationOnly ? 32 : 33),
           let host, host.selectedAuthorizationCanStart() else {
       completion(.failure(.busy)); return
     }
@@ -186,9 +186,9 @@ final class IOSSelectedWalletAuthorizationPresenter {
       },
       attempt: { [store] pin, attemptCurrent in
         let result: IOSWalletAttemptResult
-        if request.isReveal {
-          result = try store.verifyAccountReveal(
-            pin: pin, lease: request.material, selectedSession: selectedSession,
+        if case .verification(let verification) = request {
+          result = try store.verifySelectedOperation(
+            pin: pin, lease: request.material, purpose: verification.purpose, selectedSession: selectedSession,
             policy: policy, deadline: deadline,
             willPromptBiometrics: { _ in
               try host.beginCredentialBiometrics(
@@ -208,8 +208,8 @@ final class IOSSelectedWalletAuthorizationPresenter {
         return cleanup.retainGrant(from: result)
       },
       revokedSuccessCleanup: { [store] in
-        // ACCOUNT has no read grant. Its custodian retains the original export
-        // lease until this flow settles, then verifies exact export cancellation.
+        // Verification-only operations retain their lease in the parent until
+        // this credential flow settles and exact cancellation can be verified.
         try cleanup.release(using: { try store.releasePending($0) })
       })
     flow = next
@@ -235,7 +235,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
       switch result {
       case .success(let value) where value.outcome == .ok:
         var grant = cleanup.transfer()
-        if request.isReveal {
+        if request.verificationOnly {
           guard grant.isEmpty else {
             grant.resetBytes(in: grant.startIndex..<grant.endIndex)
             completion(.failure(.storage)); return

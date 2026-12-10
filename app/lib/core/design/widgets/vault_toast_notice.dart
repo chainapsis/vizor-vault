@@ -21,6 +21,7 @@ final class VaultToastNotice {
   };
 
   static VaultToastNotice? fromCode(Enum? code) => switch (code) {
+    AppMessage.closeHiddenVaultFirst ||
     AppMessage.vaultCredentialChanged ||
     ControllerMessageCode.addressCheckClosed ||
     ControllerMessageCode.requestClosed ||

@@ -5,11 +5,10 @@ pub mod multi_wallet;
 pub mod native_operation;
 pub mod native_vault;
 pub mod passphrase;
-pub mod wallet_start;
 
 mod derivation;
 mod governance;
-mod sapling_key_slot;
+mod inline_key_slot;
 mod signing_member;
 mod spend;
 mod transparent_inputs;

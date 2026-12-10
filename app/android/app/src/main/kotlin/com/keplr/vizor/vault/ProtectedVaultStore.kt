@@ -102,6 +102,8 @@ internal interface VaultProtectedStore {
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+    fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization =
+        throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead
     fun prepareRoundSigning(
         lease: ByteArray,

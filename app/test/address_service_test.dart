@@ -1,3 +1,5 @@
+import 'support/wallet_context_fixture.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -18,7 +20,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final id = 'ab' * 32, handle = 'cd' * 32;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockWalletMethods(messenger, channel, null));
   Map<String, dynamic> reply({
     String verdict = 'ownedReceive',
     Map<String, dynamic> overrides = const {},
@@ -48,9 +50,11 @@ void main() {
   };
 
   test('address channel carries only version and id for keyless start and protected verification', () async {
-    final service = PlatformAddressCheckClient();
+    final service = PlatformAddressCheckClient(
+      selectedContext: fixtureWalletContext,
+    );
     final methods = <String>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWalletMethods(messenger, channel, (call) async {
       methods.add(call.method);
       expect(call.arguments, {'version': 1, 'id': id});
       return call.method == 'startVaultAddressScan'
@@ -98,7 +102,7 @@ void main() {
     final previous = signerNetworkState;
     var network = 1;
     var epoch = previous.epoch + 1;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWalletMethods(messenger, channel, (call) async {
       expect(call.method, 'networkState');
       return {'version': 1, 'network': network, 'epoch': epoch};
     });
@@ -328,10 +332,12 @@ void main() {
   );
 
   test('cancel and hidden acknowledgement remain independent of pending authentication', () async {
-    final service = PlatformAddressCheckClient(),
+    final service = PlatformAddressCheckClient(
+          selectedContext: fixtureWalletContext,
+        ),
         pending = Completer<Map<String, dynamic>>();
     final methods = <String>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWalletMethods(messenger, channel, (call) async {
       methods.add(call.method);
       expect(call.arguments, {'version': 1, 'id': id});
       if (call.method == 'verifyVaultAddress') return pending.future;
@@ -352,7 +358,8 @@ void main() {
     ]);
     pending.complete(reply());
     (await verification).close();
-    messenger.setMockMethodCallHandler(
+    mockWalletMethods(
+      messenger,
       channel,
       (_) async => {'version': 1, 'status': 'revoked'},
     );
@@ -366,9 +373,15 @@ void main() {
     final addresses = <String>[], accounts = <String>[];
     final unified = <String>[];
     final subscriptions = [
-      PlatformAddressCheckClient().privacyRevocations.listen(addresses.add),
-      PlatformAccountClient().privacyRevocations.listen(accounts.add),
-      PlatformUnifiedScanClient().privacyRevocations.listen(unified.add),
+      PlatformAddressCheckClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(addresses.add),
+      PlatformAccountClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(accounts.add),
+      PlatformUnifiedScanClient(selectedContext: fixtureWalletContext)
+          .privacyRevocations
+          .listen(unified.add),
     ];
     const codec = StandardMethodCodec();
     for (final kind in ['addressScan', 'account', 'unifiedScan']) {

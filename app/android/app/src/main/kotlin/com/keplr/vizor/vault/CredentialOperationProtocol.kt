@@ -86,7 +86,8 @@ internal object CredentialOperationProtocol {
     const val channel = "com.keplr.vizor.vault/secret"
     const val maxEnvelopeBytes = 4096
     val purposes = setOf("unlock", "current", "set", "confirm", "delete", "authorize")
-    val feedback = setOf("none", "mismatch", "confirmationMismatch", "duplicate", "biometricCancelled")
+    val feedback = setOf("none", "mismatch", "confirmationMismatch", "duplicate", "biometricCancelled",
+        "biometricsUnavailable", "biometricsLockedOut")
     val revocationReasons = setOf("background", "capture", "lock", "expired", "selectionReplaced", "detached")
     private val operationPattern = Regex("[0-9a-f]{64}")
     private val submissionKeys = setOf("version", "operation", "token", "method", "primary", "confirmation")
