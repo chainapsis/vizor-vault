@@ -3841,6 +3841,17 @@ class AppController extends ChangeNotifier {
         unawaited(_queryRetirement(attempt));
       }
     }
+    if (const {
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.detached,
+        }.contains(state) &&
+        stage == AppStage.requestReview &&
+        !cameraPermissionCover) {
+      // Close the retired request route even while Rust retains the base
+      // selection during grace. Exact request cleanup still owns the exit.
+      unawaited(closeRequestReview());
+    }
   }
 
   PreparedUnifiedSelection _prepareUnifiedSelection(
