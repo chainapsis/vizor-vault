@@ -332,6 +332,7 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.cancellations, 1)
     try h.call("verify", unused)
     XCTAssertEqual(h.comparisons, 0)
+    try h.call("revoke", ["version": 1, "operation": h.id])
     XCTAssertEqual(h.owner.operationID, h.id, "The exact child still waits for actual cleanup")
     h.owner.complete(id: h.id, value: ["status": "cancelled"])
     XCTAssertNil(h.owner.operationID)
