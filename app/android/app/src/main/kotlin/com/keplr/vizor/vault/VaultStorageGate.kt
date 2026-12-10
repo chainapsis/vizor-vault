@@ -133,17 +133,41 @@ internal class AndroidVaultStorageGate {
 internal interface PrivateWork {
     /// A nonzero ticket, or null while a fault is latched or the registry is full.
     fun begin(): Long?
+    fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean
+    fun retirement(ticket: Long): PrivateWorkRetirement
     fun end(ticket: Long)
     fun fault()
     val faulted: Boolean
 }
 
+internal enum class PrivateWorkPhase(val raw: Int) { PRIVATE(1), RETAINED(2) }
+internal enum class PrivateWorkRetirement { LIVE, INACTIVE, BACKGROUND, LOCK, UNKNOWN }
+
 /// A bridge failure reads as faulted; the same library serves every call.
 internal class RustPrivateWork(private val kind: Int) : PrivateWork {
     override fun begin() = runCatching { NativeBridge.workBegin(kind) }.getOrDefault(0L).takeIf { it != 0L }
-    override fun end(ticket: Long) { runCatching { NativeBridge.workEnd(ticket) } }
+    override fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean =
+        runCatching { NativeBridge.workPhase(ticket, phase.raw) == 0 }.getOrDefault(false)
+    override fun retirement(ticket: Long): PrivateWorkRetirement =
+        when (runCatching { NativeBridge.workRetirement(ticket) }.getOrDefault(-1)) {
+            0 -> PrivateWorkRetirement.LIVE
+            1 -> PrivateWorkRetirement.INACTIVE
+            2 -> PrivateWorkRetirement.BACKGROUND
+            3 -> PrivateWorkRetirement.LOCK
+            else -> PrivateWorkRetirement.UNKNOWN.also { fault() }
+        }
+    override fun end(ticket: Long) {
+        if (runCatching { NativeBridge.workEnd(ticket) }.getOrNull() != 0) fault()
+    }
     override fun fault() { runCatching { NativeBridge.workFault(kind) } }
     override val faulted get() = runCatching { NativeBridge.workFaults() != 0 }.getOrDefault(true)
 
-    companion object { const val ADDRESS_SCAN = 1 }
+    companion object {
+        const val ADDRESS_SCAN = 1
+        const val SECRET_REVEAL = 2
+        const val SIGNING_ROUND = 3
+        const val UNIFIED_SCAN = 4
+        const val CREDENTIAL = 5
+        const val SETUP = 6
+    }
 }

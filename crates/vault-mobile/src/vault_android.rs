@@ -103,6 +103,29 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workBegin(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workPhase(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    ticket: jlong,
+    phase: jint,
+) -> jint {
+    vault_work_phase(
+        u64::try_from(ticket).unwrap_or(0),
+        u32::try_from(phase).unwrap_or(0),
+    ) as jint
+}
+
+/// Zero is live; -1 preserves Rust's UINT32_MAX unknown-receipt sentinel.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workRetirement(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    ticket: jlong,
+) -> jint {
+    vault_work_retirement(u64::try_from(ticket).unwrap_or(0)) as jint
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workEnd(
     _env: JNIEnv<'_>,
     _object: JObject<'_>,

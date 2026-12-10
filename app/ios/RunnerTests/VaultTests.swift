@@ -901,6 +901,16 @@ final class IOSTestPrivateWork: IOSPrivateWork {
     guard !faulted, !refuseBegin else { return nil }
     last += 1; pending.insert(last); return last
   }
+  private(set) var phases: [UInt64: IOSPrivateWorkPhase] = [:]
+  var retirements: [UInt64: IOSPrivateWorkRetirement] = [:]
+  func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool {
+    guard pending.contains(ticket), retirement(ticket) == .live else { return false }
+    phases[ticket] = phase
+    return true
+  }
+  func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement {
+    pending.contains(ticket) ? retirements[ticket] ?? .live : .unknown
+  }
   func end(_ ticket: UInt64) { if pending.remove(ticket) == nil || failEnd { faulted = true } }
   func fault() { faulted = true }
 }
