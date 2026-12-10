@@ -12,6 +12,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/native/native_client.dart';
 import '../../wallet/native/vault_client.dart';
 import '../../wallet/screens/wallet_entry_public_screen.dart';
@@ -348,7 +349,7 @@ class _VaultSigningSettingsScreenState
                   ),
                 ),
               ] else if (_failed)
-                VaultButton.plain(
+                VaultTextAction(
                   identifier: VaultSemanticIds.settingsSigningRetry,
                   label: ShellCopy.couldnTLoadTapToRetry,
                   onPressed: active && !_reading

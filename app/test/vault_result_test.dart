@@ -4,6 +4,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/vault_text_action.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
     show VaultSupportDetails, showVaultSheet;
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -141,7 +142,7 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(t.widget<VaultButton>(find.byType(VaultButton)).onPressed, isNull);
-    expect(find.byType(ResultAction), findsOneWidget);
+    expect(find.byType(VaultTextAction), findsOneWidget);
     await t.tap(find.text('Close'));
     expect(exits, 1);
     expect(

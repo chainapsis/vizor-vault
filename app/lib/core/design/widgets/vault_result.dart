@@ -12,6 +12,7 @@ import 'balanced_text.dart';
 import 'edge_fade.dart';
 import 'result_badge.dart';
 import 'result_scaffold.dart';
+import 'vault_text_action.dart';
 import 'step_scaffold.dart' show Dock;
 import 'task_components.dart' show VaultSupportActions, VaultSupportDetails;
 import 'vault_button.dart';
@@ -46,7 +47,7 @@ class VaultResultAction {
     identifier: identifier,
   );
 
-  Widget _secondary() => ResultAction(
+  Widget _secondary() => VaultTextAction(
     key: key,
     label: label,
     onPressed: onPressed,

@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -21,6 +22,7 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/qr/widgets/qr_frame_player.dart';
@@ -264,7 +266,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
               label: ScreenCopy.showMyAddress,
               onPressed: controller.busy ? null : controller.revealAccount,
             ),
-          VaultButton.plain(
+          VaultTextAction(
             label: ScreenCopy.checkAnAddress,
             icon: const VaultIcon(VaultGlyph.qrScan, size: 18),
             identifier: VaultSemanticIds.homeCheckReceiveAddress,

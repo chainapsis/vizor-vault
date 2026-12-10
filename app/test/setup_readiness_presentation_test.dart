@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_text_action.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
@@ -58,7 +59,7 @@ void main() {
     expect(find.byType(ResultScaffold), findsOneWidget);
     expect(find.text('Continue anyway'), findsNothing);
     expect(
-      t.widget<ResultAction>(find.byType(ResultAction)).onPressed,
+      t.widget<VaultTextAction>(find.byType(VaultTextAction)).onPressed,
       isNotNull,
     );
     expect(buttons.single.label, 'Close');
