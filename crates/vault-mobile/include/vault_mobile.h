@@ -472,6 +472,17 @@ uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
  * "testnet", address, frame {size, modules}}. Rust stores nothing and writes
  * no log event. Free the result. */
 VaultNativeFinishResult vault_custody_pq_receive_address(const uint8_t *payload, size_t len);
+/* The selected vault's account QR with its Quantum storage keys: the account
+ * export of vault_custody_export_finish kind 1, plus Testnet post-quantum keys 0
+ * and 1 as information key 23, derived from the seed on every call. Pass the
+ * 80-byte protected record of a fresh read with purpose 6 and clear it after the
+ * call. A hidden vault derives with its native passphrase context. Refusals are
+ * those of vault_custody_pq_receive_address, and 3 if the viewing export fails
+ * after derivation. Success is the UTF-8 account display JSON of
+ * vault_custody_render_account with "quantumStorage":true, which only a QR
+ * carrying key 23 has. Rust stores nothing and writes no log event. Free the
+ * result. */
+VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.
  * Begin is keyless. Fresh protected retrieval is the platform caller's duty.

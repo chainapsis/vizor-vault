@@ -37,6 +37,10 @@ struct AccountDisplay {
     account_index: u32,
     frames: Vec<QrFrame>,
     coarser_frames: [Vec<QrFrame>; 2],
+    /// Present, and true, only when the QR carries Quantum storage keys (key 23),
+    /// so an account QR without them keeps its exact display.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    quantum_storage: bool,
 }
 
 #[derive(Serialize)]
@@ -193,6 +197,7 @@ fn account_message_display(
         account_index: account.account_index,
         frames,
         coarser_frames: [medium_frames, coarse_frames],
+        quantum_storage: account.pq_keys.is_some(),
     };
     bounded_output(&display)
 }
@@ -782,6 +787,7 @@ mod tests {
                 account_index: account.account_index,
                 frames,
                 coarser_frames: [medium_frames, coarse_frames],
+                quantum_storage: false,
             })
             .unwrap();
             assert!(display.len() <= MAX_DISPLAY_BYTES);
@@ -963,6 +969,7 @@ mod tests {
             account_index: account.account_index,
             frames,
             coarser_frames: [medium_frames, coarse_frames],
+            quantum_storage: false,
         })
         .unwrap();
         assert!(display.len() <= MAX_DISPLAY_BYTES);
@@ -978,6 +985,85 @@ mod tests {
             });
             std::fs::write(output, serde_json::to_vec_pretty(&artifact).unwrap()).unwrap();
         }
+    }
+
+    fn with_keys(network: NetworkId, name: Option<String>, count: usize) -> Message {
+        let Message::AccountExport(account) = public_account_message(network) else {
+            unreachable!()
+        };
+        let keys = vault_protocol::pq_keys::AccountPqKeys::new(vec![[0x5a; 40]; count]).unwrap();
+        Message::AccountExport(
+            account
+                .with_display_name(name)
+                .unwrap()
+                .with_pq_keys(Some(keys)),
+        )
+    }
+
+    /// The most keys a decoder admits, after the longest name, still keep every
+    /// density cycle within its frame count, side and display bounds.
+    #[test]
+    fn the_longest_account_with_quantum_storage_keys_fits_all_density_cycles() {
+        let _guard = crate::global_c_abi_test_guard();
+        for count in [
+            usize::from(vault_protocol::pq_keys::ACCOUNT_QR_PQ_KEYS),
+            vault_protocol::pq_keys::MAX_PQ_KEYS,
+        ] {
+            let message = with_keys(NetworkId::Testnet, Some("n".repeat(64)), count);
+            let bytes = message.encode().unwrap();
+            assert!(bytes.len() <= MAX_ACCOUNT_BYTES);
+            let [frames, medium_frames, coarse_frames] =
+                account_density_frames(&message, bytes.len()).unwrap();
+            for (level, frame_count) in [&frames, &medium_frames, &coarse_frames]
+                .into_iter()
+                .zip(ACCOUNT_DENSITY_FRAME_COUNTS)
+            {
+                assert_eq!(level.len(), frame_count);
+                assert!(level.iter().all(|frame| frame.size <= MAX_SIDE));
+            }
+            let display = bounded_output(&AccountDisplay {
+                ok: true,
+                kind: "account",
+                protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
+                network: "testnet",
+                account_index: 0,
+                frames,
+                coarser_frames: [medium_frames, coarse_frames],
+                quantum_storage: true,
+            })
+            .unwrap();
+            assert!(display.len() <= MAX_DISPLAY_BYTES);
+        }
+    }
+
+    /// The display says that the QR carries keys from the QR itself.
+    #[test]
+    fn only_an_account_qr_with_keys_is_marked_as_carrying_them() {
+        let _guard = crate::global_c_abi_test_guard();
+        let network = selected_network();
+        let without = public_account_message(network).encode().unwrap();
+        let plain = account_bytes_display(&without).unwrap();
+        assert!(plain.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
+        let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        assert!(plain.get("quantumStorage").is_none());
+        let message = with_keys(network, None, 2);
+        let bytes = message.encode().unwrap();
+        let marked = account_bytes_display(&bytes).unwrap();
+        assert!(marked.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
+        let marked: serde_json::Value = serde_json::from_slice(&marked).unwrap();
+        assert_eq!(marked["quantumStorage"], true);
+        // Every other field is that of the same QR's display.
+        let frames = account_density_frames(&message, bytes.len()).unwrap();
+        for (shown, expected) in marked["frames"].as_array().unwrap().iter().zip(&frames[0]) {
+            assert_eq!(shown["size"], expected.size);
+            assert_eq!(shown["modules"], expected.modules.as_str());
+        }
+        let mut stripped = marked.clone();
+        stripped.as_object_mut().unwrap().remove("quantumStorage");
+        assert_eq!(
+            stripped.as_object().unwrap().keys().collect::<Vec<_>>(),
+            plain.as_object().unwrap().keys().collect::<Vec<_>>()
+        );
     }
 
     #[test]

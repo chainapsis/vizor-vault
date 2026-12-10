@@ -539,22 +539,28 @@ reset and remains readable. A missing or unusable checkpoint beside occupied
 slots starts at maximum delay and a new one-hour reset cooldown, never a fresh
 budget.
 
-Signing, account-QR disclosure, recovery-phrase viewing and the Quantum-Safe
-receive address require a fresh credential for the exact selected vault.
-Signing, account disclosure and the Quantum-Safe address follow the per-vault
+Signing, account-QR disclosure, recovery-phrase viewing, the Quantum-Safe
+receive address and the account QR with Quantum storage keys require a fresh
+credential for the exact selected vault. Signing, account disclosure, the
+Quantum-Safe address and the account QR with keys follow the per-vault
 authorization policy below; recovery-phrase viewing still requires any enrolled
-biometric check. Bind one intent—ordinary, shared/independent, round/vote
-completion, account disclosure, phrase viewing or Quantum-Safe address—to the
-existing
+biometric check. Bind one intent—ordinary (read purpose 1), shared/independent
+(2), round/vote completion (3), phrase viewing (4), Quantum-Safe address (5),
+account QR with Quantum storage keys (6) or account disclosure—to the existing
 immutable operation token, vault ID, slot generation, document generation,
 network, activation and viewing generation. Another vault's valid credential
 is a charged mismatch and never changes selection.
 
-For signing, phrase viewing or the Quantum-Safe address, after attempt
-settlement Rust issues a random 32-byte one-use read grant. It releases secret
-material once for only that intent and unchanged session. The Quantum-Safe
-address read derives Testnet post-quantum key 0 and returns only its public
-address; nothing is stored or logged. Account-disclosure authorization permits only
+For signing, phrase viewing, the Quantum-Safe address or the account QR with
+keys, after attempt settlement Rust issues a random 32-byte one-use read grant.
+It releases secret material once for only that intent and unchanged session.
+The Quantum-Safe address read derives Testnet post-quantum key 0 and returns
+only its public address; nothing is stored or logged. The purpose-6 read
+releases the seed once to derive the selected account's Testnet post-quantum
+public keys 0 and 1
+([key 23](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and
+returns only the account QR of the selected viewing export that carries them;
+nothing is stored or logged. Account-disclosure authorization permits only
 the selected viewing export; it grants no protected read or signing authority.
 Lock, cancellation, expiry or selection change revokes it. One explicit signing
 approval asks once for all members it covers. Closing the prompt before
@@ -1019,8 +1025,9 @@ contract, with its own file, pending marker and native policy. Changing either
 setting never changes the other. Only a
 [post-quantum payment or move-in](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response),
 a
-[request for public keys](../crates/vault-protocol/PROTOCOL.md#vv-pq-keys-request-and-vv-pq-keys-response)
-or the Quantum-Safe address on My address uses this setting, and a fault reading it never refuses an ordinary request.
+[request for public keys](../crates/vault-protocol/PROTOCOL.md#vv-pq-keys-request-and-vv-pq-keys-response),
+the Quantum-Safe address on My address or the account QR with Quantum storage
+keys uses this setting, and a fault reading it never refuses an ordinary request.
 With the setting off, the first scanned frame is refused with
 `PqTransparentSigningDisabled` (`31`). The request captures the native claim
 before review and rechecks it at approval, before the seed is used and before
@@ -1038,6 +1045,9 @@ A request for public keys spends nothing. The seed is opened only after approval
 and only public keys leave. They let the wallet make the account's addresses and
 see every payment to them, which the review says. Its approval is a hash in its
 own domain, so it cannot approve a payment, nor a payment's approval it.
+The account QR with Quantum storage keys hands keys 0 and 1 to the wallet in the
+same way, and only when the user chooses it on Connect Vizor Wallet, which says
+that Quantum storage payments are public on chain.
 
 An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
 account data names a post-quantum key, so ownership needs the seed, and opening

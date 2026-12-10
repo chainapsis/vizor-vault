@@ -1,5 +1,5 @@
-//! Seed access for experimental post-quantum transparent signing, public keys and
-//! the receive address.
+//! Seed access for experimental post-quantum transparent signing, public keys, the
+//! keys an account QR carries and the receive address.
 //!
 //! The review runs on the selected viewing identity alone. No account data names
 //! a post-quantum key, so the review reports ownership of one as the host's claim
@@ -9,7 +9,7 @@ use super::{VaultError, VaultMaterial, VaultProcessViewingIdentity};
 use crate::passphrase::NativePassphrase;
 use vault_protocol::{
     NetworkId, ReviewHash,
-    pq_keys::{PqKeysRequest, PqKeysResponse},
+    pq_keys::{AccountPqKeys, PqKeysRequest, PqKeysResponse},
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 
@@ -73,6 +73,18 @@ impl VaultMaterial {
     ) -> Result<PqKeysResponse, VaultPqError> {
         self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
             vault_pq::derive_keys(seed, account, request, approved)
+        })
+    }
+
+    /// The account's first post-quantum public keys, for its account QR. Nothing
+    /// is stored.
+    pub fn pq_account_keys(
+        self,
+        passphrase: Option<&NativePassphrase>,
+        authorized_identity: &VaultProcessViewingIdentity,
+    ) -> Result<AccountPqKeys, VaultPqError> {
+        self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
+            vault_pq::account_keys(seed, &account)
         })
     }
 

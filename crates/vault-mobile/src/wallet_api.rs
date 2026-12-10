@@ -434,12 +434,13 @@ fn refused(error: MultiWalletError) -> Vec<u8> {
 
 fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     // Read purposes: 1 ordinary signing, 2 shared spend, 3 signing round, 4 recovery
-    // phrase, 5 post-quantum receive address. Each one-use grant is bound to its intent.
+    // phrase, 5 post-quantum receive address, 6 account QR with post-quantum keys.
+    // Each one-use grant is bound to its intent.
     let read_intent = if f[7] == [7] {
         let intent: [u8; 33] = f[4]
             .try_into()
             .map_err(|_| MultiWalletError::InvalidInput)?;
-        if !(1..=5).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
+        if !(1..=6).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
             return Err(MultiWalletError::InvalidInput);
         }
         Some(intent)
@@ -2897,7 +2898,7 @@ mod tests {
         let (mut current, done) =
             round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
-        for purpose in 1..=5 {
+        for purpose in 1..=6 {
             let mut intent = [42; 33];
             intent[0] = purpose;
             let session = call(15, [&[]; 8]).extra;
@@ -2971,6 +2972,27 @@ mod tests {
                 .code,
                 STALE
             );
+            // The same operation under another purpose, such as the Quantum-Safe
+            // address for the account QR with keys, is another intent.
+            let mut other_purpose = intent;
+            other_purpose[0] = if purpose == 6 { 5 } else { 6 };
+            assert_eq!(
+                call(
+                    5,
+                    [
+                        &root,
+                        &next.doc,
+                        &[],
+                        &[],
+                        &other_purpose,
+                        &[],
+                        &[],
+                        &granted.token
+                    ]
+                )
+                .code,
+                STALE
+            );
             let read = call(
                 5,
                 [
@@ -3033,10 +3055,10 @@ mod tests {
             ];
             call(2, fields).code
         };
-        for purpose in [0, 6, u8::MAX] {
+        for purpose in [0, 7, u8::MAX] {
             assert_eq!(reserve(purpose), INVALID, "purpose {purpose}");
         }
-        assert_eq!(reserve(5), OK);
+        assert_eq!(reserve(6), OK);
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 

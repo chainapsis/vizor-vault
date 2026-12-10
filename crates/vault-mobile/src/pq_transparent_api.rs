@@ -1,12 +1,13 @@
 //! One experimental post-quantum transparent request, or one request for public
-//! keys, inside the round owner; and the receive address, outside it.
+//! keys, inside the round owner; and the receive address and the account QR with
+//! public keys, outside it.
 //!
 //! [`crate::round_api`] owns the scan, session, lease, lifetime and cleanup of
 //! this request, as it does for a signing round. This module supplies only what
 //! differs: admission, the review, and the signature or the keys.
 //!
-//! The receive address takes no request. One protected read of the selected vault
-//! yields it, and nothing outlives the call.
+//! The receive address and the account QR with keys take no request. One
+//! protected read of the selected vault yields each, and nothing outlives the call.
 
 use crate::{
     MAX_OUTPUT_BYTES, VaultNativeFinishResult, VaultNativeStatus, display,
@@ -15,7 +16,7 @@ use crate::{
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use vault_protocol::{
-    ActionSignature, NetworkId, PoolId, ReviewHash, SeedFingerprint,
+    ActionSignature, Message, NetworkId, PoolId, ReviewHash, SeedFingerprint,
     pq_keys::{PQ_PUBLIC_KEY_BYTES, PqKeysRequest, PqKeysResponse},
     pq_transparent::{
         PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest, PqTransparentResponse,
@@ -33,14 +34,22 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 thread_local! {
     /// Runs once on this thread between derivation and the final checks.
-    pub(crate) static AFTER_ADDRESS_DERIVATION: std::cell::Cell<Option<fn()>> =
+    pub(crate) static AFTER_PQ_DERIVATION: std::cell::Cell<Option<fn()>> =
         const { std::cell::Cell::new(None) };
 }
 
-/// Derives the selected vault's post-quantum receive address and its QR display.
-/// The Quantum-Safe setting and the selection must hold from capture until the
-/// address is returned.
-fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+/// The selected authorization and the protected record of the selected vault,
+/// under the Quantum-Safe opt-in it returns.
+fn authorized_read(
+    payload: &[u8],
+) -> Result<
+    (
+        Claim,
+        viewing_api::SelectedAuthorizationClaim,
+        VaultMaterial,
+    ),
+    VaultNativeStatus,
+> {
     let claim = POLICY.capture(true)?;
     require_testnet(selected_network())?;
     let authorization = {
@@ -51,23 +60,63 @@ fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStat
     if !viewing_api::selected_authorization_is_current(&authorization)? {
         return Err(VaultNativeStatus::BindingMismatch);
     }
+    Ok((claim, authorization, material))
+}
+
+/// Lock or another selected vault during derivation refuses the result, as it
+/// refuses a signature, and so does the setting turned off or on again.
+fn still_authorized(
+    claim: &Claim,
+    authorization: &viewing_api::SelectedAuthorizationClaim,
+) -> Result<(), VaultNativeStatus> {
+    #[cfg(test)]
+    if let Some(hook) = AFTER_PQ_DERIVATION.take() {
+        hook();
+    }
+    if !viewing_api::selected_authorization_is_current(authorization)? {
+        return Err(VaultNativeStatus::ViewingStale);
+    }
+    claim.check()
+}
+
+/// Derives the selected vault's post-quantum receive address and its QR display.
+/// The Quantum-Safe setting and the selection must hold from capture until the
+/// address is returned.
+fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    let (claim, authorization, material) = authorized_read(payload)?;
     // A hidden vault uses the passphrase of its native context, never one from the caller.
     let address = Zeroizing::new(
         material
             .pq_receive_address(authorization.passphrase(), &authorization.identity_arc())
             .map_err(map_signing)?,
     );
-    #[cfg(test)]
-    if let Some(hook) = AFTER_ADDRESS_DERIVATION.take() {
-        hook();
-    }
-    // Lock or another selected vault during derivation refuses the result, as it
-    // refuses a signature.
-    if !viewing_api::selected_authorization_is_current(&authorization)? {
-        return Err(VaultNativeStatus::ViewingStale);
-    }
-    claim.check()?;
+    still_authorized(&claim, &authorization)?;
     display::pq_receive_address_display(&address, NetworkId::Testnet)
+        .map(Zeroizing::new)
+        .map_err(|_| VaultNativeStatus::ResponseLimit)
+}
+
+/// Derives the selected vault's account QR with its Quantum storage keys and its
+/// QR display. The Quantum-Safe setting and the selection must hold from capture
+/// until the display is returned.
+fn account_qr(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    let (claim, authorization, material) = authorized_read(payload)?;
+    let identity = authorization.identity_arc();
+    // A hidden vault uses the passphrase of its native context, never one from the caller.
+    let keys = material
+        .pq_account_keys(authorization.passphrase(), &identity)
+        .map_err(map_signing)?;
+    still_authorized(&claim, &authorization)?;
+    // The account export of the account QR without keys, from the same viewing
+    // identity, with the keys as its information key 23.
+    let account = identity
+        .account_export()
+        .map_err(|_| VaultNativeStatus::BindingMismatch)?
+        .with_pq_keys(Some(keys));
+    let canonical = Message::AccountExport(account)
+        .encode_sensitive()
+        .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+    display::account_bytes_display(&canonical)
         .map(Zeroizing::new)
         .map_err(|_| VaultNativeStatus::ResponseLimit)
 }
@@ -92,6 +141,39 @@ pub unsafe extern "C" fn vault_custody_pq_receive_address(
         // SAFETY: The exact length was checked above, and the caller contract
         // keeps this region valid and unchanged without concurrent mutation.
         let mut encoded = receive_address(unsafe { std::slice::from_raw_parts(payload, len) })?;
+        if encoded.is_empty() || encoded.len() > MAX_OUTPUT_BYTES {
+            return Err(VaultNativeStatus::ResponseLimit);
+        }
+        Ok(VaultNativeFinishResult {
+            status: VaultNativeStatus::Ok,
+            response: into_buffer(std::mem::take(&mut *encoded)),
+        })
+    }))
+    .unwrap_or(Err(VaultNativeStatus::Internal))
+    .unwrap_or_else(VaultNativeFinishResult::failure)
+}
+
+/// Returns the account QR of the selected vault with its Quantum storage keys:
+/// the account QR display, whose QR also carries Testnet post-quantum keys 0 and 1.
+/// The caller passes the protected record from a fresh read with purpose 6.
+/// Nothing is stored.
+///
+/// # Safety
+/// `payload` must remain readable and unchanged for `len` bytes during this call,
+/// with no concurrent mutation, and the native caller must clear it after the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_custody_pq_account_qr(
+    payload: *const u8,
+    len: usize,
+) -> VaultNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
+    catch_unwind(AssertUnwindSafe(|| {
+        if payload.is_null() || len != PAYLOAD_BYTES {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
+        // SAFETY: The exact length was checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
+        let mut encoded = account_qr(unsafe { std::slice::from_raw_parts(payload, len) })?;
         if encoded.is_empty() || encoded.len() > MAX_OUTPUT_BYTES {
             return Err(VaultNativeStatus::ResponseLimit);
         }

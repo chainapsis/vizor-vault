@@ -1509,6 +1509,25 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultPqReceiveAdd
     .unwrap_or(ptr::null_mut())
 }
 
+/// Status, then on success the display of the account QR with post-quantum keys.
+/// The protected record stays in its direct buffer, as for signing.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultPqAccountQr<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    authenticated: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match direct_payload(&env, &authenticated) {
+            // SAFETY: The direct buffer remains readable through the call.
+            Ok(payload) => unsafe { vault_custody_pq_account_qr(payload.as_ptr(), payload.len()) },
+            Err(status) => VaultNativeFinishResult::failure(status),
+        };
+        buffer_packet(&env, result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 fn buffer_packet(env: &JNIEnv<'_>, result: VaultNativeFinishResult) -> jbyteArray {
     let result = NativeBuffer(result);
     let bytes = if result.0.status == VaultNativeStatus::Ok {
