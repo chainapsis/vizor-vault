@@ -66,11 +66,7 @@ class ConnectWalletPage extends StatelessWidget {
             'Vizor Vault · This phone',
             'Tap Show account QR below.',
           ),
-          const _ConnectStep(
-            3,
-            'Vizor Wallet · 2nd phone',
-            'Scan the QR, then pick when the wallet started.',
-          ),
+          const _ConnectStep(3, 'Vizor Wallet · 2nd phone', 'Scan the QR.'),
           if (disclosureInScroll) ...[
             const SizedBox(height: VaultSpace.lg),
             disclosure,

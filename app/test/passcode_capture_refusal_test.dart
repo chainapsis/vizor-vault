@@ -23,6 +23,9 @@ import 'support/passphrase_fakes.dart';
 const _captureMessage =
     "The PIN or password screen didn’t open because screen recording or mirroring is active. Turn it off, then try again.";
 
+const _screenshotMessage =
+    'The PIN or password screen closed because a screenshot was taken. Delete the screenshot, then try again.';
+
 const _locked = <String, Object>{
   'version': 1,
   'state': 'locked',
@@ -135,6 +138,43 @@ void main() {
     );
   }
 
+  test(
+    'the pad entry retains screenshot refusal separately from capture',
+    () async {
+      mockCredentialMethods(messenger, channel, (call) async {
+        throw PlatformException(
+          code: 'vault_screenshot_taken',
+          details: _diagnostic,
+        );
+      });
+      await expectLater(
+        PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inspect(),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'vault_screenshot_taken',
+          ),
+        ),
+      );
+    },
+  );
+
+  test('screenshot copy never describes recording or mirroring', () {
+    for (final text in [
+      ModelCopy.passcodeScreenshotTaken,
+      ScreenCopy.screenshotTaken,
+      AppCopy.message(AppMessage.recoveryScreenshotTaken),
+      AppCopy.message(AppMessage.phraseScreenshotTaken),
+    ]) {
+      expect(text, contains('creenshot'));
+      expect(text, isNot(contains('recording')));
+      expect(text, isNot(contains('mirroring')));
+    }
+  });
+
   test('existing recovery words capture copy is separate and unchanged', () {
     expect(
       AppCopy.message(AppMessage.recoveryScreenCaptureActive),
@@ -156,6 +196,7 @@ void main() {
   for (final (code, viewport) in [
     for (final viewport in captureViewports)
       ('vault_screen_capture_active', viewport),
+    ('vault_screenshot_taken', captureViewports[1]),
     ('vault_inactive', captureViewports[1]),
     ('vault_inventory_unavailable', captureViewports[1]),
     ('vault_storage', captureViewports[1]),
@@ -240,6 +281,17 @@ void main() {
             viewport: viewport,
             primaryControls: const ['Check again'],
           );
+        } else if (code == 'vault_screenshot_taken') {
+          expect(find.text(_screenshotMessage), findsOneWidget);
+          expect(find.text(ScreenCopy.screenshotTaken), findsOneWidget);
+          expect(find.text(_captureMessage), findsNothing);
+          expect(
+            find.text(ScreenCopy.screenRecordingOrMirroringIsOn),
+            findsNothing,
+          );
+          expect(app.storageProblem.entryInspectionCode, code);
+          expect(app.storageProblem.requiresRestart, isFalse);
+          expect(find.text('Check again'), findsOneWidget);
         } else if (code == 'vault_inactive') {
           expect(find.text(ScreenCopy.enterWalletPasscode), findsOneWidget);
           expect(

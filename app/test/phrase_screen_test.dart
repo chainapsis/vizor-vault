@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/copy/vault_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/reveal_consent.dart';
@@ -18,7 +17,6 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/address_fakes.dart';
-import 'support/approval_gesture.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
@@ -224,31 +222,11 @@ void main() {
       expect(find.textContaining('provider-private-code'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
-      final approval = find.byType(SlideToApprove);
-      final firstBinding = tester.widget<SlideToApprove>(approval).binding;
-      expect(
-        tester.widget<SlideToApprove>(approval).presentationLabel,
-        'Slide to view',
-      );
-      expect(
-        tester.widget<SlideToApprove>(approval).label,
-        ScreenCopy.slideToViewWords,
-      );
-      final firstAttempt = phrase.launches.single;
-      final retry = await dragApprovalPastVisualTrack(tester);
-      expect(phrase.launches, hasLength(1));
-      await retry.up();
-      await tester.pumpAndSettle();
-      expect(phrase.launches, hasLength(2));
-      expect(phrase.launches.last, isNot(firstAttempt));
-      expect(
-        tester.widget<SlideToApprove>(approval).binding,
-        isNot(firstBinding),
-      );
       expect(app.phraseAcknowledged, isFalse);
       await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);
+      expect(phrase.launches, hasLength(1));
     },
   );
 }

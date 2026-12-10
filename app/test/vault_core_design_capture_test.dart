@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:vizor_vault/core/wallet/signer_network_client.dart';
-
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/app_version_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -56,14 +53,6 @@ void main() {
               'name': '0.1.0',
               'build': '2026101909',
               'supportedNetworkUpgrade': 'public upgrade',
-            };
-          }
-          if (call.method == 'qrAutoCloseRead') {
-            return {
-              'version': 1,
-              'enabled': false,
-              'revision': 1,
-              'retryRequired': false,
             };
           }
           if (call.method == 'oneTimeAddressVerificationRead') {
@@ -124,10 +113,6 @@ void main() {
         await app.refreshInventory();
         if (normalBoardState) await app.refreshAccountAvatar();
         if (scene == 'restored-home') {
-          app.setupMetadata = const VaultSetupMetadata(
-            origin: VaultSetupOrigin.restored,
-            month: '2026-10',
-          );
           app.connectionIntroductionPending = true;
         } else if (scene == 'settings' || scene == 'name') {
           app.selectSection(AppSection.settings);
@@ -151,10 +136,8 @@ void main() {
         await tester.pumpAndSettle();
         if (scene == 'home') {
           expect(find.text('Unavailable'), findsNothing);
-          expect(
-            find.text('Testnet'),
-            kSignerNetwork == 'testnet' ? findsOneWidget : findsNothing,
-          );
+          // The shared host fixture has already confirmed Testnet.
+          expect(find.text('Testnet'), findsOneWidget);
         } else if (scene == 'settings') {
           expect(find.text('Name and picture'), findsOneWidget);
           expect(find.text('Vault'), findsOneWidget);
@@ -340,9 +323,10 @@ void main() {
       final app = AppController(
         signer,
         vaultService: vault,
+
         retirementService: retirement,
         networkService: RemovalNetworkService(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
       );
       addTearDown(() {
         app.dispose();
@@ -372,9 +356,10 @@ void main() {
     final app = AppController(
       signer,
       vaultService: vault,
+
       retirementService: retirement,
       networkService: RemovalNetworkService(),
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
     );
     addTearDown(() {
       app.dispose();

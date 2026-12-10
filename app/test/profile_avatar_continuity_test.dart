@@ -12,8 +12,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
-import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -28,23 +26,6 @@ import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/visual_capture_helpers.dart';
-
-class _Qr implements QrAutoCloseClient {
-  @override
-  Future<QrAutoClosePreference> read() async => const QrAutoClosePreference(
-    enabled: false,
-    revision: 1,
-    retryRequired: false,
-  );
-  @override
-  Future<void> cancel(String id) async {}
-  @override
-  Future<QrAutoCloseResult> set(
-    String id, {
-    required bool enabled,
-    required int expectedRevision,
-  }) async => throw UnimplementedError();
-}
 
 void _validateCaptureDestination(String directory, String source) {
   if (!directory.startsWith('/') ||
@@ -152,15 +133,14 @@ void main() {
             profile: RecoveryProfile.androidStrongBox.wireId,
           );
           final passphrase = PassphraseFake();
-          final qr = _Qr();
           final app = AppController(
             signer,
             vaultService: vault,
+
             networkService: PlatformSignerNetworkClient(),
-            passphraseService: passphrase,
+            passphraseService: passphrase..sessions = vault.sessions,
             accountDisplayNameStore: EditorStore(),
             accountAvatarStore: avatars,
-            qrAutoCloseService: qr,
           );
           addTearDown(() {
             app.dispose();
@@ -195,10 +175,8 @@ void main() {
           final avatarAck = Completer<AccountAvatar?>();
           avatars.onLoad = () => avatarAck.future;
           final inventoryAck = Completer<VaultInventory>();
-          final contextAck = Completer<WalletContextKind>();
           if (scenario == 'foreground') {
             vault.onInventory = () => inventoryAck.future;
-            passphrase.onContext = () => contextAck.future;
           }
           Future<void>? operation;
           final frames = <Map<String, Object?>>[];
@@ -220,9 +198,6 @@ void main() {
                   'recoveryEligible': true,
                 }),
               );
-            }
-            if (f == 13 && scenario == 'foreground') {
-              contextAck.complete(WalletContextKind.base);
             }
             if (f == 21) avatarAck.complete(avatar);
             if (f > 0) await t.pump(const Duration(milliseconds: 16));

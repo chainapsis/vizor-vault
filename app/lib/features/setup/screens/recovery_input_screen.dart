@@ -1,0 +1,774 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart';
+
+import '../../../app/app_privacy_host.dart';
+import '../../../app/privacy_cover_controller.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart';
+import '../../../core/design/theme/design_tokens.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/haptics.dart';
+import '../../../core/design/motion/shaker.dart';
+import '../../../core/design/widgets/balanced_text.dart';
+import '../../../core/design/widgets/edge_fade.dart';
+import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/secret_text_field.dart';
+import '../../../core/design/widgets/step_progress.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/native_client.dart';
+import '../model/recovery_dictionary.dart';
+import '../native/recovery_client.dart';
+import '../native/recovery_input_client.dart';
+import '../state/recovery_input_draft.dart';
+import '../state/setup_flow_controller.dart';
+import '../widgets/recovery_word_stack.dart';
+import '../widgets/setup_commit_action.dart';
+import '../widgets/recovery_entered_words_sheet.dart';
+
+/// Transient recovery input under the app-wide privacy cover. No words return
+/// from native, and the final submission leaves only constant public paint.
+class RecoveryInputScreen extends StatefulWidget {
+  const RecoveryInputScreen({
+    super.key,
+    required this.flow,
+    required this.frame,
+    required this.onBack,
+    this.client,
+    this.registerRetirement,
+    this.registerProgress,
+  });
+
+  final SetupFlowController flow;
+  final SetupFlowSnapshot frame;
+  final VoidCallback? onBack;
+  final RecoveryInputClient? client;
+  final VoidCallback Function(VoidCallback)? registerRetirement;
+  final VoidCallback Function(bool Function())? registerProgress;
+
+  @override
+  State<RecoveryInputScreen> createState() => _RecoveryInputScreenState();
+}
+
+/// Reads the live owner only during paint; no word String or outgoing Text
+/// widget remains when submission synchronously retires that owner.
+class _CompletedWordCard extends StatelessWidget {
+  const _CompletedWordCard({required this.draft});
+  final RecoveryInputDraft draft;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Container(
+      key: const ValueKey('vault.recovery.input.completedCard'),
+      height: 68,
+      padding: const EdgeInsets.fromLTRB(20, 8, 18, 8),
+      decoration: ShapeDecoration(
+        color: context.colors.surface,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 30,
+            child: Text(
+              '24',
+              style: context.type.headline.copyWith(
+                fontSize: 18,
+                height: 22 / 18,
+                fontWeight: FontWeight.w700,
+                color: context.colors.inkTertiary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: CustomPaint(
+              size: const Size(double.infinity, 28),
+              painter: _CompletedWordPainter(
+                draft,
+                context.type.word.copyWith(
+                  fontSize: 22,
+                  height: 28 / 22,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -.3,
+                  color: context.colors.ink,
+                ),
+                MediaQuery.textScalerOf(context),
+              ),
+            ),
+          ),
+          Icon(VaultIcons.check, size: 26, color: context.colors.ok),
+        ],
+      ),
+    ),
+  );
+}
+
+class _CompletedWordPainter extends CustomPainter {
+  _CompletedWordPainter(this.draft, this.style, this.scaler)
+    : super(repaint: draft);
+  final RecoveryInputDraft draft;
+  final TextStyle style;
+  final TextScaler scaler;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (draft.retired || !draft.complete) return;
+    final painter = TextPainter(
+      text: TextSpan(text: draft.wordAt(23), style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout(maxWidth: size.width);
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    painter.paint(canvas, Offset(0, (size.height - painter.height) / 2));
+    canvas.restore();
+    painter.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_CompletedWordPainter oldDelegate) =>
+      draft != oldDelegate.draft ||
+      style != oldDelegate.style ||
+      scaler != oldDelegate.scaler;
+}
+
+class _RecoveryInputScreenState extends State<RecoveryInputScreen>
+    with WidgetsBindingObserver {
+  late final _client = widget.client ?? PlatformRecoveryInputClient();
+  RecoveryInputDraft _draft = RecoveryInputDraft();
+  final _focus = FocusNode(debugLabel: 'RecoveryWord');
+  RecoveryInputBinding? _binding;
+  CredentialToken? _token;
+  VoidCallback? _unregister;
+  VoidCallback? _unregisterProgress;
+  PrivacyCoverController? _privacy;
+  var _started = false;
+  var _retired = false;
+  var _submitted = false;
+  var _invalidWords = false;
+  var _viewEntered = false;
+  var _shake = 0;
+  ModalRoute<int>? _enteredRoute;
+
+  // The fixed stack/status/review group needs 186pt. Only its heading
+  // clearance shrinks on short viewports; prefix/count changes never move it.
+  static double _headingClearance(double height) =>
+      (height - 186).clamp(0.0, 40.0);
+
+  bool get _current =>
+      mounted && !_retired && widget.flow.ownsRestoreInput(widget.frame);
+  bool get _editable => _current && !_submitted && _token != null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _unregister = widget.registerRetirement?.call(_retire);
+    _unregisterProgress = widget.registerProgress?.call(() => _draft.count > 0);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final privacy = AppPrivacyScope.maybeOf(context);
+    if (privacy != _privacy) {
+      _privacy?.removeListener(_privacyChanged);
+      _privacy = privacy;
+      privacy?.addListener(_privacyChanged);
+    }
+    if (!_started && privacy?.covered != true) {
+      _started = true;
+      unawaited(_begin());
+    }
+  }
+
+  void _privacyChanged() {
+    if (!_current) return;
+    if (_privacy?.covered == true && _started) {
+      _retire();
+      unawaited(widget.flow.cancel());
+    } else if (!_started && _privacy?.covered == false) {
+      _started = true;
+      unawaited(_begin());
+    }
+  }
+
+  Future<void> _begin() async {
+    final binding = RecoveryInputBinding.forFrame(widget.frame);
+    _binding = binding;
+    try {
+      final token = await _client.begin(binding);
+      if (!_current || !identical(_binding, binding)) {
+        token.dispose();
+        await _client.cancel(binding);
+        return;
+      }
+      setState(() => _token = token);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_editable && !_draft.complete && !_viewEntered) {
+          _focus.requestFocus();
+        }
+      });
+    } on NativeFailure catch (failure) {
+      if (_current) {
+        _retire();
+        await widget.flow.failRestoreInput(widget.frame, failure);
+      }
+    }
+  }
+
+  void _retire() {
+    if (_retired) return;
+    _retired = true;
+    _viewEntered = false;
+    _draft.retire();
+    _dismissEntered();
+    _focus.unfocus();
+    _token?.dispose();
+    _token = null;
+    final binding = _binding;
+    _binding = null;
+    if (binding != null && !_submitted) {
+      // The setup flow's cancellation owns the terminal cleanup verdict.
+      unawaited(_client.cancel(binding).catchError((Object _) {}));
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed || !_current) return;
+    _retire();
+    unawaited(widget.flow.cancel());
+  }
+
+  void _acceptWord() {
+    if (!_editable) return;
+    if (_draft.acceptTypedWord()) {
+      _wordAccepted();
+    } else {
+      _announce('Choose a matching word or keep typing.');
+      if (!VaultMotion.reduced(context)) setState(() => _shake++);
+    }
+  }
+
+  void _wordAccepted() {
+    Haptics.tick();
+    _announce(
+      _draft.complete
+          ? 'Word 24 accepted. All 24 words entered.'
+          : 'Word ${_draft.count} accepted.',
+    );
+    if (_draft.complete) _focus.unfocus();
+  }
+
+  void _announce(String message) {
+    if (!_current) return;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        message,
+        Directionality.of(context),
+      ),
+    );
+  }
+
+  void _dismissEntered() {
+    final route = _enteredRoute;
+    if (route == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    });
+  }
+
+  Future<void> _showEntered() async {
+    if (!_editable || _viewEntered || _draft.count == 0) return;
+    _focus.unfocus();
+    setState(() => _viewEntered = true);
+    final position = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.colors.canvas,
+      shape: const RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      showDragHandle: false,
+      enableDrag: false,
+      sheetAnimationStyle: VaultMotion.reduced(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (sheetContext) {
+        _enteredRoute = ModalRoute.of<int>(sheetContext);
+        return ListenableBuilder(
+          listenable: _draft,
+          builder: (context, _) {
+            if (!_current || _draft.retired) {
+              _dismissEntered();
+              return const SizedBox.shrink();
+            }
+            return RecoveryEnteredWordsSheet(
+              draft: _draft,
+              onClose: () => Navigator.of(sheetContext).pop(),
+              onEdit: (position) => Navigator.of(sheetContext).pop(position),
+            );
+          },
+        );
+      },
+    );
+    _enteredRoute = null;
+    if (!_current) return;
+    setState(() => _viewEntered = false);
+    if (position != null && _editable) _draft.editFrom(position);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_editable && !_draft.complete) _focus.requestFocus();
+    });
+  }
+
+  Future<void> _submit() async {
+    final token = _token;
+    final binding = _binding;
+    if (!_editable || !_draft.complete || token == null || binding == null) {
+      return;
+    }
+    if (!widget.flow.beginRestoreSubmission(widget.frame)) return;
+    final payload = _draft.takePayload();
+    _focus.unfocus();
+    setState(() {
+      _submitted = true;
+      _viewEntered = false;
+      _token = null;
+    });
+    try {
+      final result = await _client.submit(binding, token, payload);
+      if (!_current || !identical(_binding, binding)) return;
+      if (result == RecoveryInputSubmit.invalidWords) {
+        widget.flow.rejectRestoreSubmission(widget.frame);
+        setState(() {
+          _submitted = false;
+          _invalidWords = true;
+          _binding = null;
+        });
+        _announce("These words don't form a valid secret passphrase.");
+      }
+      // Accepted input waits on the setup owner's existing terminal exchange.
+    } on NativeFailure catch (failure) {
+      if (_current) {
+        _retire();
+        await widget.flow.failRestoreInput(widget.frame, failure);
+      }
+    } finally {
+      token.dispose();
+      payload.dispose();
+    }
+  }
+
+  void _restart() {
+    if (!_current || !_invalidWords) return;
+    _draft.dispose();
+    setState(() {
+      _draft = RecoveryInputDraft();
+      _invalidWords = false;
+    });
+    unawaited(_begin());
+  }
+
+  @override
+  void dispose() {
+    _unregister?.call();
+    _unregisterProgress?.call();
+    _privacy?.removeListener(_privacyChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    // Do not schedule paint from a departing element.
+    _retired = true;
+    _dismissEntered();
+    _token?.dispose();
+    final binding = _binding;
+    if (binding != null && !_submitted) {
+      unawaited(_client.cancel(binding).catchError((Object _) {}));
+    }
+    _draft.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _draft,
+    builder: (context, _) {
+      if (_invalidWords) {
+        return ResultScaffold(
+          hero: const ResultBadge(tone: ResultTone.warn),
+          title: "These words don't work",
+          detail: 'A word may be wrong or out of order. Enter all 24 again.',
+          announceTitle: false,
+          progress: SetupStage.backup.at(1),
+          showBack: widget.onBack != null,
+          onBack: widget.onBack,
+          handlesSystemBack: false,
+          actions: [
+            VaultButton(
+              identifier: 'vault.recovery.input.restart',
+              label: 'Start over',
+              onPressed: _current ? _restart : null,
+            ),
+          ],
+        );
+      }
+      final count = _submitted ? 24 : _draft.count;
+      final complete = _submitted || _draft.complete;
+      final enabled = _editable && !_viewEntered;
+      final suggestions = enabled && !complete
+          ? _draft.suggestions
+          : const <int>[];
+      void choose(int slot, int index) {
+        if (!_editable || _viewEntered) return;
+        if (_draft.chooseSuggestion(slot, expectedIndex: index)) {
+          _wordAccepted();
+        }
+      }
+
+      final live = !_retired && !_draft.retired;
+      final reduced = VaultMotion.reduced(context);
+      final next = VaultButton(
+        identifier: 'vault.recovery.input.continue',
+        label: 'Continue',
+        // Exact/unique input is accepted by the keyboard or its candidate.
+        // Native's empty/invalid Continue remains disabled.
+        onPressed: null,
+      );
+      return StepScaffold(
+        progress: SetupStage.backup.at(.08 + .92 * count / 24),
+        onBack: _submitted ? null : widget.onBack,
+        showBack: !_submitted && widget.onBack != null,
+        handlesSystemBack: false,
+        animateContent: false,
+        dockHorizontalPadding: 0,
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+              child: Column(
+                children: [
+                  Semantics(
+                    header: true,
+                    child: BalancedText(
+                      'Enter your secret passphrase',
+                      textAlign: TextAlign.center,
+                      style: context.type.title.copyWith(
+                        color: context.colors.ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  BalancedText(
+                    'Enter your 24 words in order.',
+                    textAlign: TextAlign.center,
+                    style: context.type.body.copyWith(
+                      color: context.colors.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) => EdgeFade.whenScrollable(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      _headingClearance(box.maxHeight),
+                      24,
+                      0,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: math.max(
+                          0,
+                          box.maxHeight - _headingClearance(box.maxHeight),
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          // Keep the same public geometry after retirement. No
+                          // outgoing editor or last-word paint survives submit.
+                          if (live)
+                            Visibility(
+                              visible: !_viewEntered,
+                              maintainSize: true,
+                              maintainState: true,
+                              maintainAnimation: true,
+                              child: Shaker(
+                                trigger: _shake,
+                                child: Semantics(
+                                  container: true,
+                                  explicitChildNodes: true,
+                                  label:
+                                      'Word ${complete ? 24 : count + 1} of 24',
+                                  child: RecoveryWordStack(
+                                    key: ObjectKey(_draft),
+                                    position: complete ? 24 : count + 1,
+                                    focus: _focus,
+                                    error: _draft.invalidPrefix,
+                                    child: complete
+                                        ? _CompletedWordCard(draft: _draft)
+                                        : VaultSecretTextField(
+                                            key: ObjectKey(_draft.prefix),
+                                            label: 'Word ${count + 1}',
+                                            recoveryPosition: count + 1,
+                                            showPasswordSuggestions: false,
+                                            showKeyboardDismissAction: false,
+                                            identifier:
+                                                'vault.recovery.input.word',
+                                            semanticLabel:
+                                                'Recovery word input',
+                                            controller: _draft.prefix,
+                                            focusNode: _focus,
+                                            enabled:
+                                                _editable && !_invalidWords,
+                                            error: _draft.invalidPrefix,
+                                            textInputAction:
+                                                TextInputAction.next,
+                                            onSubmitted: _acceptWord,
+                                            onEmptyBackspace:
+                                                enabled && count > 0
+                                                ? _draft.previous
+                                                : null,
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            const SizedBox(height: 98),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            key: const ValueKey('vault.recovery.input.status'),
+                            height: 24,
+                            child: Center(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: _invalidWords
+                                    ? null
+                                    : live && _draft.invalidPrefix
+                                    ? Text(
+                                        'Choose a matching word or keep typing.',
+                                        style: context.type.body.copyWith(
+                                          color: context.colors.danger,
+                                        ),
+                                      )
+                                    : complete
+                                    ? Text(
+                                        'All 24 words entered.',
+                                        style: context.type.body.copyWith(
+                                          color: context.colors.ok,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            key: const ValueKey(
+                              'vault.recovery.input.reviewRow',
+                            ),
+                            height: 44,
+                            child: Center(
+                              child: live && count > 0
+                                  ? Pressable(
+                                      identifier:
+                                          'vault.recovery.input.viewEntered',
+                                      semanticLabel: 'View entered words',
+                                      onPressed: enabled
+                                          ? () => unawaited(_showEntered())
+                                          : null,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 10,
+                                        ),
+                                        child: Text(
+                                          'View entered',
+                                          style: context.type.body.copyWith(
+                                            color: context.colors.ink,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          SizedBox(
+            key: const ValueKey('vault.recovery.input.actionSlot'),
+            height: 54,
+            child: suggestions.isNotEmpty
+                ? ShaderMask(
+                    key: const ValueKey(
+                      'vault.recovery.input.suggestionViewport',
+                    ),
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (rect) {
+                      final edge = (24 / rect.width).clamp(0.0, .5);
+                      return LinearGradient(
+                        colors: const [
+                          Color(0x00ffffff),
+                          Color(0xffffffff),
+                          Color(0xffffffff),
+                          Color(0x00ffffff),
+                        ],
+                        stops: [0, edge, 1 - edge, 1],
+                      ).createShader(rect);
+                    },
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Row(
+                        children: [
+                          for (final (slot, index) in suggestions.indexed) ...[
+                            if (slot > 0) const SizedBox(width: 8),
+                            Semantics(
+                              identifier:
+                                  'vault.recovery.input.suggestion.$slot',
+                              label: 'Word suggestion ${slot + 1}',
+                              button: true,
+                              enabled: true,
+                              onTap: () => choose(slot, index),
+                              excludeSemantics: true,
+                              child: Pressable(
+                                onPressed: () => choose(slot, index),
+                                builder: (context, pressed) => Container(
+                                  height: 44,
+                                  alignment: Alignment.center,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  decoration: ShapeDecoration(
+                                    color: suggestions.length == 1
+                                        ? pressed
+                                              ? context.colors.primaryPressed
+                                              : context.colors.primary
+                                        : pressed
+                                        ? context.colors.surfacePressed
+                                        : context.colors.surface,
+                                    shape: const StadiumBorder(),
+                                    shadows: VaultShadows.raised(
+                                      context.colors,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    recoveryDictionary[index],
+                                    style: context.type.word.copyWith(
+                                      color: suggestions.length == 1
+                                          ? pressed
+                                                ? context
+                                                      .colors
+                                                      .onPrimaryPressed
+                                                : context.colors.onPrimary
+                                          : context.colors.ink,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Row(
+                      children: [
+                        AnimatedContainer(
+                          duration: reduced ? Duration.zero : VaultMotion.base,
+                          curve: VaultMotion.easeOut,
+                          width: live && count > 0 ? 62 : 0,
+                          height: 54,
+                          clipBehavior: Clip.hardEdge,
+                          decoration: const BoxDecoration(),
+                          child: OverflowBox(
+                            alignment: Alignment.centerLeft,
+                            minWidth: 54,
+                            maxWidth: 54,
+                            child: AnimatedScale(
+                              scale: live && count > 0 ? 1 : .9,
+                              duration: reduced
+                                  ? Duration.zero
+                                  : VaultMotion.base,
+                              child: AnimatedOpacity(
+                                opacity: live && count > 0 ? 1 : 0,
+                                duration: reduced
+                                    ? Duration.zero
+                                    : VaultMotion.quick,
+                                child: Pressable(
+                                  identifier: 'vault.recovery.input.previous',
+                                  semanticLabel: 'Previous word',
+                                  onPressed: enabled && count > 0
+                                      ? () {
+                                          _draft.previous();
+                                          _focus.requestFocus();
+                                        }
+                                      : null,
+                                  builder: (context, pressed) => Container(
+                                    width: 54,
+                                    height: 54,
+                                    decoration: BoxDecoration(
+                                      color: pressed
+                                          ? context.colors.surfacePressed
+                                          : context.colors.surfaceSunken,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      VaultIcons.backAndroid,
+                                      size: 24,
+                                      color: context.colors.ink,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: complete
+                              ? SetupCommitAction.restore(
+                                  busy: _submitted,
+                                  onPressed: enabled
+                                      ? () => unawaited(_submit())
+                                      : null,
+                                )
+                              : next,
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      );
+    },
+  );
+}

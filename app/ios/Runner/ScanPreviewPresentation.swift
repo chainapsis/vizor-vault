@@ -38,6 +38,7 @@ final class IOSPrivacyCoverAppearance {
     let generation: UInt64
     let cover: UIView
     let animator: IOSPrivacyCoverAnimating
+    let completion: (Bool) -> Void
   }
 
   private let reduceMotionEnabled: () -> Bool
@@ -115,53 +116,61 @@ final class IOSPrivacyCoverAppearance {
     tag: Int,
     foregroundActive: Bool,
     captureSafe: Bool,
-    cleanupRequiresCover: Bool
+    cleanupRequiresCover: Bool,
+    stillSafe: @escaping () -> Bool = { true },
+    completion: @escaping (Bool) -> Void = { _ in }
   ) {
     precondition(Thread.isMainThread)
-    guard foregroundActive, captureSafe, !cleanupRequiresCover else {
+    guard foregroundActive, captureSafe, !cleanupRequiresCover, stillSafe() else {
       cancelRemoval(in: window)
       if let cover = window.viewWithTag(tag), cover.superview === window {
         restoreOpaque(cover, in: window)
       }
-      return
+      completion(false); return
     }
     guard let cover = window.viewWithTag(tag), cover.superview === window else {
       cancelRemoval(in: window)
-      return
+      completion(true); return
     }
     if reduceMotionEnabled() {
       cancelRemoval(in: window)
       if cover.superview === window, window.viewWithTag(tag) === cover {
         cover.removeFromSuperview()
       }
-      return
+      completion(window.viewWithTag(tag) == nil); return
     }
 
     let key = ObjectIdentifier(window)
-    if let removal = removals[key], removal.cover === cover { return }
+    if let removal = removals[key], removal.cover === cover {
+      completion(false); return
+    }
     cancelRemoval(in: window)
     guard nextGeneration < UInt64.max else {
       restoreOpaque(cover, in: window)
-      return
+      completion(false); return
     }
     nextGeneration += 1
     let generation = nextGeneration
     let animator = makeAnimator(Self.removalDuration) { cover.alpha = 0 }
-    removals[key] = Removal(generation: generation, cover: cover, animator: animator)
+    removals[key] = Removal(generation: generation, cover: cover, animator: animator,
+      completion: completion)
     animator.addCompletion { [weak self, weak window, weak cover, weak animator] position in
       guard let self, let animator else { return }
       guard let current = self.removals[key], current.generation == generation,
             current.animator === animator else { return }
       self.removals.removeValue(forKey: key)
-      guard let window, let cover, current.cover === cover else { return }
-      guard position == .end, cover.superview === window,
+      guard let window, let cover, current.cover === cover else {
+        current.completion(false); return
+      }
+      guard position == .end, stillSafe(), cover.superview === window,
             window.viewWithTag(tag) === cover else {
         if cover.superview === window {
           self.restoreOpaque(cover, in: window)
         }
-        return
+        current.completion(false); return
       }
       cover.removeFromSuperview()
+      current.completion(true)
     }
     animator.startAnimation()
   }
@@ -192,6 +201,7 @@ final class IOSPrivacyCoverAppearance {
     guard let removal = removals.removeValue(forKey: ObjectIdentifier(window)) else { return }
     removal.animator.stopAnimation(true)
     removal.cover.layer.removeAllAnimations()
+    removal.completion(false)
   }
 
   private func restoreOpaque(_ cover: UIView, in window: UIWindow) {
@@ -241,10 +251,13 @@ final class IOSScanPreviewHost: UIView {
 
 
   static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,
-                                       cleanupRequiresCover: Bool) {
+                                       cleanupRequiresCover: Bool,
+                                       stillSafe: @escaping () -> Bool = { true },
+                                       completion: @escaping (Bool) -> Void = { _ in }) {
     privacyCoverAppearance.removeIfSafe(in: window, tag: privacyCoverTag,
       foregroundActive: window.windowScene?.activationState == .foregroundActive,
-      captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover)
+      captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover,
+      stillSafe: stillSafe, completion: completion)
   }
 
   static func retirePrivacyCover(in window: UIWindow, under successor: UIView,

@@ -69,7 +69,8 @@ void main() {
           final app = AppController(
             signer,
             vaultService: vault,
-            passphraseService: passphrase,
+
+            passphraseService: passphrase..sessions = vault.sessions,
             networkService: RemovalNetworkService(),
             accountDisplayNameStore: EditorStore(),
             accountAvatarStore: MemoryAvatarStore(),

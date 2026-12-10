@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -136,6 +138,7 @@ void main() {
             await rig.app.refreshInventory();
             if (addition) {
               await rig.app.addWallet();
+              rig.app.continueAdditionIntroduction();
               rig.vault.onBeginAddition = () => transfer.future;
             } else {
               await rig.app.begin();
@@ -207,6 +210,8 @@ void main() {
               expect(native.cancellations, 1);
             }
             expect(tester.takeException(), isNull);
+            await tester.pumpWidget(const SizedBox.shrink());
+            PadlockPreload.debugReset();
           },
         );
       }

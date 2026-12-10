@@ -6,12 +6,6 @@
     <item name="vault_native_phrase_done" type="id" />
     <item name="vault_native_phrase_close" type="id" />
 
-    <item name="vault_native_passphrase_overlay" type="id" />
-    <item name="vault_native_passphrase_input" type="id" />
-    <item name="vault_native_passphrase_confirmation" type="id" />
-    <item name="vault_native_passphrase_open" type="id" />
-    <item name="vault_native_passphrase_cancel" type="id" />
-    <item name="vault_native_passphrase_status" type="id" />
 
     <item name="vault_native_recovery_overlay" type="id" />
     <item name="vault_native_recovery_title" type="id" />

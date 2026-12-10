@@ -1,3 +1,5 @@
+import '../../../core/wallet/wallet_context.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../address_check/native/address_check_client.dart';
@@ -10,6 +12,7 @@ import '../../signing/native/signing_round_client.dart';
 enum UnifiedScanPurpose { any, address }
 
 const _stableUnifiedFailureCodes = {
+  'context_changed',
   'inactive',
   'busy',
   'cancelled',
@@ -598,10 +601,11 @@ abstract interface class UnifiedScanClient {
 }
 
 final class PlatformUnifiedScanClient implements UnifiedScanClient {
-  PlatformUnifiedScanClient()
+  PlatformUnifiedScanClient({required this.selectedContext})
     : _privacy = PlatformPrivacyEventClient.instance,
       _channel = PlatformCapabilityClient.channel;
 
+  final WalletContextIdentity? Function() selectedContext;
   final PlatformPrivacyEventClient _privacy;
   final MethodChannel _channel;
 
@@ -777,12 +781,27 @@ final class PlatformUnifiedScanClient implements UnifiedScanClient {
 
   Future<Object?> _invoke(String method, Map<String, dynamic> arguments) async {
     try {
-      return await _channel.invokeMethod<Object?>(method, arguments);
+      final context =
+          const {
+            'startUnifiedScan',
+            'adoptUnifiedScan',
+            'readSelectedScanState',
+            'consumeSelectedScanState',
+          }.contains(method)
+          ? WalletContextCall(selectedContext)
+          : null;
+      final value = await _channel.invokeMethod<Object?>(
+        method,
+        context?.arguments(arguments) ?? arguments,
+      );
+      return context?.unwrap(value) ?? value;
     } on PlatformException catch (failure) {
       throw NativeFailure(
         _platformUnifiedFailureCode(failure.code) ?? 'unified_scan_unavailable',
         diagnostic: NativeSupportDiagnostic.tryParse(failure.details),
       );
+    } on NativeFailure {
+      rethrow;
     } catch (_) {
       throw const NativeFailure('unified_scan_unavailable');
     }

@@ -29,6 +29,7 @@ enum RecoveryOutcome {
 enum SetupFlowPhase {
   lockChoice,
   nativeFlow,
+  restoreInput,
   backupIntroduction,
   wordsReady,
   quizReady,
@@ -84,6 +85,7 @@ const setupFailureCodes = {
   'vault_wallet_full',
   'vault_recovery_interrupted',
   'vault_screen_capture_active',
+  'vault_screenshot_taken',
   'vault_recovery_screenshot_exposure',
 };
 
@@ -365,6 +367,7 @@ class PlatformRecoveryClient implements RecoveryClient {
         );
         final value = credentialPurposeValue(receipt);
         if (const {
+              'restoreInput',
               'wordsReady',
               'quizReady',
               'backupConfirmed',
@@ -412,6 +415,7 @@ class PlatformRecoveryClient implements RecoveryClient {
         result.revision! < frame.revision! + 2 ||
         !(result.phase.terminal ||
             result.phase == SetupFlowPhase.lockChoice ||
+            result.phase == SetupFlowPhase.restoreInput ||
             result.phase == SetupFlowPhase.backupIntroduction)) {
       throw const NativeFailure('invalid_recovery_result');
     }

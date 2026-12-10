@@ -5,11 +5,8 @@ import '../../core/native/native_support_diagnostic.dart';
 import '../../core/wallet/signer_network_client.dart';
 import '../../core/copy/screen_copy.dart';
 import '../../core/copy/shell_copy.dart';
-import '../../core/design/theme/design_tokens.dart';
-import '../../core/design/widgets/vault_components.dart';
 import 'vault_problem.dart';
 import '../../core/design/widgets/task_components.dart';
-import '../../core/design/accessibility/vault_semantic_ids.dart';
 
 /// Fixed support codes stay separate from the explanation and recovery steps.
 class VaultProblemDetails extends StatelessWidget {
@@ -22,14 +19,7 @@ class VaultProblemDetails extends StatelessWidget {
     final details = content(problem);
     return details == null
         ? const SizedBox.shrink()
-        : VaultSurface(
-            padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
-            child: VaultDetailsRow(
-              label: ScreenCopy.detailsForSupport,
-              semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-              child: details,
-            ),
-          );
+        : VaultSupportDetails(details: details);
   }
 
   static Widget? content(VaultProblem problem) {

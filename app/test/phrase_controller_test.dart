@@ -37,9 +37,10 @@ void main() {
     );
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       phraseService: phrase,
       vaultService: vault,
+
       accountService: RecordingAccountService(),
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
@@ -75,7 +76,8 @@ void main() {
     app = AppController(
       signer,
       vaultService: vault,
-      passphraseService: PassphraseFake(),
+
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       phraseService: phrase,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,

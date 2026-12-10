@@ -81,9 +81,31 @@ struct PendingSwitch {
     target: NetworkId,
     custody_generation: [u8; 32],
     identity: Option<Arc<VaultProcessViewingIdentity>>,
-    hidden_identity: Option<Arc<VaultProcessViewingIdentity>>,
     preparing: bool,
     cancelled: bool,
+}
+
+struct SwitchAuthorization {
+    token: Zeroizing<[u8; HANDLE_BYTES]>,
+    opened_at: Instant,
+    source_epoch: u64,
+    source_generation: u64,
+    source_wallet_epoch: u64,
+    custody_generation: [u8; 32],
+    verified: bool,
+}
+
+/// A selected-wallet credential ACK may verify only this exact Testnet intent.
+/// It conveys no selected read or spending authority.
+pub(crate) struct NetworkSwitchAuthorization {
+    token: Zeroizing<[u8; HANDLE_BYTES]>,
+    deadline: Instant,
+}
+
+impl NetworkSwitchAuthorization {
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
 }
 
 #[derive(Default)]
@@ -92,6 +114,7 @@ pub(super) struct ViewingNetworkState {
     caches: [Option<CachedBase>; 2],
     pending: Option<PendingSwitch>,
     expired: Option<Zeroizing<[u8; HANDLE_BYTES]>>,
+    authorization: Option<SwitchAuthorization>,
 }
 
 pub(super) fn cache_installed(owner: &mut ViewingOwner) {
@@ -107,6 +130,14 @@ pub(super) fn cache_installed(owner: &mut ViewingOwner) {
 }
 
 pub(super) fn expire_pending(owner: &mut ViewingOwner) {
+    if owner
+        .network
+        .authorization
+        .as_ref()
+        .is_some_and(|authorization| !authorization_is_current(owner, authorization))
+    {
+        owner.network.expired = owner.network.authorization.take().map(|value| value.token);
+    }
     if let Some(pending) = owner.network.pending.as_mut()
         && pending.opened_at.elapsed() >= INSTALL_TIMEOUT
     {
@@ -144,6 +175,12 @@ pub struct VaultNetworkSwitchResult {
     pub status: VaultNativeStatus,
     pub token: VaultNativeToken,
     pub requires_read: u32,
+}
+
+#[repr(C)]
+pub struct VaultNetworkAuthorizationResult {
+    pub status: VaultNativeStatus,
+    pub token: VaultNativeToken,
 }
 
 impl VaultNetworkSwitchResult {
@@ -235,17 +272,141 @@ fn quiescent(owner: &ViewingOwner, session: &SessionOwner) -> Result<(), VaultNa
     }
 }
 
+/// A hidden vault never spans a network switch: close it first. Passphrase
+/// opening refuses while a switch is pending, so the two never overlap.
+fn refuse_hidden(owner: &ViewingOwner) -> Result<(), VaultNativeStatus> {
+    if owner.active_hidden.is_some() {
+        return Err(VaultNativeStatus::BindingMismatch);
+    }
+    Ok(())
+}
+
+fn authorization_is_current(owner: &ViewingOwner, authorization: &SwitchAuthorization) -> bool {
+    selected_network() == NetworkId::Mainnet
+        && authorization.source_epoch == activation_epoch()
+        && authorization.source_generation == owner.generation
+        && authorization.source_wallet_epoch == owner.wallet_epoch
+        && owner.network.active_custody_generation == Some(authorization.custody_generation)
+        && authorization.opened_at.elapsed() < INSTALL_TIMEOUT
+}
+
+/// Creates a bounded Testnet intent without staging or changing either network.
+///
+/// # Safety
+/// `generation` must remain valid, readable and unchanged for exactly `len`
+/// bytes during the call, without concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_network_authorization_begin(
+    generation: *const u8,
+    len: usize,
+) -> VaultNetworkAuthorizationResult {
+    let _entry = entry();
+    let result = catch_unwind(|| {
+        if generation.is_null() || len != 32 || selected_network() != NetworkId::Mainnet {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
+        // SAFETY: The caller owns the readable region for the validated length.
+        let generation: [u8; 32] = unsafe { std::slice::from_raw_parts(generation, len) }
+            .try_into()
+            .expect("validated custody generation length");
+        let mut owner = healthy_lock()?;
+        let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+        let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
+        quiescent(&owner, &session)?;
+        refuse_hidden(&owner)?;
+        if mutation_pending(&owner) || owner.network.authorization.is_some() {
+            return Err(VaultNativeStatus::Pending);
+        }
+        if owner.wallet.is_none()
+            || owner.base_ready.is_none()
+            || owner.network.active_custody_generation != Some(generation)
+        {
+            return Err(VaultNativeStatus::BindingMismatch);
+        }
+        let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+        owner.network.authorization = Some(SwitchAuthorization {
+            token: Zeroizing::new(token),
+            opened_at: Instant::now(),
+            source_epoch: activation_epoch(),
+            source_generation: owner.generation,
+            source_wallet_epoch: owner.wallet_epoch,
+            custody_generation: generation,
+            verified: false,
+        });
+        Ok(VaultNativeToken { bytes: token })
+    })
+    .unwrap_or(Err(VaultNativeStatus::Internal));
+    match result {
+        Ok(token) => VaultNetworkAuthorizationResult {
+            status: VaultNativeStatus::Ok,
+            token,
+        },
+        Err(status) => VaultNetworkAuthorizationResult {
+            status,
+            token: zero_token(),
+        },
+    }
+}
+
+pub(crate) fn capture_switch_authorization(
+    token: &[u8],
+) -> Result<NetworkSwitchAuthorization, VaultNativeStatus> {
+    let owner = healthy_lock()?;
+    let authorization = owner
+        .network
+        .authorization
+        .as_ref()
+        .ok_or(VaultNativeStatus::InvalidLease)?;
+    if authorization.verified
+        || token != authorization.token.as_slice()
+        || !authorization_is_current(&owner, authorization)
+    {
+        return Err(VaultNativeStatus::InvalidLease);
+    }
+    Ok(NetworkSwitchAuthorization {
+        token: Zeroizing::new(*authorization.token),
+        deadline: authorization.opened_at + INSTALL_TIMEOUT,
+    })
+}
+
+pub(crate) fn authorize_switch(proof: NetworkSwitchAuthorization) -> Result<(), VaultNativeStatus> {
+    let mut owner = healthy_lock()?;
+    let authorization = owner
+        .network
+        .authorization
+        .as_ref()
+        .ok_or(VaultNativeStatus::InvalidLease)?;
+    if authorization.verified
+        || *authorization.token != *proof.token
+        || Instant::now() >= proof.deadline
+        || !authorization_is_current(&owner, authorization)
+    {
+        return Err(VaultNativeStatus::InvalidLease);
+    }
+    owner
+        .network
+        .authorization
+        .as_mut()
+        .expect("checked exact authorization")
+        .verified = true;
+    Ok(())
+}
+
 /// Stages a derived network of the same verified custody generation.
 /// No empty-wallet or target-storage namespace exists.
 ///
 /// # Safety
 /// `generation` must remain valid, readable, and unchanged for exactly 32 bytes
 /// during this call, with no concurrent mutation.
+/// A non-null `authorization` must likewise remain readable for exactly
+/// `authorization_len` bytes. Mainnet requires a null pointer and zero length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_network_switch_begin(
     target: u32,
     generation: *const u8,
     len: usize,
+    authorization: *const u8,
+    authorization_len: usize,
 ) -> VaultNetworkSwitchResult {
     let _entry = entry();
     let result = catch_unwind(|| {
@@ -263,6 +424,7 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
+        refuse_hidden(&owner)?;
         if mutation_pending(&owner) {
             return Err(VaultNativeStatus::Pending);
         }
@@ -272,21 +434,48 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         if owner.network.active_custody_generation != Some(generation) {
             return Err(VaultNativeStatus::BindingMismatch);
         }
+        let authorization = if authorization_len == 0 && authorization.is_null() {
+            None
+        } else if authorization_len == HANDLE_BYTES && !authorization.is_null() {
+            // SAFETY: The caller owns the fixed-size readable authorization region.
+            Some(unsafe { std::slice::from_raw_parts(authorization, authorization_len) })
+        } else {
+            return Err(VaultNativeStatus::InvalidInput);
+        };
+        if target == NetworkId::Mainnet && authorization.is_some() {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
+        if target == NetworkId::Testnet
+            && !owner
+                .network
+                .authorization
+                .as_ref()
+                .is_some_and(|authorization| {
+                    authorization.verified
+                        && authorization.custody_generation == generation
+                        && authorization_is_current(&owner, authorization)
+                })
+        {
+            return Err(VaultNativeStatus::InvalidLease);
+        }
+        if target == NetworkId::Testnet
+            && !owner
+                .network
+                .authorization
+                .as_ref()
+                .is_some_and(|proof| authorization == Some(proof.token.as_slice()))
+        {
+            return Err(VaultNativeStatus::InvalidLease);
+        }
         let identity = owner.network.caches[index(target)]
             .as_ref()
             .and_then(|cache| {
                 (cache.custody_generation == generation).then(|| Arc::clone(&cache.identity))
             });
-        let hidden_identity = owner.active_hidden.as_ref().and_then(|hidden| {
-            hidden
-                .other_identity
-                .as_ref()
-                .filter(|view| view.signing_account().account_context().network() == target)
-                .map(Arc::clone)
-        });
-        let requires_read =
-            identity.is_none() || (owner.active_hidden.is_some() && hidden_identity.is_none());
+        let requires_read = identity.is_none();
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+        // Consume even for a cached target; replay never reaches staging.
+        owner.network.authorization = None;
         owner.network.pending = Some(PendingSwitch {
             token: Zeroizing::new(token),
             opened_at: Instant::now(),
@@ -296,7 +485,6 @@ pub unsafe extern "C" fn vault_network_switch_begin(
             target,
             custody_generation: generation,
             identity,
-            hidden_identity,
             preparing: false,
             cancelled: false,
         });
@@ -308,20 +496,6 @@ pub unsafe extern "C" fn vault_network_switch_begin(
     })
     .unwrap_or(Err(VaultNativeStatus::Internal));
     result.unwrap_or_else(VaultNetworkSwitchResult::failure)
-}
-
-/// An already-authorized other base view, used during the single passphrase-opening read.
-pub(super) fn other_cached_base(
-    owner: &ViewingOwner,
-) -> Option<(NetworkId, Arc<VaultProcessViewingIdentity>)> {
-    let network = match selected_network() {
-        NetworkId::Mainnet => NetworkId::Testnet,
-        NetworkId::Testnet => NetworkId::Mainnet,
-    };
-    owner.network.caches[index(network)]
-        .as_ref()
-        .filter(|cache| Some(cache.custody_generation) == owner.network.active_custody_generation)
-        .map(|cache| (network, Arc::clone(&cache.identity)))
 }
 
 fn check_pending(
@@ -356,11 +530,8 @@ pub(super) fn permits_selected_binding(owner: &ViewingOwner, token: VaultNativeT
 }
 
 pub(super) fn permits_selected_read(owner: &ViewingOwner, token: VaultNativeToken) -> bool {
-    check_pending(owner, token).is_ok_and(|pending| {
-        !pending.preparing
-            && (pending.identity.is_none()
-                || (owner.active_hidden.is_some() && pending.hidden_identity.is_none()))
-    })
+    check_pending(owner, token)
+        .is_ok_and(|pending| !pending.preparing && pending.identity.is_none())
 }
 
 struct PreparationGuard {
@@ -404,38 +575,33 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
         if payload.is_null() || len != PAYLOAD_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
-        let (target, source_base, authorization) = {
+        let (target, source_base) = {
             let mut owner = healthy_lock()?;
             let pending = check_pending(&owner, token)?;
-            if pending.preparing
-                || (pending.identity.is_some()
-                    && (owner.active_hidden.is_none() || pending.hidden_identity.is_some()))
-            {
+            if pending.preparing || pending.identity.is_some() {
                 return Err(VaultNativeStatus::Pending);
             }
+            // Defense in depth: unreachable by construction (begin refuses hidden).
+            refuse_hidden(&owner)?;
             let target = pending.target;
             let base = owner
                 .base_ready
                 .as_ref()
                 .map(Arc::clone)
                 .ok_or(VaultNativeStatus::ViewingUnavailable)?;
-            let auth = owner
-                .active_hidden
-                .as_ref()
-                .map(|value| Arc::clone(&value.authorization));
             owner
                 .network
                 .pending
                 .as_mut()
                 .expect("checked exact switch")
                 .preparing = true;
-            (target, base, auth)
+            (target, base)
         };
         let mut guard = PreparationGuard {
             token,
             completed: false,
         };
-        let identities = (|| {
+        let identity = (|| {
             // SAFETY: The exact length and non-null pointer were checked, and
             // the caller contract keeps this payload valid and unchanged without
             // concurrent mutation.
@@ -454,17 +620,8 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
                     .process_viewing_identity()
                     .map_err(|_| VaultNativeStatus::Internal)?,
             );
-            let hidden = authorization
-                .as_ref()
-                .map(|auth| {
-                    material
-                        .process_viewing_identity_with_passphrase(&auth.passphrase)
-                        .map(Arc::new)
-                        .map_err(|_| VaultNativeStatus::Internal)
-                })
-                .transpose()?;
             drop(material);
-            Ok((base, hidden))
+            Ok(base)
         })();
         let mut owner = healthy_lock()?;
         let pending = owner
@@ -490,10 +647,9 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
             }
             return Err(status);
         }
-        let (identity, hidden_identity) = identities?;
+        let identity = identity?;
         let pending = owner.network.pending.as_mut().expect("checked switch");
         pending.identity = Some(identity);
-        pending.hidden_identity = hidden_identity;
         Ok(VaultNativeStatus::Ok)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))
@@ -508,6 +664,15 @@ pub extern "C" fn vault_network_switch_cancel(token: VaultNativeToken) -> VaultN
     }
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
+        if owner
+            .network
+            .authorization
+            .as_ref()
+            .is_some_and(|authorization| *authorization.token == token.bytes)
+        {
+            owner.network.authorization = None;
+            return Ok(VaultNativeStatus::Ok);
+        }
         if owner
             .network
             .expired
@@ -550,12 +715,11 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
         let pending = check_pending(&owner, token)?;
-        if pending.preparing
-            || pending.identity.is_none()
-            || (owner.active_hidden.is_some() && pending.hidden_identity.is_none())
-        {
+        if pending.preparing || pending.identity.is_none() {
             return Err(VaultNativeStatus::Pending);
         }
+        // Defense in depth: unreachable by construction (begin refuses hidden).
+        refuse_hidden(&owner)?;
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
@@ -581,13 +745,6 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
             .pending
             .take()
             .ok_or(VaultNativeStatus::InvalidLease)?;
-        if let Some(hidden) = owner.active_hidden.as_mut() {
-            let target = pending
-                .hidden_identity
-                .ok_or(VaultNativeStatus::ViewingUnavailable)?;
-            let old = std::mem::replace(&mut hidden.identity, target);
-            hidden.other_identity = Some(old);
-        }
         owner.base_ready = pending.identity;
         owner.wallet_identity = owner.base_ready.as_ref().map(Arc::clone);
         owner.network.active_custody_generation = Some(pending.custody_generation);
@@ -651,6 +808,42 @@ pub(crate) fn reset_network_for_test() {
 }
 
 #[cfg(test)]
+pub(crate) fn begin_with_verified_fixture(
+    target: u32,
+    generation: &[u8; 32],
+) -> VaultNetworkSwitchResult {
+    // Activation/retirement unit fixtures install viewing owners directly, without
+    // a credential store. Model the preceding verified operation in those tests.
+    // Real credential/ACK, bypass, cancellation and replay tests use the C ABI.
+    let proof = if target == NetworkId::Testnet as u32 {
+        let mut owner = owner().lock().unwrap();
+        let token = random_handle().unwrap();
+        owner.network.authorization = Some(SwitchAuthorization {
+            token: Zeroizing::new(token),
+            opened_at: Instant::now(),
+            source_epoch: activation_epoch(),
+            source_generation: owner.generation,
+            source_wallet_epoch: owner.wallet_epoch,
+            custody_generation: *generation,
+            verified: true,
+        });
+        Some(Zeroizing::new(token))
+    } else {
+        None
+    };
+    // SAFETY: Owned fixed-size fixture buffers remain live and immutable.
+    unsafe {
+        vault_network_switch_begin(
+            target,
+            generation.as_ptr(),
+            generation.len(),
+            proof.as_ref().map_or(ptr::null(), |value| value.as_ptr()),
+            proof.as_ref().map_or(0, |_| HANDLE_BYTES),
+        )
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use vault_store::native_vault::{VaultDraft, WORD_COUNT};
@@ -682,8 +875,7 @@ mod tests {
     }
 
     fn begin(target: NetworkId, generation: &[u8; 32]) -> VaultNetworkSwitchResult {
-        // SAFETY: The test generation remains readable for the exact call.
-        unsafe { vault_network_switch_begin(target as u32, generation.as_ptr(), generation.len()) }
+        begin_with_verified_fixture(target as u32, generation)
     }
 
     fn prepare(token: VaultNativeToken, payload: &[u8]) -> VaultNativeStatus {
@@ -907,11 +1099,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn network_cancel_and_success_keep_the_same_hidden_wallet_across_networks() {
-        let _guard = crate::global_c_abi_test_guard();
-        let bytes = install_mainnet();
-        let base = snapshot().unwrap().identity;
+    fn open_hidden(bytes: &[u8]) {
         let hidden = vault_passphrase_context_begin();
         assert_eq!(hidden.status, VaultNativeStatus::Ok);
         let phrase = b"public test passphrase";
@@ -942,38 +1130,9 @@ mod tests {
             VaultNativeStatus::Ok
         );
         assert_eq!(vault_passphrase_context_status().kind, 2);
-        let cancelled = begin(NetworkId::Testnet, &[1; 32]);
-        assert_eq!(cancelled.status, VaultNativeStatus::Ok);
-        assert_eq!(
-            vault_network_switch_cancel(cancelled.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(vault_passphrase_context_status().kind, 2);
-        let accepted = begin(NetworkId::Testnet, &[1; 32]);
-        assert_eq!(accepted.requires_read, 1);
-        assert_eq!(
-            prepare(accepted.token, bytes.as_slice()),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(
-            vault_network_switch_commit(accepted.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(vault_passphrase_context_status().kind, 2);
-        let back = begin(NetworkId::Mainnet, &[1; 32]);
-        assert_eq!(back.requires_read, 0);
-        assert_eq!(
-            vault_network_switch_commit(back.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(vault_passphrase_context_status().kind, 2);
-        assert!(!Arc::ptr_eq(&snapshot().unwrap().identity, &base));
-        let again = begin(NetworkId::Testnet, &[1; 32]);
-        assert_eq!(again.requires_read, 0);
-        assert_eq!(
-            vault_network_switch_commit(again.token),
-            VaultNativeStatus::Ok
-        );
+    }
+
+    fn close_hidden() {
         let close = vault_passphrase_context_close_begin();
         assert_eq!(close.status, VaultNativeStatus::Ok);
         assert_eq!(
@@ -981,13 +1140,156 @@ mod tests {
             VaultNativeStatus::Ok
         );
         assert_eq!(vault_passphrase_context_status().kind, 1);
-        let base_back = begin(NetworkId::Mainnet, &[1; 32]);
-        assert_eq!(base_back.requires_read, 0);
+    }
+
+    #[test]
+    fn hidden_vault_and_network_switch_never_overlap() {
+        let _guard = crate::global_c_abi_test_guard();
+        let bytes = install_mainnet();
+        let base = snapshot().unwrap().identity;
+        open_hidden(bytes.as_slice());
+        let before = vault_network_state();
+        let generation = [1; 32];
         assert_eq!(
-            vault_network_switch_commit(base_back.token),
+            unsafe { vault_network_authorization_begin(generation.as_ptr(), generation.len()) }
+                .status,
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(
+            begin(NetworkId::Testnet, &generation).status,
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(vault_network_state().network, before.network);
+        assert_eq!(vault_network_state().epoch, before.epoch);
+        assert_eq!(vault_passphrase_context_status().kind, 2);
+        close_hidden();
+
+        let pending = begin(NetworkId::Testnet, &generation);
+        assert_eq!(pending.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_passphrase_context_begin().status,
+            VaultNativeStatus::Pending
+        );
+        assert_eq!(
+            prepare(pending.token, bytes.as_slice()),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            vault_network_switch_commit(pending.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(selected_network(), NetworkId::Testnet);
+
+        open_hidden(bytes.as_slice());
+        assert_eq!(
+            begin(NetworkId::Mainnet, &generation).status,
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(selected_network(), NetworkId::Testnet);
+        close_hidden();
+        let back = begin(NetworkId::Mainnet, &generation);
+        assert_eq!(back.requires_read, 0);
+        assert_eq!(
+            vault_network_switch_commit(back.token),
             VaultNativeStatus::Ok
         );
         assert!(Arc::ptr_eq(&snapshot().unwrap().identity, &base));
+    }
+
+    #[test]
+    fn hidden_open_derives_only_the_current_network() {
+        let _guard = crate::global_c_abi_test_guard();
+        let bytes = install_mainnet();
+        let target = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(
+            prepare(target.token, bytes.as_slice()),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            vault_network_switch_commit(target.token),
+            VaultNativeStatus::Ok
+        );
+        let back = begin(NetworkId::Mainnet, &[1; 32]);
+        assert_eq!(back.requires_read, 0);
+        assert_eq!(
+            vault_network_switch_commit(back.token),
+            VaultNativeStatus::Ok
+        );
+        assert!(
+            owner()
+                .lock()
+                .unwrap()
+                .network
+                .caches
+                .iter()
+                .all(Option::is_some)
+        );
+
+        let before = vault_store::native_vault::seed_derivations_on_this_thread();
+        open_hidden(bytes.as_slice());
+        // Custody record verification, the base binding check and the hidden
+        // identity, all for the selected network only.
+        assert_eq!(
+            vault_store::native_vault::seed_derivations_on_this_thread() - before,
+            3
+        );
+        let network = owner()
+            .lock()
+            .unwrap()
+            .active_hidden
+            .as_ref()
+            .unwrap()
+            .identity
+            .signing_account()
+            .account_context()
+            .network();
+        assert_eq!(network, NetworkId::Mainnet);
+        close_hidden();
+    }
+
+    #[test]
+    fn switch_prepare_and_commit_refuse_an_injected_hidden_vault() {
+        let _guard = crate::global_c_abi_test_guard();
+        let bytes = install_mainnet();
+        let epoch = vault_network_state().epoch;
+        let inject = || {
+            let mut owner = owner().lock().unwrap();
+            let identity = Arc::clone(owner.base_ready.as_ref().unwrap());
+            let passphrase = NativePassphrase::from_utf8(Zeroizing::new(b"x".to_vec())).unwrap();
+            owner.active_hidden = Some(ActiveHiddenContext {
+                token: Zeroizing::new([7; HANDLE_BYTES]),
+                identity,
+                authorization: Arc::new(HiddenAuthorization { passphrase }),
+            });
+        };
+        let staged = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(
+            prepare(staged.token, bytes.as_slice()),
+            VaultNativeStatus::Ok
+        );
+        inject();
+        assert_eq!(
+            vault_network_switch_commit(staged.token),
+            VaultNativeStatus::BindingMismatch
+        );
+        owner().lock().unwrap().active_hidden = None;
+        assert_eq!(
+            vault_network_switch_cancel(staged.token),
+            VaultNativeStatus::Ok
+        );
+        let unstaged = begin(NetworkId::Testnet, &[1; 32]);
+        inject();
+        assert_eq!(
+            prepare(unstaged.token, bytes.as_slice()),
+            VaultNativeStatus::BindingMismatch
+        );
+        owner().lock().unwrap().active_hidden = None;
+        assert_eq!(
+            vault_network_switch_cancel(unstaged.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(vault_network_state().network, 1);
+        assert_eq!(vault_network_state().epoch, epoch);
     }
 
     #[test]
@@ -1099,7 +1401,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_open_derives_both_authorized_views_and_close_drops_both() {
+    fn hidden_open_with_both_networks_cached_close_drops_its_only_view() {
         let _guard = crate::global_c_abi_test_guard();
         let bytes = install_mainnet();
         let target = begin(NetworkId::Testnet, &[1; 32]);
@@ -1145,20 +1447,19 @@ mod tests {
             vault_passphrase_context_commit(hidden.context),
             VaultNativeStatus::Ok
         );
-        let (authorization, other) = {
+        let (authorization, identity) = {
             let guard = owner().lock().unwrap();
             let hidden = guard.active_hidden.as_ref().unwrap();
             (
                 Arc::downgrade(&hidden.authorization),
-                Arc::downgrade(hidden.other_identity.as_ref().unwrap()),
+                Arc::downgrade(&hidden.identity),
             )
         };
-        let target = begin(NetworkId::Testnet, &[1; 32]);
-        assert_eq!(target.requires_read, 0);
         assert_eq!(
-            vault_network_switch_commit(target.token),
-            VaultNativeStatus::Ok
+            begin(NetworkId::Testnet, &[1; 32]).status,
+            VaultNativeStatus::BindingMismatch
         );
+        assert_eq!(selected_network(), NetworkId::Mainnet);
         assert_eq!(vault_passphrase_context_status().kind, 2);
         let close = vault_passphrase_context_close_begin();
         assert_eq!(close.status, VaultNativeStatus::Ok);
@@ -1167,12 +1468,12 @@ mod tests {
             VaultNativeStatus::Ok
         );
         assert!(authorization.upgrade().is_none());
-        assert!(other.upgrade().is_none());
+        assert!(identity.upgrade().is_none());
         assert_eq!(vault_passphrase_context_status().kind, 1);
-        let back = begin(NetworkId::Mainnet, &[1; 32]);
-        assert_eq!(back.requires_read, 0);
+        let target = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(target.requires_read, 0);
         assert_eq!(
-            vault_network_switch_commit(back.token),
+            vault_network_switch_commit(target.token),
             VaultNativeStatus::Ok
         );
     }
@@ -1182,13 +1483,14 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         for target in [0, 1, 3, u32::MAX] {
             // SAFETY: This empty custody_generation supplies no buffer.
-            let result = unsafe { vault_network_switch_begin(target, ptr::null(), 0) };
+            let result =
+                unsafe { vault_network_switch_begin(target, ptr::null(), 0, std::ptr::null(), 0) };
             assert_eq!(result.status, VaultNativeStatus::InvalidInput);
             assert_eq!(result.token.bytes, [0; HANDLE_BYTES]);
         }
         // SAFETY: A missing nonempty custody_generation is deliberately rejected.
         assert_eq!(
-            unsafe { vault_network_switch_begin(2, ptr::null(), 0) }.status,
+            unsafe { vault_network_switch_begin(2, ptr::null(), 0, std::ptr::null(), 0) }.status,
             VaultNativeStatus::InvalidInput
         );
         assert!(!mutation_pending(&owner().lock().unwrap()));

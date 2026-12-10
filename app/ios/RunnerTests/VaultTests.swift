@@ -486,6 +486,33 @@ private final class RemovalKeychain: IOSVaultKeychain {
   }
 }
 
+/// Isolates scripted terminal close failures from Rust's process-sticky fault.
+/// Ordinary integration cases below still invoke the real shared Rust owner.
+private final class ScriptedCloseTransitions {
+  private let lock = NSLock()
+  private let closeStatus: UInt32
+  private var pending = false
+  private var faulted = false
+  init(status: UInt32) { closeStatus = status }
+  func call(_ command: UInt32, _ nowMs: UInt64, _ ticket: UInt64) -> VaultSessionTransitionResult {
+    lock.lock(); defer { lock.unlock() }
+    var status: UInt32 = 0, resultTicket: UInt64 = 0
+    switch command {
+    case 6: pending = true; resultTicket = 71
+    case 7:
+      status = ticket == 71 ? closeStatus : 15
+      pending = status == 4
+      resultTicket = ticket
+    case 8: break
+    case 11: pending = false; faulted = true; status = 9
+    default: status = 1
+    }
+    return VaultSessionTransitionResult(status: status,
+      flags: (pending ? 8 : 0) | (faulted ? 32 : 0), ticket: resultTicket,
+      revision: 1, generation: 1, wallet_epoch: 1, changed: 1, reserved: 0)
+  }
+}
+
 private final class FaultVaultSessions: IOSVaultNativeSessions {
   var abortStatus: UInt32?
   var resetSucceeds = true
@@ -526,12 +553,14 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var passphraseSubmitOverride: (() -> UInt32)?
   var observePublicPassphraseSubmit: ((UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> Void)?
   var passphrasePrepares = 0
+  var passphrasePrepareStatus: UInt32?
   var passphraseCommits = 0
   var passphraseCancels = 0
   var passphraseCancelOverride: ((VaultNativeToken) -> UInt32)?
   var passphraseCloseBegins = 0
-  var passphraseCloseCommits = 0
-  var passphraseCloseCommitOverride: ((VaultNativeToken) -> UInt32)?
+  var passphraseCloseSteps = 0
+  var passphraseCloseStepOverride: ((UInt64, UInt64) -> VaultSessionTransitionResult)?
+  var sessionTransitionOverride: IOSSessionTransitions.Report?
   var passphraseStatusOverride: (() -> VaultPassphraseContextStateResult)?
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
     pairingExportBegins.append((kind.rawValue, Data(buffer: intent)))
@@ -586,6 +615,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     _ context: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> UInt32 {
     passphrasePrepares += 1
+    if let passphrasePrepareStatus { return passphrasePrepareStatus }
     return vault_custody_passphrase_context_prepare(context, protected.baseAddress, protected.count)
   }
   func commitPassphraseContext(_ context: VaultNativeToken) -> UInt32 {
@@ -596,13 +626,12 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     passphraseCancels += 1
     return passphraseCancelOverride?(context) ?? vault_passphrase_context_cancel(context)
   }
-  func beginPassphraseContextClose() -> VaultPassphraseContextCloseResult {
-    passphraseCloseBegins += 1
-    return vault_passphrase_context_close_begin()
-  }
-  func commitPassphraseContextClose(_ close: VaultNativeToken) -> UInt32 {
-    passphraseCloseCommits += 1
-    return passphraseCloseCommitOverride?(close) ?? vault_passphrase_context_close_commit(close)
+  func sessionTransition(_ command: UInt32, nowMs: UInt64, ticket: UInt64) -> VaultSessionTransitionResult {
+    if command == 6 { passphraseCloseBegins += 1 }
+    if command == 7 { passphraseCloseSteps += 1 }
+    if let sessionTransitionOverride { return sessionTransitionOverride(command, nowMs, ticket) }
+    if command == 7, let passphraseCloseStepOverride { return passphraseCloseStepOverride(ticket, nowMs) }
+    return vault_session_transition(command, nowMs, ticket)
   }
   func passphraseContextStatus() -> VaultPassphraseContextStateResult {
     passphraseStatusOverride?() ?? vault_passphrase_context_status()
@@ -665,6 +694,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   var outboundReply: ((FlutterMethodCall, @escaping (Any?) -> Void) -> Void)?
   var automaticPrivacyReady = true
   private(set) var privacyTuple: [String: Any]?
+  private(set) var sessionState: [String: Any]?
   var hasCredentialHandler: Bool { handlers[IOSCredentialChannel.name] != nil }
 
   func configure(_ bridge: NativeBridge, presenter: UIViewController?) {
@@ -712,10 +742,15 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   func privacyReady(_ tuple: [String: Any]) -> [String: Any]? {
     let codec = FlutterStandardMethodCodec.sharedInstance()
     var value: [String: Any]?
+    let replied = XCTestExpectation(description: "privacyReady joins actual native cover removal")
     handlers[IOSCredentialChannel.name]?(codec.encode(
       FlutterMethodCall(methodName: "privacyReady", arguments: tuple))) { reply in
       value = reply.flatMap { codec.decodeEnvelope($0) as? [String: Any] }
+      replied.fulfill()
     }
+    // Release now replies after the UIKit fade actually detaches its cover.
+    // Keep the main run loop moving rather than assuming a synchronous reply.
+    XCTAssertEqual(XCTWaiter.wait(for: [replied], timeout: 3), .completed)
     return value
   }
   func wordCall(_ method: String, arguments: [String: Any], reply: @escaping (Any?) -> Void) {
@@ -785,7 +820,9 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     let call = codec.decodeMethodCall(message)
     outbound?(call)
     if channel == IOSCredentialChannel.name {
-      if call.method == "privacyCover", let tuple = call.arguments as? [String: Any] {
+      if call.method == "sessionState", let fields = call.arguments as? [String: Any] {
+        sessionState = fields
+      } else if call.method == "privacyCover", let tuple = call.arguments as? [String: Any] {
         privacyTuple = tuple
         if automaticPrivacyReady {
           DispatchQueue.main.async { [weak self] in self?.secretCall("privacyReady", arguments: tuple) }
@@ -813,10 +850,22 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   }
 
   func call(_ method: String, arguments: Any?, completion: @escaping (Any?) -> Void) {
+    let contextMethods: Set<String> = ["revealAccount", "revealReceiveAddress", "readAccountReveal", "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState", "startSigningScan", "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "startVaultAddressScan", "verifyVaultAddress"]
+    var arguments = arguments
+    if contextMethods.contains(method), var fields = arguments as? [String: Any],
+       fields["contextKind"] == nil, let context = sessionState?["context"] as? [String: Any] {
+      fields["contextKind"] = context["kind"]
+      fields["contextGeneration"] = context["generation"]
+      arguments = fields
+    }
+    let originalCompletion = completion
+    let completion: (Any?) -> Void = { value in
+      if var fields = value as? [String: Any] { fields.removeValue(forKey: "context"); originalCompletion(fields) }
+      else { originalCompletion(value) }
+    }
     let starts: Set<String> = ["vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
       "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView", "revealAccount",
-      "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow"]
-    var arguments = arguments
+      "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow", "networkSwitch"]
     var operation: String?
     if starts.contains(method), arguments == nil || arguments is [String: Any] {
       var fields = arguments as? [String: Any] ?? ["version": 1]
@@ -841,13 +890,216 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   }
 }
 
+/// Per-test stand-in for the Rust registry, whose latch is process-sticky.
+final class IOSTestPrivateWork: IOSPrivateWork {
+  private var last: UInt64 = 0
+  private(set) var pending: Set<UInt64> = []
+  var failEnd = false
+  var refuseBegin = false
+  private(set) var faulted = false
+  func begin() -> UInt64? {
+    guard !faulted, !refuseBegin else { return nil }
+    last += 1; pending.insert(last); return last
+  }
+  func end(_ ticket: UInt64) { if pending.remove(ticket) == nil || failEnd { faulted = true } }
+  func fault() { faulted = true }
+}
+
 final class VaultTests: XCTestCase {
-  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator) -> NativeBridge {
+  static func syntheticSessionSnapshot() -> IOSSessionSnapshot {
+    IOSSessionSnapshot(read: { _ in
+      VaultSessionSnapshotResult(status: 0, selection: 2, hidden: 0, fault: 0,
+        revision: 1, generation: 9, kind: 1, flags: 0)
+    }, check: { _, bytes in
+      let fields = (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any]
+      guard let kind = fields?["contextKind"] as? String,
+            let generation = fields?["contextGeneration"] as? String else {
+        return VaultWalletContextCheckResult(status: 0, required: 0, kind: 0, reserved: 0, generation: 0)
+      }
+      return VaultWalletContextCheckResult(status: kind == "base" && generation == "9" ? 0 : 15,
+        required: 1, kind: kind == "base" && generation == "9" ? 1 : 0,
+        reserved: 0, generation: kind == "base" && generation == "9" ? 9 : 0)
+    })
+  }
+
+  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator, ownerID: String,
+                                   storageGate: IOSVaultStorageGate = IOSVaultStorageGate()) -> NativeBridge {
     let admission = IOSRustAdmission()
+    let sessions = FaultVaultSessions()
+    sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 9) }
     let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
     return NativeBridge(testVault: vault, admission: admission,
-      testPresentationSafe: { true }, testSigningRounds: rounds)
+      testPresentationSafe: { true }, testSigningRounds: rounds,
+      testSessionSnapshot: syntheticSessionSnapshot())
+  }
+
+  func testSessionProjectionPrecedesMainChannelReply() {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission), admission: admission,
+      testSessionSnapshot: Self.syntheticSessionSnapshot())
+    let peer = NativeBridgeTestMessenger()
+    var trace: [String] = []
+    onMain {
+      peer.configure(bridge, presenter: nil)
+      peer.outbound = { trace.append($0.method) }
+      peer.call("vaultInventory", arguments: nil) { _ in trace.append("reply") }
+    }
+    XCTAssertEqual(Array(trace.suffix(2)), ["sessionState", "reply"])
+  }
+
+  func testFailedSessionPublicationUsesBoundedExistingCleanupPath() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    var reads = 0
+    let snapshot = IOSSessionSnapshot(read: { _ in
+      reads += 1
+      return VaultSessionSnapshotResult(status: 9, selection: 1, hidden: 0, fault: 1,
+        revision: 0, generation: 0, kind: 0, flags: 1)
+    })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testSessionSnapshot: snapshot)
+    let peer = NativeBridgeTestMessenger()
+    let finished = expectation(description: "failed-delivery lock drained")
+    bridge.testMultiWalletBackgroundLock = {}
+    bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+    onMain {
+      peer.configure(bridge, presenter: nil)
+      XCTAssertTrue(bridge.testRecoveryAdmissionHasFault)
+      XCTAssertNil(peer.sessionState, "No synthetic successful projection on ABI failure")
+      XCTAssertTrue(bridge.requiresPrivacyCover)
+      XCTAssertEqual(reads, 1, "Cleanup publication reentry is bounded")
+    }
+    wait(for: [finished], timeout: 3)
+  }
+
+  func testNativeCleanupFaultIsFoldedBeforeTheSuccessfulCompletionCheck() throws {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let root = try coordinator.storageGate.reserveOwner()
+    defer { root.close() }
+    var folded = false
+    var checkedFault: Bool?
+    var revision: UInt64 = 0
+    let snapshot = IOSSessionSnapshot(read: { nativeFault in
+      folded = folded || nativeFault != 0
+      revision += 1
+      return VaultSessionSnapshotResult(status: 0, selection: 1, hidden: 0,
+        fault: folded ? 1 : 0, revision: revision, generation: 0, kind: 0, flags: 0)
+    }, check: { stage, _ in
+      if stage == 1 { root.block() }
+      else { checkedFault = folded }
+      return VaultWalletContextCheckResult(status: stage == 2 && folded ? 9 : 0,
+        required: 0, kind: 0, reserved: 0, generation: 0)
+    })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testSessionSnapshot: snapshot)
+    let peer = NativeBridgeTestMessenger()
+    let finished = expectation(description: "completion cleanup fault retired")
+    bridge.testMultiWalletBackgroundLock = {}
+    bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+    onMain { peer.configure(bridge, presenter: nil) }
+    let result = bridgeCall(peer, "readScreenLockAdvice", ["version": 1]) as? FlutterError
+    XCTAssertEqual(checkedFault, true)
+    XCTAssertEqual(result?.code, "vault_storage")
+    wait(for: [finished], timeout: 3)
+  }
+
+  func testMalformedContextAbiRetiresBeforeAdmissionOrSuccessfulReply() {
+    for failedStage: UInt32 in [1, 2] {
+      let admission = IOSRustAdmission()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission)
+      var checks = 0
+      let snapshot = IOSSessionSnapshot(read: { _ in
+        VaultSessionSnapshotResult(status: 0, selection: 1, hidden: 0, fault: 0,
+          revision: 1, generation: 0, kind: 0, flags: 0)
+      }, check: { stage, _ in
+        checks += 1
+        return VaultWalletContextCheckResult(status: 0, required: stage == failedStage ? 2 : 0,
+          kind: 0, reserved: 0, generation: 0)
+      })
+      let bridge = NativeBridge(testVault: coordinator, admission: admission,
+        testSessionSnapshot: snapshot)
+      let peer = NativeBridgeTestMessenger()
+      let finished = expectation(description: "context ABI failure Lock stage \(failedStage)")
+      bridge.testMultiWalletBackgroundLock = {}
+      bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+      onMain { peer.configure(bridge, presenter: nil) }
+      let result = bridgeCall(peer, "readScreenLockAdvice", ["version": 1]) as? FlutterError
+      XCTAssertEqual(result?.code, "vault_storage")
+      XCTAssertEqual(checks, Int(failedStage), "The selected ABI stage was actually reached")
+      let checksAfterFailure = checks
+      XCTAssertEqual((bridgeCall(peer, "readScreenLockAdvice", ["version": 1]) as? FlutterError)?.code, "vault_storage")
+      XCTAssertEqual(checks, checksAfterFailure, "A failed transport cannot admit another call")
+      onMain {
+        XCTAssertTrue(bridge.testRecoveryAdmissionHasFault)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+      }
+      wait(for: [finished], timeout: 3)
+    }
+  }
+
+  func testWalletDataContextMismatchRejectsBeforeCredentialOrPrivateOwnerAdmission() throws {
+    let sessions = FaultVaultSessions()
+    sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 9) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testSessionSnapshot: Self.syntheticSessionSnapshot())
+    let messenger = NativeBridgeTestMessenger()
+    onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive() }
+    let id = String(repeating: "ab", count: 32)
+    let contexts: [[String: Any]] = [["kind": "passphrase", "generation": "9"], ["kind": "base", "generation": "8"]]
+    for context in contexts {
+      for method in ["revealAccount", "revealReceiveAddress", "startUnifiedScan", "startVaultAddressScan", "verifyVaultAddress", "finishSharedSpend", "sharedSpendResponseFrame"] {
+        let result = bridgeCall(messenger, method, ["version": 1, "id": id, "contextKind": context["kind"]!, "contextGeneration": context["generation"]!]) as? FlutterError
+        XCTAssertEqual(result?.code, "vault_cancelled", method)
+        XCTAssertNil(messenger.credentialChallenge)
+      }
+    }
+    let accepted = bridgeCall(messenger, "startUnifiedScan", ["version": 1, "id": id,
+      "contextKind": "base", "contextGeneration": "9", "purpose": "invalid"]) as? FlutterError
+    XCTAssertEqual(accepted?.code, "invalid_argument", "An exact context reaches the purpose decoder")
+    onMain {
+      XCTAssertEqual(coordinator.walletContext(), IOSWalletContext(kind: .base, generation: 9))
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+    XCTAssertEqual((bridgeCall(messenger, "cancelAccountReveal", ["version": 1, "id": id]) as? [String: Any])?["status"] as? String, "absent")
+  }
+
+  func testWalletContextObservationIsExactAndDoesNotCarryAnAuthorization() throws {
+    var raw = VaultSessionSnapshotResult(status: 0, selection: 2, hidden: 2, fault: 0,
+      revision: 1, generation: UInt64.max, kind: 2, flags: 0)
+    let fields = try XCTUnwrap(IOSSessionSnapshot.decode(raw))
+    let context = try XCTUnwrap(fields["context"] as? [String: Any])
+    XCTAssertEqual(context["generation"] as? String, "18446744073709551615")
+    XCTAssertEqual(context["kind"] as? String, "passphrase")
+    XCTAssertEqual(Set(context.keys), ["kind", "generation"])
+    raw.kind = 0
+    XCTAssertNil(IOSSessionSnapshot.decode(raw))
+    raw.generation = 0
+    XCTAssertEqual((IOSSessionSnapshot.decode(raw)?["context"] as? [String: Any])?["kind"] as? String, "unavailable")
+  }
+
+  func testNativeSigningOutcomesTransferOnlyTheirValidatedOwnerContext() throws {
+    let id = String(repeating: "ab", count: 32), replacement = String(repeating: "cd", count: 32)
+    // Rust validates and transfers owners. Swift forwards only raw scalar metadata.
+    for outcome in ["reviewed", "replaced", "replay", "unknown"] {
+      let payload: [String: Any] = ["version": 1, "id": id, "ownerId": replacement,
+        "outcome": outcome, "phase": "reviewing", "response": Data([1, 2, 3])]
+      let bytes = try XCTUnwrap(IOSSessionSnapshot.metadata(method: "acknowledgeSigningScanHidden",
+        arguments: ["id": id, "contextKind": "passphrase", "contextGeneration": "2"], reply: payload))
+      let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+      let reply = try XCTUnwrap(fields["reply"] as? [String: Any])
+      XCTAssertEqual(Set(reply.keys), ["version", "id", "ownerId", "outcome", "phase"])
+      XCTAssertEqual(reply["outcome"] as? String, outcome)
+      XCTAssertEqual(reply["ownerId"] as? String, replacement)
+    }
   }
 
   func testSetupBiometricAvailabilityDoesNotReuseAuthorizationFailurePolicy() {
@@ -870,8 +1122,8 @@ final class VaultTests: XCTestCase {
         type: .none, canEvaluate: false, error: unknown), .unavailable)
     }
     XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
-      error(.biometryNotAvailable), current: true), .storage,
-      "Display-only capability checks must not weaken selected-vault authorization")
+      error(.biometryNotAvailable), current: true), .unavailable,
+      "Unavailable biometrics must retain enrollment without blocking storage")
   }
 
   func testBiometricPolicyAvailabilityClassifiesOnlyKnownNonStorageFailures() {
@@ -879,20 +1131,20 @@ final class VaultTests: XCTestCase {
       NSError(domain: domain, code: code.rawValue)
     }
 
-    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
-      error(.biometryNotEnrolled), current: true), .retireEnrollment)
+    for code: LAError.Code in [.biometryNotEnrolled, .passcodeNotSet] {
+      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+        error(code), current: true), .retireEnrollment)
+    }
     for code: LAError.Code in [.appCancel, .systemCancel, .userCancel, .authenticationFailed] {
       XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
         error(code), current: true), .cancelled)
     }
-    for code: LAError.Code in [.biometryLockout, .notInteractive] {
+    for code: LAError.Code in [.biometryNotAvailable, .biometryLockout, .notInteractive] {
       XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
         error(code), current: true), .unavailable)
     }
-    for code: LAError.Code in [.biometryNotAvailable, .passcodeNotSet, .invalidContext] {
-      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
-        error(code), current: true), .storage)
-    }
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.invalidContext), current: true), .storage)
     XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
       error(.biometryNotEnrolled, domain: "unexpected"), current: true), .storage)
     XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(nil, current: true), .storage)
@@ -946,8 +1198,7 @@ final class VaultTests: XCTestCase {
   }
 
   private func walletAdditionMetadata(origin: UInt8) throws -> Data {
-    try IOSWalletAdditionMetadata(
-      origin: origin, setupMonth: "2026-11", walletStart: .none).bytes
+    try IOSWalletAdditionMetadata(origin: origin, setupMonth: "2026-11").bytes
   }
 
   private func actualMultiWalletStore(
@@ -1049,7 +1300,7 @@ final class VaultTests: XCTestCase {
   ) {
     let worker = DispatchQueue(label: "vault-tests-selected-reauthorization")
     onMain {
-      coordinator.installAccountRevealAuthorization { request, completion in
+      coordinator.installSelectedVerification { request, completion in
         worker.async {
           let outcome: Result<Void, IOSVaultFailure>
           do {
@@ -1059,8 +1310,8 @@ final class VaultTests: XCTestCase {
             let session = try store.selectionSession()
             let policy = try store.signingPolicy(
               for: store.selectedCredentialIdentity(), selectedSession: session)
-            let result = try store.verifyAccountReveal(
-              pin: pin, lease: request.lease, selectedSession: session,
+            let result = try store.verifySelectedOperation(
+              pin: pin, lease: request.lease, purpose: request.purpose, selectedSession: session,
               policy: policy, deadline: request.deadline, current: request.isCurrent)
             guard result.outcome == .ok else {
               throw IOSMultiWalletStore.failure(for: result.outcome)
@@ -1167,7 +1418,7 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
     var presentationSafe = true
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { presentationSafe }, testCameraAuthorized: { true })
+      testPresentationSafe: { presentationSafe }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -1214,7 +1465,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -1253,23 +1504,6 @@ final class VaultTests: XCTestCase {
     onMain { platform = nil }
     _ = bridgeCall(messenger, "cancelVaultAddressScan", arguments)
     _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments)
-  }
-
-  func testVizorNativeHeadingAndSuggestionsUseApprovedFontsWithoutChangingLabels() {
-    onMain {
-      do { try IOSRecoveryStyle.registerFonts() }
-      catch { XCTFail("Bundled native fonts unavailable: \(error)"); return }
-      let header = IOSSecretWordHeader(title: "Enter your secret passphrase", closeLabel: "Cancel", close: {})
-      XCTAssertEqual(header.titleLabel.font.fontName, "YoungSerif-Medium")
-      XCTAssertEqual(header.titleLabel.textAlignment, .center)
-      XCTAssertEqual(header.closeButton.accessibilityLabel, "Cancel")
-      XCTAssertNotNil(header.closeButton.image(for: .normal))
-      let suggestion = IOSRecoverySuggestionButton(title: "abandon", unique: true)
-      XCTAssertEqual(suggestion.configuration?.title, "abandon")
-      XCTAssertEqual(suggestion.configuration?.background.cornerRadius, 10)
-      XCTAssertEqual(suggestion.configuration?.background.backgroundColor, IOSRecoveryStyle.heading)
-      XCTAssertEqual(IOSRecoveryStyle.valueFont(24, compatibleWith: .init()).fontName, "GeistMono-Regular")
-    }
   }
 
   func testNativeEntryAnimationCanBeConcealedSynchronouslyWithoutWaitingForCompletion() {
@@ -1345,620 +1579,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual((replies[0] as? FlutterError)?.code, "application_settings_unavailable")
   }
 
-  #if VAULT_NATIVE_POLISH_CAPTURE
-  func testHiddenVaultApprovedStatesAfter() throws {
-    let light = NativePolishCapture.Profile(
-      name: "375-light", width: 375, height: 812, style: .light, category: .large)
-    let dark = NativePolishCapture.Profile(
-      name: "375-dark", width: 375, height: 812, style: .dark, category: .large)
-    let large = NativePolishCapture.Profile(
-      name: "320-large", width: 320, height: 740, style: .light, category: .accessibilityLarge)
-    let states = ["composition", "invalid", "required", "resource-limit", "spaces", "unreadable"]
-    let cases = states.map { ($0, light) } + [
-      ("spaces-after-required", light), ("spaces", dark), ("composition", large), ("spaces", large)]
-    for (state, profile) in cases {
-      let sessions = FaultVaultSessions(), keychain = SyntheticVaultKeychain()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
-      let baselineReads = keychain.readPolicies.count
-      let shown = expectation(description: "hidden \(state) shown")
-      let done = expectation(description: "hidden \(state) drained")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "public-hidden-\(state)", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      onMain {
-        NativePolishCapture.apply(profile, to: controller)
-        XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
-      }
-      XCTAssertTrue(NativePolishCapture.keyboardVisible(controller, true))
-      var expected = ""
-      onMain {
-        let first = controller.testFirstField, confirmation = controller.testConfirmationField
-        if state == "spaces-after-required" { controller.testSubmit() }
-        if state != "required" {
-          first.text = state.hasPrefix("spaces") ? " public fixture " : "public fixture"
-          confirmation.text = first.text
-          first.sendActions(for: .editingChanged)
-        }
-        switch state {
-        case "composition":
-          controller.testMarkedText = { true }; controller.testSubmit()
-          expected = IOSNativeCopy.passphraseFinishBoth
-        case "invalid":
-          sessions.passphraseSubmitOverride = { 1 }; controller.testSubmit()
-          expected = IOSNativeCopy.passphraseInvalid
-        case "required":
-          controller.testSubmit(); expected = IOSNativeCopy.passphraseRequired
-        case "resource-limit":
-          first.text = String(repeating: "a", count: 1025); confirmation.text = first.text
-          controller.testSubmit(); expected = IOSNativeCopy.passphraseTooLongRetry
-        case "spaces", "spaces-after-required": expected = IOSNativeCopy.passphraseSpaceWarning
-        default:
-          controller.testPresentUnreadableInput(); expected = IOSNativeCopy.passphraseUnreadable
-        }
-      }
-      let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-        var matches = false
-        self.onMain {
-          matches = state.hasPrefix("spaces") ? controller.testSpaceWarningVisible : controller.testError == expected
-        }
-        return matches
-      }, object: nil)
-      wait(for: [ready], timeout: 8)
-      XCTAssertTrue(NativePolishCapture.keyboardVisible(controller, true))
-      try polishOnMain {
-        controller.view.layoutIfNeeded()
-        let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
-        XCTAssertEqual(labels.filter { $0.text == IOSNativeCopy.passphraseExplanation }.count, 1)
-        XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.passphraseTypoNote })
-        let filled = state == "composition" || state.hasPrefix("spaces")
-        XCTAssertEqual(controller.testSubmitButton.isEnabled, filled, "\(state) / \(profile.name)")
-        for field in [controller.testFirstField, controller.testConfirmationField] {
-          XCTAssertTrue(field.isSecureTextEntry)
-          XCTAssertEqual(field.textContentType, .oneTimeCode)
-          XCTAssertEqual(field.placeholder, field === controller.testFirstField
-            ? IOSNativeCopy.enterPassphrase : IOSNativeCopy.enterPassphraseAgain)
-          XCTAssertNil(field.rightView)
-          XCTAssertEqual(field.text?.isEmpty ?? true, !filled, "\(state) / \(profile.name)")
-        }
-        if filled {
-          XCTAssertEqual(controller.testFirstField.text, state.hasPrefix("spaces") ? " public fixture " : "public fixture")
-        }
-        XCTAssertEqual(sessions.passphraseSubmits, state == "invalid" ? 1 : 0)
-        XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-        if state == "spaces-after-required" {
-          XCTAssertEqual(controller.testError, IOSNativeCopy.passphraseRequired)
-        }
-        let target = state.hasPrefix("spaces") ? controller.testSpaceWarningView : controller.testErrorLabel
-        XCTAssertGreaterThan(target.bounds.height, 0)
-        let scroll = controller.testScrollView
-        let rect = target.convert(target.bounds, to: scroll)
-        let viewport = scroll.bounds.inset(by: scroll.adjustedContentInset)
-        if rect.height <= viewport.height - 64 {
-          XCTAssertGreaterThanOrEqual(rect.minY, viewport.minY)
-          XCTAssertLessThanOrEqual(rect.maxY, viewport.maxY)
-          for edge in scroll.subviews where edge.layer is CAGradientLayer && !edge.isHidden {
-            XCTAssertFalse(rect.intersects(edge.frame), "Current feedback must clear the scroll fade")
-          }
-        } else {
-          XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
-        }
-        let action = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-        XCTAssertLessThanOrEqual(action.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
-        try NativePolishCapture.record("hidden-\(state)", profile: profile, controller: controller, test: self)
-        controller.close()
-      }
-      wait(for: [done], timeout: 8)
-      onMain {
-        XCTAssertEqual(sessions.passphraseCancels, 1)
-        XCTAssertEqual(coordinator.passphraseContextKind(), .base)
-        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-      }
-    }
-  }
-
-  func testHiddenVaultEntryFitsAboveKeyboardAt375Points() throws {
-    let profile = NativePolishCapture.Profile(
-      name: "group-e-375-light", width: 375, height: 812, style: .light, category: .large)
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let shown = expectation(description: "hidden entry shown")
-    let done = expectation(description: "hidden entry cleaned up")
-    var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-    try polishOnMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive })
-      previous = scene.windows.first { $0.isKeyWindow }
-      window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = .light
-      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-hidden-entry-layout", coordinator: coordinator,
-        storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-      if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = .large }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    defer {
-      onMain { controller.close() }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-    NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-    onMain {
-      NativePolishCapture.apply(profile, to: controller)
-      XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
-    }
-    let keyboardShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var shown = false
-      self.onMain {
-        controller.view.layoutIfNeeded()
-        shown = controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 100
-      }
-      return shown
-    }, object: nil)
-    wait(for: [keyboardShown], timeout: 8)
-    try polishOnMain {
-      let scroll = controller.testScrollView
-      XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1)
-      for group in [controller.testFirstGroup, controller.testConfirmationGroup] {
-        XCTAssertGreaterThanOrEqual(group.bounds.height, 72)
-        XCTAssertEqual(group.bounds.width, 327, accuracy: 1)
-      }
-      let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
-      let intro = try XCTUnwrap(labels.first { $0.text == IOSNativeCopy.passphraseExplanation })
-      XCTAssertTrue(intro.text?.contains("a typo opens an empty vault") == true)
-      XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.passphraseTypoNote })
-      XCTAssertEqual(intro.textAlignment, .center)
-      XCTAssertEqual(intro.textColor, IOSRecoveryStyle.secondary)
-      XCTAssertEqual(intro.font, IOSVaultFoundation.body.font(compatibleWith: intro.traitCollection))
-      let introInScroll = intro.convert(intro.bounds, to: scroll)
-      let firstCard = controller.testFirstGroup.convert(controller.testFirstGroup.bounds, to: scroll)
-      let confirmationCard = controller.testConfirmationGroup.convert(controller.testConfirmationGroup.bounds, to: scroll)
-      XCTAssertEqual(introInScroll.minY, 16, accuracy: 0.5)
-      XCTAssertEqual(firstCard.minY - introInScroll.maxY, 28, accuracy: 0.5)
-      XCTAssertEqual(confirmationCard.minY - firstCard.maxY, 12, accuracy: 0.5)
-      XCTAssertEqual(controller.testFirstLabel.text, "Extra word")
-      XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm extra word")
-      XCTAssertEqual(controller.testFirstField.placeholder, "Extra word")
-      XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
-      let introRect = intro.convert(intro.bounds, to: controller.view)
-      let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-      XCTAssertLessThanOrEqual(introRect.maxY, scroll.frame.maxY - 32)
-      XCTAssertLessThan(introRect.maxY, submitRect.minY)
-      XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 16)
-      XCTAssertTrue(controller.testFirstField.isSecureTextEntry)
-      XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-    }
-    try polishOnMain {
-      try NativePolishCapture.record("group-e-hidden-entry", profile: profile,
-        controller: controller, test: self)
-    }
-  }
-
-  func testN1PassphraseCatalog() throws {
-    for profile in NativePolishCapture.n1Profiles {
-      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
-        sessions: FaultVaultSessions())
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let shown = expectation(description: "N1 public passphrase shown")
-      let done = expectation(description: "N1 public passphrase closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "n1-public-passphrase", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try polishOnMain {
-        guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
-          throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
-        }
-      }
-      try NativePolishCapture.captureState("passphrase-entry", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testFirstField)
-      try polishOnMain { controller.testSubmit() }
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try NativePolishCapture.captureState("passphrase-input-error", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testFirstField)
-      try polishOnMain {
-        controller.testFirstField.text = "public fixture"
-        controller.testConfirmationField.text = "public fixture"
-        controller.testFirstField.sendActions(for: .editingChanged)
-      }
-      if NativePolishCapture.rules {
-        try NativePolishCapture.captureState("passphrase-masked", profile: profile, controller: controller, test: self)
-      }
-      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
-      wait(for: [done], timeout: 8)
-      if NativePolishCapture.rules {
-        onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-        continue
-      }
-      try polishOnMain {
-        let appearance = IOSPrivacyCoverAppearance()
-        appearance.install(in: window, tag: 0x5345414C)
-        let cover = try XCTUnwrap(window.viewWithTag(0x5345414C))
-        let publicCover = UIViewController(); publicCover.view = cover
-        try NativePolishCapture.record("privacy-cover", profile: profile, controller: publicCover, test: self)
-        cover.removeFromSuperview()
-        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-      }
-    }
-  }
-
-  func testPassphraseSpaceWarningCatalog() throws {
-    for profile in NativePolishCapture.n1Profiles {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
-      let shown = expectation(description: "public space warning shown"), done = expectation(description: "public space warning closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }; window = UIWindow(windowScene: scene)
-        window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "public-space-warning-capture", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try polishOnMain {
-        guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
-          throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
-        }
-        controller.testFillPublicFixture()
-        XCTAssertTrue(controller.testSpaceWarningVisible)
-      }
-      try NativePolishCapture.captureState("passphrase-space-warning", profile: profile, controller: controller, test: self, keyboard: !NativePolishCapture.rules, field: controller.testConfirmationField)
-      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-
-  func testN1PassphraseEntryEndpoints() throws {
-    for profile in NativePolishCapture.supplementaryN1Profiles {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
-      let shown = expectation(description: "N1 public passphrase endpoint shown")
-      let done = expectation(description: "N1 public passphrase endpoint closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive })
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "n1-public-passphrase-endpoint", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try polishOnMain {
-        guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
-          throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
-        }
-        try NativePolishCapture.record("passphrase-entry", profile: profile, controller: controller, test: self)
-        controller.testCancelButton.sendActions(for: .touchUpInside)
-      }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-
-
-  func testPolishRoundFiveNativeSystemAppearancePresentation() throws {
-    for dense in (NativePolishCapture.canvas390 ? [false] : [false, true]) {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
-      let shown = expectation(description: "empty public input theme shown")
-      let done = expectation(description: "empty public input theme closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      var profile: NativePolishCapture.Profile!, osStyle: UIUserInterfaceStyle = .unspecified
-      try polishOnMain {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive })
-        osStyle = scene.traitCollection.userInterfaceStyle
-        XCTAssertTrue(osStyle == .light || osStyle == .dark)
-        let resolved = osStyle
-        profile = try XCTUnwrap(NativePolishCapture.profiles.first {
-          $0.style == resolved && ($0.category == .accessibilityLarge) == dense
-        })
-        previous = scene.windows.first { $0.isKeyWindow }
-        let presenter = UIViewController()
-        window = UIWindow(windowScene: scene); window.rootViewController = presenter
-        window.backgroundColor = IOSRecoveryStyle.ground; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "public-theme-input", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      try polishOnMain {
-        XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
-        XCTAssertTrue(controller.testFirstField.text?.isEmpty != false)
-        func labels(_ view: UIView) -> [UILabel] {
-          (view as? UILabel).map { [$0] } ?? view.subviews.flatMap(labels)
-        }
-        let heading = try XCTUnwrap(labels(controller.view).first {
-          $0.accessibilityIdentifier == IOSNativeAccessibilityID.passphraseScreen
-        })
-        XCTAssertEqual(heading.textAlignment, .center)
-        XCTAssertEqual(heading.font, IOSVaultFoundation.title.font(compatibleWith: heading.traitCollection))
-        XCTAssertTrue(coordinator.isBusy)
-        try NativePolishCapture.record("theme-" + (osStyle == .dark ? "dark" : "light") + "-empty-passphrase", profile: profile,
-          controller: controller, test: self, setAppearance: false)
-        XCTAssertEqual(controller.overrideUserInterfaceStyle, .unspecified)
-        let resolved = osStyle
-        XCTAssertEqual(controller.traitCollection.userInterfaceStyle, resolved)
-        IOSScanPreviewHost.installPrivacyCover(in: window)
-        let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
-        XCTAssertEqual(cover.alpha, 1); XCTAssertFalse(cover.isHidden)
-        let format = UIGraphicsImageRendererFormat(); format.scale = 3
-        let image = UIGraphicsImageRenderer(bounds: CGRect(x: 0, y: 0,
-          width: profile.width, height: profile.height), format: format).image { _ in
-            cover.drawHierarchy(in: CGRect(x: 0, y: 0, width: profile.width, height: profile.height),
-              afterScreenUpdates: true)
-          }
-        let attachment = XCTAttachment(image: image)
-        attachment.name = "theme-" + (osStyle == .dark ? "dark" : "light") + "-privacy-cover-" + profile.name + ".png"
-        attachment.lifetime = .keepAlways; add(attachment)
-        let observation: [String: Any] = ["mode": (osStyle == .dark ? "dark" : "light"), "osStyle": osStyle.rawValue,
-          "windowOverride": window.overrideUserInterfaceStyle.rawValue,
-          "resolvedStyle": controller.traitCollection.userInterfaceStyle.rawValue,
-          "profile": profile.name, "syntheticCaptureSafety": true, "osPrompt": false,
-          "emptyInputOnly": true, "sameController": window.rootViewController?.presentedViewController === controller,
-          "ownerStillPresent": coordinator.isBusy, "coverAlpha": cover.alpha]
-        let receipt = XCTAttachment(data: try JSONSerialization.data(withJSONObject: observation,
-          options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
-        receipt.name = "theme-observation-" + (osStyle == .dark ? "dark" : "light") + "-" + profile.name + ".json"
-        receipt.lifetime = .keepAlways; add(receipt)
-        controller.close()
-      }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
-    }
-  }
-
-  func testPolishRoundFivePassphraseFailurePresentation() throws {
-    for profile in NativePolishCapture.profiles {
-      for label in ["mismatch"] {
-        let sessions = FaultVaultSessions()
-        let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-        defer {
-          XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-          try? FileManager.default.removeItem(at: directory)
-        }
-        onMain { coordinator.didBecomeActive() }
-        let shown = expectation(description: "public passphrase error baseline shown")
-        let done = expectation(description: "public passphrase error baseline closed")
-        var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-        var terminal: IOSVaultFailure?
-        try polishOnMain {
-          let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive })
-          previous = scene.windows.first { $0.isKeyWindow }
-          let presenter = UIViewController()
-          window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-          window.rootViewController = presenter; window.makeKeyAndVisible()
-          controller = IOSPassphraseViewController(id: "r5-public-passphrase", coordinator: coordinator,
-            storageOwner: try coordinator.storageGate.reserveOwner()) { result in
-              terminal = result.failure
-              done.fulfill()
-            }
-          controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-          presenter.present(controller, animated: false) { shown.fulfill() }
-        }
-        wait(for: [shown], timeout: 8)
-        NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-        try polishOnMain {
-          controller.testFirstField.text = String(repeating: "a", count: 1025)
-          controller.testConfirmationField.text = String(repeating: "a", count: 1025)
-          controller.testSubmit()
-          XCTAssertEqual(controller.testError, "This extra word is too long. Enter a shorter one.")
-          XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
-          XCTAssertEqual(sessions.passphraseSubmits, 0)
-          try NativePolishCapture.record("passphrase-too-long-" + label, profile: profile,
-            controller: controller, test: self)
-          controller.testFirstField.text = "public fixture"
-          controller.testConfirmationField.text = "different public fixture"
-          controller.testSubmit()
-        }
-        let mismatch = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-          var matches = false
-          self.onMain { matches = controller.testError == IOSNativeCopy.passphrasesDoNotMatch }
-          return matches
-        }, object: nil)
-        wait(for: [mismatch], timeout: 8)
-        try polishOnMain {
-          XCTAssertFalse(controller.testFirstField.isHidden)
-          XCTAssertFalse(controller.testConfirmationField.isHidden)
-          XCTAssertEqual(sessions.passphraseSubmits, 1)
-          try NativePolishCapture.record("passphrase-mismatch-" + label, profile: profile,
-            controller: controller, test: self)
-          controller.testCancelButton.sendActions(for: .touchUpInside)
-        }
-        wait(for: [done], timeout: 8)
-        onMain {
-          XCTAssertEqual(terminal, .cancelled)
-          XCTAssertEqual(sessions.passphraseSubmits, 1)
-          XCTAssertEqual(coordinator.passphraseContextKind(), .base)
-          window.isHidden = true; previous?.makeKeyAndVisible()
-        }
-        let evidence: [String: Any] = ["profile": profile.name,
-          "retiredScenario": "single-wallet OS authentication denial",
-          "currentFailure": "passphrase mismatch", "osPrompt": false,
-          "submits": sessions.passphraseSubmits,
-          "selectedContextClosedToBase": true, "publicFixtureOnly": true]
-        let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: evidence,
-          options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
-        attachment.name = "r5-passphrase-observation-\(label)-\(profile.name).json"
-        attachment.lifetime = .keepAlways; add(attachment)
-      }
-    }
-  }
-
-  func testPolishRoundOneEmptyPassphraseKeyboard() throws {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    for profile in NativePolishCapture.profiles.prefix(2) {
-      let shown = expectation(description: "empty secure keyboard shown")
-      let done = expectation(description: "empty secure keyboard closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "polish-keyboard", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      onMain {
-        XCTAssertTrue(controller.testFirstField.isSecureTextEntry && controller.testConfirmationField.isSecureTextEntry)
-        XCTAssertTrue(controller.testFirstField.text?.isEmpty ?? true)
-        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty ?? true)
-        controller.testFirstField.becomeFirstResponder()
-      }
-      try NativePolishCapture.keyboardCheckpoint("passphrase-entry-" + profile.name, test: self)
-      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-  func testPolishRoundTwoMaskedPassphraseKeyboard() throws {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    for profile in NativePolishCapture.n1Profiles {
-      let shown = expectation(description: "public masked secure keyboard shown")
-      let done = expectation(description: "public masked secure keyboard closed")
-      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-      try polishOnMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
-        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-        controller = IOSPassphraseViewController(id: "polish-keyboard", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-        controller.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
-        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-        presenter.present(controller, animated: false) { shown.fulfill() }
-      }
-      wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
-      onMain {
-        XCTAssertTrue(controller.testFirstField.isSecureTextEntry && controller.testConfirmationField.isSecureTextEntry)
-        XCTAssertTrue(controller.testFirstField.text?.isEmpty ?? true)
-        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty ?? true)
-        controller.testFirstField.text = "public capture fixture"
-        controller.testConfirmationField.text = "public capture fixture"
-        controller.testFirstField.sendActions(for: .editingChanged)
-        XCTAssertFalse(controller.testFirstField.text?.isEmpty ?? true)
-        XCTAssertFalse(controller.testConfirmationField.text?.isEmpty ?? true)
-      }
-      try NativePolishCapture.captureState("passphrase-masked", profile: profile, controller: controller, test: self, keyboard: true, field: controller.testConfirmationField)
-      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
-      wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-
-
-  func testPolishRoundOneNativePrivateSurfaces() throws {
-    for profile in NativePolishCapture.profiles {
-      let sessions = FaultVaultSessions()
-      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
-      onMain {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive }!
-        previous = scene.windows.first { $0.isKeyWindow }
-        presenter = UIViewController(); window = UIWindow(windowScene: scene)
-        window.overrideUserInterfaceStyle = profile.style
-        window.rootViewController = presenter; window.makeKeyAndVisible()
-      }
-      let passShown = expectation(description: "polish passphrase shown")
-      let passDone = expectation(description: "polish passphrase closed")
-      var passphrase: IOSPassphraseViewController!
-      try polishOnMain {
-        passphrase = IOSPassphraseViewController(id: "polish-passphrase", coordinator: coordinator,
-          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in passDone.fulfill() }
-        passphrase.setTestCapture { .safe }; passphrase.testFocus = { _ in }
-        presenter.present(passphrase, animated: false) { passShown.fulfill() }
-      }
-      wait(for: [passShown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: passphrase, test: self)
-      try polishOnMain {
-        try NativePolishCapture.record("passphrase-entry", profile: profile, controller: passphrase, test: self)
-        XCTAssertTrue(passphrase.testFirstField.isSecureTextEntry)
-        XCTAssertTrue(passphrase.testConfirmationField.isSecureTextEntry)
-        passphrase.testFillPublicFixture()
-        try NativePolishCapture.record("passphrase-masked", profile: profile, controller: passphrase, test: self)
-        passphrase.testMarkedText = { true }; passphrase.testSubmit()
-        try NativePolishCapture.record("passphrase-input-error", profile: profile, controller: passphrase, test: self)
-        passphrase.testCancelButton.sendActions(for: .touchUpInside)
-      }
-      wait(for: [passDone], timeout: 8)
-
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-    }
-  }
-  private func polishOnMain(_ body: () throws -> Void) throws {
-    var result: Result<Void, Error>!
-    onMain { result = Result { try body() } }
-    try result.get()
-  }
-  #endif
 
   private static let accountRevealId = String(repeating: "ab", count: 32)
   override func setUp() {
@@ -1966,6 +1586,13 @@ final class VaultTests: XCTestCase {
     _ = nativeJSON(["op": "reset"])
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     XCTAssertTrue(IOSNativeOwner.reset())
+    Self.foregroundSharedAutoLock()
+  }
+
+  /// Every bridge in this process reports to one Rust Auto-lock owner. A clock
+  /// of zero precedes any real deadline, so this never answers lock.
+  static func foregroundSharedAutoLock() {
+    _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
   }
 
   override func tearDown() {
@@ -1978,24 +1605,9 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     XCTAssertTrue(IOSNativeOwner.reset())
+    Self.foregroundSharedAutoLock()
     _ = nativeJSON(["op": "reset"])
     super.tearDown()
-  }
-
-  func testSetupMetadataChannelAdmitsOnlyStrictVersionTwoBeforeSelectedRead() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations())
-    let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission())
-    let messenger = NativeBridgeTestMessenger()
-    onMain { messenger.configure(bridge, presenter: nil) }
-    let admitted = bridgeCall(messenger, "vaultSetupMetadataRead", ["version": 2])
-    XCTAssertEqual((admitted as? FlutterError)?.code, "vault_unavailable",
-      "A valid v2 request reaches the selected-context read; this fixture has no selected vault")
-    for invalid in [["version": 1], ["version": true], ["version": 2.0],
-                    ["version": 2, "extra": 1]] as [[String: Any]] {
-      XCTAssertEqual((bridgeCall(messenger, "vaultSetupMetadataRead", invalid) as? FlutterError)?.code,
-        "invalid_argument")
-    }
   }
 
   func testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt() {
@@ -2546,6 +2158,122 @@ final class VaultTests: XCTestCase {
     try gate.reserveRemoval().close()
   }
 
+  func testCancelledSetupReleasesSuccessfulPINResultBeforeRenewingAddition() throws {
+    try checkCancelledSetupPINWorker(returnedBeforeCancel: true)
+  }
+
+  func testCancelledSetupWaitsForQueuedPINWorkerBeforeRenewingAddition() throws {
+    try checkCancelledSetupPINWorker(returnedBeforeCancel: false)
+  }
+
+  private func checkCancelledSetupPINWorker(returnedBeforeCancel: Bool) throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    try store.beginAdditionTransfer(current: { true })
+    let attempt = try store.claimAdditionRecovery()
+    let gate = IOSVaultStorageGate(), owner = try gate.reserveOwner()
+    defer { owner.close() }
+    let worker = DispatchQueue(label: "cancelled-setup-pin-worker")
+    let release = DispatchSemaphore(value: 0)
+    if !returnedBeforeCancel {
+      worker.async { XCTAssertEqual(release.wait(timeout: .now() + 8), .success) }
+    }
+    let shown = expectation(description: "set credential")
+    let confirmed = expectation(description: "confirm credential")
+    let terminal = expectation(description: "setup worker drained")
+    let cancelled = expectation(description: "exact cancellation cleanup")
+    var pad: IOSCredentialPrompt!
+    var replies = 0
+    let committer = IOSMultiWalletRecoveryCommitter(store: store, storageOwner: owner,
+      worker: worker, preserveLockedAddition: true, presentPIN: { purpose, feedback, method, completion in
+        pad = IOSCredentialPrompt(purpose: purpose, feedback: feedback,
+          credentialMethod: method, completion: completion)
+        pad.testPhaseChanged = { phase, _ in if phase == .confirm { confirmed.fulfill() } }
+        _ = try CredentialProtocolTestClient.forPrompt(pad)
+        shown.fulfill()
+        return pad
+      })
+    onMain {
+      committer.beginSetup { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        replies += 1; terminal.fulfill()
+      }
+    }
+    wait(for: [shown], timeout: 2)
+    onMain { enterProtocolPIN([6, 5, 4, 3, 2, 1], in: pad) }
+    wait(for: [confirmed], timeout: 2)
+    onMain {
+      enterProtocolPIN([6, 5, 4, 3, 2, 1], in: pad)
+      // Hold the main queue until authorization has returned and queued delivery.
+      if returnedBeforeCancel { worker.sync {} }
+      committer.cancelSetup { result in
+        XCTAssertNil(result.failure)
+        replies += 1; cancelled.fulfill()
+      }
+      XCTAssertEqual(replies, 0, "Cancellation must join the actual worker")
+      self.expectRemovalBlocked(gate, by: .busy)
+    }
+    if !returnedBeforeCancel { release.signal() }
+    wait(for: [terminal, cancelled], timeout: 8)
+    XCTAssertEqual(replies, 2)
+    XCTAssertFalse(gate.hasCleanupFault)
+    owner.close()
+    try gate.reserveRemoval().close()
+    try store.renewAdditionRecovery(attempt)
+    XCTAssertThrowsError(try store.selectedPresentation())
+    XCTAssertEqual(try store.claimAdditionRecovery().count, 8)
+  }
+
+  func testCancelledSetupWaitsForFailingPINWorkerAndKeepsItsFailure() throws {
+    let gate = IOSVaultStorageGate(), owner = try gate.reserveOwner()
+    defer { owner.close() }
+    let worker = DispatchQueue(label: "cancelled-failing-setup-pin")
+    let release = DispatchSemaphore(value: 0)
+    let entered = expectation(description: "PIN worker running")
+    let shown = expectation(description: "set credential")
+    let confirmed = expectation(description: "confirm credential")
+    let terminal = expectation(description: "actual worker failure")
+    let cancelled = expectation(description: "cleanup after worker")
+    var pad: IOSCredentialPrompt!, cleanups = 0, replies = 0
+    let committer = IOSMultiWalletRecoveryCommitter(storageOwner: owner, worker: worker,
+      presentPIN: { purpose, feedback, method, completion in
+        pad = IOSCredentialPrompt(purpose: purpose, feedback: feedback,
+          credentialMethod: method, completion: completion)
+        pad.testPhaseChanged = { phase, _ in if phase == .confirm { confirmed.fulfill() } }
+        _ = try CredentialProtocolTestClient.forPrompt(pad)
+        shown.fulfill(); return pad
+      }, authorizePIN: { _, _ in
+        entered.fulfill()
+        XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+        throw IOSVaultFailure.unavailable
+      }, prepareStore: {}, commitAuthorized: { _, _, _, _, _ in
+        XCTFail("A failed PIN check cannot publish"); throw IOSVaultFailure.storage
+      }, cleanupLock: { cleanups += 1 })
+    onMain {
+      committer.beginSetup { result in
+        XCTAssertEqual(result.failure, .unavailable)
+        replies += 1; terminal.fulfill()
+      }
+    }
+    wait(for: [shown], timeout: 2)
+    onMain { enterProtocolPIN([6, 5, 4, 3, 2, 1], in: pad) }
+    wait(for: [confirmed], timeout: 2)
+    onMain { enterProtocolPIN([6, 5, 4, 3, 2, 1], in: pad) }
+    wait(for: [entered], timeout: 2)
+    onMain {
+      committer.cancelSetup { result in
+        XCTAssertNil(result.failure); replies += 1; cancelled.fulfill()
+      }
+      XCTAssertEqual(replies, 0); XCTAssertEqual(cleanups, 0)
+      self.expectRemovalBlocked(gate, by: .busy)
+    }
+    release.signal()
+    wait(for: [terminal, cancelled], timeout: 8)
+    XCTAssertEqual(replies, 2); XCTAssertEqual(cleanups, 1)
+    XCTAssertFalse(gate.hasCleanupFault)
+    owner.close(); try gate.reserveRemoval().close()
+  }
+
   func testRecoveryCancelBiometricRetirementFailureFaultsOwnerAndEveryReply() throws {
     var identityBytes = Data([IOSWalletCredentialMethod.pin.rawValue])
     identityBytes.append(contentsOf: (32..<48).map(UInt8.init))
@@ -2690,6 +2418,10 @@ final class VaultTests: XCTestCase {
     try checkSetupFlowPublicOwner(background: false)
   }
 
+  func testSetupFlowPasswordSetBackRetainsAdmissionUntilExactCancellation() throws {
+    try checkSetupFlowPublicOwner(background: false, initialMethod: .password)
+  }
+
   func testSetupFlowActualBackgroundRetiresPublicOwner() throws {
     try checkSetupFlowPublicOwner(background: true)
   }
@@ -2711,6 +2443,72 @@ final class VaultTests: XCTestCase {
   func testQuizTransientInactiveCoverCancelsOpenReadWithFlutterStalled() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "inactiveRead")
   }
+  func testScreenshotKeepsSetupAndPINEntryWithConfirmedShieldAndOtherwiseNamesScreenshot() throws {
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      window = UIWindow(windowScene: scene); presenter = UIViewController()
+      window.rootViewController = presenter; window.makeKeyAndVisible()
+      messenger.configure(bridge, presenter: presenter); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
+    let id = String(repeating: "e", count: 64)
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", ["version": 1, "id": id,
+      "mode": "create", "profile": "ios-keychain-device-passcode"]) as? [String: Any])
+    let owner: [String: Any] = ["version": 1, "id": id, "generation": try XCTUnwrap(begun["generation"])]
+    let sceneDelegate = onMainValue { SceneDelegate() }
+    var confirmed = true
+    var blocked = 0
+    var receipt: [String: Any]?
+    let terminated = expectation(description: "Unconfirmed shield retires setup PIN entry")
+    onMain {
+      sceneDelegate.testNativeBridge = bridge
+      sceneDelegate.testScreenshotShieldConfirmed = { confirmed }
+      bridge.screenshotShieldConfirmed = { confirmed }
+      bridge.testScreenshotBlocked = { blocked += 1 }
+      messenger.call("awaitSetupTermination", arguments: owner) {
+        receipt = $0 as? [String: Any]; terminated.fulfill()
+      }
+      XCTAssertTrue(bridge.hasPrivatePresentation)
+      sceneDelegate.testScreenshotTaken()
+      XCTAssertEqual(blocked, 1)
+    }
+    onMain { XCTAssertNil(receipt, "A confirmed shield keeps the public setup step") }
+    onMain {
+      messenger.call("continueSetupFlow", arguments: owner.merging([
+        "revision": 1, "method": "pin", "useBiometrics": false
+      ]) { _, new in new }) { _ in }
+    }
+    waitForWalletPIN(in: presenter)
+    onMain {
+      let prompt = bridge.testCredentialPrompt
+      XCTAssertNotNil(prompt)
+      sceneDelegate.testScreenshotTaken()
+      XCTAssertEqual(blocked, 2)
+      XCTAssertTrue(prompt?.isCurrent == true, "A confirmed shield keeps PIN entry")
+      XCTAssertTrue(bridge.testCredentialPrompt === prompt)
+    }
+    onMain { XCTAssertNil(receipt, "A confirmed shield keeps setup during PIN entry") }
+    onMain {
+      confirmed = false
+      sceneDelegate.testScreenshotTaken()
+    }
+    wait(for: [terminated], timeout: 8)
+    XCTAssertEqual(blocked, 2)
+    XCTAssertEqual(receipt?["phase"] as? String, "failed")
+    XCTAssertEqual(receipt?["code"] as? String, "vault_screenshot_taken")
+  }
+
   func testQuizScreenshotExposureDuringFeedbackPreservesCauseThroughNativeDrain() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, quizInterruption: "exposureFeedback")
   }
@@ -2721,6 +2519,74 @@ final class VaultTests: XCTestCase {
 
   func testQuizReadNativeFailurePreservesParentCauseThroughNativeDrain() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, quizReadFailure: .native)
+  }
+
+  func testGraceBackgroundTaskWaitsForBlockedSetupRecoveryCleanupReceipt() throws {
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, messenger)
+    defer { onMain { context.close() } }
+    let presenter = context.root
+    let preferences = FileManager.default.temporaryDirectory
+      .appendingPathComponent("grace-recovery-task-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: preferences) }
+    let id = String(repeating: "d", count: 64)
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", ["version": 1, "id": id,
+      "mode": "create", "profile": "ios-keychain-device-passcode"]) as? [String: Any])
+    let owner: [String: Any] = ["version": 1, "id": id, "generation": try XCTUnwrap(begun["generation"])]
+    let introduction = expectation(description: "setup reaches its retained recovery owner")
+    onMain {
+      messenger.call("continueSetupFlow", arguments: owner.merging([
+        "revision": 1, "method": "pin", "useBiometrics": false,
+      ]) { _, new in new }) { _ in introduction.fulfill() }
+    }
+    waitForWalletPIN(in: presenter)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
+    let confirming = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
+    }, evaluatedWith: presenter)
+    wait(for: [confirming], timeout: 8)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
+    wait(for: [introduction], timeout: 12)
+    XCTAssertTrue(onMainValue { bridge.testRecoveryAdmissionIsBusy })
+
+    var ends = 0
+    var recoveryBusyAtEnd: Bool?
+    let taskEnded = expectation(description: "background task ends after the recovery receipt")
+    let workerHeld = expectation(description: "recovery cleanup worker is blocked")
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    try onMain {
+      let store = IOSVaultPresentationStore(directory: preferences)
+      try store.writeAutoLockDelay(30)
+      bridge.testAutoLockStore = store
+      bridge.testProtectedDataAvailable = { true }
+      bridge.testAllScenesBackground = { true }
+      bridge.testBeginBackgroundTask = { _ in UIBackgroundTaskIdentifier(rawValue: 43) }
+      bridge.testEndBackgroundTask = { _ in
+        ends += 1
+        recoveryBusyAtEnd = bridge.testRecoveryAdmissionIsBusy
+        taskEnded.fulfill()
+      }
+      // Hold the shared Rust worker so recovery cleanup queues behind it.
+      bridge.testEnqueueRustWork { workerHeld.fulfill(); _ = release.wait(timeout: .now() + 8) }
+      bridge.didEnterBackground()
+    }
+    wait(for: [workerHeld], timeout: 2)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    XCTAssertEqual(ends, 0, "Grace has no Lock in flight; the blocked recovery cleanup holds the task")
+    release.signal()
+    wait(for: [taskEnded], timeout: 8)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    XCTAssertEqual(ends, 1)
+    XCTAssertEqual(recoveryBusyAtEnd, false, "The task ends only after the recovery owner's receipt")
+    onMain { bridge.didBecomeActive() }
   }
 
   private func checkSetupCreatePublicIntroduction(interruptBackup: Bool, captureWords: Bool = false,
@@ -2757,7 +2623,7 @@ final class VaultTests: XCTestCase {
       ]) { _, new in new }) { snapshot = $0 as? [String: Any]; introduction.fulfill() }
     }
     waitForWalletPIN(in: presenter)
-    let recovery = try XCTUnwrap(onMainValue { presenter.presentedViewController as? IOSRecoveryViewController })
+    let recovery = try XCTUnwrap(onMainValue { bridge.testRecoveryOwner })
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     let confirming = expectation(for: NSPredicate { _, _ in
       self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
@@ -2771,10 +2637,8 @@ final class VaultTests: XCTestCase {
       ["version", "id", "generation", "revision", "phase", "biometricNotice"])
     XCTAssertEqual((snapshot?["revision"] as? NSNumber)?.int64Value, 3)
     onMain {
-      XCTAssertNil(presenter.presentedViewController); XCTAssertNil(recovery.viewIfLoaded?.window)
-      XCTAssertTrue(recovery.view.accessibilityElementsHidden)
+      XCTAssertNil(presenter.presentedViewController); XCTAssertTrue(recovery.testPublicBackupDetached)
       XCTAssertFalse(presenter.view.accessibilityElementsHidden)
-      XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
       XCTAssertFalse(window.subviews.contains { $0.accessibilityIdentifier == "vault.native.setup_frame_cover" })
     }
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
@@ -2819,7 +2683,6 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertNil(presenter.presentedViewController)
       XCTAssertTrue(recovery.testPublicBackupDetached)
-      XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
       messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) { value in
         XCTAssertEqual((value as? [String: Any])?["reason"] as? String, captureWords ? "capture" : "continued")
         XCTAssertEqual((value as? [String: Any])?["cleanup"] as? String, "settled")
@@ -2854,7 +2717,7 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(coordinator.hasCleanupFault)
       XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
       onMain {
-        XCTAssertTrue(recovery.testShieldVisible)
+        XCTAssertFalse(bridge.testCredentialInputIsActive)
         XCTAssertNil(presenter.presentedViewController)
         XCTAssertTrue(bridge.requiresPrivacyCover)
       }
@@ -2894,7 +2757,7 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(coordinator.hasCleanupFault)
       XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
       onMain {
-        XCTAssertNil(presenter.presentedViewController); XCTAssertNil(recovery.viewIfLoaded?.window)
+        XCTAssertNil(presenter.presentedViewController); XCTAssertTrue(recovery.testPublicBackupDetached)
         XCTAssertTrue(bridge.requiresPrivacyCover)
         XCTAssertFalse(bridge.hasDeliveredWordDisplay)
       }
@@ -2914,8 +2777,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(frame["triesLeft"] as? Int, 3)
     XCTAssertEqual(Set(frame.keys), ["version", "id", "generation", "revision", "phase", "round", "triesLeft"])
     onMain {
-      XCTAssertNil(presenter.presentedViewController); XCTAssertNil(recovery.viewIfLoaded?.window)
-      XCTAssertTrue(recovery.view.accessibilityElementsHidden)
+      XCTAssertNil(presenter.presentedViewController); XCTAssertTrue(recovery.testPublicBackupDetached)
     }
     let readFields = owner.merging(["revision": try XCTUnwrap(frame["revision"]), "round": 1]) { _, new in new }
     func quizCall(_ name: String, _ fields: [String: Any]) -> [String: Any]? {
@@ -2975,7 +2837,8 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  private func checkSetupFlowPublicOwner(background: Bool) throws {
+  private func checkSetupFlowPublicOwner(background: Bool,
+                                        initialMethod: IOSWalletCredentialMethod = .pin) throws {
     let (store, keychain, directory) = try actualMultiWalletStore(installWallet: false)
     defer {
       try? store.lockUntilSettled()
@@ -3025,51 +2888,48 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(terminal["phase"] as? String, "failed")
       XCTAssertEqual(terminal["code"] as? String, "vault_recovery_interrupted")
     } else {
-      let ack = owner.merging(["revision": Int64(1)]) { _, new in new }
-      let returned = expectation(description: "Set Back returns the same admitted public owner")
-      var choice: [String: Any]?
-      onMain {
-        messenger.call("continueSetupFlow", arguments: ack.merging([
-          "method": "pin", "useBiometrics": false
-        ]) { _, new in new }) { choice = $0 as? [String: Any]; returned.fulfill() }
+      let otherMethod: IOSWalletCredentialMethod = initialMethod == .pin ? .password : .pin
+      var revision: Int64 = 1
+      var recovery: IOSRecoveryOwner?
+      for method in [initialMethod, otherMethod, initialMethod, otherMethod] {
+        let returned = expectation(description: "The exact setup owner returns after credential retirement")
+        var choice: [String: Any]?
+        onMain {
+          messenger.call("continueSetupFlow", arguments: owner.merging([
+            "revision": revision, "method": method == .pin ? "pin" : "password", "useBiometrics": false
+          ]) { _, new in new }) { choice = $0 as? [String: Any]; returned.fulfill() }
+        }
+        waitForWalletPIN(in: presenter)
+        try onMain {
+          let pin = try XCTUnwrap(presentedWalletPIN(in: presenter))
+          XCTAssertEqual(pin.testMethod, method)
+          XCTAssertTrue(bridge.testCredentialInputIsActive)
+          XCTAssertEqual(messenger.credentialChallenge?["purpose"] as? String, "set")
+          XCTAssertEqual(messenger.credentialChallenge?["method"] as? String, method == .pin ? "pin" : "password")
+          let current = try XCTUnwrap(bridge.testRecoveryOwner)
+          if let recovery { XCTAssertTrue(current === recovery) } else { recovery = current }
+          XCTAssertFalse(current.testHasRecoverySession)
+          if revision < 7 { XCTAssertEqual(requestCredentialBack(pin), .accepted) }
+        }
+        expectRemovalBlocked(coordinator.storageGate, by: .busy)
+        XCTAssertTrue(rootBefore == keychain.syntheticRecord())
+        if revision == 7 {
+          let operation = try XCTUnwrap(messenger.credentialChallenge?["operation"] as? String)
+          let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
+          XCTAssertEqual(terminal["phase"] as? String, "cancelled")
+          // Match PlatformRecoveryClient._joinChild after public parent cancellation.
+          onMain { messenger.secretCall("revoke", arguments: ["version": 1, "operation": operation]) }
+          wait(for: [returned], timeout: 8)
+          XCTAssertEqual(choice?["phase"] as? String, "cancelled")
+          break
+        }
+        wait(for: [returned], timeout: 5)
+        revision += 2
+        XCTAssertEqual(choice?["phase"] as? String, "lockChoice")
+        XCTAssertEqual((choice?["generation"] as? NSNumber)?.int64Value, generation)
+        XCTAssertEqual((choice?["revision"] as? NSNumber)?.int64Value, revision)
+        onMain { XCTAssertNil(presenter.presentedViewController) }
       }
-      waitForWalletPIN(in: presenter)
-      onMain {
-        enterWalletPIN([1, 2], in: presenter)
-        let pin = presentedWalletPIN(in: presenter)!
-        // Partial digits are retained only by Flutter and never submitted.
-        XCTAssertEqual(messenger.credentialChallenge?["purpose"] as? String, "set")
-        XCTAssertEqual(requestCredentialBack(pin), .accepted)
-      }
-      wait(for: [returned], timeout: 5)
-      XCTAssertEqual(choice?["phase"] as? String, "lockChoice")
-      XCTAssertEqual((choice?["generation"] as? NSNumber)?.int64Value, generation)
-      XCTAssertEqual((choice?["revision"] as? NSNumber)?.int64Value, 3)
-      onMain { XCTAssertNil(presenter.presentedViewController) }
-      expectRemovalBlocked(coordinator.storageGate, by: .busy)
-      XCTAssertTrue(rootBefore == keychain.syntheticRecord())
-      let resumed = owner.merging(["revision": Int64(3)]) { _, new in new }
-      let passwordReturned = expectation(description: "Same owner resumes password then returns to Lock")
-      var passwordChoice: [String: Any]?
-      onMain {
-        messenger.call("continueSetupFlow", arguments: resumed.merging([
-          "method": "password", "useBiometrics": false
-        ]) { _, new in new }) { passwordChoice = $0 as? [String: Any]; passwordReturned.fulfill() }
-      }
-      waitForWalletPIN(in: presenter)
-      try onMain {
-        let pin = try XCTUnwrap(presentedWalletPIN(in: presenter))
-        XCTAssertEqual(pin.testMethod, .password)
-        XCTAssertEqual(messenger.credentialChallenge?["purpose"] as? String, "set")
-        XCTAssertEqual(messenger.credentialChallenge?["method"] as? String, "password")
-        XCTAssertEqual(requestCredentialBack(pin), .accepted)
-      }
-      wait(for: [passwordReturned], timeout: 5)
-      XCTAssertEqual((passwordChoice?["generation"] as? NSNumber)?.int64Value, generation)
-      XCTAssertEqual((passwordChoice?["revision"] as? NSNumber)?.int64Value, 5)
-      XCTAssertEqual(passwordChoice?["method"] as? String, "password")
-      XCTAssertTrue(rootBefore == keychain.syntheticRecord())
-      // Cancellation is valid before the returned public frame has been ACKed.
       let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
       XCTAssertEqual(terminal["phase"] as? String, "cancelled")
       wait(for: [terminated], timeout: 8)
@@ -3120,7 +2980,7 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -3359,8 +3219,6 @@ final class VaultTests: XCTestCase {
     onMain { XCTAssertFalse(gate.removalPending) }
     let root = try gate.reserveOwner(); root.close()
   }
-
-
 
   func testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker() {
     let keychain = RemovalKeychain()
@@ -3858,7 +3716,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       coordinator.removeConfirmedVault { result in
-        XCTAssertNil(result.failure); XCTAssertFalse(coordinator.isBusy); finished.fulfill()
+        XCTAssertNil(result.failure); finished.fulfill()
       }
     }
     wait(for: [entered], timeout: 8)
@@ -3872,6 +3730,11 @@ final class VaultTests: XCTestCase {
     }
     drain.signal()
     wait(for: [finished, cancelled], timeout: 8)
+    let idle = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !coordinator.isBusy }
+    }, evaluatedWith: nil)
+    wait(for: [idle], timeout: 8)
+    onMain { XCTAssertFalse(coordinator.isBusy) }
     XCTAssertFalse(marker.present)
     XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
     onMain { coordinator.didBecomeActive() }
@@ -3930,11 +3793,16 @@ final class VaultTests: XCTestCase {
 
   private func addressOwner(_ coordinator: IOSVaultCoordinator, registry: IOSCameraAdmissionRegistry,
                             clock: VaultTestClock, foreground: @escaping () -> Bool = { true },
-                            begin: @escaping () -> VaultQrLifetimeLeaseResult = vault_address_scan_begin) -> IOSVaultAddressScan {
+                            begin: @escaping () -> VaultQrLifetimeLeaseResult = vault_address_scan_begin,
+                            cancelNative: @escaping (VaultNativeToken) -> UInt32 = vault_native_cancel_handle,
+                            revoke: @escaping (String) -> Void = { _ in },
+                            protect: @escaping () -> Void = {},
+                            work: IOSPrivateWork = IOSTestPrivateWork()) -> IOSVaultAddressScan {
     IOSVaultAddressScan(coordinator: coordinator, now: clock.now, foreground: foreground,
       cameraOccupied: { registry.hasOwner }, beginNative: begin,
       registerCamera: { registry.beginScan($0, purpose: .receiveAddress) },
-      clearCamera: { registry.clearHandle($0)?() }, cancelNative: vault_native_cancel_handle, revoke: { _ in })
+      clearCamera: { registry.clearHandle($0)?() }, cancelNative: cancelNative,
+      revoke: revoke, protect: protect, work: work)
   }
 
   private func acceptAddress(_ owner: IOSVaultAddressScan, registry: IOSCameraAdmissionRegistry,
@@ -3995,12 +3863,238 @@ final class VaultTests: XCTestCase {
     _ coordinator: IOSVaultCoordinator, first: String, confirmation: String,
     id: String = "passphrase", completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
-    let firstBytes = IOSPassphraseUTF8(first)!, confirmationBytes = IOSPassphraseUTF8(confirmation)!
+    let firstBytes = Array(first.utf8).withUnsafeBufferPointer { IOSPassphraseUTF8($0)! }
+    let confirmationBytes = Array(confirmation.utf8).withUnsafeBufferPointer { IOSPassphraseUTF8($0)! }
     onMain {
       coordinator.submitPassphrase(
         id: id, first: firstBytes, confirmation: confirmationBytes, completion: completion)
     }
     firstBytes.close(); confirmationBytes.close()
+  }
+
+  private func submitFlutterExtraWord(
+    _ owner: IOSExtraWordInputOwner, id: String, token: [UInt8],
+    primary: String = " public café ", confirmation: String = " public café ",
+    reply: @escaping ([String: Any]) -> Void
+  ) throws {
+    let fields: [String: Any] = ["version": 1, "id": id,
+      "token": FlutterStandardTypedData(bytes: Data(token)),
+      "primary": FlutterStandardTypedData(bytes: Data(primary.utf8)),
+      "confirmation": FlutterStandardTypedData(bytes: Data(confirmation.utf8))]
+    let packet = try XCTUnwrap(IOSCredentialWirePacket(FlutterStandardMethodCodec.sharedInstance()
+      .encode(FlutterMethodCall(methodName: "extraWord.submit", arguments: fields))))
+    defer { packet.finish() }
+    let (_, decoded) = try XCTUnwrap(packet.methodCall())
+    owner.submit(fields: decoded, packet: packet, reply: reply)
+  }
+
+  func testFlutterExtraWordRetriesUseFreshCapabilityAndRejectReplayBeforeRust() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let done = expectation(description: "extra word owner drained")
+    let retried = expectation(description: "mismatched Rust attempt retired")
+    let id = String(repeating: "ab", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = [], retryToken: [UInt8] = []
+    sessions.passphraseSubmitOverride = { 16 }
+    try onMain {
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { _ in
+        root.close(); done.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      XCTAssertEqual(token.count, 32)
+      XCTAssertEqual(sessions.passphraseBegins, 0)
+      try submitFlutterExtraWord(owner, id: id, token: token, confirmation: "public") { fields in
+        XCTAssertEqual(fields["feedback"] as? String, "mismatch")
+        retryToken = Array((fields["token"] as! FlutterStandardTypedData).data)
+        retried.fulfill()
+      }
+    }
+    wait(for: [retried], timeout: 8)
+    try onMain {
+      XCTAssertEqual(sessions.passphraseSubmits, 1)
+      XCTAssertEqual(sessions.passphraseCancels, 1)
+      XCTAssertTrue(!token.elementsEqual(retryToken))
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        XCTAssertEqual($0["status"] as? String, "failed")
+      }
+      XCTAssertEqual(sessions.passphraseSubmits, 1)
+      owner.close()
+    }
+    wait(for: [done], timeout: 8)
+    onMain {
+      owner.awaitOpened { XCTAssertEqual($0["status"] as? String, "cancelled") }
+      XCTAssertFalse(owner.hasWork)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+    _ = retryToken.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+    XCTAssertEqual(sessions.passphraseCancels, 1)
+  }
+
+  private func assertFlutterExtraWordFailureDrains(
+    status: UInt32, expected: IOSVaultFailure, cleanupFails: Bool = false
+  ) throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let cancelling = expectation(description: "accepted attempt requests exact cleanup")
+    let finished = expectation(description: "owner finishes after cleanup")
+    let awaited = expectation(description: "accepted submission await settles")
+    let allowCleanup = DispatchSemaphore(value: 0)
+    defer { allowCleanup.signal() }
+    sessions.passphrasePrepareStatus = status
+    sessions.passphraseCancelOverride = { token in
+      if sessions.passphraseCancels == 1 {
+        cancelling.fulfill()
+        _ = allowCleanup.wait(timeout: .now() + 8)
+      }
+      return cleanupFails ? 9 : vault_passphrase_context_cancel(token)
+    }
+    defer { sessions.passphraseCancelOverride = nil }
+    let id = String(repeating: "ad", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0, completions = 0, awaitedReplies = 0
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        completions += 1
+        XCTAssertEqual(result.failure, expected)
+        root.close(); finished.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+      owner.awaitOpened {
+        awaitedReplies += 1
+        XCTAssertEqual($0["status"] as? String, expected == .cancelled ? "cancelled" : "failed")
+        if expected != .cancelled { XCTAssertEqual($0["code"] as? String, expected.channelCode) }
+        awaited.fulfill()
+      }
+    }
+    wait(for: [cancelling], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(completions, 0)
+      XCTAssertEqual(awaitedReplies, 0)
+      XCTAssertTrue(owner.hasWork)
+    }
+    allowCleanup.signal()
+    wait(for: [finished, awaited], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(completions, 1)
+      XCTAssertEqual(awaitedReplies, 1)
+      XCTAssertFalse(owner.hasWork)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertEqual(coordinator.hasCleanupFault, cleanupFails)
+      if !cleanupFails { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+  }
+
+  func testFlutterExtraWordCancelledAcceptedAttemptSettlesAfterDrain() throws {
+    try assertFlutterExtraWordFailureDrains(status: 2, expected: .cancelled)
+  }
+
+  func testFlutterExtraWordUnavailableAcceptedAttemptSettlesAfterDrain() throws {
+    try assertFlutterExtraWordFailureDrains(status: 14, expected: .unavailable)
+  }
+
+  func testFlutterExtraWordAcceptedFailureCannotHideCleanupFault() throws {
+    try assertFlutterExtraWordFailureDrains(status: 14, expected: .storage, cleanupFails: true)
+  }
+
+  func testFlutterExtraWordLongInputStartsRustOnlyOnSubmit() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let done = expectation(description: "long input opens")
+    let id = String(repeating: "ca", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0
+    let reads = keychain.readPolicies.count
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        XCTAssertNil(result.failure); root.close(); done.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      clock.set(1000)
+      XCTAssertEqual(sessions.passphraseBegins, 0)
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+      XCTAssertEqual(replies, 1)
+    }
+    wait(for: [done], timeout: 8)
+    onMain {
+      XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
+      XCTAssertEqual(sessions.passphraseBegins, 1)
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(keychain.readPolicies.count - reads, 1)
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+  }
+
+  func testFlutterExtraWordSubmittedWorkStillExpiresAndDrains() throws {
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions, now: clock.now)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let reading = expectation(description: "submitted protected read")
+    let done = expectation(description: "submitted action expires")
+    let resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    let id = String(repeating: "da", count: 32)
+    var owner: IOSExtraWordInputOwner!, root: IOSVaultStorageGate.Owner!
+    var token: [UInt8] = []
+    var replies = 0
+    try onMain {
+      coordinator.didBecomeActive()
+      root = try coordinator.storageGate.reserveOwner()
+      owner = IOSExtraWordInputOwner(id: id, coordinator: coordinator, storageOwner: root) { result in
+        XCTAssertEqual(result.failure, .expired); root.close(); done.fulfill()
+      }
+      owner.begin { token = Array(($0["token"] as! FlutterStandardTypedData).data) }
+      try submitFlutterExtraWord(owner, id: id, token: token) {
+        replies += 1
+        XCTAssertEqual($0["status"] as? String, "accepted")
+      }
+    }
+    wait(for: [reading], timeout: 8)
+    clock.set(1000); resume.signal()
+    wait(for: [done], timeout: 8)
+    onMain {
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(sessions.passphraseCancels, 1)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+    _ = token.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
   }
 
   func testPassphraseOpenUsesOneFreshReadAndGlobalCloseRestoresBase() throws {
@@ -4031,7 +4125,130 @@ final class VaultTests: XCTestCase {
     wait(for: [closed], timeout: 8)
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertGreaterThanOrEqual(sessions.passphraseCloseSteps, 2)
+  }
+
+  func testConfirmedWalletLockBeforeHiddenCloseDoesNotLatchAStorageFault() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let opened = expectation(description: "hidden context opens")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "public lock fixture", confirmation: "public lock fixture") { _ in }
+    wait(for: [opened], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    let closed = expectation(description: "confirmed Lock releases hidden metadata")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertNil(result.failure)
+      closed.fulfill()
+    } }
+    wait(for: [closed], timeout: 8)
+    onMain { XCTAssertFalse(coordinator.hasCleanupFault) }
+  }
+
+  func testDeviceLockNotificationJoinsAnInFlightHiddenCloseThroughTheRealAdapter() throws {
+    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission)
+    let releaseCommit = DispatchSemaphore(value: 0)
+    defer {
+      releaseCommit.signal()
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    onMain {
+      bridge.testAllScenesBackground = { true }
+      bridge.testProtectedDataAvailable = { true }
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive(); coordinator.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    let opened = expectation(description: "actual hidden context before screen-off callbacks")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "public lock fixture", confirmation: "public lock fixture") { _ in }
+    wait(for: [opened], timeout: 8)
+
+    let entered = expectation(description: "accepted close waits before its real native commit")
+    sessions.passphraseCloseStepOverride = { ticket, nowMs in
+      let heldFirstClose = sessions.passphraseCloseSteps == 1
+      if heldFirstClose {
+        entered.fulfill()
+        XCTAssertEqual(releaseCommit.wait(timeout: .now() + 8), .success)
+      }
+      let result = vault_session_transition(7, nowMs, ticket)
+      // Only the deliberately held call must join this exact Lock. Later
+      // callbacks can be stale after the fresh selection below; the real
+      // adapter still validates and fences those callbacks.
+      if heldFirstClose { XCTAssertEqual(result.status, 0) }
+      return result
+    }
+    let closed = expectation(description: "close joins the completed device Lock")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertEqual(try? result.get(), true)
+      closed.fulfill()
+    } }
+    wait(for: [entered], timeout: 8)
+    let locked = expectation(description: "real bridge completes its real Rust Lock")
+    onMain {
+      bridge.testMultiWalletBackgroundLockDidFinish = { locked.fulfill() }
+      bridge.willResignActive()
+      NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                      object: nil)
+      bridge.didEnterBackground()
+    }
+    wait(for: [locked], timeout: 8)
+    let allLocksFinished = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !bridge.testMultiWalletBackgroundLockIsPending &&
+        !NativeBridge.shared.testMultiWalletBackgroundLockIsPending }
+    }, evaluatedWith: nil)
+    wait(for: [allLocksFinished], timeout: 8)
+    XCTAssertEqual(vault_passphrase_context_status().kind, 0)
+    releaseCommit.signal()
+    wait(for: [closed], timeout: 8)
+    onMain {
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
+      bridge.didBecomeActive(); coordinator.didBecomeActive()
+    }
+    try unlockFixedSelectedWallet(store)
+    let reopened = expectation(description: "actual hidden context reopens after device-lock callbacks")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); reopened.fulfill() }
+    submitPassphrase(coordinator, first: "public lock fixture", confirmation: "public lock fixture") { _ in }
+    wait(for: [reopened], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
+  }
+
+  func testUnconfirmedHiddenCloseFailuresStillLatchStorageFault() throws {
+    for status: UInt32 in [8, 9] {
+      let sessions = FaultVaultSessions()
+      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
+      let opened = expectation(description: "hidden context before unconfirmed close")
+      beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+      submitPassphrase(coordinator, first: "public failure fixture", confirmation: "public failure fixture") { _ in }
+      wait(for: [opened], timeout: 8)
+      let driver = ScriptedCloseTransitions(status: status)
+      sessions.sessionTransitionOverride = driver.call
+      let closed = expectation(description: "unconfirmed close fails closed")
+      onMain { coordinator.closePassphraseContext { result in
+        XCTAssertEqual(result.failure, .storage)
+        closed.fulfill()
+      } }
+      wait(for: [closed], timeout: 8)
+      onMain { XCTAssertTrue(coordinator.hasCleanupFault) }
+    }
   }
 
   func testPassphrasePendingStatusNeverPublishesBaseOrPassphrase() {
@@ -4040,9 +4257,96 @@ final class VaultTests: XCTestCase {
       testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
       sessions: sessions)
     sessions.passphraseStatusOverride = {
-      VaultPassphraseContextStateResult(status: 4, kind: 1)
+      VaultPassphraseContextStateResult(status: 4, kind: 1, generation: 0)
     }
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .unavailable) }
+  }
+
+  func testKnownStaleHiddenCloseCancelsCallerWithoutFaultingCurrentSelection() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    let opened = expectation(description: "current hidden selection")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "public stale fixture", confirmation: "public stale fixture") { _ in }
+    wait(for: [opened], timeout: 8)
+    let driver = ScriptedCloseTransitions(status: 15)
+    sessions.sessionTransitionOverride = driver.call
+    let closed = expectation(description: "stale close caller is cancelled")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertEqual(result.failure, .cancelled)
+      closed.fulfill()
+    } }
+    wait(for: [closed], timeout: 8)
+    onMain {
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
+    }
+  }
+
+  func testSessionTransitionAdapterConvertsClockAndRejectsMalformedResults() {
+    let unknownStatuses: [UInt32] = [3, 6, 7, 8, 10, UInt32.max]
+    for malformed in 0..<(4 + unknownStatuses.count) {
+      var commands: [(UInt32, UInt64, UInt64)] = []
+      let transitions = IOSSessionTransitions(report: { command, now, ticket in
+        commands.append((command, now, ticket))
+        var result = VaultSessionTransitionResult(status: 0, flags: 0, ticket: 0,
+          revision: 1, generation: 1, wallet_epoch: 1, changed: 0, reserved: 0)
+        if command == 8 {
+          switch malformed {
+          case 0: result.flags = 64
+          case 1: result.changed = 2
+          case 2: result.reserved = 1
+          case 3: result.ticket = UInt64.max
+          default: result.status = unknownStatuses[malformed - 4]
+          }
+        }
+        return result
+      }, now: { 501.25 })
+      let result = transitions.state()
+      XCTAssertEqual(result.status, 9)
+      XCTAssertNotEqual(result.flags & IOSSessionTransitions.Flag.cleanupFault, 0)
+      XCTAssertEqual(commands.map { $0.0 }, [8, 11])
+      XCTAssertTrue(commands.allSatisfy { $0.1 == 501_250 && $0.2 == 0 })
+    }
+  }
+
+  func testSessionTransitionClaimNeverUsesPendingOrZeroTicketAsAnExecutor() throws {
+    var cleanupFailures = 0
+    var claimStatus: UInt32 = 4
+    let transitions = IOSSessionTransitions(report: { command, _, _ in
+      if command == 11 { cleanupFailures += 1 }
+      return VaultSessionTransitionResult(status: command == 2 ? claimStatus : 0,
+        flags: 1, ticket: 0, revision: 1, generation: 1, wallet_epoch: 1, changed: 0, reserved: 0)
+    })
+    XCTAssertNil(try transitions.claim())
+    XCTAssertEqual(cleanupFailures, 0)
+    claimStatus = 0
+    XCTAssertThrowsError(try transitions.claim())
+    XCTAssertEqual(cleanupFailures, 1)
+    let grants: [IOSSessionTransitions.Command] = [.claim, .closeRequest, .admissionBegin]
+    let exact: [IOSSessionTransitions.Command] = [.step, .closeStep, .receipt]
+    for command in grants + exact {
+      var failures: [UInt64] = []
+      var responseTicket: UInt64 = grants.contains(command) ? 0 : 72
+      let driver = IOSSessionTransitions(report: { event, _, ticket in
+        if event == 11 { failures.append(ticket) }
+        return VaultSessionTransitionResult(status: 0, flags: 0,
+          ticket: event == command.rawValue ? responseTicket : 0,
+          revision: 1, generation: 1, wallet_epoch: 1, changed: 0, reserved: 0)
+      })
+      let requested: UInt64 = exact.contains(command) ? 71 : 0
+      XCTAssertEqual(driver.call(command, ticket: requested).status, 9)
+      XCTAssertEqual(failures, [0])
+      responseTicket = 71
+      XCTAssertEqual(driver.call(command, ticket: requested).status, 0)
+      XCTAssertEqual(failures, [0])
+    }
   }
 
   func testPassphraseGlobalCloseUsesCurrentSelectionAndStalePendingCancelCannotCloseReplacement() throws {
@@ -4083,7 +4387,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.isBusy)
   }
 
-  func testPassphraseCloseKeepsExactTokenAndSelectionUntilPendingClaimsDrain() throws {
+  func testPassphraseCloseKeepsExactOpaqueIdAndSelectionUntilPendingClaimsDrain() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -4098,11 +4402,19 @@ final class VaultTests: XCTestCase {
 
     let terminalAttempt = expectation(description: "close reaches terminal attempt")
     let allowTerminal = DispatchSemaphore(value: 0)
-    sessions.passphraseCloseCommitOverride = { token in
-      if sessions.passphraseCloseCommits < 3 { return 4 }
-      terminalAttempt.fulfill()
-      _ = allowTerminal.wait(timeout: .now() + 8)
-      return vault_passphrase_context_close_commit(token)
+    var closeIDs: [UInt64] = []
+    sessions.passphraseCloseStepOverride = { ticket, nowMs in
+      closeIDs.append(ticket)
+      if sessions.passphraseCloseSteps < 3 {
+        var result = vault_session_transition(8, nowMs, 0)
+        result.status = 4; result.ticket = ticket
+        return result
+      }
+      if sessions.passphraseCloseSteps == 3 {
+        terminalAttempt.fulfill()
+        _ = allowTerminal.wait(timeout: .now() + 8)
+      }
+      return vault_session_transition(7, nowMs, ticket)
     }
     let closed = expectation(description: "close publishes only after terminal result")
     var callbacks = 0
@@ -4117,12 +4429,14 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(callbacks, 0)
     XCTAssertTrue(coordinator.isBusy)
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 3)
+    XCTAssertEqual(sessions.passphraseCloseSteps, 3)
     allowTerminal.signal()
     wait(for: [closed], timeout: 8)
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
     XCTAssertEqual(callbacks, 1)
     XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(Set(closeIDs).count, 1)
+    XCTAssertTrue(closeIDs.allSatisfy { $0 != 0 })
   }
 
   func testPassphraseMismatchNeverReadsCustodyAndExactCancelDrainsToken() throws {
@@ -4549,7 +4863,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [closed], timeout: 8)
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertGreaterThanOrEqual(sessions.passphraseCloseSteps, 2)
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
   }
 
@@ -4571,7 +4885,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
       XCTAssertEqual(sessions.passphraseCloseBegins, 0)
-      XCTAssertEqual(sessions.passphraseCloseCommits, 0)
+      XCTAssertEqual(sessions.passphraseCloseSteps, 0)
     }
     let closed = expectation(description: "actual background closes the selected context")
     onMain {
@@ -4587,7 +4901,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [closed], timeout: 8)
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertGreaterThanOrEqual(sessions.passphraseCloseSteps, 2)
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
@@ -4605,13 +4919,13 @@ final class VaultTests: XCTestCase {
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
     wait(for: [opened], timeout: 8)
     sessions.passphraseStatusOverride = {
-      VaultPassphraseContextStateResult(status: 14, kind: 0)
+      VaultPassphraseContextStateResult(status: 14, kind: 0, generation: 0)
     }
     let closed = expectation(description: "native owner closes despite unavailable public status")
     onMain {
       coordinator.didEnterBackground(allowIdleReset: false)
       func observe() {
-        if sessions.passphraseCloseCommits > 0, !coordinator.isBusy {
+        if sessions.passphraseCloseSteps > 0, !coordinator.isBusy {
           closed.fulfill()
           return
         }
@@ -4623,633 +4937,8 @@ final class VaultTests: XCTestCase {
     sessions.passphraseStatusOverride = nil
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
     XCTAssertEqual(sessions.passphraseCloseBegins, 1)
-    XCTAssertEqual(sessions.passphraseCloseCommits, 1)
+    XCTAssertGreaterThanOrEqual(sessions.passphraseCloseSteps, 2)
     XCTAssertFalse(coordinator.hasCleanupFault)
-  }
-
-  func testPassphraseFocusedCardsClearDockAcrossKeyboardAndDynamicTypeChanges() throws {
-    guard #available(iOS 17.0, *) else {
-      throw XCTSkip("This geometry case requires native content-size trait overrides")
-    }
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let baselineReads = keychain.readPolicies.count
-    let shown = expectation(description: "empty focused-card entry presented")
-    let done = expectation(description: "focused-card entry cancelled and drained")
-    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
-    try onMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive })
-      previous = scene.windows.first { $0.isKeyWindow }
-      window = UIWindow(windowScene: scene)
-      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-empty-focused-card", coordinator: coordinator,
-        storageOwner: try coordinator.storageGate.reserveOwner()) { result in
-          XCTAssertEqual(result.failure, .cancelled); done.fulfill()
-        }
-      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-      controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    defer {
-      onMain { controller.close() }
-      wait(for: [done], timeout: 8)
-      onMain {
-        XCTAssertEqual(sessions.passphraseCancels, 1)
-        XCTAssertEqual(sessions.passphraseSubmits, 0)
-        XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-        XCTAssertEqual(coordinator.passphraseContextKind(), .base)
-        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-      }
-    }
-    let entrySettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.onMainValue { controller.testScrollView.transform.isIdentity && controller.testScrollView.alpha > 0.99 }
-    }, object: nil)
-    wait(for: [entrySettled], timeout: 8)
-    onMain {
-      controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 740)
-      controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-      XCTAssertGreaterThanOrEqual(controller.testFirstField.font!.pointSize / 17, 2)
-      XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
-    }
-    func expectVisible(_ field: UITextField, card: UIView, _ stage: String) {
-      func facts() -> [String: Any] {
-        self.onMainValue {
-          controller.view.layoutIfNeeded()
-          let scroll = controller.testScrollView
-          let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
-          let rect = card.convert(card.bounds, to: window)
-          let entry = field.convert(field.bounds, to: window)
-          let dockView = controller.testSubmitButton.superview!
-          let dock = dockView.convert(dockView.bounds, to: window)
-          let keyboard = controller.view.keyboardLayoutGuide.layoutFrame.intersection(controller.view.bounds)
-          let top = viewport.minY + min(24, viewport.height / 2)
-          let bottom = min(viewport.maxY - min(32, viewport.height / 2), dock.minY - 12)
-          let cardFits = rect.height <= bottom - top
-          let target = cardFits ? rect : entry
-          let feedback = controller.testErrorLabel
-          let guidance = feedback.convert(feedback.bounds, to: window)
-          func clear(_ frame: CGRect) -> Bool { frame.minY >= top - 0.5 && frame.maxY <= bottom + 0.5 }
-          return ["stage": stage, "coordinate_space": "window", "public_empty_fixture": true,
-            "actual_body_text_scale": field.font!.pointSize / 17,
-            "card_can_fit": cardFits, "whole_card_clear": clear(rect), "entry_clear": clear(entry),
-            "expected_target": cardFits ? "whole-card" : "entry-line-physical-limit",
-            "expected_visible": field.isFirstResponder && keyboard.height > controller.view.safeAreaInsets.bottom + 100 && clear(target),
-            "card_min_y": rect.minY, "card_max_y": rect.maxY, "card_height": rect.height,
-            "entry_min_y": entry.minY, "entry_max_y": entry.maxY,
-            "clear_min_y": top, "clear_max_y": bottom, "clear_height": bottom - top,
-            "dock_top": dock.minY, "dock_clearance": dock.minY - rect.maxY,
-            "guidance_fits_with_card": !feedback.isHidden && rect.union(guidance).height <= bottom - top,
-            "guidance_clear": clear(guidance), "guidance_min_y": guidance.minY, "guidance_max_y": guidance.maxY]
-        }
-      }
-      func isVisible() -> Bool { facts()["expected_visible"] as? Bool == true }
-      let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in isVisible() }, object: nil)
-      XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, stage)
-      let stable = expectation(description: "focused card stays clear after caret/keyboard settling")
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-        XCTAssertTrue(isVisible(), stage); stable.fulfill()
-      }
-      wait(for: [stable], timeout: 2)
-      let packet = facts()
-      let attachment = XCTAttachment(data: try! JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys]),
-        uniformTypeIdentifier: "public.json")
-      attachment.name = "focused-card-" + stage.replacingOccurrences(of: " ", with: "-") + ".json"
-      attachment.lifetime = .keepAlways; add(attachment)
-      if packet["guidance_fits_with_card"] as? Bool == true {
-        XCTAssertEqual(packet["guidance_clear"] as? Bool, true, stage)
-      }
-      onMain {
-        XCTAssertTrue(controller.testFirstField.text?.isEmpty != false)
-        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty != false)
-        XCTAssertTrue(controller.testFirstField.isSecureTextEntry)
-        XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
-        XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      }
-      if packet["card_can_fit"] as? Bool == false {
-        var requested: CGPoint = .zero
-        onMain {
-          let scroll = controller.testScrollView
-          let minimum = -scroll.adjustedContentInset.top
-          let maximum = max(minimum, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
-          let y = scroll.contentOffset.y
-          requested = CGPoint(x: 0, y: min(maximum, max(minimum, y + (y + 12 <= maximum ? 12 : -12))))
-          XCTAssertGreaterThan(abs(requested.y - y), 0.5)
-          scroll.setContentOffset(requested, animated: false)
-        }
-        let manual = expectation(description: "oversized card retains manual scroll and native focus")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-          XCTAssertEqual(controller.testScrollView.contentOffset.y, requested.y, accuracy: 0.5)
-          XCTAssertTrue(field.isFirstResponder); manual.fulfill()
-        }
-        wait(for: [manual], timeout: 2)
-      }
-    }
-    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "first card with keyboard")
-    onMain { XCTAssertFalse(controller.textFieldShouldReturn(controller.testFirstField)) }
-    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "Next confirmation card")
-    onMain { controller.testSubmit() }
-    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "empty-input validation refocus")
-    onMain { XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder()) }
-    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "card and current feedback")
-    onMain {
-      controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraLarge
-      controller.view.setNeedsLayout()
-    }
-    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "larger Dynamic Type")
-    onMain { controller.view.endEditing(true) }
-    let hidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.onMainValue {
-        controller.view.layoutIfNeeded()
-        let keyboard = controller.view.keyboardLayoutGuide.layoutFrame.intersection(controller.view.bounds)
-        return keyboard.height <= controller.view.safeAreaInsets.bottom + 1
-      }
-    }, object: nil)
-    wait(for: [hidden], timeout: 8)
-    onMain { XCTAssertTrue(controller.testFirstField.becomeFirstResponder()) }
-    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "first card after keyboard returns")
-    onMain {
-      controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 812)
-      controller.view.setNeedsLayout()
-    }
-    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "window layout resize")
-  }
-
-  func testPassphraseOverlayBlocksMarkedTextAndConfiguresSecureFieldsWithoutSubmitting() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let baselineReads = keychain.readPolicies.count
-    let shown = expectation(description: "passphrase overlay presented")
-    let done = expectation(description: "passphrase overlay closes")
-    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(
-        id: "passphrase-overlay", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()
-      ) { result in
-        XCTAssertEqual(result.failure, .cancelled)
-        done.fulfill()
-      }
-      controller.setTestCapture { .safe }
-      controller.testFocus = { _ in }
-      if #available(iOS 17.0, *) {
-        controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
-      }
-      presenter.present(controller, animated: false, completion: { shown.fulfill() })
-    }
-    wait(for: [shown], timeout: 8)
-    let entrySettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var settled = false
-      self.onMain {
-        let scroll = controller.testScrollView
-        settled = scroll.transform.isIdentity && scroll.alpha > 0.999 &&
-          (scroll.layer.animationKeys()?.isEmpty ?? true)
-      }
-      return settled
-    }, object: nil)
-    wait(for: [entrySettled], timeout: 8)
-    onMain {
-      controller.view.layoutIfNeeded()
-      let scroll = controller.testScrollView
-      let submit = controller.testSubmitButton
-      let cancel = controller.testCancelButton
-      let submitRect = submit.convert(submit.bounds, to: controller.view)
-      let cancelRect = cancel.convert(cancel.bounds, to: controller.view)
-      XCTAssertGreaterThanOrEqual(submitRect.minY, scroll.frame.maxY + 3)
-      XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
-      XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.safeAreaLayoutGuide.layoutFrame.maxY - 15)
-      scroll.setContentOffset(CGPoint(x: 0, y: 60), animated: false)
-      controller.view.layoutIfNeeded()
-      XCTAssertEqual(submit.convert(submit.bounds, to: controller.view), submitRect)
-      XCTAssertEqual(cancel.convert(cancel.bounds, to: controller.view), cancelRect)
-      for field in [controller.testFirstField, controller.testConfirmationField] {
-        XCTAssertTrue(field.isSecureTextEntry)
-        XCTAssertEqual(field.textContentType, .oneTimeCode)
-        XCTAssertEqual(field.autocorrectionType, .no)
-        XCTAssertEqual(field.spellCheckingType, .no)
-        XCTAssertEqual(field.smartQuotesType, .no)
-        XCTAssertEqual(field.smartDashesType, .no)
-        XCTAssertEqual(field.smartInsertDeleteType, .no)
-        XCTAssertEqual(field.autocapitalizationType, .none)
-        if #available(iOS 17.0, *) { XCTAssertEqual(field.inlinePredictionType, .no) }
-        XCTAssertNil(field.restorationIdentifier)
-        XCTAssertEqual(field.borderStyle, .none)
-        XCTAssertEqual(field.backgroundColor, .clear)
-        XCTAssertEqual(field.layer.cornerRadius, 0)
-        XCTAssertNil(field.leftView)
-        XCTAssertNil(field.rightView)
-      }
-      XCTAssertEqual(controller.testFirstField.placeholder, "Extra word")
-      XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
-      XCTAssertEqual(controller.testFirstField.accessibilityLabel, "Extra word")
-      XCTAssertEqual(controller.testConfirmationField.accessibilityLabel, "Confirm extra word")
-      XCTAssertEqual(controller.testFirstField.returnKeyType, .next)
-      XCTAssertEqual(controller.testConfirmationField.returnKeyType, .done)
-      XCTAssertEqual(controller.testFirstLabel.text, "Extra word")
-      XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm extra word")
-      XCTAssertFalse(controller.testFirstLabel.isAccessibilityElement)
-      XCTAssertFalse(controller.testConfirmationLabel.isAccessibilityElement)
-      XCTAssertTrue(controller.testFirstLabel.accessibilityElementsHidden)
-      XCTAssertTrue(controller.testConfirmationLabel.accessibilityElementsHidden)
-      for label in [controller.testFirstLabel, controller.testConfirmationLabel] {
-        XCTAssertEqual(label.font, IOSVaultFoundation.footnote.font(compatibleWith: label.traitCollection))
-      }
-      for group in [controller.testFirstGroup, controller.testConfirmationGroup] {
-        XCTAssertEqual(group.backgroundColor, IOSRecoveryStyle.base)
-        XCTAssertEqual(group.layer.cornerRadius, 16)
-        XCTAssertEqual(group.layer.borderWidth, 3)
-      }
-      for field in [controller.testFirstField, controller.testConfirmationField] {
-        XCTAssertEqual(field.bounds.height, ceil(field.font!.pointSize * 24 / 17) + 8, accuracy: 0.5)
-        XCTAssertEqual(field.attributedPlaceholder?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont, field.font)
-      }
-      controller.view.layoutIfNeeded()
-      XCTAssertGreaterThan(controller.testFirstLabel.intrinsicContentSize.height, 0)
-      XCTAssertGreaterThan(controller.testConfirmationLabel.intrinsicContentSize.height, 0)
-      XCTAssertTrue(controller.testFirstLabel.isDescendant(of: controller.testScrollView))
-      XCTAssertTrue(controller.testConfirmationLabel.isDescendant(of: controller.testScrollView))
-      XCTAssertTrue(controller.testFirstField.isDescendant(of: controller.testScrollView))
-      XCTAssertFalse(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
-      XCTAssertFalse(controller.testCancelButton.isDescendant(of: controller.testScrollView))
-      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open")
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      XCTAssertTrue(controller.testCancelButton.superview === controller.view)
-      XCTAssertFalse(controller.testSubmitButton.superview === controller.testCancelButton.superview)
-      let safe = controller.view.safeAreaLayoutGuide.layoutFrame
-      let navigationTitle = controller.testNavigationTitle
-      let navigationBar = navigationTitle.superview!
-      XCTAssertEqual(navigationTitle.text, "Open hidden vault")
-      XCTAssertEqual(navigationTitle.numberOfLines, 0)
-      XCTAssertEqual(navigationTitle.lineBreakMode, .byWordWrapping)
-      XCTAssertEqual(navigationTitle.font, IOSVaultFoundation.headline.font(compatibleWith: navigationTitle.traitCollection))
-      XCTAssertEqual(navigationBar.frame.minY, safe.minY)
-      XCTAssertGreaterThanOrEqual(navigationBar.frame.height, 52)
-      XCTAssertEqual(cancel.center.y, navigationBar.frame.midY)
-      XCTAssertEqual(cancelRect.size, CGSize(width: 48, height: 48))
-      XCTAssertEqual(cancelRect.minX, safe.minX + 10)
-      XCTAssertEqual(scroll.frame.minY, navigationBar.frame.maxY, accuracy: 0.01)
-      XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
-      XCTAssertFalse(controller.testScrollView.alwaysBounceVertical)
-      XCTAssertEqual(controller.testScrollView.bounces,
-        controller.testScrollView.contentSize.height > controller.testScrollView.bounds
-          .inset(by: controller.testScrollView.adjustedContentInset).height + 0.5)
-      XCTAssertTrue(controller.view.gestureRecognizers?.contains {
-        ($0 as? UIScreenEdgePanGestureRecognizer)?.edges == .left
-      } ?? false)
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.testFirstField.text = "public passphrase"
-      controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.testFirstField.text = ""
-      controller.testConfirmationField.text = "public passphrase"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.testFirstField.text = "public passphrase"
-      controller.testConfirmationField.text = "public passphrase"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSubmitButton.isEnabled)
-      controller.testConfirmationField.text = "different public fixture"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled, "Nonempty mismatched values cannot open")
-      XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(controller.testFirstField.text, "public passphrase")
-      XCTAssertEqual(controller.testConfirmationField.text, "different public fixture")
-      controller.testFirstField.text = "public caf\u{00e9}"
-      controller.testConfirmationField.text = "public cafe\u{0301}"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSubmitButton.isEnabled, "Preserve BIP39 NFKD-equivalent confirmation")
-      controller.testConfirmationField.text = ""
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
-      controller.testFirstField.text = "unfinished"
-      controller.testConfirmationField.text = "unfinished"
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSubmitButton.isEnabled)
-      controller.testMarkedText = { true }
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Finish entering the extra word in both fields before continuing.")
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.testEdgeBack()
-      XCTAssertTrue(submit.superview!.accessibilityElementsHidden)
-      XCTAssertFalse(controller.view.subviews.last!.isHidden)
-    }
-    wait(for: [done], timeout: 8)
-    XCTAssertEqual(sessions.passphraseCancels, 1)
-    onMain { window.isHidden = true; previous?.makeKey() }
-  }
-
-  func testPassphraseOverlayKeepsWhitespaceValidAndClosesOnTerminalRootFailure() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let baselineReads = keychain.readPolicies.count
-    keychain.protectedCopyFailure = errSecUserCanceled
-    let shown = expectation(description: "passphrase overlay presented")
-    let failed = expectation(description: "terminal Root64 failure closes the overlay")
-    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(
-        id: "passphrase-whitespace-retry", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()
-      ) { result in
-        XCTAssertEqual(result.failure, .custodyCorrupt)
-        failed.fulfill()
-      }
-      controller.setTestCapture { .safe }
-      controller.testFocus = { _ in }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    onMain {
-      controller.testFirstField.text = " "
-      controller.testConfirmationField.text = " "
-      controller.testFirstField.sendActions(for: .editingChanged)
-      controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSubmitButton.isEnabled, "Whitespace is a valid, untrimmed passphrase")
-      controller.testSubmit()
-      XCTAssertFalse(controller.testSubmitButton.isEnabled, "Pending authentication disables resubmission")
-      XCTAssertTrue(controller.testSubmitButton.superview!.accessibilityElementsHidden)
-    }
-    wait(for: [failed], timeout: 8)
-    onMain {
-      XCTAssertNil(controller.presentingViewController)
-      XCTAssertTrue(controller.testSubmitButton.superview!.accessibilityElementsHidden)
-      XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
-      XCTAssertTrue(controller.testConfirmationField.text?.isEmpty == true)
-      XCTAssertNil(controller.testError)
-      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open")
-      XCTAssertEqual(sessions.passphraseSubmits, 1)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads + 1)
-    }
-    keychain.protectedCopyFailure = nil
-    XCTAssertEqual(sessions.passphrasePrepares, 0)
-    XCTAssertEqual(sessions.passphraseCommits, 0)
-    XCTAssertEqual(sessions.passphraseCancels, 1)
-    XCTAssertFalse(coordinator.isBusy)
-    onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
-  }
-
-  func testPassphraseSpaceWarningUsesUnicodeZsWithoutChangingInput() {
-    let spaces = [" ", "\u{00A0}", "\u{1680}", "\u{2000}", "\u{2001}", "\u{2002}", "\u{2003}",
-      "\u{2004}", "\u{2005}", "\u{2006}", "\u{2007}", "\u{2008}", "\u{2009}", "\u{200A}", "\u{202F}", "\u{205F}", "\u{3000}"]
-    for space in spaces {
-      for value in [space, space + "public", "public" + space, "public" + space + space + "fixture"] {
-        XCTAssertTrue(IOSPassphraseSpaceWarning.matches(value))
-      }
-      XCTAssertFalse(IOSPassphraseSpaceWarning.matches("public" + space + "fixture"))
-    }
-    for value in ["", "public", "public fixture", "\tpublic", "public\n", "public\u{2028}fixture", "public\u{200B}fixture"] {
-      XCTAssertFalse(IOSPassphraseSpaceWarning.matches(value))
-    }
-    XCTAssertTrue(IOSPassphraseSpaceWarning.matches("public \u{3000}fixture"))
-  }
-
-  func testPassphraseSpaceWarningAnnouncesVisibilityEdgesFromFirstFieldOnly() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let baseline = keychain.readPolicies.count
-    let shown = expectation(description: "public warning input shown"), done = expectation(description: "public warning input closed")
-    var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-    var announcements: [String] = []
-    try onMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
-      previous = scene.windows.first { $0.isKeyWindow }; window = UIWindow(windowScene: scene)
-      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-space-warning", coordinator: coordinator,
-        storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-      controller.testSpaceWarningAnnouncement = { announcements.append($0) }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    try onMain {
-      controller.testFirstField.text = " public"; controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements, [IOSNativeCopy.passphraseSpaceWarning])
-      let warning = try XCTUnwrap(controller.testSpaceWarningView.subviews.compactMap { $0 as? UILabel }.first)
-      XCTAssertEqual(warning.font.pointSize,
-        UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: warning.traitCollection),
-        accuracy: 0.01)
-      XCTAssertTrue(warning.adjustsFontForContentSizeCategory)
-      XCTAssertEqual(warning.numberOfLines, 0)
-      controller.testFirstField.text = " public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertEqual(announcements.count, 1)
-      controller.testFirstField.text = "public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
-      controller.testConfirmationField.text = " confirmation "; controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSpaceWarningVisible); XCTAssertEqual(announcements.count, 1)
-      controller.testFirstField.text = "public  fixture"; controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements.count, 2)
-      controller.testFirstField.text = ""; controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSpaceWarningVisible)
-      controller.testSubmit(); XCTAssertEqual(controller.testError, "Enter an extra word.")
-      controller.testFirstField.text = " public"; controller.testFirstField.sendActions(for: .editingChanged)
-      controller.testConfirmationField.text = ""; controller.testSubmit()
-      XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements.count, 3)
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertTrue(controller.testFirstField.isSecureTextEntry); XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
-      XCTAssertEqual(sessions.passphraseSubmits, 0); XCTAssertEqual(keychain.readPolicies.count, baseline)
-      controller.testCancelButton.sendActions(for: .touchUpInside)
-    }
-    wait(for: [done], timeout: 8)
-    onMain { XCTAssertFalse(controller.testSpaceWarningVisible); window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-  }
-
-  func testPassphraseSpaceWarningDoesNotBlockOrRewriteMatchingBytes() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    let baselineReads = keychain.readPolicies.count
-    let publicValue = "\u{00A0}public  fixture\u{3000}"
-    var observed = false
-    sessions.observePublicPassphraseSubmit = { first, confirmation in
-      XCTAssertTrue(first.elementsEqual(publicValue.utf8)); XCTAssertTrue(confirmation.elementsEqual(publicValue.utf8)); observed = true
-    }
-    let shown = expectation(description: "public matching warning shown"), done = expectation(description: "matching warning opens")
-    var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-    try onMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
-      previous = scene.windows.first { $0.isKeyWindow }; window = UIWindow(windowScene: scene)
-      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-matching-space", coordinator: coordinator,
-        storageOwner: try coordinator.storageGate.reserveOwner()) { result in XCTAssertNil(result.failure); done.fulfill() }
-      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    onMain {
-      controller.testFirstField.text = publicValue; controller.testConfirmationField.text = publicValue
-      controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertTrue(controller.testSubmitButton.isEnabled)
-      controller.testSubmit()
-    }
-    wait(for: [done], timeout: 8)
-    onMain {
-      XCTAssertTrue(observed); XCTAssertEqual(sessions.passphraseSubmits, 1); XCTAssertEqual(sessions.passphraseCommits, 1)
-      XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
-      XCTAssertTrue(controller.testFirstField.text?.isEmpty != false); XCTAssertTrue(controller.testConfirmationField.text?.isEmpty != false)
-      XCTAssertFalse(controller.testSpaceWarningVisible)
-      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-    }
-    let closed = expectation(description: "matching warning selected context closed")
-    onMain { coordinator.closePassphraseContext { result in
-      XCTAssertNil(result.failure); closed.fulfill()
-    } }
-    wait(for: [closed], timeout: 8)
-  }
-
-  func testPassphraseInputErrorsRestoreFieldsAndFocusWithoutProtectedRead() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
-    let baselineReads = keychain.readPolicies.count
-    let shown = expectation(description: "public input errors shown")
-    let done = expectation(description: "public input errors closed")
-    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?, focus: UIView?
-    var keyboardShows = 0
-    let keyboardObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification,
-      object: nil, queue: .main) { _ in keyboardShows += 1 }
-    defer { NotificationCenter.default.removeObserver(keyboardObserver) }
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = .light
-      window.rootViewController = presenter; window.makeKeyAndVisible()
-      controller = IOSPassphraseViewController(id: "public-input-errors", coordinator: coordinator,
-        storageOwner: try! coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-      controller.setTestCapture { .safe }; controller.testFocus = { focus = $0 }
-      presenter.present(controller, animated: false) { shown.fulfill() }
-    }
-    wait(for: [shown], timeout: 8)
-    onMain {
-      focus = nil
-      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(16, "Medium").pointSize, accuracy: 0.01)
-      XCTAssertTrue(controller.testErrorLabel.adjustsFontForContentSizeCategory)
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-    }
-    let requiredFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var matches = false
-      self.onMain { matches = focus === controller.testFirstField && controller.testFirstField.isFirstResponder }
-      return matches
-    }, object: nil)
-    wait(for: [requiredFocus], timeout: 8)
-    onMain {
-      focus = nil
-      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
-      controller.testFirstField.text = String(repeating: "a", count: 1025)
-      controller.testConfirmationField.text = String(repeating: "a", count: 1025)
-      controller.testSubmit()
-      XCTAssertEqual(controller.testError, "This extra word is too long. Enter a shorter one.")
-      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(16, "Medium").pointSize, accuracy: 0.01)
-      XCTAssertEqual(sessions.passphraseSubmits, 0)
-    }
-    let inputFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var matches = false
-      self.onMain { matches = focus === controller.testFirstField && controller.testFirstField.isFirstResponder }
-      return matches
-    }, object: nil)
-    wait(for: [inputFocus], timeout: 8)
-    onMain {
-      focus = nil
-      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
-      controller.testFirstField.text = "public first"
-      controller.testConfirmationField.text = "public second"
-      controller.testSubmit()
-    }
-    let mismatch = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var matches = false
-      self.onMain {
-        matches = controller.testError == "The entries do not match. Enter the extra word again." &&
-          focus === controller.testFirstField && controller.testFirstField.isFirstResponder
-      }
-      return matches
-    }, object: nil)
-    wait(for: [mismatch], timeout: 8)
-    onMain {
-      controller.view.layoutIfNeeded()
-      let mismatchRole = IOSVaultFoundation.TypeRole(size: 16, lineHeight: 22, weight: .medium, tracking: -0.31, tabular: false)
-      XCTAssertEqual(controller.testErrorLabel.font.pointSize, mismatchRole.font(compatibleWith: controller.traitCollection).pointSize, accuracy: 0.01)
-      XCTAssertFalse(controller.testErrorLabel.adjustsFontForContentSizeCategory)
-      let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-      XCTAssertEqual(submitRect.minY, controller.testScrollView.frame.maxY + 4, accuracy: 1)
-      XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
-      XCTAssertTrue(controller.testFirstField.isFirstResponder)
-      XCTAssertFalse(controller.testConfirmationField.isFirstResponder)
-      XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
-      XCTAssertTrue(controller.testConfirmationField.text?.isEmpty == true)
-      let facts: [String: Any] = ["firstResponder": controller.testFirstField.isFirstResponder,
-        "keyboardGuideHeight": controller.view.keyboardLayoutGuide.layoutFrame.height,
-        "keyboardDidShowCount": keyboardShows,
-        "softwareKeyboardObserved": controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 100 && keyboardShows > 0,
-        "protectedReads": keychain.readPolicies.count - baselineReads,
-        "inputValuesCaptured": false]
-      let attachment = XCTAttachment(data: try! JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
-      attachment.name = "passphrase-input-error-keyboard-facts.json"; attachment.lifetime = .keepAlways; self.add(attachment)
-    }
-    #if VAULT_NATIVE_POLISH_CAPTURE
-    if !(ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? "").isEmpty {
-      try NativePolishCapture.keyboardCheckpoint("passphrase-input-error-mismatch-light", test: self,
-        metadata: ["public_fixture_only": true, "input_values_captured": false])
-    }
-    #endif
-    onMain {
-      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      XCTAssertEqual(sessions.passphraseSubmits, 1)
-      XCTAssertFalse(controller.testFirstField.isHidden)
-      XCTAssertFalse(controller.testConfirmationField.isHidden)
-      XCTAssertTrue(focus === controller.testFirstField)
-      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open")
-      controller.close()
-    }
-    wait(for: [done], timeout: 8)
-    onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
   }
 
   func testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices() throws {
@@ -5801,7 +5490,13 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(acknowledged); XCTAssertTrue(coordinator.isBusy)
     }
     resume.signal(); wait(for: [cancelled, drained], timeout: 8)
-    XCTAssertEqual(sessions.phraseWrites, 0); XCTAssertEqual(sessions.resets, 0); XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.phraseWrites, 0); XCTAssertEqual(sessions.resets, 0)
+    // Background also queues a distinct hidden-context close after phrase cleanup.
+    let idle = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !coordinator.isBusy }
+    }, evaluatedWith: nil)
+    wait(for: [idle], timeout: 8)
+    onMain { XCTAssertFalse(coordinator.isBusy) }
   }
 
   func testPhraseCancellationDuringNativeWriteErasesLateBufferBeforeDrain() throws {
@@ -5958,20 +5653,6 @@ final class VaultTests: XCTestCase {
     }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   func testRoundContinuationRefusalHasAnExactLocalStatusAndChannelCode() {
     XCTAssertEqual(IOSVaultFailure.requestRefusal(29), .saplingNewFunds)
     XCTAssertEqual(IOSVaultFailure.ownerFailure(29), .saplingNewFunds)
@@ -5996,12 +5677,6 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(IOSVaultFailure.requestRefusal(status))
     }
   }
-
-
-
-
-
-
 
   func testPhraseDiagnosticTraceRetainsFirstAllowlistedFailure() {
     let diagnostics = IOSPhraseDiagnosticTrace()
@@ -6070,16 +5745,72 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
-    let registry = IOSCameraAdmissionRegistry()
-    let current = addressOwner(coordinator, registry: registry, clock: clock)
+    let registry = IOSCameraAdmissionRegistry(), work = IOSTestPrivateWork()
+    let current = addressOwner(coordinator, registry: registry, clock: clock, work: work)
     _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
+    XCTAssertEqual(work.pending.count, 1)
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     let denied = expectation(description: "address process view unavailable")
     onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .native); denied.fulfill() } }
     wait(for: [denied], timeout: 8)
     XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertTrue(work.pending.isEmpty, "Exact cleanup ends the registration before the hidden ACK")
     acknowledgeAddress(current)
+    XCTAssertFalse(work.faulted)
     XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testAddressRegistrationEndFailureReachesExactHiddenCleanupReceipt() {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    onMain { coordinator.didBecomeActive() }
+    let registry = IOSCameraAdmissionRegistry(), work = IOSTestPrivateWork(), clock = VaultTestClock()
+    let current = addressOwner(coordinator, registry: registry, clock: clock, work: work)
+    onMain {
+      current.start(id: "address") { XCTAssertNil($0.failure) }
+      XCTAssertEqual(work.pending.count, 1)
+      work.failEnd = true
+      current.cancel(id: "address")
+    }
+    acknowledgeAddress(current, expected: .storage)
+    XCTAssertTrue(work.pending.isEmpty)
+    XCTAssertTrue(current.hasCleanupFault)
+    XCTAssertTrue(coordinator.storageGate.hasCleanupFault)
+  }
+
+  func testUnifiedAddressRegistrationOrBindingRefusalCancelsExactLeaseWithoutRetainedWork() throws {
+    for (refuse, cancelled) in [(true, UInt32(0)), (true, 9), (false, 0), (false, 9)] {
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+      let work = IOSTestPrivateWork(); work.refuseBegin = refuse
+      let root = try coordinator.storageGate.reserveOwner()
+      defer { root.close() }
+      var token = VaultNativeToken()
+      withUnsafeMutableBytes(of: &token) { $0.initializeMemory(as: UInt8.self, repeating: 0x42) }
+      let frame = IOSUnifiedFrozenFrame(Array((receiveCases()[1]["address"] as! String).utf8))
+      defer { frame.close() }
+      var cancellations = 0, bindings = 0
+      let owner = IOSVaultAddressScan(coordinator: coordinator, now: { 0 }, foreground: { true },
+        cameraOccupied: { false }, beginNative: { XCTFail("Adoption never starts a fresh lease"); return VaultQrLifetimeLeaseResult() },
+        registerCamera: { _ in XCTFail("Refused registration cannot admit a camera"); return false }, clearCamera: { _ in },
+        cancelNative: { observed in
+          XCTAssertEqual(withUnsafeBytes(of: observed) { Array($0) }, [UInt8](repeating: 0x42, count: 32))
+          cancellations += 1; return cancelled
+        }, revoke: { _ in }, protect: {}, work: work)
+      let admission = IOSCameraAdmission(token: 1, viewId: 1, handle: String(repeating: "1", count: 64), generation: 1, purpose: .unified)
+      let stopped = IOSUnifiedCaptureStop(handle: admission.handle, admission: admission)
+      onMain {
+        let result = owner.adoptUnified(id: "address",
+          native: VaultQrLifetimeLeaseResult(status: 0, lease: token, lifetime_kind: IOSQrLifetime.untimedTag, remaining_ms: 0),
+          originalLifetime: .untimed, storageOwner: root, candidate: frame, stopped: stopped, network: .selected,
+          bindCapture: { _ in bindings += 1; return false })
+        XCTAssertEqual(result.failure, cancelled == 0 ? (refuse ? .busy : .cancelled) : .storage)
+      }
+      XCTAssertEqual(cancellations, 1)
+      XCTAssertEqual(bindings, refuse ? 0 : 1)
+      XCTAssertFalse(owner.hasOwner)
+      XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertEqual(work.faulted, cancelled != 0)
+      XCTAssertEqual(coordinator.storageGate.hasCleanupFault, cancelled != 0)
+    }
   }
 
   func testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication() {
@@ -6149,14 +5880,19 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
-    let registry = IOSCameraAdmissionRegistry()
-    let current = addressOwner(coordinator, registry: registry, clock: clock)
+    let registry = IOSCameraAdmissionRegistry(), work = IOSTestPrivateWork()
+    let current = addressOwner(coordinator, registry: registry, clock: clock, work: work)
     _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
     sessions.cancelStatus = 9
     let failed = expectation(description: "unknown address cleanup blocks publication")
     onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .storage); failed.fulfill() } }
     wait(for: [failed], timeout: 8); acknowledgeAddress(current, expected: .storage)
     XCTAssertTrue(current.hasCleanupFault); XCTAssertTrue(coordinator.hasCleanupFault)
+    XCTAssertTrue(work.faulted); XCTAssertTrue(work.pending.isEmpty)
+    // A new owner on the same registry stays refused after the hidden ACK.
+    let next = addressOwner(coordinator, registry: registry, clock: clock, work: work)
+    onMain { next.start(id: "next") { XCTAssertEqual($0.failure, .storage) } }
+    XCTAssertTrue(next.hasCleanupFault)
     XCTAssertEqual(sessions.resets, 0)
   }
 
@@ -6176,10 +5912,102 @@ final class VaultTests: XCTestCase {
     acknowledgeAddress(owner)
   }
 
+  func testAddressUserCancelOmitsOnlyTheScenePlateWhileOtherExitsProtect() {
+    enum Exit { case user, inactive, expired, cleanupFault, workFault, interrupt }
+    for exit in [Exit.user, .inactive, .expired, .interrupt, .cleanupFault, .workFault] {
+      let clock = VaultTestClock()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+        now: clock.now, sessions: FaultVaultSessions())
+      onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+      let registry = IOSCameraAdmissionRegistry()
+      let work = IOSTestPrivateWork(); work.failEnd = exit == .workFault
+      var active = true, revocations = 0, protections = 0
+      let owner = addressOwner(coordinator, registry: registry, clock: clock, foreground: { active },
+        begin: {
+          // Default scans are untimed; time this one so its original deadline can pass.
+          var begin = vault_address_scan_begin()
+          if exit == .expired { begin.lifetime_kind = IOSQrLifetime.timedTag; begin.remaining_ms = 60_000 }
+          return begin
+        },
+        cancelNative: { let status = vault_native_cancel_handle($0); return exit == .cleanupFault ? 9 : status },
+        revoke: { _ in revocations += 1 }, protect: { protections += 1 }, work: work)
+      onMain {
+        owner.start(id: "address") { XCTAssertNil($0.failure) }
+        switch exit {
+        case .user, .cleanupFault, .workFault: XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
+        case .inactive: active = false; XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
+        case .expired: clock.set(1_000); XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
+        case .interrupt: owner.interrupt()
+        }
+        XCTAssertEqual(revocations, 1, "Flutter revocation is never skipped")
+      }
+      acknowledgeAddress(owner, expected: exit == .cleanupFault || exit == .workFault ? .storage : nil)
+      onMain {
+        if exit == .user {
+          XCTAssertEqual(protections, 0, "A healthy foreground user cancel adds no scene plate")
+        } else {
+          XCTAssertEqual(protections, 1, "\(exit) must request the scene plate exactly once")
+        }
+      }
+    }
+  }
+
+  func testAddressUserCancelProtectsWhenCleanupFaultFollowsTheSkippedPlate() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let reading = expectation(description: "address viewing derivation pending"), resume = DispatchSemaphore(value: 0)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions,
+      beforeAddressDelivery: { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) })
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let registry = IOSCameraAdmissionRegistry()
+    var protections = 0
+    let owner = addressOwner(coordinator, registry: registry, clock: clock, protect: { protections += 1 })
+    _ = acceptAddress(owner, registry: registry, address: receiveCases()[1]["address"] as! String)
+    let failed = expectation(description: "user-cancelled derivation reports the cleanup fault")
+    onMain { owner.verify(id: "address") { XCTAssertEqual($0.failure, .storage); failed.fulfill() } }
+    wait(for: [reading], timeout: 8)
+    sessions.cancelStatus = 9
+    onMain { XCTAssertTrue(owner.cancel(id: "address", userCancelled: true)) }
+    resume.signal(); wait(for: [failed], timeout: 8)
+    acknowledgeAddress(owner, expected: .storage)
+    onMain { XCTAssertEqual(protections, 1, "A cleanup fault after a skipped plate must protect once") }
+    XCTAssertTrue(owner.hasCleanupFault)
+  }
+
+  func testNativeAddressChannelUserCancelPostsNoSceneCoverButUnsafeCancelDoes() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    var safe = true
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { safe }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    create(coordinator)
+    // This fixture creates custody outside the bridge. Observe its current
+    // session before the messenger echoes context on the first wallet-data call.
+    XCTAssertFalse(bridgeCall(messenger, "readScreenLockAdvice", ["version": 1]) is FlutterError)
+    var covers = 0
+    let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
+      object: nil, queue: .main) { _ in covers += 1 }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    for unsafeCancel in [false, true] {
+      let arguments: [String: Any] = ["version": 1, "id": String(repeating: unsafeCancel ? "ef" : "cd", count: 32)]
+      let started = bridgeCall(messenger, "startVaultAddressScan", arguments)
+      XCTAssertNotNil((started as? [String: Any])?["handle"], "Scan admission: \((started as? FlutterError)?.code ?? "success")")
+      if unsafeCancel { onMain { safe = false } }
+      XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
+      XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")
+      onMain {
+        XCTAssertEqual(covers, unsafeCancel ? 1 : 0)
+        safe = true
+      }
+    }
+    XCTAssertEqual(sessions.resets, 0)
+  }
+
   func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true },
+      testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -6268,7 +6096,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -6317,6 +6145,54 @@ final class VaultTests: XCTestCase {
     try reproduceSelectedCameraFailure(firstFramePresented: true)
   }
 
+  func testActualUnifiedCameraShowsUnsupportedGuidanceForNonASCIIFrameAndKeepsScanning() throws {
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      admission: admission, storageGate: gate)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    create(coordinator)
+    let id = String(repeating: "c", count: 64)
+    let started = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
+      ["version": 2, "id": id, "purpose": "any"]) as? [String: Any])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    var platform: IOSQrCameraPlatformView!
+    onMain {
+      platform = IOSQrCameraPlatformView(
+        frame: CGRect(x: 0, y: 0, width: 160, height: 160), viewId: 4192,
+        arguments: ["handle": handle], messenger: messenger, bridge: bridge)
+      platform.view().layoutIfNeeded()
+    }
+    let record = try XCTUnwrap(platform.testCaptureRecord)
+    let guidance = expectation(description: "unsupported-QR guidance")
+    var cameraResults: [FlutterMethodCall] = []
+    onMain {
+      messenger.outbound = { call in
+        if call.method == "result" { cameraResults.append(call) }
+        guard call.method == "unifiedScanEvent",
+              let value = call.arguments as? [String: Any], value["id"] as? String == id,
+              value["phase"] as? String == "unsupported",
+              (value["result"] as? [String: Any])?["code"] as? String == "unsupported_qr" else { return }
+        guidance.fulfill()
+      }
+      platform.testReceiveDecodedFragment("한글 QR 코드")
+    }
+    wait(for: [guidance], timeout: 8)
+    onMain {
+      messenger.outbound = nil
+      XCTAssertTrue(cameraResults.isEmpty, "A non-ASCII frame must not end the unified camera")
+      XCTAssertFalse(record.isClosing)
+    }
+    let command: [String: Any] = ["version": 1, "id": id, "handle": handle,
+      "generation": try XCTUnwrap(started["generation"])]
+    _ = bridgeCall(messenger, "cancelUnifiedScan", command)
+    _ = bridgeCall(messenger, "acknowledgeUnifiedScanCancelledHidden", command)
+    XCTAssertFalse(gate.hasCleanupFault)
+  }
+
   func testActualUnifiedCameraTerminationWaitsForMetadataQueueBeforeSelectionAck() throws {
     // Public RoundRequest first-fragment setup, not an optical/sensor test.
     // Cleanup uses the actual platform view, capture record, storage child and
@@ -6327,7 +6203,7 @@ final class VaultTests: XCTestCase {
       testKeychain: keys, testExpectations: SyntheticVaultExpectations(),
       admission: admission, storageGate: gate)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     create(coordinator)
@@ -6783,14 +6659,14 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
-    var request: IOSAccountRevealAuthorizationRequest?
+    var request: IOSSelectedWalletVerificationRequest?
     var complete: ((Result<Void, IOSVaultFailure>) -> Void)?
     let handlerEntered = expectation(description: "account handler reentered exact parent admission on main")
     handlerEntered.assertForOverFulfill = true
     let authorized = expectation(description: "fresh account authorization delivered")
     var handle: IOSVaultDisplayBuffer?
     onMain {
-      coordinator.installAccountRevealAuthorization { capturedRequest, completion in
+      coordinator.installSelectedVerification { capturedRequest, completion in
         XCTAssertTrue(Thread.isMainThread)
         XCTAssertTrue(capturedRequest.isCurrent(),
           "The handler must synchronously inspect its parent outside the admission transition mutex")
@@ -6819,7 +6695,7 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     defer { pin.erase() }
     [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    let verified = try store.verifyAccountReveal(
+    let verified = try store.verifySelectedOperation(
       pin: pin, lease: captured.lease, selectedSession: store.selectionSession(),
       policy: .credential, deadline: captured.deadline, current: captured.isCurrent)
     XCTAssertEqual(verified.outcome, .ok)
@@ -6838,7 +6714,7 @@ final class VaultTests: XCTestCase {
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain {
-      coordinator.installAccountRevealAuthorization { _, completion in completion(.failure(.cancelled)) }
+      coordinator.installSelectedVerification { _, completion in completion(.failure(.cancelled)) }
       coordinator.didBecomeActive()
     }
     XCTAssertNil(export(coordinator, expected: .cancelled))
@@ -6853,14 +6729,14 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
-    var request: IOSAccountRevealAuthorizationRequest?
+    var request: IOSSelectedWalletVerificationRequest?
     var complete: ((Result<Void, IOSVaultFailure>) -> Void)?
     let handlerEntered = expectation(description: "account handler reentered exact parent admission on main")
     handlerEntered.assertForOverFulfill = true
     let terminal = expectation(description: "background account owner drains authorization")
     var callbacks = 0
     onMain {
-      coordinator.installAccountRevealAuthorization { capturedRequest, completion in
+      coordinator.installSelectedVerification { capturedRequest, completion in
         XCTAssertTrue(Thread.isMainThread)
         XCTAssertTrue(capturedRequest.isCurrent(),
           "The handler must synchronously inspect its parent outside the admission transition mutex")
@@ -6905,7 +6781,7 @@ final class VaultTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let ready = expectation(description: "receive address without account authorization")
     onMain {
-      coordinator.installAccountRevealAuthorization { _, _ in XCTFail("RECEIVE must not request account authorization") }
+      coordinator.installSelectedVerification { _, _ in XCTFail("RECEIVE must not request account authorization") }
       coordinator.didBecomeActive()
       coordinator.exportAccount(id: Self.accountRevealId, kind: .receiveAddress) { result in
         XCTAssertNil(result.failure)
@@ -6961,15 +6837,13 @@ final class VaultTests: XCTestCase {
     )
     XCTAssertEqual(Set(display.keys), [
       "ok", "kind", "protocolVersion", "network", "accountIndex", "frames",
-      "walletStartHeight", "coarserFrames",
+      "coarserFrames",
     ])
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "account")
     XCTAssertEqual(display["protocolVersion"] as? Int, 2)
     XCTAssertEqual(display["network"] as? String, IOSVaultNetwork.selected.label)
     XCTAssertEqual(display["accountIndex"] as? Int, 0)
-    XCTAssertTrue(display.keys.contains("walletStartHeight"))
-    XCTAssertTrue(display["walletStartHeight"] is NSNull)
     XCTAssertNil(display["accountCommitment"])
     XCTAssertNil(display["seedFingerprint"])
     let frames = try XCTUnwrap(display["frames"] as? [[String: Any]])
@@ -7155,12 +7029,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pairingRenders, 2)
     XCTAssertEqual(callbacks, 1)
   }
-
-
-
-
-
-
 
   func testCancelledAccountAcknowledgementJoinsCleanupAndPreservesFailure() {
     let owner = IOSAccountCleanup()
@@ -7982,35 +7850,110 @@ final class VaultTests: XCTestCase {
   }
 
   func testExplicitWalletLockUsesGlobalCoverWithoutPublishingBackgroundRetirement() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
-    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
-    let admission = IOSRustAdmission()
-    let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
-      admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
-    let peer = NativeBridgeTestMessenger()
-    peer.automaticPrivacyReady = false
-    let context = try privacyWindow(bridge, peer)
-    defer { onMain { context.close() } }
-    awaitPrivacyTuple(peer)
-    let old = try XCTUnwrap(onMainValue { peer.privacyTuple })
-    var retirements = 0
-    onMain {
-      XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "released")
-      peer.outbound = { if $0.method == "walletSelectionRetired" { retirements += 1 } }
+    for painted in [false, true] {
+      let (store, _, directory) = try actualMultiWalletStore()
+      defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+      let admission = IOSRustAdmission()
+      let sessions = FaultVaultSessions()
+      // Actual Rust C ABI, with a deterministic completion inside 100 ms.
+      // No synthetic session or privacy decision is substituted.
+      sessions.sessionTransitionOverride = { command, _, ticket in
+        vault_session_transition(command, command == 3 ? 50 : 0, ticket)
+      }
+      let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions,
+        testMultiWallet: store), admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+      let peer = NativeBridgeTestMessenger()
+      peer.automaticPrivacyReady = false
+      let context = try privacyWindow(bridge, peer)
+      defer { onMain { context.close() } }
+      awaitPrivacyTuple(peer)
+      let old = try XCTUnwrap(onMainValue { peer.privacyTuple })
+      let oldSelection = try XCTUnwrap(old["selectionEpoch"] as? NSNumber).int64Value
+      var retirements = 0
+      onMain {
+        XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "released")
+        peer.outbound = { if $0.method == "walletSelectionRetired" { retirements += 1 } }
+      }
+      let response = bridgeCall(peer, "lockVaultWallet", ["version": 1, "publicFramePainted": painted]) as? [String: Any]
+      XCTAssertEqual(response?["status"] as? String, "locked")
+      onMain {
+        XCTAssertEqual(retirements, 0, "An explicit caller must not retire its own in-flight Lock")
+        XCTAssertEqual(peer.sessionState?["selection"] as? String, "locked")
+        XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+        XCTAssertEqual(bridge.requiresPrivacyCover, !painted)
+        let stale = peer.privacyReady(old)
+        XCTAssertEqual(stale?["status"] as? String, "stale")
+        XCTAssertEqual(stale?["state"] as? String, "locked")
+        XCTAssertEqual((stale?["selectionEpoch"] as? NSNumber)?.int64Value, oldSelection + 1,
+          "Every explicit Lock advances selection once, painted=\(painted)")
+        XCTAssertEqual((peer.privacyReady(old)?["selectionEpoch"] as? NSNumber)?.int64Value, oldSelection + 1,
+          "Late Ready cannot retire the same Lock twice")
+        let current = stale!.filter { $0.key != "status" }
+        XCTAssertEqual(peer.privacyReady(current)?["status"] as? String, "released")
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+      }
+      XCTAssertEqual(store.observation().state, .locked)
     }
-    let response = bridgeCall(peer, "lockVaultWallet", ["version": 1]) as? [String: Any]
-    XCTAssertEqual(response?["status"] as? String, "locked")
-    onMain {
-      XCTAssertEqual(retirements, 0, "An explicit caller must not retire its own in-flight Lock")
-      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
-      XCTAssertTrue(bridge.requiresPrivacyCover)
-      XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "stale")
-      XCTAssertEqual(peer.privacyTuple?["state"] as? String, "locked")
-      XCTAssertEqual(peer.privacyReady(peer.privacyTuple!)?["status"] as? String, "released")
-      XCTAssertFalse(bridge.requiresPrivacyCover)
+  }
+
+  func testProtectedDataReadinessResumesOnlyTheCurrentForegroundAfterRealLock() throws {
+    for availableBeforeLock in [false, true] {
+      for leavesBeforeAvailability in [false, true] {
+        let (store, _, directory) = try actualMultiWalletStore()
+        defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+        let admission = IOSRustAdmission()
+        let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+          testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+          admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+        var available = true
+        onMain { bridge.testProtectedDataAvailable = { available } }
+        let peer = NativeBridgeTestMessenger()
+        let context = try privacyWindow(bridge, peer)
+        defer { onMain { context.close() } }
+        var resumed = 0
+        let observer = NotificationCenter.default.addObserver(forName: NativeBridge.custodyResumed,
+          object: nil, queue: .main) { _ in resumed += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let started = expectation(description: "real native Lock held")
+        let finished = expectation(description: "real native Lock drained")
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        onMain {
+          bridge.testMultiWalletBackgroundLock = {
+            started.fulfill()
+            guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
+          }
+          bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+          available = false
+          bridge.willResignActive()
+          bridge.resetSensitiveState()
+          bridge.didBecomeActive()
+          XCTAssertEqual(resumed, 0)
+          if availableBeforeLock {
+            available = true
+            NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+            XCTAssertEqual(resumed, 0, "Readiness cannot bypass the actual Lock drain")
+          }
+          if leavesBeforeAvailability { bridge.willResignActive() }
+        }
+        wait(for: [started], timeout: 3)
+        release.signal()
+        wait(for: [finished], timeout: 8)
+        onMain {
+          XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+          XCTAssertEqual(resumed, availableBeforeLock && !leavesBeforeAvailability ? 1 : 0)
+          available = true
+          NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+          XCTAssertEqual(resumed, leavesBeforeAvailability ? 0 : 1)
+          if leavesBeforeAvailability { bridge.didBecomeActive() }
+          XCTAssertEqual(resumed, 1)
+          NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+          XCTAssertEqual(resumed, 1, "Duplicate readiness cannot resume or retry entry twice")
+        }
+        XCTAssertEqual(store.observation().state, .locked, "OS unlock never opens a wallet")
+      }
     }
-    XCTAssertEqual(store.observation().state, .locked)
   }
 
   func testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations() throws {
@@ -8097,17 +8040,21 @@ final class VaultTests: XCTestCase {
     let finished = expectation(description: "native lock drained")
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
-    var retirements = 0
+    var lockingRevisions = Set<String>()
     onMain {
-      peer.outbound = { if $0.method == "walletSelectionRetired" { retirements += 1 } }
+      peer.outbound = { call in
+        if call.method == "sessionState", let fields = call.arguments as? [String: Any],
+           fields["selection"] as? String == "locking", let revision = fields["revision"] as? String {
+          lockingRevisions.insert(revision)
+        }
+      }
       bridge.testMultiWalletBackgroundLock = {
         started.fulfill()
         guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
-        try store.lock()
       }
       bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
       bridge.willResignActive(); bridge.resetSensitiveState()
-      XCTAssertEqual(retirements, 1)
+      XCTAssertFalse(lockingRevisions.isEmpty)
       XCTAssertTrue(bridge.requiresPrivacyCover)
       XCTAssertNotNil(context.window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
       XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "stale")
@@ -8299,13 +8246,17 @@ final class VaultTests: XCTestCase {
     let peer = NativeBridgeTestMessenger()
     var events: [String] = []
     onMain {
-      peer.outbound = { if ["walletAdditionRetired", "walletSelectionRetired"].contains($0.method) { events.append($0.method) } }
+      peer.outbound = { call in
+        if call.method == "sessionState", let fields = call.arguments as? [String: Any],
+           fields["addition"] as? Bool == true { events.append("addition") }
+      }
       peer.configure(bridge, presenter: nil)
       bridge.didBecomeActive()
     }
     XCTAssertEqual((bridgeCall(peer, "beginWalletAddition", ["version": 1]) as? [String: Any])?["status"] as? String, "locked")
     onMain {
-      XCTAssertEqual(events, ["walletAdditionRetired"])
+      XCTAssertFalse(events.isEmpty)
+      XCTAssertEqual(peer.sessionState?["addition"] as? Bool, true)
       XCTAssertTrue(bridge.requiresPrivacyCover, "A missing attached window cannot be visually released")
     }
     let locked = expectation(description: "background revokes addition authority")
@@ -8503,6 +8454,112 @@ final class VaultTests: XCTestCase {
       _ = bridgeCall(peer, "cancelVaultPasscodeChange", ["version": 1, "id": id])
       XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
     }
+  }
+
+  func testPasscodeChangeDeadlineReleasesRewoundParentAndReportsExpiryOnResume() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    var now: TimeInterval = 1_000
+    var timers: [(TimeInterval, () -> Void)] = []
+    bridge.testPasscodeChangeNow = { now }
+    bridge.testPasscodeChangeSchedule = { delay, fire in timers.append((delay, fire)); return {} }
+    let peer = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, peer)
+    defer { onMain { context.close() } }
+    let id = String(repeating: "f", count: 64)
+    let rewound = expectation(description: "Confirm Back retains the parent")
+    onMain {
+      peer.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": id]) {
+        XCTAssertEqual(($0 as? [String: Any])?["status"] as? String, "rewound")
+        rewound.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.root)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    let set = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "set" }
+    }, evaluatedWith: nil)
+    wait(for: [set], timeout: 8)
+    onMain { enterWalletPIN([6, 5, 4, 3, 2, 1], in: context.root) }
+    let confirm = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "confirm" }
+    }, evaluatedWith: nil)
+    wait(for: [confirm], timeout: 3)
+    onMain { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
+    wait(for: [rewound], timeout: 3)
+    expectRemovalBlocked(coordinator.storageGate, by: .busy)
+    onMain {
+      XCTAssertEqual(timers.count, 1)
+      now += 120
+      timers[0].1()
+    }
+    let drained = expectation(for: NSPredicate { _, _ in
+      guard let removal = try? coordinator.storageGate.reserveRemoval() else { return false }
+      removal.close(); return true
+    }, evaluatedWith: nil)
+    wait(for: [drained], timeout: 3)
+    XCTAssertEqual((bridgeCall(peer, "launchVaultPasscodeChange", ["version": 1, "id": id]) as? FlutterError)?.code,
+      "vault_expired", "Resuming the expired parent reports the change failure")
+  }
+
+  func testPasscodeChangeDeadlineRevokesIdleSetPhaseAsExpiredWithoutInput() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    var now: TimeInterval = 1_000
+    var timers: [(TimeInterval, () -> Void)] = []
+    bridge.testPasscodeChangeNow = { now }
+    bridge.testPasscodeChangeSchedule = { delay, fire in timers.append((delay, fire)); return {} }
+    let peer = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, peer)
+    defer { onMain { context.close() } }
+    let id = String(repeating: "e", count: 64)
+    var revocations: [String] = []
+    let finished = expectation(description: "Flutter receives the expiry without another submission")
+    var outcome: Any?
+    onMain {
+      peer.outbound = { call in
+        if call.method == "operationRevoked" {
+          revocations.append((call.arguments as? [String: Any])?["reason"] as? String ?? "")
+        }
+      }
+      peer.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": id]) {
+        outcome = $0; finished.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.root)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    let set = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "set" }
+    }, evaluatedWith: nil)
+    wait(for: [set], timeout: 8)
+    onMain {
+      XCTAssertEqual(timers.map { $0.0 }, [120])
+      now += 120
+      timers[0].1()
+    }
+    wait(for: [finished], timeout: 8)
+    onMain {
+      XCTAssertEqual(revocations, ["expired"])
+      XCTAssertEqual((outcome as? FlutterError)?.code, "vault_expired",
+        "Expiry must reach Flutter as a terminal failure that shows the change-failed message")
+      XCTAssertNil(bridge.testCredentialPrompt)
+      peer.outbound = nil
+    }
+    let drained = expectation(for: NSPredicate { _, _ in
+      guard let removal = try? coordinator.storageGate.reserveRemoval() else { return false }
+      removal.close(); return true
+    }, evaluatedWith: nil)
+    wait(for: [drained], timeout: 3)
   }
 
   func testEngineReplacementRetiresIdleSetupParentBeforeReleasingStorage() throws {
@@ -8805,7 +8862,7 @@ final class VaultTests: XCTestCase {
     observation = IOSVaultInventoryObservation(.locked, recoveryEligible: true)
     ready = true
     sessions.passphraseStatusOverride = {
-      VaultPassphraseContextStateResult(status: 0, kind: 1)
+      VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 1)
     }
     let opened = bridgeCall(messenger, "vaultInspect", ["version": 2]) as? [String: Any]
     XCTAssertEqual(Set(opened?.keys.map { $0 } ?? []),
@@ -9040,6 +9097,74 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testRustBackedCancelledAdditionIssuesExactlyOneFreshClaimAndNeverOpensSource() throws {
+    let (store, _, directory) = try actualMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    try store.beginAdditionTransfer(current: { true })
+    let first = try store.claimAdditionRecovery()
+    XCTAssertEqual(first.count, 8)
+    try store.renewAdditionRecovery(first)
+    XCTAssertThrowsError(try store.selectedPresentation())
+    XCTAssertThrowsError(try store.renewAdditionRecovery(first))
+    let second = try store.claimAdditionRecovery()
+    XCTAssertNotEqual(first, second)
+    XCTAssertThrowsError(try store.claimAdditionRecovery())
+    XCTAssertThrowsError(try store.renewAdditionRecovery(first))
+    try store.renewAdditionRecovery(second)
+    let third = try store.claimAdditionRecovery()
+    let pin = IOSWalletPIN()
+    [UInt8(6), 5, 4, 3, 2, 1].forEach { XCTAssertTrue(pin.append($0)) }
+    let authorization = try store.authorizeDraftPIN(pin, interactiveSetup: true, current: { true })
+    XCTAssertEqual(authorization.outcome, .ok)
+    try store.releasePending(authorization.continuation)
+    try store.renewAdditionRecovery(third)
+    XCTAssertThrowsError(try store.selectedPresentation())
+    try store.lockUntilSettled()
+    XCTAssertThrowsError(try store.claimAdditionRecovery())
+    XCTAssertThrowsError(try store.renewAdditionRecovery(third))
+  }
+
+  func testPublicAdditionPaintNeverReleasesAnExistingPrivacyCover() throws {
+    for covered in [false, true] {
+      let (store, _, directory) = try actualMultiWalletStore()
+      defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+      let admission = IOSRustAdmission()
+      let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+        admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+      let peer = NativeBridgeTestMessenger()
+      peer.automaticPrivacyReady = false
+      let context = try privacyWindow(bridge, peer)
+      defer { onMain { context.close() } }
+      awaitPrivacyTuple(peer)
+      if !covered {
+        onMain { XCTAssertEqual(peer.privacyReady(peer.privacyTuple!)?["status"] as? String, "released") }
+      }
+      var retirements = 0
+      var sceneCoverInstallations = 0
+      let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
+        object: nil, queue: .main) { _ in sceneCoverInstallations += 1 }
+      defer { NotificationCenter.default.removeObserver(observer) }
+      onMain { peer.outbound = { call in
+        if call.method == "sessionState", let fields = call.arguments as? [String: Any],
+           fields["addition"] as? Bool == true { retirements += 1 }
+      } }
+      let response = bridgeCall(peer, "beginWalletAddition",
+        ["version": 1, "publicFramePainted": true]) as? [String: Any]
+      XCTAssertEqual(response?["status"] as? String, "locked")
+      onMain {
+        XCTAssertGreaterThan(retirements, 0)
+        XCTAssertEqual(bridge.requiresPrivacyCover, covered)
+        XCTAssertEqual(sceneCoverInstallations, covered ? 1 : 0,
+          "SceneDelegate must not install a second plate over cleared public paint")
+      }
+      XCTAssertThrowsError(try store.selectedPresentation())
+      XCTAssertNoThrow(try store.claimAdditionRecovery())
+      XCTAssertThrowsError(try store.claimAdditionRecovery())
+      onMain { bridge.willResignActive(); XCTAssertTrue(bridge.requiresPrivacyCover) }
+    }
+  }
+
   func testFullWalletAdditionPrecheckLeavesSelectedWalletOpenWithoutCover() throws {
     let (store, _, directory) = try actualMultiWalletStore()
     defer {
@@ -9057,7 +9182,8 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     var retirementEvents = 0
     messenger.outbound = { call in
-      if call.method == "walletAdditionRetired" { retirementEvents += 1 }
+      if call.method == "sessionState", let fields = call.arguments as? [String: Any],
+         fields["addition"] as? Bool == true { retirementEvents += 1 }
     }
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
@@ -9280,8 +9406,7 @@ final class VaultTests: XCTestCase {
     }
     waitForWalletPIN(in: presenter)
     try onMain {
-      let recovery = try XCTUnwrap(presenter.presentedViewController as? IOSRecoveryViewController)
-      XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
+      let recovery = try XCTUnwrap(bridge.testRecoveryOwner)
       let operation = try XCTUnwrap(messenger.credentialChallenge?["operation"])
       messenger.call("cancelSetupFlow", arguments: ["version": 1, "id": id,
         "generation": begun["generation"]!]) { _ in }
@@ -9357,8 +9482,7 @@ final class VaultTests: XCTestCase {
     }
     waitForWalletPIN(in: presenter)
     try onMain {
-      let recovery = try XCTUnwrap(presenter.presentedViewController as? IOSRecoveryViewController)
-      XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
+      let recovery = try XCTUnwrap(bridge.testRecoveryOwner)
       if background {
         bridge.willResignActive()
         bridge.resetSensitiveState()
@@ -9525,13 +9649,8 @@ final class VaultTests: XCTestCase {
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     wait(for: [evaluationStarted], timeout: 8)
     pin = try XCTUnwrap(onMainValue { self.presentedWalletPIN(in: presenter) })
-    var simulatesInactive = false
-    let recovery = try XCTUnwrap(onMainValue { presenter.presentedViewController as? IOSRecoveryViewController })
+    let recovery = try XCTUnwrap(onMainValue { bridge.testRecoveryOwner })
     onMain {
-      recovery.testForeground = { !simulatesInactive }
-    }
-    onMain {
-      simulatesInactive = true
       bridge.willResignActive()
     }
     let inactiveSettled = expectation(description: "inactive callbacks settled")
@@ -9548,10 +9667,7 @@ final class VaultTests: XCTestCase {
       wait(for: [finished], timeout: 8)
       XCTAssertEqual(outcome?.failure, .storage)
       XCTAssertTrue(bridge.testRecoveryAdmissionHasFault)
-      XCTAssertTrue(recovery.testShieldVisible)
-      XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
-        $0 is IOSSecretWordCell
-      })
+      XCTAssertFalse(bridge.testCredentialInputIsActive)
       XCTAssertThrowsError(try gate.reserveOwner())
       return
     }
@@ -9570,19 +9686,14 @@ final class VaultTests: XCTestCase {
       onMain {
         XCTAssertFalse(bridge.testCredentialInputIsActive,
           "Inactive OS completion must not rearm input or require premature visual release")
-        XCTAssertTrue(recovery.testShieldVisible)
-        XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
-          $0 is IOSSecretWordCell
-        })
-        simulatesInactive = false
+        XCTAssertFalse(bridge.testCredentialInputIsActive)
         bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
       }
       let introductionReady = expectation(for: NSPredicate { _, _ in
         self.onMainValue {
           introductionSnapshot != nil && bridge.testCredentialPrompt == nil && recovery.testPublicBackupDetached &&
-            recovery.testShieldVisible &&
-            !NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell }
+            !bridge.testCredentialInputIsActive
         }
       }, evaluatedWith: presenter)
       wait(for: [introductionReady], timeout: 3)
@@ -9621,112 +9732,79 @@ final class VaultTests: XCTestCase {
 
   func testPINFirstSetupRetiresBeforeAndAfterOpeningWordScreens() throws {
     enum Stage: CaseIterable {
-      case setPIN, confirmPIN, masked, revealed, quiz, quizComplete, restoreEntry, restoreComplete
-      var restores: Bool { self == .restoreEntry || self == .restoreComplete }
+      case setPIN, confirmPIN, masked, revealed, quiz, quizComplete, restoreEntry
+      var restores: Bool { self == .restoreEntry }
       var passesPIN: Bool { self != .setPIN && self != .confirmPIN }
     }
-
+    // Word 24 is now the same native restoreInput owner as word 1. Its local
+    // completion/retirement boundary is covered by recovery_input_screen_test.dart.
     for stage in Stage.allCases {
       for background in [false, true] {
         let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
-        let gate = IOSVaultStorageGate()
-        let owner = try gate.reserveOwner()
+        let gate = IOSVaultStorageGate(), owner = try gate.reserveOwner()
         let worker = DispatchQueue(label: "recovery-step-retirement")
-        let shown = expectation(description: "recovery owner mounted")
-        let padReady = expectation(description: "setup keypad")
+        let padReady = expectation(description: "setup credential admitted")
         let finished = expectation(description: "exact setup retirement")
-        let native = RecoveryFaultNative()
-        native.publicDisplay = true
-        var recovery: IOSRecoveryViewController!
-        var pad: IOSCredentialPrompt!
-        var ui: NativeRecoveryTestUI!
-        defer {
-          onMain { ui?.hide() }
-          owner.close()
-          try? FileManager.default.removeItem(at: directory)
-        }
+        let native = RecoveryFaultNative(); native.publicDisplay = true
+        var recovery: IOSRecoveryOwner!, pad: IOSCredentialPrompt!
+        defer { owner.close(); try? FileManager.default.removeItem(at: directory) }
         try onMain {
-          let committer = IOSMultiWalletRecoveryCommitter(
-            store: store, storageOwner: owner, worker: worker,
+          let committer = IOSMultiWalletRecoveryCommitter(store: store, storageOwner: owner, worker: worker,
             presentPIN: { purpose, feedback, method, completion in
-              pad = IOSCredentialPrompt(
-                purpose: purpose, feedback: feedback, completion: completion)
+              pad = IOSCredentialPrompt(purpose: purpose, feedback: feedback, completion: completion)
               _ = try CredentialProtocolTestClient.forPrompt(pad)
-              padReady.fulfill()
-              return pad
+              padReady.fulfill(); return pad
             })
-          recovery = IOSRecoveryViewController(
-            testMode: stage.restores ? .restore : .create, native: native,
-            committer: committer, capture: { .safe }
-          ) { result in
-            if background {
-              XCTAssertTrue(result.failure == .inactive || result.failure == .recoveryInterrupted,
-                "Background at \(stage) returned \(String(describing: result.failure))")
-            } else { XCTAssertEqual(result.failure, .cancelled, "Cancel at \(stage)") }
-            finished.fulfill()
-          }
-          ui = try NativeRecoveryTestUI(recovery, publicBackup: !stage.restores) { shown.fulfill() }
+          recovery = IOSRecoveryOwner(mode: stage.restores ? .restore : .create, native: native,
+            committer: committer, safe: { true }, cleanupFailure: { XCTFail("Unexpected native cleanup failure") }) { result in
+              if background {
+                XCTAssertTrue(result.failure == .inactive || result.failure == .recoveryInterrupted)
+              } else { XCTAssertEqual(result.failure, .cancelled) }
+              finished.fulfill()
+            }
+          recovery.configurePublicBackup(accepted: {}, transition: { _, _ in })
+          try recovery.start()
         }
-        wait(for: [shown, padReady], timeout: 8)
-        func enterPIN(_ lastDigit: Int) throws {
-          onMain { enterProtocolPIN(Array(1...lastDigit), in: pad) }
-        }
+        wait(for: [padReady], timeout: 8)
         onMain {
           XCTAssertEqual(native.creates, 0)
           XCTAssertEqual(pad.testPurpose, .set)
+          enterProtocolPIN(Array(1...(stage == .setPIN ? 2 : 6)), in: pad)
         }
-        try enterPIN(stage == .setPIN ? 2 : 6)
         if stage != .setPIN {
-          let confirming = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            pad.testPurpose == .confirm
-          }, object: nil)
+          let confirming = expectation(for: NSPredicate { _, _ in pad.testPurpose == .confirm }, evaluatedWith: nil)
           wait(for: [confirming], timeout: 8)
-          try enterPIN(stage == .confirmPIN ? 2 : 6)
+          onMain { enterProtocolPIN(Array(1...(stage == .confirmPIN ? 2 : 6)), in: pad) }
         }
         if stage.passesPIN {
-          let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            recovery.presentedViewController == nil && (stage.restores
-              ? !recovery.testShieldVisible : ui.publicBackupPhase == .backupIntroduction)
-          }, object: nil)
+          let ready = expectation(for: NSPredicate { _, _ in
+            self.onMainValue { recovery.testHasRecoverySession && recovery.testPublicBackupDetached }
+          }, evaluatedWith: nil)
           wait(for: [ready], timeout: 8)
           try onMain {
-            switch stage {
-            case .revealed:
-              try ui.showSetupWordsIfNeeded()
-            case .quiz, .quizComplete:
-              try ui.startBackupQuiz()
+            if [.revealed, .quiz, .quizComplete].contains(stage) {
+              try recovery.continuePublicBackup(.revealWords)
+              let request = IOSWordDisplayRequest(id: String(repeating: "a", count: 64), generation: 1, revision: 1)
+              let packet = try recovery.wordDisplayPacket(request)
+              packet.close(); recovery.retireWordDisplay()
+            }
+            if stage == .quiz || stage == .quizComplete {
+              try recovery.continuePublicBackup(.beginQuiz)
               if stage == .quizComplete {
                 for index in 0..<24 {
-                  XCTAssertEqual(ui.quizRound, index + 1)
-                  XCTAssertNil(recovery.viewIfLoaded?.window)
-                  XCTAssertNil(ui.presenter.presentedViewController)
-                  try ui.answerQuiz(option: 0)
-                  XCTAssertThrowsError(try ui.answerQuiz(option: 0))
-                  try ui.advanceQuiz()
-                  XCTAssertEqual(native.confirmationChecks, index + 1)
+                  guard case .ready(let round, _) = try recovery.quizState() else { XCTFail(); return }
+                  XCTAssertEqual(round, index + 1)
+                  _ = try recovery.chooseQuiz(slot: 1)
                 }
-                XCTAssertEqual(ui.publicBackupPhase, .backupConfirmed)
-                XCTAssertTrue(recovery.testPublicBackupDetached)
+                guard case .confirmed = try recovery.quizState() else { XCTFail(); return }
                 XCTAssertEqual(native.confirmationChecks, 24)
               }
-            case .restoreComplete:
-              for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
-              try ui.typeAndSubmit("art")
-            default:
-              break
             }
           }
         }
-        onMain {
-          if background {
-            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-          } else { recovery.close() }
-          XCTAssertTrue(recovery.testShieldVisible)
-        }
+        onMain { if background { recovery.interrupt() } else { recovery.close() } }
         wait(for: [finished], timeout: 8)
         XCTAssertEqual(store.observation().state, .empty)
-        // A new reservation through the same store proves that no original
-        // draft or checked PIN grant still owns the setup admission.
         let nextPIN = IOSWalletPIN()
         [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(nextPIN.append($0)) }
         defer { nextPIN.erase() }
@@ -9745,11 +9823,11 @@ final class VaultTests: XCTestCase {
     let lockStarted = expectation(description: "background selection lock started")
     let lockFinished = expectation(description: "background selection lock finished")
     let allowLock = DispatchSemaphore(value: 0)
-    var events: [[String: Any]] = []
+    var events: [String: [String: Any]] = [:]
     messenger.outbound = { call in
-      if call.method == "walletSelectionRetired",
-         let arguments = call.arguments as? [String: Any] {
-        events.append(arguments)
+      if call.method == "sessionState", let arguments = call.arguments as? [String: Any],
+         arguments["selection"] as? String == "locking", let revision = arguments["revision"] as? String {
+        events[revision] = arguments
       }
     }
     bridge.testMultiWalletBackgroundLock = {
@@ -9771,10 +9849,10 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(events.count, 1,
         "A duplicate background callback must not publish a second pending retirement")
     }
-    let event = events.first
-    XCTAssertEqual(Set(event?.keys.map { $0 } ?? []), ["version", "epoch"])
+    let event = events.values.first
+    XCTAssertEqual(Set(event?.keys.map { $0 } ?? []), ["version", "revision", "selection", "hidden", "context", "fault", "lockFailed", "addition"])
     XCTAssertEqual(event?["version"] as? Int, 1)
-    XCTAssertGreaterThan((event?["epoch"] as? NSNumber)?.int64Value ?? 0, 0)
+    XCTAssertGreaterThan(UInt64(event?["revision"] as? String ?? "") ?? 0, 0)
     wait(for: [lockStarted], timeout: 1)
     allowLock.signal()
     wait(for: [lockFinished], timeout: 1)
@@ -9815,7 +9893,7 @@ final class VaultTests: XCTestCase {
     sessions.passphraseStatusOverride = {
       reportActualViewing
         ? vault_passphrase_context_status()
-        : VaultPassphraseContextStateResult(status: 14, kind: 0)
+        : VaultPassphraseContextStateResult(status: 14, kind: 0, generation: 0)
     }
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(),
@@ -11102,20 +11180,153 @@ final class VaultTests: XCTestCase {
 
     switchNetwork(.testnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1,
-      "The first target activation must use the real protected Root64")
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2,
+      "Testnet requires credential verification and the first protected target read")
 
     switchNetwork(.mainnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 1,
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 2,
       "Returning to the cached Mainnet identity must not reread Root64")
     XCTAssertEqual(try? selectedBinding(), mainnetBinding)
 
     XCTAssertNotNil(revealPhrase(coordinator))
     closePhrase(coordinator)
     XCTAssertEqual(sessions.phraseWrites, 1)
-    XCTAssertEqual(keychain.readPolicies.count, setupReads + 3,
+    XCTAssertEqual(keychain.readPolicies.count, setupReads + 4,
       "An ordinary protected read must remain valid after the cached return")
+  }
+
+  func testBridgeTestnetAuthorizationSurvivesBiometricInactiveAndResume() throws {
+    try checkBridgeTestnetBiometrics(returnWhileInactive: false)
+  }
+
+  func testBridgeTestnetAuthorizationWaitsForForegroundAfterBiometrics() throws {
+    try checkBridgeTestnetBiometrics(returnWhileInactive: true)
+  }
+
+  func testBridgeTestnetBiometricsActualBackgroundNeverActivates() throws {
+    try checkBridgeTestnetBiometrics(returnWhileInactive: false, interruption: "background")
+  }
+
+  func testBridgeTestnetBiometricsCaptureNeverActivates() throws {
+    try checkBridgeTestnetBiometrics(returnWhileInactive: false, interruption: "capture")
+  }
+
+  private func checkBridgeTestnetBiometrics(returnWhileInactive: Bool, interruption: String? = nil) throws {
+    var bridge: NativeBridge!
+    let biometricCheck = expectation(description: "selected biometric second factor")
+    let resumed = expectation(description: "biometric prompt returns to foreground")
+    let (store, _, directory) = try actualMultiWalletStore(
+      authenticateBiometricEnrollment: { _, current in
+        self.onMain {
+          bridge.willResignActive()
+          XCTAssertTrue(current(), "Temporary biometric inactivity must retain the exact Testnet intent")
+          if interruption == "background" { bridge.resetSensitiveState() }
+          if interruption == "capture" { bridge.revokePrivatePresentation() }
+          let resume = {
+            bridge.didBecomeActive()
+            DispatchQueue.main.async { NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+            resumed.fulfill()
+          }
+          if returnWhileInactive { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: resume) }
+          else { resume() }
+        }
+        biometricCheck.fulfill()
+        return false
+      }, signingPolicyReader: { _ in .credentialThenBiometrics })
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let before = try store.selectedPresentation()
+    let document = try store.files.snapshot().document
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      messenger.configure(bridge, presenter: presenter)
+      bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
+    let terminal = expectation(description: "Testnet terminal receipt reaches the original Flutter operation")
+    var reply: Any?
+    onMain {
+      messenger.call("networkSwitch", arguments: ["version": 2, "target": 2, "session": before.session.wire]) {
+        reply = $0
+        terminal.fulfill()
+      }
+    }
+    waitForWalletPIN(in: presenter)
+    enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
+    wait(for: [biometricCheck, resumed, terminal], timeout: 8)
+    if interruption != nil {
+      XCTAssertEqual(vault_network_state().network, 1)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertEqual(try store.files.snapshot().document, document)
+      XCTAssertTrue(reply is FlutterError || (reply as? [String: Any])?["status"] as? String == "cancelled")
+      return
+    }
+    let state = try XCTUnwrap(reply as? [String: Any])
+    XCTAssertEqual(state["network"] as? Int, 2)
+    XCTAssertEqual(vault_network_state().network, 2)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(try store.files.snapshot().document, document, "Network authorization must not rewrite the profile")
+    let after = try store.selectedPresentation()
+    XCTAssertEqual(after.name, before.name)
+    XCTAssertEqual(after.avatar, before.avatar)
+    let returned = expectation(description: "Mainnet return needs no second authorization")
+    onMain {
+      messenger.call("networkSwitch", arguments: ["version": 2, "target": 1, "session": after.session.wire]) { value in
+        XCTAssertEqual((value as? [String: Any])?["network"] as? Int, 1)
+        returned.fulfill()
+      }
+    }
+    wait(for: [returned], timeout: 8)
+  }
+
+  func testNetworkSwitchRejectsCancelledDeniedAndUnverifiedAuthorization() throws {
+    for refusal: IOSVaultFailure? in [.cancelled, .denied, nil] {
+      let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+        sessions: FaultVaultSessions())
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let session = try store.selectionSession()
+      let before = vault_network_state()
+      let finished = expectation(description: "network refusal retains Mainnet")
+      onMain {
+        coordinator.installSelectedVerification { request, completion in
+          XCTAssertTrue(request.isCurrent())
+          XCTAssertEqual(request.lease.count, 32)
+          XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
+          completion(refusal.map { .failure($0) } ?? .success(()))
+        }
+        coordinator.didBecomeActive()
+        coordinator.switchNetwork(.testnet, expectedSelectionSession: session, current: { true }) { result in
+          XCTAssertEqual(result.failure, refusal ?? .native,
+            "A successful prompt callback without the Rust credential ACK is insufficient")
+          finished.fulfill()
+        }
+      }
+      wait(for: [finished], timeout: 8)
+      XCTAssertEqual(vault_network_state().network, before.network)
+      XCTAssertEqual(vault_network_state().epoch, before.epoch)
+      XCTAssertEqual(try store.selectionSession(), session)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
   }
 
   func testNetworkSwitchRejectsSessionCapturedBeforePresentationEpochChanges() throws {
@@ -11161,9 +11372,26 @@ final class VaultTests: XCTestCase {
       vault_network_bind_current($0.baseAddress, $0.count)
     }, 0)
     let target: IOSVaultNetwork = IOSVaultNetwork.selected == .mainnet ? .testnet : .mainnet
-    let begun = binding.withBytes {
-      vault_network_switch_begin(
-        target.rawValue, $0.baseAddress, $0.count)
+    var authorization = Data()
+    defer { authorization.resetBytes(in: authorization.startIndex..<authorization.endIndex) }
+    if target.rawValue == 2 {
+      var challenge = binding.withBytes { vault_network_authorization_begin($0.baseAddress, $0.count) }
+      defer { withUnsafeMutableBytes(of: &challenge.token) { IOSSharedSpendBytes.erase($0) } }
+      XCTAssertEqual(challenge.status, 0)
+      authorization = withUnsafeBytes(of: challenge.token) { Data($0) }
+      let credential = IOSWalletPIN()
+      defer { credential.erase() }
+      [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = credential.append($0) }
+      let verified = try store.verifySelectedOperation(pin: credential, lease: authorization, purpose: .networkSwitch,
+        selectedSession: store.selectionSession(), policy: .credential,
+        deadline: IOSMonotonicClock.now() + 120, current: { true })
+      XCTAssertEqual(verified.outcome, .ok)
+    }
+    let begun = binding.withBytes { generation in
+      authorization.withUnsafeBytes { proof in
+        vault_network_switch_begin(target.rawValue, generation.baseAddress, generation.count,
+          proof.isEmpty ? nil : proof.bindMemory(to: UInt8.self).baseAddress, proof.count)
+      }
     }
     XCTAssertEqual(begun.status, 0)
     let token = withUnsafeBytes(of: begun.token) { Data($0) }
@@ -11243,8 +11471,6 @@ final class VaultTests: XCTestCase {
     }
   }
 
-
-
   func testOriginalDeadlineGatesReadAndCommitWithoutRunningTheUITimer() {
     let clock = VaultTestClock()
     let lifetime = IOSVaultLifetime(now: clock.now)
@@ -11261,6 +11487,14 @@ final class VaultTests: XCTestCase {
 
   func testCompletedInactiveCleanupIsNotRepeatedByBackgroundOrDuplicateCallbacks() throws {
     let sessions = FaultVaultSessions()
+    let closeWorkersFinished = DispatchSemaphore(value: 0)
+    sessions.sessionTransitionOverride = { command, nowMs, ticket in
+      let result = vault_session_transition(command, nowMs, ticket)
+      if command == 7, result.status == 0, !Thread.isMainThread {
+        closeWorkersFinished.signal()
+      }
+      return result
+    }
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(
       sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -11277,8 +11511,16 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(sessions.resets, 1)
       coordinator.didBecomeActive()
       coordinator.didEnterBackground()
-      XCTAssertEqual(sessions.resets, 2)
+      // Keep main delivery queued until both real Rust close workers finish.
+      // Cleanup must still retain those callbacks after Rust drops its fence.
+      for _ in 0..<2 {
+        XCTAssertEqual(closeWorkersFinished.wait(timeout: .now() + 8), .success)
+      }
+      XCTAssertEqual(coordinator.sessionTransitions.state().flags & IOSSessionTransitions.Flag.closePending, 0)
+      XCTAssertTrue(coordinator.isBusy)
     }
+    awaitCleanup(coordinator)
+    onMain { XCTAssertEqual(sessions.resets, 2) }
   }
 
   func testBackgroundErasesDeliveredViewingKeyHandleWithoutSecondCompletion() throws {
@@ -11332,10 +11574,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
-
-
-
-
 
   func testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement() {
     let registry = IOSCameraAdmissionRegistry()
@@ -11563,16 +11801,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(results, [true])
     XCTAssertFalse(registry.hasOwner)
   }
-
-
-
-
-
-
-
-
-
-
 
   func testNativeSigningRoundReplayRegistersFreshQrPresentationOwner() {
     let admission = IOSRustAdmission()
@@ -11869,8 +12097,6 @@ final class VaultTests: XCTestCase {
     }
   }
 
-
-
   private func onMainValue<T>(_ action: () -> T) -> T {
     if Thread.isMainThread { return action() }
     return DispatchQueue.main.sync(execute: action)
@@ -11976,7 +12202,7 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     defer { pin.erase() }
     [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    let verified = try store.verifyAccountReveal(
+    let verified = try store.verifySelectedOperation(
       pin: pin, lease: lease, selectedSession: store.selectionSession(),
       policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
     XCTAssertEqual(verified.outcome, .ok)

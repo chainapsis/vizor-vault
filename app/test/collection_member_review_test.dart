@@ -1,0 +1,286 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
+import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
+import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
+import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
+import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
+import 'package:vizor_vault/features/signing/review/review_presentation.dart';
+
+import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/review/review_format.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/features/signing/review/review_route.dart';
+import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
+import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
+
+import 'support/design_capture.dart';
+import 'support/shared_spend_fixture_service.dart';
+import 'support/signing_round_display_fixtures.dart';
+import 'support/spend_review_fixtures.dart';
+import 'support/vault_semantic_finders.dart';
+
+class _Camera implements CameraPermissionClient {
+  @override
+  Future<bool> requestPermission() async => true;
+}
+
+Map<String, dynamic> _review(String scenario) {
+  Object? native(Object? value) {
+    if (value is List && value.isNotEmpty && value.every((b) => b is int)) {
+      return value
+          .cast<int>()
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+    }
+    if (value is List) return value.map(native).toList();
+    if (value is Map) {
+      return {
+        for (final e in value.entries)
+          switch (e.key) {
+            'receiver' => 'receiver_hex',
+            'memo' => 'memo_hex',
+            final k => k,
+          }: native(
+            e.value,
+          ),
+      };
+    }
+    return value;
+  }
+
+  final base = jsonDecode(
+    File('../fixtures/app/signing_round_schema2_review.json')
+        .readAsStringSync(),
+  ) as Map;
+  return {
+    for (final e in spendReviewFields(scenario).entries) e.key: native(e.value),
+    'scope': {'kind': 'single'},
+    'review_hash': base['content']['members'][0]['review']['review_hash'],
+  };
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+  for (final viewport in captureViewports.where(
+    (v) => v.textScale == 1 || v.brightness == Brightness.dark,
+  )) {
+    for (final scenario in [
+      'batch-shielded',
+      'multi-recipient',
+      'batch-transparent',
+    ]) {
+      testWidgets('collection member flow $scenario ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final batch = scenario != 'multi-recipient';
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          review: _review(
+            scenario == 'batch-transparent'
+                ? 'transparent-output'
+                : batch
+                ? 'ordinary'
+                : 'three-mixed-recipients',
+          ),
+          canonicalRound: true,
+          roundReviewBuilder: (id) {
+            final source = service.defaultRoundReview(id);
+            if (!batch) return source;
+            final result = jsonDecode(
+              jsonEncode(repeatIndependentRoundMembers(source, count: 2)),
+            ) as Map<String, dynamic>;
+            final content = result['content'] as Map;
+            content['fee_above_standard'] = true;
+            content['change_index_unusual'] = true;
+            for (final (index, member)
+                in (content['members'] as List).indexed) {
+              member['review']['fee_above_standard'] = index == 0;
+              // The raw spend flag and terminal member flag deliberately differ.
+              member['review']['change_index_unusual'] = index == 0;
+              member['change_index_unusual'] = index == 1;
+            }
+            return result;
+          },
+        )..installChannel();
+        final controller = SharedRequestController(
+          service,
+          camera: _Camera(),
+          waitForHiddenFrame: () async {},
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await controller.start();
+        service.emitScanReady(controller.operationId!);
+        await tester.pump();
+        await tester.pump();
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: SharedRequestScreen(
+                controller: controller,
+                walletName: 'Vault 1',
+                onExit: () async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final frozen = controller.review! as SharedRoundReviewReady;
+        final round = frozen.review;
+        expect(
+          find.text(batch ? 'Review 2 transactions' : ScreenCopy.reviewPayment),
+          findsOneWidget,
+        );
+        expect(
+          find.text(batch ? 'in 2 separate transactions' : 'to 3 recipients'),
+          findsOneWidget,
+        );
+        expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+        Future<void> shot(String state) => captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: '$scenario-$state',
+          viewport: viewport,
+          primaryControls: [
+            state == 'summary'
+                ? 'Slide to sign'
+                : state.contains('details')
+                ? 'Back to review'
+                : 'Back to summary',
+          ],
+          evidence: const {
+            'actualControllerFlow': true,
+            'syntheticOnly': true,
+            'nativeAdmissionExecuted': false,
+          },
+        );
+        await shot('summary');
+        final outputs = batch
+            ? round.members
+                  .map((m) => m.review.review.paymentDestinations.single)
+                  .toList()
+            : round.members.single.review.review.paymentDestinations;
+        for (final (index, output) in outputs.indexed) {
+          final row = vaultControl(VaultSemanticIds.reviewOutputSummary(index));
+          await tester.ensureVisible(row);
+          await tester.pumpAndSettle();
+          await tester.tap(row);
+          await tester.pumpAndSettle();
+          expect(
+            find.text(
+              '${batch ? 'Transaction' : 'Recipient'} ${index + 1} of ${outputs.length}',
+            ),
+            findsOneWidget,
+          );
+          expect(find.byType(SlideToApprove), findsNothing);
+          expect(
+            tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+            formatReviewZecAmount(output.amountZat),
+          );
+          await shot('item-${index + 1}-top');
+          if (batch) {
+            final member = round.members[index];
+            final spend = member.review.review;
+            expect(
+              tester
+                  .widget<SigningIntentReview>(find.byType(SigningIntentReview))
+                  .review,
+              same(spend),
+            );
+            expect(
+              tester
+                  .widget<DetailRow>(find.widgetWithText(DetailRow, 'Tx fee'))
+                  .value,
+              formatZat(spend.feeZat),
+            );
+            expect(
+              tester
+                  .widget<DetailRow>(
+                    find.widgetWithText(DetailRow, 'Total leaving'),
+                  )
+                  .value,
+              formatZat(spend.externalDebitZat),
+            );
+            expect(
+              find.byType(NetworkFeeWarning),
+              spend.feeAboveStandard ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.byType(ChangeIndexUnusualWarning),
+              member.changeIndexUnusual ? findsOneWidget : findsNothing,
+            );
+            final details = vaultControl(
+              VaultSemanticIds.reviewTransactionDetails,
+            );
+            await tester.ensureVisible(details);
+            await tester.pumpAndSettle();
+            await shot('item-${index + 1}-end');
+            await tester.tap(details);
+            await tester.pumpAndSettle();
+            expect(
+              tester
+                  .widget<PaymentDetailsScreen>(
+                    find.byType(PaymentDetailsScreen),
+                  )
+                  .review,
+              same(spend),
+            );
+            expect(find.byType(NetworkFeeWarning), findsNothing);
+            expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
+            expect(find.byType(SlideToApprove), findsNothing);
+            await shot('item-${index + 1}-details');
+            await tester.tap(find.text('Back to review'));
+            await tester.pumpAndSettle();
+            expect(
+              find.text('Transaction ${index + 1} of ${outputs.length}'),
+              findsOneWidget,
+            );
+          }
+          await tester.tap(find.text('Back to summary'));
+          await tester.pumpAndSettle();
+          expect(controller.review, same(frozen));
+          expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+          expect(service.approvals, isEmpty);
+        }
+        if (scenario == 'batch-transparent' && viewport.name == '390-light') {
+          final row = vaultControl(VaultSemanticIds.reviewOutputSummary(0));
+          await tester.ensureVisible(row);
+          await tester.pumpAndSettle();
+          await tester.tap(row);
+          await tester.pumpAndSettle();
+          final details = vaultControl(
+            VaultSemanticIds.reviewTransactionDetails,
+          );
+          await tester.ensureVisible(details);
+          await tester.pumpAndSettle();
+          await tester.tap(details);
+          await tester.pumpAndSettle();
+          controller.onLifecycle(AppLifecycleState.inactive);
+          await tester.pumpAndSettle();
+          expect(find.byType(PaymentDetailsScreen), findsNothing);
+          expect(find.text('Transaction 1 of 2'), findsNothing);
+          expect(service.approvals, isEmpty);
+        }
+      });
+    }
+  }
+}

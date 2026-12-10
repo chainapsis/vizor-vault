@@ -3,19 +3,17 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/vault_sheet.dart';
-import '../../../core/design/widgets/task_components.dart'
-    show VaultInlineDetails;
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
-import 'review_route.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
+import 'owned_move_presentation.dart';
+import 'review_pool_flow.dart';
+import 'review_decision_facts.dart';
 
 /// Read-only groups over the same immutable round and bound detail callback.
 class RoundDetailsScreen extends StatelessWidget {
@@ -23,7 +21,6 @@ class RoundDetailsScreen extends StatelessWidget {
     super.key,
     required this.round,
     required this.walletName,
-    required this.technicalDetails,
     required this.onBack,
     this.fromBatchSummary = false,
     this.isPassphraseWallet = false,
@@ -31,7 +28,6 @@ class RoundDetailsScreen extends StatelessWidget {
 
   final NativeSigningRoundReview round;
   final String walletName;
-  final Widget technicalDetails;
   final VoidCallback onBack;
   final bool fromBatchSummary, isPassphraseWallet;
 
@@ -42,8 +38,16 @@ class RoundDetailsScreen extends StatelessWidget {
         ? round.members
         : const <NativeSigningRoundMember>[];
     final spends = paymentMembers.map((member) => member.review.review);
+    final owned = vote == null && reviewProvesOwnedDestinations(spends);
     Iterable<SpendOutput> destinations(NativeSigningRoundMember member) {
       final spend = member.review.review;
+      if (owned) {
+        return spend.outputs.where(
+          (output) =>
+              output.amountZat > 0 &&
+              !round.isIntermediateOutput(member.globalOrdinal, output),
+        );
+      }
       final payments = spend.paymentDestinations
           .where(
             (output) =>
@@ -107,7 +111,6 @@ class RoundDetailsScreen extends StatelessWidget {
         if (vote != null) ...[
           Section(
             children: [
-              const KindRow('Voting'),
               DetailRow(
                 label: ScreenCopy.votingPower,
                 value: formatZat(vote.delegatedAmountZat),
@@ -150,7 +153,20 @@ class RoundDetailsScreen extends StatelessWidget {
             ],
           ),
         ] else ...[
-          if (privacy != null || publicSource || crossPool) ...[
+          Section(
+            label: 'Pools',
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ReviewPoolFlow(reviews: spends.toList()),
+                ),
+              ),
+            ],
+          ),
+          sectionGap,
+          if (!owned && (privacy != null || publicSource || crossPool)) ...[
             Note(
               privacy ??
                   (publicSource
@@ -160,48 +176,45 @@ class RoundDetailsScreen extends StatelessWidget {
             ),
             sectionGap,
           ],
-          Section(
-            children: [
-              if (round.externalOutgoingZat > 0)
-                DetailRow(
-                  label: ScreenCopy.toRecipients,
-                  value: formatZat(round.externalOutgoingZat),
+          if (!owned)
+            Section(
+              children: [
+                if (round.externalOutgoingZat > 0)
+                  DetailRow(
+                    label: ScreenCopy.toRecipients,
+                    value: formatZat(round.externalOutgoingZat),
+                  ),
+                DetailRow(label: 'Total fees', value: formatZat(round.feeZat)),
+                VaultIdentifiedSemantics(
+                  identifier: VaultSemanticIds.reviewTotalDebit,
+                  child: DetailRow(
+                    label: 'Total leaving',
+                    value: formatZat(round.totalLeavingZat),
+                    emphasis: true,
+                  ),
                 ),
-              DetailRow(label: 'Total fees', value: formatZat(round.feeZat)),
-              if (round.feeAboveStandard) const NetworkFeeWarning(),
-              VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.reviewTotalDebit,
-                child: DetailRow(
-                  label: 'Total leaving',
-                  value: formatZat(round.totalLeavingZat),
-                  emphasis: true,
-                ),
-              ),
-            ],
-          ),
-          if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-          sectionGap,
+              ],
+            ),
+          if (!owned) sectionGap,
           for (final (index, member) in round.members.indexed) ...[
             Section(
               label: ScreenCopy.transactionOf(index + 1, round.members.length),
-              footer: ScreenCopy.offlineChainLimit,
+              footer: !owned || index == round.members.length - 1
+                  ? '${ScreenCopy.offlineChainLimit}${(owned ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? ' ${ScreenCopy.scheduleDetail}' : ''}'
+                  : null,
               children: [
-                for (final output in destinations(member))
-                  DetailRow(
-                    label: output.role != SpendOutputRole.externalPayment
-                        ? ScreenCopy.verifiedThisAccount
-                        : output.pool == SpendPool.transparent
-                        ? ScreenCopy.transparentAddress
-                        : ScreenCopy.shieldedAddress,
-                    value: formatZat(output.amountZat),
-                    below: AddressBlock(output.address),
-                  ),
+                ...reviewOutputRows(
+                  member.review.review,
+                  move: owned,
+                  isIntermediate: (output) =>
+                      round.isIntermediateOutput(member.globalOrdinal, output),
+                ),
                 DetailRow(
                   label: 'Tx fee',
                   value: formatZat(member.review.review.feeZat),
                 ),
-                if (member.review.review.feeAboveStandard)
-                  const NetworkFeeWarning(),
+                ...reviewNonstandardInputRows(member.review.review),
+                ...reviewScheduleRows(member.review.review),
                 DetailRow(
                   label: ScreenCopy.expiryLabel(
                     member.review.review.expiryHeight,
@@ -212,22 +225,24 @@ class RoundDetailsScreen extends StatelessWidget {
                 ),
               ],
             ),
-            if (member.changeIndexUnusual) const ChangeIndexUnusualWarning(),
+            sectionGap,
+          ],
+          if (round.intermediates.isNotEmpty) ...[
+            Section(
+              label: 'Spent from an earlier transaction',
+              children: [
+                for (final link in round.intermediates)
+                  DetailRow(
+                    label:
+                        '${ScreenCopy.fromTransaction(link.parentOrdinal + 1)} · ${reviewPoolName(link.pool)}',
+                    value: formatZat(link.valueZat),
+                    below: Text(ScreenCopy.outputOrdinal(link.actionIndex + 1)),
+                  ),
+              ],
+            ),
             sectionGap,
           ],
         ],
-        sectionGap,
-        VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewSupportDetails,
-          child: VaultDisclosureRow(
-            label: ScreenCopy.detailsForSupport,
-            children: [
-              VaultSheetScope(
-                child: VaultInlineDetails(child: technicalDetails),
-              ),
-            ],
-          ),
-        ),
       ],
       actions: [
         VaultButton.secondary(

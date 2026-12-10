@@ -866,5 +866,54 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
                 artifacts.rmdir()
 
 
+class IOSScreenshotShieldE2EGuardTests(unittest.TestCase):
+    """The shield may be absent only where Release/Profile cannot compile."""
+
+    GUARD = "#if !(DEBUG && VAULT_APP_E2E && targetEnvironment(simulator))"
+
+    def test_scene_attaches_the_shield_outside_only_the_simulator_e2e_condition(self):
+        lines = (ROOT / "app/ios/Runner/SceneDelegate.swift").read_text().splitlines()
+        calls = [index for index, line in enumerate(lines)
+                 if re.search(r"\bscreenshotShield\.(setEnabled|reassert)\(", line)]
+        self.assertEqual([lines[index].strip() for index in calls],
+                         ["screenshotShield.setEnabled(true)", "screenshotShield.reassert()"])
+        for index in calls:
+            self.assertEqual(lines[index - 1].strip(), self.GUARD)
+            self.assertEqual(lines[index + 1].strip(), "#endif")
+        self.assertNotIn("#else", "\n".join(lines[calls[0] - 1:calls[0] + 2]))
+
+    def test_no_runner_source_disables_the_shield_another_way(self):
+        shield = (ROOT / "app/ios/Runner/IOSScreenshotShield.swift").read_text()
+        self.assertIn("static let isNativeBlankingEnabled = true", shield)
+        for path in sorted((ROOT / "app/ios/Runner").glob("*.swift")):
+            source = path.read_text()
+            with self.subTest(path=path.name):
+                self.assertNotRegex(source, r"screenshotShield\.setEnabled\(\s*false")
+                self.assertNotRegex(source, r"blankingEnabled:\s*false")
+                self.assertNotRegex(source, r"isNativeBlankingEnabled\s*=\s*false")
+
+    def test_only_debug_configurations_can_define_debug_or_e2e(self):
+        project = (ROOT / "app/ios/Runner.xcodeproj/project.pbxproj").read_text()
+        configurations = re.findall(
+            r"isa = XCBuildConfiguration;\s*buildSettings = \{(.*?)\n\t\t\t\};\s*name = (\w+);",
+            project, re.S)
+        self.assertTrue(configurations)
+        self.assertEqual({name for _, name in configurations}, {"Debug", "Profile", "Release"})
+        # VAULT_APP_TEST_CONDITIONS is injected only by the E2E xcodebuild command.
+        self.assertNotRegex(project, r"\bVAULT_APP_TEST_CONDITIONS\s*=")
+        self.assertNotRegex(project, r"\bVAULT_APP_E2E\b(?!\s*=\s*AppE2E/)")
+        for settings, name in configurations:
+            conditions = re.findall(r"SWIFT_ACTIVE_COMPILATION_CONDITIONS = ([^;]*);", settings)
+            with self.subTest(configuration=name):
+                if name == "Debug":
+                    continue
+                self.assertEqual(conditions, [])
+                self.assertNotIn("VAULT_APP_TEST_CONDITIONS", settings.replace(
+                    "$(VAULT_E2E_ENTITLEMENTS_$(VAULT_APP_TEST_CONDITIONS))", ""))
+        scheme = (ROOT / "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme").read_text()
+        self.assertIn("<ProfileAction buildConfiguration='Profile'", scheme)
+        self.assertIn("<ArchiveAction buildConfiguration='Release'", scheme)
+
+
 if __name__ == "__main__":
     unittest.main()

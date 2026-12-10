@@ -11,8 +11,8 @@ internal object CredentialCodecBounds {
         return try { string(buffer) } catch (_: RuntimeException) { null }
     }
 
-    fun methodCall(message: ByteBuffer?, maxKeys: Int = 6): Boolean = scan(message) { buffer ->
-        string(buffer) != null && flatMap(buffer, maxKeys)
+    fun methodCall(message: ByteBuffer?, maxKeys: Int = 6, maxInputBytes: Int = 64): Boolean = scan(message) { buffer ->
+        string(buffer) != null && flatMap(buffer, maxKeys, maxInputBytes)
     }
 
     private fun scan(message: ByteBuffer?, inspect: (ByteBuffer) -> Boolean): Boolean {
@@ -40,28 +40,31 @@ internal object CredentialCodecBounds {
         return String(bytes, StandardCharsets.UTF_8)
     }
 
-    private fun flatMap(buffer: ByteBuffer, maxKeys: Int): Boolean {
+    private fun flatMap(buffer: ByteBuffer, maxKeys: Int, maxInputBytes: Int): Boolean {
         if (buffer.get().toInt() != 13) return false
         val count = size(buffer, maxKeys) ?: return false
         val keys = HashSet<String>()
         repeat(count) {
             val key = string(buffer) ?: return false
-            if (!keys.add(key) || !scalar(buffer)) return false
+            if (!keys.add(key) || !scalar(buffer, if (key == "primary" || key == "confirmation") maxInputBytes else 64)) return false
         }
         return true
     }
 
-    private fun scalar(buffer: ByteBuffer): Boolean = when (buffer.get().toInt()) {
+    private fun scalar(buffer: ByteBuffer, maxInputBytes: Int): Boolean {
+      val tag = buffer.get().toInt()
+      return when (tag) {
         0, 1, 2 -> true
         3 -> { buffer.int; true }
         4 -> { buffer.long; true }
         7, 8 -> {
-            val length = size(buffer, 64)
+            val length = size(buffer, if (tag == 8) maxInputBytes else 64)
             if (length == null || length > buffer.remaining()) false
             else { buffer.position(buffer.position() + length); true }
         }
         // No nested maps/lists, big integers or typed numeric arrays occur in
         // these closed requests. Reject them before codec allocation.
         else -> false
+      }
     }
 }

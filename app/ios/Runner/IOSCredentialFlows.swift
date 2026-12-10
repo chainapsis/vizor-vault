@@ -16,6 +16,7 @@ enum IOSWalletPINFeedback: Equatable {
   case confirmationMismatch
   case duplicate
   case biometricCancelled
+  case faceIDUnavailable, touchIDUnavailable, biometricsUnavailable, biometricsLockedOut
   case delayed(milliseconds: UInt64)
 
 }
@@ -175,12 +176,12 @@ final class IOSWalletPINAttemptFlow {
       controller?.noteBiometricEnrollmentRetired()
     }
     switch result {
-    case .failure(.cancelled) where purpose == .unlock &&
+    case .failure(let failure) where (failure == .cancelled || failure == .unavailable) && purpose == .unlock &&
       controller?.isAwaitingUnlockBiometrics == true:
       // The exact worker has returned after draining its pending attempt.
       // A revoked/background operation never reaches this current-ticket path.
       // Retry requires a fresh user credential and the same enrolled factor.
-      present(feedback: .biometricCancelled)
+      present(feedback: controller?.biometricRetryFeedback ?? .biometricCancelled)
     case .success(let value) where value.outcome == .mismatch:
       present(feedback: value.delayMilliseconds > 0
         ? .delayed(milliseconds: value.delayMilliseconds) : .mismatch)
@@ -294,6 +295,12 @@ final class IOSWalletPINAttemptFlow {
 final class IOSWalletPasscodeChangeFlow {
   typealias Presenter = (IOSCredentialPrompt) throws -> Void
   typealias Attempt = (IOSWalletPIN, Data, @escaping () -> Bool) throws -> IOSWalletAttemptResult
+  typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
+  static let mainSchedule: Schedule = { delay, callback in
+    let work = DispatchWorkItem(block: callback)
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    return { work.cancel() }
+  }
 
   private let worker: DispatchQueue
   private let presenter: Presenter
@@ -302,6 +309,8 @@ final class IOSWalletPasscodeChangeFlow {
   private let release: (Data) throws -> Void
   private let oldMethod: IOSWalletCredentialMethod
   private let monotonicNow: () -> TimeInterval
+  private let schedule: Schedule
+  private var cancelExpiry: (() -> Void)?
   private let lock = NSLock()
   private var generation: UInt64 = 1
   private var running = false
@@ -315,18 +324,22 @@ final class IOSWalletPasscodeChangeFlow {
   private var cancellationResultWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var presentedPINFailure: IOSVaultFailure?
   private(set) var awaitsSetAdvance = false
+  /// Set by the owner before start; called on main when the grant deadline passes.
+  var deadlineReached: (() -> Void)?
 
   init(
     store: IOSMultiWalletStore,
     oldMethod: IOSWalletCredentialMethod = .pin,
     worker: DispatchQueue,
     monotonicNow: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+    schedule: @escaping Schedule = IOSWalletPasscodeChangeFlow.mainSchedule,
     willPromptBiometrics: ((@escaping () -> Bool) throws -> Void)? = nil,
     presenter: @escaping Presenter
   ) {
     self.worker = worker
     self.oldMethod = oldMethod
     self.monotonicNow = monotonicNow
+    self.schedule = schedule
     self.presenter = presenter
     oldAttempt = { pin, _, current in
       try store.perform(kind: .oldPasscode, pin: pin,
@@ -345,13 +358,14 @@ final class IOSWalletPasscodeChangeFlow {
   init(
     worker: DispatchQueue,
     monotonicNow: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+    schedule: @escaping Schedule = IOSWalletPasscodeChangeFlow.mainSchedule,
     presenter: @escaping Presenter,
     oldAttempt: @escaping Attempt,
     newAttempt: @escaping Attempt,
     release: @escaping (Data) throws -> Void
   ) {
     self.worker = worker; self.presenter = presenter
-    self.monotonicNow = monotonicNow
+    self.monotonicNow = monotonicNow; self.schedule = schedule
     self.oldMethod = .pin
     self.oldAttempt = oldAttempt; self.newAttempt = newAttempt; self.release = release
   }
@@ -462,6 +476,7 @@ final class IOSWalletPasscodeChangeFlow {
         case .success(let value) where value.outcome == .ok && value.continuation.count == 32:
           self.authorization = value.continuation
           self.authorizationDeadline = candidateDeadline
+          self.armExpiry(candidateDeadline)
           self.presentNewPIN()
         case .success(let value) where value.outcome == .mismatch:
           self.present(
@@ -567,9 +582,11 @@ final class IOSWalletPasscodeChangeFlow {
           self.controller?.noteBiometricEnrollmentRetired()
         }
         self.lock.lock(); self.running = false
-        let current = !self.closed && self.generation == ticket &&
-          (deadline.map { self.monotonicNow() < $0 } == true)
+        let live = !self.closed && self.generation == ticket
+        let current = live && (deadline.map { self.monotonicNow() < $0 } == true)
         self.lock.unlock()
+        // A live submission that missed only its deadline is an expiry.
+        let stopped = self.presentedPINFailure ?? (live ? .expired : .cancelled)
         if current { completion(result) }
         else if case .success(let value) = result,
                 value.outcome == .ok, commitsChange {
@@ -582,14 +599,53 @@ final class IOSWalletPasscodeChangeFlow {
           // Retain the exact late authorization only long enough for the common
           // cleanup path to release it, then report cancellation.
           self.authorization = value.continuation
-          self.cleanupAndFinish(.failure(self.presentedPINFailure ?? .cancelled))
+          self.cleanupAndFinish(.failure(stopped))
         } else if case .failure(.storage) = result {
           self.cleanupAndFinish(.failure(.storage))
         } else {
-          self.cleanupAndFinish(.failure(self.presentedPINFailure ?? .cancelled))
+          self.cleanupAndFinish(.failure(stopped))
         }
       }
     }
+  }
+
+  /// The retained old-credential grant expires on its own clock, like
+  /// Android's parent deadline; typing on the Set or Confirm phase cannot extend it.
+  private func armExpiry(_ deadline: TimeInterval) {
+    cancelExpiry?()
+    cancelExpiry = schedule(max(0, deadline - monotonicNow())) { [weak self] in
+      self?.expire(deadline)
+    }
+  }
+
+  private func expire(_ deadline: TimeInterval) {
+    precondition(Thread.isMainThread)
+    cancelExpiry = nil
+    guard !closed, terminal != nil, authorizationDeadline == deadline else { return }
+    guard monotonicNow() >= deadline else { armExpiry(deadline); return }
+    if let deadlineReached { deadlineReached() } else { expireAtDeadline() }
+  }
+
+  var grantExpired: Bool {
+    precondition(Thread.isMainThread)
+    return authorizationDeadline.map { monotonicNow() >= $0 } == true
+  }
+
+  /// Closes the change as expired in any phase. The owner routes the deadline
+  /// through its credential revocation so Flutter learns of it without input.
+  func expireAtDeadline() {
+    precondition(Thread.isMainThread)
+    guard !closed, terminal != nil, grantExpired else { return }
+    // After Confirm Back no prompt exists; release the retained grant now,
+    // like Android's parent expiry without an overlay.
+    if awaitsSetAdvance, controller == nil, !running {
+      awaitsSetAdvance = false
+      cleanupAndFinish(.failure(.expired))
+      return
+    }
+    guard let controller else { return }
+    controller.interrupt(.expired)
+    if !closed { cancelFromPresentedPIN(.expired) }
   }
 
   private func cancelFromPresentedPIN(_ failure: IOSVaultFailure) {
@@ -624,6 +680,7 @@ final class IOSWalletPasscodeChangeFlow {
     let token = authorization; authorization.removeAll(keepingCapacity: false)
     authorizationDeadline = nil
     lock.unlock()
+    cancelExpiry?(); cancelExpiry = nil
     firstNewPIN?.erase(); firstNewPIN = nil
     worker.async {
       var cleanupOK = true

@@ -52,10 +52,18 @@ class KeyboardInsetScope extends InheritedWidget {
     super.key,
     required this.progress,
     this.shownInset = 0,
+    this.targetInset = 0,
     required super.child,
   });
   final double progress;
   final double shownInset;
+  final double targetInset;
+
+  static double targetInsetOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<KeyboardInsetScope>()
+          ?.targetInset ??
+      0;
 
   static double shownInsetOf(BuildContext context) =>
       context
@@ -71,5 +79,7 @@ class KeyboardInsetScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(KeyboardInsetScope oldWidget) =>
-      oldWidget.progress != progress || oldWidget.shownInset != shownInset;
+      oldWidget.progress != progress ||
+      oldWidget.shownInset != shownInset ||
+      oldWidget.targetInset != targetInset;
 }

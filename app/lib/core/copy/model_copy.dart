@@ -18,6 +18,8 @@ import 'screen_copy.dart';
 abstract final class ModelCopy {
   static const passcodeScreenCaptureActive =
       "The PIN or password screen didn’t open because screen recording or mirroring is active. Turn it off, then try again.";
+  static const passcodeScreenshotTaken =
+      'The PIN or password screen closed because a screenshot was taken. Delete the screenshot, then try again.';
 
   static String accountAvatarLabel(AccountAvatar avatar) =>
       'Profile ${avatar.id}';
@@ -125,7 +127,11 @@ abstract final class ModelCopy {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
     VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
       ScreenCopy.screenRecordingOrMirroringIsOn,
+    VaultProblemKind.unavailable when problem.isPasscodeScreenshotRefusal =>
+      ScreenCopy.screenshotTaken,
     VaultProblemKind.unavailable when problem.isPasscodeInactiveRefusal =>
+      ScreenCopy.enterWalletPasscode,
+    VaultProblemKind.unavailable when problem.isEntryCancelled =>
       ScreenCopy.enterWalletPasscode,
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
@@ -146,8 +152,12 @@ abstract final class ModelCopy {
       'The selected network could not be verified. Close and reopen the app.',
     VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
       passcodeScreenCaptureActive,
+    VaultProblemKind.unavailable when problem.isPasscodeScreenshotRefusal =>
+      passcodeScreenshotTaken,
     VaultProblemKind.unavailable when problem.requiresRestart =>
       'Close this app completely, then reopen it to check your wallet.',
+    VaultProblemKind.unavailable when problem.isEntryCancelled =>
+      'Unlock was cancelled. Try again to open a vault.',
     VaultProblemKind.unavailable =>
       'Return to this app and check wallet access again.',
     VaultProblemKind.missing => 'Your wallet data could not be found. Keep your secret passphrase and review recovery steps before making changes.',

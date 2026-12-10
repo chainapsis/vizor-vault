@@ -212,6 +212,9 @@ final class SharedRequestController extends ChangeNotifier {
   static const wrongNetworkMessage = ControllerMessage(
     ControllerMessageCode.signingNetworkUnverified,
   );
+  static const requestNetworkMismatchMessage = ControllerMessage(
+    ControllerMessageCode.unifiedScanNetworkMismatch,
+  );
   static const invalidInputMessage = ControllerMessage(
     ControllerMessageCode.requestMalformed,
   );
@@ -1242,7 +1245,7 @@ final class SharedRequestController extends ChangeNotifier {
       unawaited(
         close(
           message: event.network != _expectedNetwork
-              ? wrongNetworkMessage
+              ? requestNetworkMismatchMessage
               : const ControllerMessage(
                   ControllerMessageCode.requestVerificationRescan,
                 ),
@@ -1968,6 +1971,11 @@ final class SharedRequestController extends ChangeNotifier {
     NativeFailure(code: 'invalid_input') => invalidInputMessage,
     NativeFailure(code: 'binding_mismatch') => bindingMismatchMessage,
     NativeFailure(code: 'signing_failed') => signingFailedMessage,
+    NativeFailure(code: 'network_mismatch')
+        when !signing &&
+            (phase == RequestPhase.scanning ||
+                phase == RequestPhase.verifying) =>
+      requestNetworkMismatchMessage,
     NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
     NativeFailure(code: 'resource_limit') when !signing => resourceLimitMessage,
     NativeFailure(code: 'unsupported_request') => const ControllerMessage(

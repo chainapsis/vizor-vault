@@ -11,7 +11,7 @@ class OneTimeAddressVerificationSettingsTest {
         var reads = 0
         var failAt: String? = null
         var onBegin: () -> Unit = {}
-        var durability = QrAutoCloseCommitDurability.CONFIRMED
+        var durability = PresentationCommitDurability.CONFIRMED
         val writes = mutableListOf<Boolean>()
         override fun read(): Boolean {
             reads++
@@ -26,7 +26,7 @@ class OneTimeAddressVerificationSettingsTest {
             check(failAt != "write")
             return value
         }
-        override fun commit(): QrAutoCloseCommitDurability {
+        override fun commit(): PresentationCommitDurability {
             check(failAt != "unlink")
             pending = false
             return durability
@@ -120,7 +120,7 @@ class OneTimeAddressVerificationSettingsTest {
     }
 
     @Test fun unlinkSuccessWithUncertainDurabilityAcknowledgesActualOn() {
-        val f = Fixture(); f.store.durability = QrAutoCloseCommitDurability.UNCERTAIN
+        val f = Fixture(); f.store.durability = PresentationCommitDurability.UNCERTAIN
         val settings = f.settings()
         assertTrue(settings.set(true)); assertTrue(settings.read())
         assertTrue(f.native); assertFalse(f.store.pending)

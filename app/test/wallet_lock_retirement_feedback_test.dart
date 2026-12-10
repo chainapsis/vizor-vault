@@ -2,13 +2,19 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
+import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig, settle;
+import 'support/credential_operation_actor.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -145,10 +151,28 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
+      final native = CredentialOperationActor();
+      final privacy = PrivacyCoverController(native, clearInput: () {});
+      const open = PrivacyCover(1, 1, PrivacyState.open);
+      native.covers.add(open);
+      await privacy.acknowledgeFrame(open);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        privacy.dispose();
+        await native.dispose();
+      });
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
-          home: ProductShell(controller: rig.app),
+          home: ListenableBuilder(
+            listenable: rig.app,
+            builder: (_, _) => AppPrivacyHost(
+              privacy: privacy,
+              lockFailure: rig.app.privacyLockFailure,
+              preparingExplicitLock: rig.app.preparingExplicitLock,
+              child: ProductShell(controller: rig.app),
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -164,11 +188,18 @@ void main() {
       await tester.pump();
       expect(find.byType(HomeScreen), findsNothing);
       expect(rig.app.hasViewingContext, isFalse);
+      expect(find.text("Enter a vault's PIN"), findsOneWidget);
+      expect(find.byType(CredentialRouteForm), findsNothing);
+      expect(
+        tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).enabled,
+        isFalse,
+      );
       lock.complete();
       await tester.pump();
       await tester.pump();
       expect(rig.vault.walletLocks, 1);
       expect(find.byType(HomeScreen), findsNothing);
+      expect(find.text("Enter a vault's PIN"), findsOneWidget);
       entry.complete(const VaultEntryCancelled());
       await tester.pump();
       await pending;

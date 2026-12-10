@@ -84,6 +84,7 @@ void main() {
         signer,
         passphraseService: native,
         vaultService: vault,
+
         accountService: RecordingAccountService(),
         addressService: RecordingAddressService(),
         sharedSpendService: RecordingSharedSpendService(),

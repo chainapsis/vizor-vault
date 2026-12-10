@@ -7,10 +7,9 @@ import '../theme/theme.dart';
 import 'pressable.dart';
 import '../motion/swap.dart';
 
-enum VaultButtonKind { primary, secondary, plain }
+enum VaultButtonKind { primary, secondary }
 
-/// Capsule button. Primary is the one action a screen is asking for;
-/// plain is the quiet alternative beneath it.
+/// Capsule button for primary and surfaced secondary actions.
 class VaultButton extends StatelessWidget {
   const VaultButton({
     super.key,
@@ -21,6 +20,7 @@ class VaultButton extends StatelessWidget {
     this.icon,
     this.expand = true,
     this.glow = false,
+    this.busy = false,
   });
 
   const VaultButton.secondary({
@@ -30,17 +30,8 @@ class VaultButton extends StatelessWidget {
     this.identifier,
     this.icon,
     this.expand = true,
+    this.busy = false,
   }) : kind = VaultButtonKind.secondary,
-       glow = false;
-
-  const VaultButton.plain({
-    super.key,
-    required this.label,
-    required this.onPressed,
-    this.identifier,
-    this.icon,
-    this.expand = true,
-  }) : kind = VaultButtonKind.plain,
        glow = false;
 
   final String label;
@@ -51,6 +42,9 @@ class VaultButton extends StatelessWidget {
   final bool expand;
   final bool glow;
 
+  /// Block activation without changing the action's resting paint.
+  final bool busy;
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -60,13 +54,12 @@ class VaultButton extends StatelessWidget {
     final (Color bg, Color fg) = switch (kind) {
       VaultButtonKind.primary => (c.primary, c.onPrimary),
       VaultButtonKind.secondary => (c.surfaceSunken, c.ink),
-      VaultButtonKind.plain => (const Color(0x00000000), c.ink),
     };
 
     return Pressable(
       identifier: identifier,
       semanticLabel: label,
-      onPressed: enabled
+      onPressed: enabled && !busy
           ? () {
               if (kind == VaultButtonKind.primary) Haptics.tap();
               onPressed!();
@@ -76,7 +69,6 @@ class VaultButton extends StatelessWidget {
         final pressedFill = switch (kind) {
           VaultButtonKind.primary => c.primaryPressed,
           VaultButtonKind.secondary => c.surfacePressed,
-          VaultButtonKind.plain => c.surfaceSunken,
         };
         final pressedLabel = kind == VaultButtonKind.primary
             ? c.onPrimaryPressed

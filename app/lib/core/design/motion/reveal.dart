@@ -5,6 +5,23 @@ import 'package:flutter/widgets.dart';
 
 import '../theme/design_tokens.dart';
 
+/// Settles incoming paint below a covering page without retaining old content.
+/// Releasing the scope does not replay the settled entrance.
+class VaultRevealScope extends InheritedWidget {
+  const VaultRevealScope({
+    super.key,
+    required this.enabled,
+    required super.child,
+  });
+  final bool enabled;
+  static bool enabledOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<VaultRevealScope>()?.enabled ??
+      true;
+  @override
+  bool updateShouldNotify(VaultRevealScope oldWidget) =>
+      enabled != oldWidget.enabled;
+}
+
 /// Staggers visual entry without moving the layout, blocking input or
 /// retaining the preceding page.
 class Reveal extends StatefulWidget {
@@ -31,15 +48,20 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
   bool? _reduced;
   bool _onStage = true;
   bool _returning = false;
+  bool _allowed = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduced = VaultMotion.reduced(context);
+    _allowed = VaultRevealScope.enabledOf(context);
     final onStage = TickerMode.valuesOf(context).enabled;
     final cameBack = onStage && !_onStage;
     _onStage = onStage;
-    if (_reduced == null) {
+    if (!_allowed) {
+      _reduced = reduced;
+      _finish();
+    } else if (_reduced == null) {
       _reduced = reduced;
       if (widget.enabled) _start();
     } else if (_reduced != reduced) {
@@ -65,6 +87,10 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
 
   void _start() {
     _delay?.cancel();
+    if (!_allowed) {
+      _finish();
+      return;
+    }
     final reduced = _reduced ?? false;
     _controller
       ..duration = reduced ? VaultMotion.quick : VaultMotion.entrance

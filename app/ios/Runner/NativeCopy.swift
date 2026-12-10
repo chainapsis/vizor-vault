@@ -16,8 +16,7 @@ enum IOSNativeCopy {
   static var passwordRequirements: String { text("native_password_requirements") }
   static var close: String { text("native_close") }
   static var walletLockUnconfirmed: String { text("native_wallet_lock_unconfirmed") }
-  static var passphraseSpaceWarning: String { text("native_passphrase_space_warning") }
-  static var passphraseTooLongRetry: String { text("native_passphrase_too_long_retry") }
+
   static var biometricSetupLater: String { text("native_biometric_setup_later") }
   static var backupBiometricReminder: String { text("native_recovery_setup_biometric_reminder") }
 
@@ -30,7 +29,7 @@ enum IOSNativeCopy {
   }
 
   static var cancel: String { text("native_cancel") }
-  static var openWallet: String { text("native_passphrase_open") }
+
   static var recoveryCardRange: String { text("native_recovery_card_range") }
   static var recoveryCardTotal: String { text("native_recovery_card_total") }
   static var previousRecoveryWord: String { text("native_recovery_previous_word") }
@@ -65,23 +64,6 @@ enum IOSNativeCopy {
     format("native_recovery_starting_word_number", position)
   }
 
-  static var passphrase: String { text("native_passphrase_field") }
-  static var confirmPassphrase: String { text("native_passphrase_confirmation_field") }
-  static var passphraseTitle: String { text("native_passphrase_title") }
-  static var passphraseExplanation: String {
-    text("native_passphrase_body")
-  }
-  static var passphraseTypoNote: String { text("native_passphrase_typo_note") }
-  static var enterPassphrase: String { text("native_passphrase_hint") }
-  static var enterPassphraseAgain: String { text("native_passphrase_confirmation_hint") }
-  static var passphraseFinishBoth: String {
-    text("native_passphrase_finish_both")
-  }
-  static var passphraseRequired: String { text("native_passphrase_required") }
-  static var passphraseUnreadable: String { text("native_passphrase_unreadable") }
-  static var passphrasesDoNotMatch: String { text("native_passphrase_mismatch") }
-  static var passphraseInvalid: String { text("native_passphrase_invalid") }
-  static var passphraseTooLong: String { text("native_passphrase_too_long") }
   static var walletPINUnlockTitle: String { text("native_multi_wallet_pin_unlock_title") }
   static var walletPINNewWalletTitle: String { text("native_multi_wallet_pin_new_wallet_title") }
   static var walletPINUnlockPrompt: String { text("native_multi_wallet_pin_unlock_prompt") }

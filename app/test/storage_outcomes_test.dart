@@ -44,7 +44,7 @@ void main() {
   for (final recoveryEligible in [false, true]) {
     for (final canInspect in [false, true]) {
       testWidgets(
-        'storage preserves phrase eligibility and guide ownership: recovery=$recoveryEligible inspect=$canInspect',
+        'storage omits phrase action and preserves guide ownership: recovery=$recoveryEligible inspect=$canInspect',
         (tester) async {
           final signer = VaultController(CustodyObservationNative());
           final controller = _StoragePresentation(
@@ -63,10 +63,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(
-            find.text('View secret passphrase'),
-            recoveryEligible ? findsOneWidget : findsNothing,
-          );
+          expect(find.text('View secret passphrase'), findsNothing);
           expect(
             find.text('Check again'),
             canInspect ? findsOneWidget : findsNothing,

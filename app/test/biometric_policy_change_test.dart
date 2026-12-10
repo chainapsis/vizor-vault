@@ -269,7 +269,6 @@ void main() {
         final epoch = rig.app.walletPresentationEpoch;
         final reveal = rig.app.revealAccount();
         rig.app.onLifecycle(AppLifecycleState.inactive);
-        rig.app.onLifecycle(AppLifecycleState.paused);
         expect(rig.app.walletPresentationEpoch, epoch);
         final value = cancel ? null : display();
         if (cancel) {

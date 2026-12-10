@@ -14,13 +14,13 @@ import '../../../core/design/theme/tokens.dart' show VaultColors;
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
+import '../../../core/design/widgets/vault_text_action.dart';
 import 'scan_completion_motion.dart';
 import 'scan_progress_bar.dart';
 import 'scan_permission_page.dart';
 import '../../../core/design/motion/scan_card_transition.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
-import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/warn_mark.dart';
@@ -158,21 +158,18 @@ class SharedScanPresentation extends StatelessWidget {
                   subtitle: requestViewfinder
                       ? ScreenCopy.cameraSettingsGuidance
                       : message,
-                  content: [
-                    if (permissionSupport case final support?)
-                      VaultDetailsRow(
-                        label: ScreenCopy.detailsForSupport,
-                        semanticsIdentifier:
-                            VaultSemanticIds.reviewSupportDetails,
-                        child: support,
-                      ),
-                  ],
+                  content: const [],
                   actions: [
-                    ?bottomNavigationBar,
-                    foundation.VaultButton.plain(
-                      label: ScreenCopy.backToHomeAfterScan,
-                      identifier: cancelIdentifier,
-                      onPressed: cancelEnabled ? onCancel : null,
+                    VaultSupportActions(
+                      details: permissionSupport,
+                      actions: [
+                        ?bottomNavigationBar,
+                        VaultTextAction(
+                          label: ScreenCopy.backToHomeAfterScan,
+                          identifier: cancelIdentifier,
+                          onPressed: cancelEnabled ? onCancel : null,
+                        ),
+                      ],
                     ),
                   ],
                 )
@@ -596,29 +593,6 @@ class SharedScanViewport extends StatelessWidget {
                 ),
               ),
             ),
-            if (!fullScreen &&
-                (completionVisual?.verifyingOverlay == true ||
-                    (completionVisual == null && verifying)))
-              Positioned.fromRect(
-                rect: window,
-                child: Center(
-                  child: SizedBox.square(
-                    key: const ValueKey('shared-scan-verifying-indicator'),
-                    dimension: completionVisual == null ? 36 : 32,
-                    child: VaultMotion.reduced(context)
-                        ? const VaultIcon(
-                            VaultGlyph.hourglass,
-                            size: 32,
-                            color: Colors.white,
-                          )
-                        : const CircularProgressIndicator(
-                            color: Colors.white,
-                            backgroundColor: Color(0x66FFFFFF),
-                            strokeWidth: 2,
-                          ),
-                  ),
-                ),
-              ),
             Positioned(
               top: statusTop,
               left: 24,
@@ -661,23 +635,6 @@ class SharedScanViewport extends StatelessWidget {
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  SizedBox.square(
-                                    key: const ValueKey(
-                                      'shared-scan-verifying-indicator',
-                                    ),
-                                    dimension: 16,
-                                    child: VaultMotion.reduced(context)
-                                        ? const VaultIcon(
-                                            VaultGlyph.hourglass,
-                                            size: 16,
-                                            color: Colors.white70,
-                                          )
-                                        : const CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white70,
-                                          ),
-                                  ),
-                                  const SizedBox(width: 10),
                                   Flexible(
                                     child: Text(
                                       addressViewfinder
@@ -1350,30 +1307,13 @@ class _PermissionCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (actions case final actions?) ...[
+                            if (actions != null || support != null) ...[
                               const SizedBox(height: 16),
-                              actions,
-                            ],
-                            if (support case final support?)
-                              VaultIdentifiedSemantics(
-                                identifier:
-                                    VaultSemanticIds.reviewSupportDetails,
-                                child: TextButton(
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: context.secondaryText,
-                                    textStyle: VaultType.action,
-                                  ),
-                                  onPressed: () => showVaultDetailsSheet<void>(
-                                    context,
-                                    title: ScreenCopy.detailsForSupport,
-                                    child: support,
-                                  ),
-                                  child: const Text(
-                                    ScreenCopy.detailsForSupport,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
+                              VaultSupportActions(
+                                details: support,
+                                actions: [?actions],
                               ),
+                            ],
                           ],
                         ),
                       ),

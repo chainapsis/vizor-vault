@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -74,6 +75,7 @@ final class _Rig {
     mockCredentialMethods(messenger, _channel, _handleCall);
     controller = SharedRequestController(
       PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
         credentialOperations: const TerminalCredentialRunner(),
       ),
       waitForHiddenFrame: () async {
@@ -1410,7 +1412,10 @@ void main() {
     );
     await flush();
 
-    expect(controller.message, SharedRequestController.wrongNetworkMessage);
+    expect(
+      controller.message,
+      SharedRequestController.requestNetworkMismatchMessage,
+    );
     expect(controller.responseFailureCode, 'network_mismatch');
   });
 
@@ -1726,7 +1731,10 @@ void main() {
       ('invalid_input', SharedRequestController.invalidInputMessage),
       ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
       ('signing_failed', SharedRequestController.signingFailedMessage),
-      ('network_mismatch', SharedRequestController.wrongNetworkMessage),
+      (
+        'network_mismatch',
+        SharedRequestController.requestNetworkMismatchMessage,
+      ),
       ('resource_limit', SharedRequestController.resourceLimitMessage),
       (
         'unsupported_address',
@@ -1937,7 +1945,7 @@ void main() {
     await wrongNetwork.waitForClosed();
     expect(
       wrongNetwork.controller.message,
-      SharedRequestController.wrongNetworkMessage,
+      SharedRequestController.requestNetworkMismatchMessage,
     );
 
     await wrongNetwork.dispose();
@@ -2196,6 +2204,26 @@ void main() {
       );
     },
   );
+
+  test('a network verification error during authorization keeps the generic refusal', () async {
+    final finish = Completer<Map<String, dynamic>>();
+    final value = rig(finishReply: finish);
+    await value.controller.start();
+    await value.scanReady();
+    await value.reviewReady();
+    final approval = value.controller.approve();
+    await value.flush();
+    expect(value.controller.phase, RequestPhase.authorizing);
+    await value.emit(_event(value.id!, 'error', {'code': 'network_mismatch'}));
+    await value.waitForClosed();
+    await approval;
+    expect(
+      value.controller.message,
+      SharedRequestController.wrongNetworkMessage,
+    );
+    expect(value.controller.responseFailureCode, 'network_mismatch');
+    expect(value.controller.hasOwner, isFalse);
+  });
 
   test('pool policy refusals close before review without signing', () async {
     for (final (code, expected) in [

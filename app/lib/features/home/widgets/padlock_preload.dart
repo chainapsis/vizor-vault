@@ -5,6 +5,7 @@ import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
 import 'padlock_look.dart';
+import 'key_disintegration.dart';
 
 /// Home's padlock, loaded and ready to draw: the scene with the lock in it,
 /// the lock itself, and the look that finished it.
@@ -13,11 +14,13 @@ class LoadedPadlock {
     required this.scene,
     required this.model,
     required this.look,
+    required this.keyDisintegration,
   });
 
   final Scene scene;
   final Node model;
   final PadlockLook look;
+  final KeyDisintegration keyDisintegration;
 }
 
 /// Loads home's padlock before home is on screen, so home can show it at
@@ -110,10 +113,11 @@ abstract final class PadlockPreload {
       look.applyToScene(scene);
       look.applyToModel(lock);
       scene.add(lock);
+      final keyDisintegration = await KeyDisintegration.load(scene, lock);
       // Compile every pipeline now, so the first frame that shows the lock
       // (mid fade-in) doesn't stall. Any camera will do: the shaders are
       // the same from every side.
-      await scene.warmUp(
+      Future<void> warmUp() => scene.warmUp(
         [
           RenderView(
             camera: PerspectiveCamera(
@@ -131,7 +135,15 @@ abstract final class PadlockPreload {
         // setup) keeps its frames while it compiles.
         sliceBudget: const Duration(milliseconds: 6),
       );
-      return LoadedPadlock(scene: scene, model: lock, look: look);
+      // The cutout and grain pipelines must also be ready before their first
+      // visible use. Restore the ordinary materials after the discarded draw.
+      await keyDisintegration.warmUp(warmUp);
+      return LoadedPadlock(
+        scene: scene,
+        model: lock,
+        look: look,
+        keyDisintegration: keyDisintegration,
+      );
     } catch (_) {
       scene.dispose();
       rethrow;

@@ -55,15 +55,16 @@ final class _LifecycleRig {
     request.installChannel();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       accountService: account,
       phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
-      walletSelectionEvents: walletSelections,
+
       waitForHiddenFrame: () => onHiddenFrame?.call() ?? Future<void>.value(),
     );
   }
@@ -76,7 +77,7 @@ final class _LifecycleRig {
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   late final RecordingSharedSpendService request;
   Future<void> Function()? onHiddenFrame;
   late final AppController app;
@@ -194,7 +195,7 @@ void main() {
 
         expect(rig.request.terminated, [id]);
         expect(rig.app.section, AppSection.home);
-        expect(rig.vault.walletLocks, 1);
+        expect(rig.vault.walletLocks, 0);
         expect(rig.vault.authenticatedInspections, 2);
         expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
         expect(
@@ -202,6 +203,37 @@ void main() {
           isNull,
           reason: 'The newly opened wallet cannot inherit old round notices',
         );
+      },
+    );
+  }
+
+  for (final phase in [RequestPhase.reviewing, RequestPhase.responded]) {
+    test(
+      'grace-period background from ${phase.name} returns Home after exact request cleanup',
+      () async {
+        await rig.openAt(phase);
+        final id = rig.app.requests.operationId!;
+        final inspections = rig.vault.authenticatedInspections;
+        final hiddenFrame = Completer<void>();
+        rig.onHiddenFrame = () => hiddenFrame.future;
+
+        // Actual background retires the request, but Rust keeps the base wallet
+        // selected during grace. No invented selection-retirement snapshot.
+        rig.app.onLifecycle(AppLifecycleState.paused);
+        await _settle();
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await _settle();
+        expect(rig.app.stage, AppStage.requestReview);
+        expect(rig.app.requests.hasOwner, isTrue);
+        expect(rig.request.terminated, [id]);
+
+        hiddenFrame.complete();
+        await _settleUntil(() => !rig.app.requests.hasOwner);
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.section, AppSection.home);
+        expect(rig.app.hasViewingContext, isTrue);
+        expect(rig.vault.walletLocks, 0);
+        expect(rig.vault.authenticatedInspections, inspections);
       },
     );
   }
@@ -459,7 +491,7 @@ void main() {
 
     expect(rig.app.recoveryMessage, isNull);
     expect(rig.app.requests.hasOwner, isFalse);
-    expect(rig.vault.walletLocks, 1);
+    expect(rig.vault.walletLocks, 0);
     expect(rig.vault.authenticatedInspections, 2);
   });
 

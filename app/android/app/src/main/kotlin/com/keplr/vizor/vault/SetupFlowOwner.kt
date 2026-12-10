@@ -3,6 +3,7 @@ package com.keplr.vizor.vault
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class SetupBackupPhase(val wire: String, val action: String?) {
+    RESTORE_INPUT("restoreInput", null),
     INTRODUCTION("backupIntroduction", "revealWords"),
     WORDS_READY("wordsReady", "beginQuiz"),
     QUIZ_READY("quizReady", null),
@@ -89,6 +90,9 @@ internal class SetupFlowOwner(
     private var revision = 1L
     private var phase = "lockChoice"
     private var retiring = false
+    private var cancellationReason: VaultFailureCode? = null
+    val cancellationAllowsAdditionRetry get() = cancellationReason == VaultFailureCode.CANCELLED &&
+        (quizEnd == null || quizEnd == "cancelled") && quizCleanupCertain
     private var terminalCode: String? = null
     private val waiters = mutableListOf<(Map<String, Any>) -> Unit>()
     private var continuation: ((Map<String, Any>) -> Unit)? = null
@@ -97,6 +101,9 @@ internal class SetupFlowOwner(
     private var publicNotice = "none"
     private var actionInFlight = false
     private var credentialChoices: Pair<WalletCredentialMethod, Boolean>? = null
+    // The last admitted public choice survives a return to lockChoice, as on iOS.
+    private var chosenMethod = WalletCredentialMethod.PIN
+    private var chosenBiometrics = false
     private var credentialRewound = false
     private var credentialConfirmed = false
     var quizProtected = false
@@ -122,7 +129,11 @@ internal class SetupFlowOwner(
     fun snapshot(): Map<String, Any> = buildMap {
         put("version", 1); put("id", id); put("generation", generation); put("revision", revision); put("phase", phase)
         if (phase == "lockChoice") {
-            put("method", "pin"); put("useBiometrics", false); put("biometricName", biometricName)
+            put("method", when (chosenMethod) {
+                WalletCredentialMethod.PIN -> "pin"
+                WalletCredentialMethod.PASSWORD -> "password"
+            })
+            put("useBiometrics", chosenBiometrics); put("biometricName", biometricName)
             put("biometricAvailability", when (biometricAvailability) {
                 AndroidVaultBiometrics.Availability.AVAILABLE -> "available"
                 AndroidVaultBiometrics.Availability.NOT_ENROLLED -> "notEnrolled"
@@ -222,6 +233,8 @@ internal class SetupFlowOwner(
             val method = request.method ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
             admitted()
             credentialChoices = method to request.useBiometrics
+            chosenMethod = method
+            chosenBiometrics = request.useBiometrics
             credentialConfirmed = false
             continuation = completion
             phase = "nativeFlow"
@@ -292,7 +305,7 @@ internal class SetupFlowOwner(
         if (phase != "nativeFlow" && !(phase == SetupBackupPhase.QUIZ_READY.wire && quizAdvancePending) &&
             !(phase == SetupBackupPhase.CONFIRMED.wire && actionInFlight && next == SetupBackupPhase.SAVING))
             throw VaultFailure(VaultFailureCode.CANCELLED)
-        if (mode != AndroidRecoverySession.Mode.CREATE)
+        if ((mode == AndroidRecoverySession.Mode.RESTORE) != (next == SetupBackupPhase.RESTORE_INPUT))
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         if (next == SetupBackupPhase.QUIZ_READY) {
             require(quizProtected && round != null && round in 1..24 && triesLeft != null && triesLeft in 1..3)
@@ -327,6 +340,7 @@ internal class SetupFlowOwner(
 
     fun cancel(reason: VaultFailureCode, completion: ((Map<String, Any>) -> Unit)? = null) {
         if (isTerminal) { completion?.invoke(snapshot()); return }
+        if (cancellationReason == null || reason != VaultFailureCode.CANCELLED) cancellationReason = reason
         recordQuizFailure(reason)
         completion?.let(waiters::add)
         if (retiring) return

@@ -6,13 +6,14 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
-    show VaultStatusPanel;
+    show VaultStatusPanel, VaultSupportDetails;
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultStatusBlock, VaultSurface;
+    show VaultStatusBlock;
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
@@ -74,7 +75,7 @@ void main() {
     );
 
     testWidgets(
-      'status panel keeps measured secondary body and support surface $brightness',
+      'status panel keeps measured body and support link gap $brightness',
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
@@ -106,13 +107,17 @@ void main() {
         );
         expect(bounds.constraints.maxWidth, 310);
         expect(tester.getSize(status).width, lessThanOrEqualTo(310));
-        expect(
-          find.ancestor(
-            of: find.text(ScreenCopy.detailsForSupport),
-            matching: find.byType(VaultSurface),
-          ),
-          findsOneWidget,
+        final support = find.byType(VaultSupportDetails);
+        final link = find.descendant(
+          of: support,
+          matching: find.byType(TextButton),
         );
+        expect(
+          tester.getTopLeft(find.text('Public action')).dy -
+              tester.getBottomLeft(link).dy,
+          16,
+        );
+        expect(tester.getCenter(link).dx, tester.getCenter(status).dx);
       },
     );
 
@@ -414,30 +419,35 @@ void main() {
     },
   );
 
-  testWidgets('update refusal retains its 176pt logo and navigation context', (
-    tester,
-  ) async {
-    final presentation = requestRefusalPresentation(
-      const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
-      ios: false,
-    )!;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: RequestRefusalPage(
-          presentation: presentation,
-          detail: presentation.detail,
-          close: () {},
-          closeIdentifier: 'close',
-          homeIdentifier: 'home',
+  testWidgets(
+    'update refusal retains the base lock mark and update-first actions',
+    (tester) async {
+      final presentation = requestRefusalPresentation(
+        const ControllerMessage(
+          ControllerMessageCode.unsupportedRequestVersion,
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<VaultLogoMetal>(find.byType(VaultLogoMetal)).size,
-      176,
-    );
-    expect(find.byType(ResultScaffold), findsOneWidget);
-  });
+        ios: false,
+      )!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RequestRefusalPage(
+            presentation: presentation,
+            detail: presentation.detail,
+            close: () {},
+            exitIdentifier: 'home',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<VaultLogoMetal>(find.byType(VaultLogoMetal)).size,
+        176,
+      );
+      expect(find.byType(ResultBadge), findsNothing);
+      expect(find.text(ScreenCopy.howToUpdate), findsOneWidget);
+      expect(find.text(ScreenCopy.backToHome), findsOneWidget);
+      expect(find.byType(ResultScaffold), findsOneWidget);
+    },
+  );
 }

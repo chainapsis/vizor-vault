@@ -7,16 +7,18 @@ pub(crate) fn sign_revalidated(
 ) -> Result<crate::spend::SignedSpend, GovernanceValidationError> {
     #[cfg(test)]
     crate::spend::observe_bundle_sign();
-    let key = keys
-        .orchard_spending_key()
-        .map_err(|_| GovernanceValidationError::Account)?;
+    let ask = {
+        let key = keys
+            .orchard_spending_key()
+            .map_err(|_| GovernanceValidationError::Account)?;
+        crate::inline_key_slot::InlineKeySlot::new(orchard::keys::SpendAuthorizingKey::from(
+            key.as_ref(),
+        ))
+    };
     let pczt = Pczt::parse(validated.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
-    let signed = crate::spend::sign_shielded_actions(
-        pczt,
-        validated.required_signatures(),
-        &orchard::keys::SpendAuthorizingKey::from(&key),
-    )
-    .map_err(|_| GovernanceValidationError::Verification)?;
+    let signed =
+        crate::spend::sign_shielded_actions(pczt, validated.required_signatures(), ask.as_ref())
+            .map_err(|_| GovernanceValidationError::Verification)?;
     let signature =
         crate::spend::shielded_action_signature(&signed, &validated.required_signatures()[0])
             .map_err(|_| GovernanceValidationError::Verification)?;

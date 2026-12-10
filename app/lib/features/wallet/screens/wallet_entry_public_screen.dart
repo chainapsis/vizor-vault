@@ -5,7 +5,7 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_result.dart';
 
 /// Presentation only. Neither state confirms native Lock or wallet access.
 enum WalletEntryPublicState { waiting, lockFailure }
@@ -49,39 +49,31 @@ class WalletEntryPublicScreen extends StatelessWidget {
                   ? VaultSemanticIds.screenWalletEntryWaiting
                   : VaultSemanticIds.screenWalletLockFailure,
               child: !waiting
-                  ? ResultScaffold(
-                      handlesSystemBack: false,
-                      hero: const ResultBadge(tone: ResultTone.warn),
-                      title: retryFailed
-                          ? ScreenCopy.reopenApp
-                          : retrying
-                          ? ScreenCopy.checkingAgain
-                          : ScreenCopy.closeCheckFailed,
-                      detail: retryFailed
-                          ? ScreenCopy.closeCheckStillFailed
-                          : retrying
-                          ? ScreenCopy.waitBeforeContinuing
-                          : ScreenCopy.retryCloseCheck,
-                      actions: [
-                        if (!retryFailed)
-                          VaultButton(
-                            label: retrying
-                                ? ScreenCopy.checkingAgainAction
-                                : ScreenCopy.tryAgain,
-                            identifier: VaultSemanticIds.walletFailureRetry,
-                            onPressed: retrying ? null : onRetry,
-                            icon: retrying
-                                ? SizedBox.square(
-                                    dimension: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: colors.inkSecondary,
-                                    ),
-                                  )
-                                : null,
-                          ),
-                      ],
-                    )
+                  ? retryFailed
+                        ? const ResultScaffold(
+                            handlesSystemBack: false,
+                            hero: ResultBadge(tone: ResultTone.warn),
+                            title: ScreenCopy.reopenApp,
+                            detail: ScreenCopy.closeCheckStillFailed,
+                            actions: [],
+                          )
+                        : VaultResult(
+                            variant: VaultResultVariant.retry,
+                            handlesSystemBack: false,
+                            title: retrying
+                                ? ScreenCopy.checkingAgain
+                                : ScreenCopy.closeCheckFailed,
+                            detail: retrying
+                                ? ScreenCopy.waitBeforeContinuing
+                                : ScreenCopy.retryCloseCheck,
+                            primaryAction: VaultResultAction(
+                              label: retrying
+                                  ? ScreenCopy.checkingAgainAction
+                                  : ScreenCopy.tryAgain,
+                              identifier: VaultSemanticIds.walletFailureRetry,
+                              onPressed: retrying ? null : onRetry,
+                            ),
+                          )
                   : Scaffold(
                       backgroundColor: colors.canvas,
                       resizeToAvoidBottomInset: false,

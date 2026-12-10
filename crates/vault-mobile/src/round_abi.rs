@@ -1299,10 +1299,7 @@ mod tests {
             VaultNativeStatus::Ok
         );
 
-        assert_eq!(
-            crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
-            VaultNativeStatus::Ok
-        );
+        qr_lifetime::finite_captures_for_test(true);
         let expired = crate::vault_unified_scan_begin();
         {
             let mut owner = OWNER.get().unwrap().lock().unwrap();

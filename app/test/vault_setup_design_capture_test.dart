@@ -11,6 +11,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -69,7 +70,8 @@ void main() {
         final app = AppController(
           signer,
           vaultService: vault,
-          passphraseService: PassphraseFake(),
+
+          passphraseService: PassphraseFake(sessions: vault.sessions),
           phraseService: phrase,
         );
         addTearDown(() {
@@ -80,7 +82,8 @@ void main() {
         if (isSetup) {
           await app.begin();
           app.continueSetupIntroduction();
-          if (!scene.startsWith('preparation')) {
+          if (!scene.startsWith('preparation') &&
+              scene != 'protection-details') {
             final assessment = app.inspectProtection();
             if (scene != 'protection-pending') await assessment;
           }
@@ -127,6 +130,13 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
         } else {
+          if (scene == 'protection-details') {
+            // Settle the optional advice, then follow the manual checks before
+            // entering Protection; a direct jump now correctly returns to Prepare.
+            await tester.pump(const Duration(milliseconds: 1500));
+            await checkPhoneThroughPreparation(tester);
+            await tester.pump(const Duration(milliseconds: 1500));
+          }
           if (scene.startsWith('protection-')) {
             for (var row = 0; row < 3; row++) {
               await tester.pump(const Duration(milliseconds: 420));
@@ -138,16 +148,13 @@ void main() {
           // Readiness presents its check facts on the page.
           // This fixture has no native public observations; all checks stay personal.
           expect(find.text('Vizor Vault checks'), findsNothing);
-          expect(find.text('You confirm'), findsOneWidget);
-          for (final id in [
-            VaultSemanticIds.setupConfirmPhonePasscode,
-            VaultSemanticIds.setupConfirmAirplane,
-            VaultSemanticIds.setupConfirmWifi,
-            VaultSemanticIds.setupConfirmBluetooth,
-            VaultSemanticIds.setupConfirmLocation,
-          ]) {
-            expect(vaultControl(id), findsOneWidget);
-          }
+          expect(find.text('You confirmed'), findsOneWidget);
+          expect(find.byType(ConfirmRow), findsNothing);
+          expect(find.text('Phone passcode is set'), findsOneWidget);
+          expect(find.text('Airplane mode is on'), findsOneWidget);
+          expect(find.text('Wi-Fi is off'), findsOneWidget);
+          expect(find.text('Bluetooth is off'), findsOneWidget);
+          expect(find.text('Location Services is off'), findsOneWidget);
           expect(find.text('Software observation'), findsNothing);
           expect(find.text('Primitive observed'), findsNothing);
         } else if (scene == 'phrase-support') {

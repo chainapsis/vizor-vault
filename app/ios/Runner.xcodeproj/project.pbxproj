@@ -8,9 +8,12 @@
 
 /* Begin PBXBuildFile section */
 		F20261206000000100000001 /* credential_operation_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261206000000200000001 /* credential_operation_v1.json */; };
+		F20261210000000100000004 /* privacy-cover-transitions.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261210000000200000004 /* privacy-cover-transitions.json */; };
 		4A4352454400000100000004 /* CredentialProtocolTestClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000004 /* CredentialProtocolTestClient.swift */; };
 		4A4352454400000100000003 /* IOSCredentialNativeSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */; };
 		4A4352454400000100000002 /* IOSAppPrivacyCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000002 /* IOSAppPrivacyCover.swift */; };
+		4A53534E5000000100000001 /* IOSSessionSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A53534E5000000200000001 /* IOSSessionSnapshot.swift */; };
+		F202612090000000100000001 /* IOSScreenshotShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612090000000200000001 /* IOSScreenshotShield.swift */; };
 		4A4352454400000100000001 /* IOSCredentialPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000001 /* IOSCredentialPrompt.swift */; };
 		E34ACAB2B669F3DF2991960F /* IOSCredentialOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36D55B3E5DE38ACC91BBACB9 /* IOSCredentialOperation.swift */; };
 		B2512CFAF82D45A24F69D904 /* CredentialChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CB2DB43533FB68C29F804E0 /* CredentialChannelTests.swift */; };
@@ -18,6 +21,7 @@
 		7291682CB72EA41DC9705085 /* IOSCredentialFlows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8043CB6898F0BFE4C2FD7D91 /* IOSCredentialFlows.swift */; };
 		F202612030000000100000002 /* SetupFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000002 /* SetupFlowTests.swift */; };
 		F202612030000000100000004 /* AppPrivacyCoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000004 /* AppPrivacyCoverTests.swift */; };
+		F202612090000000100000002 /* ScreenshotShieldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612090000000200000002 /* ScreenshotShieldTests.swift */; };
 		F202612030000000100000001 /* SetupFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000001 /* SetupFlow.swift */; };
 		F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000002 /* HomePresentationEffectsTests.swift */; };
 		F20261201000000100000001 /* HomePresentationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000001 /* HomePresentationEffects.swift */; };
@@ -32,11 +36,9 @@
 		7DB10A370000000100000001 /* BiometricSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB10A370000000200000001 /* BiometricSettingsTests.swift */; };
 		7DB10A370000000100000002 /* CredentialBiometricLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB10A370000000200000002 /* CredentialBiometricLifecycleTests.swift */; };
 		7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000003 /* MultiWalletTests.swift */; };
-		7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */; };
 		D2C0A1100000000100000001 /* NativeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000001 /* NativeCopy.swift */; };
 		D2C0A1100000000100000002 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000002 /* Localizable.xcstrings */; };
 		7D5345414C00000100000091 /* QrLifetime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000091 /* QrLifetime.swift */; };
-		7D5345414C00000100000090 /* QrAutoClosePreferenceTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */; };
 		7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000041 /* PresentationPreferences.swift */; };
 		7D5345414C0000010000002A /* VaultRetirement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002A /* VaultRetirement.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
@@ -78,7 +80,8 @@
 		7D5345414C00000100000007 /* RecoverySession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000007 /* RecoverySession.swift */; };
 		7D5345414C00000100000008 /* RecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000008 /* RecoveryTests.swift */; };
 		7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000009 /* RecoverySubmission.swift */; };
-		7D5345414C0000010000000A /* RecoveryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000A /* RecoveryViewController.swift */; };
+		7D5253544F574E4552000001 /* RecoveryOwner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5253544F574E4552000002 /* RecoveryOwner.swift */; };
+		7D5345414C0000010000000A /* NativeSecretPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000A /* NativeSecretPresentation.swift */; };
 		7D5345414C0000010000000B /* CameraAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000B /* CameraAdmission.swift */; };
 		7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000020 /* VaultAddressVerification.swift */; };
 		2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */; };
@@ -91,7 +94,6 @@
 		7D5345414C00000100000023 /* VaultPhrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000023 /* VaultPhrase.swift */; };
 		7D5345414C00000100000024 /* WordDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000024 /* WordDisplay.swift */; };
 		7D5041535300000100000060 /* VaultPassphrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000060 /* VaultPassphrase.swift */; };
-		7D5041535300000100000061 /* PassphraseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000061 /* PassphraseViewController.swift */; };
 		7D5041535300000100000062 /* PassphraseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000062 /* PassphraseTests.swift */; };
 		A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52500000000000200000001 /* ScanPreviewPresentation.swift */; };
 		A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52500000000000200000002 /* ScanPreviewRenderer.swift */; };
@@ -135,10 +137,13 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F20261210000000200000004 /* privacy-cover-transitions.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/privacy-cover-transitions.json"; sourceTree = "<group>"; };
 		F20261206000000200000001 /* credential_operation_v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/app/credential_operation_v1.json"; sourceTree = "<group>"; };
 		4A4352454400000200000004 /* CredentialProtocolTestClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProtocolTestClient.swift; sourceTree = "<group>"; };
 		4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialNativeSurface.swift; sourceTree = "<group>"; };
 		4A4352454400000200000002 /* IOSAppPrivacyCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAppPrivacyCover.swift; sourceTree = "<group>"; };
+		4A53534E5000000200000001 /* IOSSessionSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSSessionSnapshot.swift; sourceTree = "<group>"; };
+		F202612090000000200000001 /* IOSScreenshotShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSScreenshotShield.swift; sourceTree = "<group>"; };
 		4A4352454400000200000001 /* IOSCredentialPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialPrompt.swift; sourceTree = "<group>"; };
 		36D55B3E5DE38ACC91BBACB9 /* IOSCredentialOperation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialOperation.swift; sourceTree = "<group>"; };
 		9CB2DB43533FB68C29F804E0 /* CredentialChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialChannelTests.swift; sourceTree = "<group>"; };
@@ -146,6 +151,7 @@
 		8043CB6898F0BFE4C2FD7D91 /* IOSCredentialFlows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialFlows.swift; sourceTree = "<group>"; };
 		F202612030000000200000002 /* SetupFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlowTests.swift; sourceTree = "<group>"; };
 		F202612030000000200000004 /* AppPrivacyCoverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPrivacyCoverTests.swift; sourceTree = "<group>"; };
+		F202612090000000200000002 /* ScreenshotShieldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotShieldTests.swift; sourceTree = "<group>"; };
 		F202612030000000200000001 /* SetupFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlow.swift; sourceTree = "<group>"; };
 		F20261201000000200000002 /* HomePresentationEffectsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffectsTests.swift; sourceTree = "<group>"; };
 		F20261201000000200000001 /* HomePresentationEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffects.swift; sourceTree = "<group>"; };
@@ -160,11 +166,9 @@
 		7DB10A370000000200000001 /* BiometricSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricSettingsTests.swift; sourceTree = "<group>"; };
 		7DB10A370000000200000002 /* CredentialBiometricLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialBiometricLifecycleTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000003 /* MultiWalletTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletTests.swift; sourceTree = "<group>"; };
-		7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrAutoClosePreferenceTransactionTests.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000001 /* NativeCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCopy.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000002 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		7D5345414C00000200000091 /* QrLifetime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrLifetime.swift; sourceTree = "<group>"; };
-		7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrAutoClosePreferenceTransaction.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000041 /* PresentationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferences.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000002A /* VaultRetirement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultRetirement.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
@@ -194,7 +198,6 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7D5345414C00000200000004 /* VaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultTests.swift; sourceTree = "<group>"; };
 		7D5041535300000200000060 /* VaultPassphrase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPassphrase.swift; sourceTree = "<group>"; };
-		7D5041535300000200000061 /* PassphraseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseViewController.swift; sourceTree = "<group>"; };
 		7D5041535300000200000062 /* PassphraseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000042 /* PresentationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferencesTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000043 /* SharedSpendCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendCoordinator.swift; sourceTree = "<group>"; };
@@ -217,7 +220,8 @@
 		7D5345414C00000200000007 /* RecoverySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySession.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000008 /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000009 /* RecoverySubmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySubmission.swift; sourceTree = "<group>"; };
-		7D5345414C0000020000000A /* RecoveryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryViewController.swift; sourceTree = "<group>"; };
+		7D5253544F574E4552000002 /* RecoveryOwner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryOwner.swift; sourceTree = "<group>"; };
+		7D5345414C0000020000000A /* NativeSecretPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSecretPresentation.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000000B /* CameraAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraAdmission.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000020 /* VaultAddressVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultAddressVerification.swift; sourceTree = "<group>"; };
 		01FFDF511171A56F4325DDBC /* review.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = review.json; path = "../../../fixtures/native-vault/review.json"; sourceTree = "<group>"; };
@@ -266,11 +270,11 @@
 				C02120000000000200000002 /* ConnectionPathMonitorTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				F20261206000000200000001 /* credential_operation_v1.json */,
+				F20261210000000200000004 /* privacy-cover-transitions.json */,
 				7D5345414C00000200000004 /* VaultTests.swift */,
 				7D5041535300000200000062 /* PassphraseTests.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
 				F20261201000000200000002 /* HomePresentationEffectsTests.swift */,
-				7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */,
 				7D5345414C00000200000044 /* SharedSpendTests.swift */,
 				F10000000000000200000001 /* UnifiedScanTests.swift */,
 				F25000000000000200000002 /* SelectedScanStateTests.swift */,
@@ -283,6 +287,7 @@
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
 				F202612030000000200000002 /* SetupFlowTests.swift */,
 				F202612030000000200000004 /* AppPrivacyCoverTests.swift */,
+				F202612090000000200000002 /* ScreenshotShieldTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
 				7D4D57414C00000200000003 /* MultiWalletTests.swift */,
 				4A4352454400000200000004 /* CredentialProtocolTestClient.swift */,
@@ -386,6 +391,8 @@
 				7D4D57414C00000200000001 /* MultiWallet.swift */,
 				4A4352454400000200000001 /* IOSCredentialPrompt.swift */,
 				4A4352454400000200000002 /* IOSAppPrivacyCover.swift */,
+				4A53534E5000000200000001 /* IOSSessionSnapshot.swift */,
+				F202612090000000200000001 /* IOSScreenshotShield.swift */,
 				4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */,
 				36D55B3E5DE38ACC91BBACB9 /* IOSCredentialOperation.swift */,
 				A92B8D5EC5A581739F87D837 /* IOSCredentialChannel.swift */,
@@ -400,15 +407,14 @@
 				7D5345414C00000200000041 /* PresentationPreferences.swift */,
 				F20261201000000200000001 /* HomePresentationEffects.swift */,
 				7D5345414C00000200000091 /* QrLifetime.swift */,
-				7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */,
 				7D5345414C0000020000002A /* VaultRetirement.swift */,
 				7D5345414C00000200000024 /* WordDisplay.swift */,
 				7D5041535300000200000060 /* VaultPassphrase.swift */,
-				7D5041535300000200000061 /* PassphraseViewController.swift */,
 				7D5345414C00000200000023 /* VaultPhrase.swift */,
 				7D5345414C00000200000020 /* VaultAddressVerification.swift */,
 				7D5345414C0000020000000B /* CameraAdmission.swift */,
-				7D5345414C0000020000000A /* RecoveryViewController.swift */,
+				7D5253544F574E4552000002 /* RecoveryOwner.swift */,
+				7D5345414C0000020000000A /* NativeSecretPresentation.swift */,
 				7D5345414C00000200000009 /* RecoverySubmission.swift */,
 				F202612030000000200000001 /* SetupFlow.swift */,
 				7D5345414C00000200000007 /* RecoverySession.swift */,
@@ -551,6 +557,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F20261206000000100000001 /* credential_operation_v1.json in Resources */,
+				F20261210000000100000004 /* privacy-cover-transitions.json in Resources */,
 				7D5345414C00000100000005 /* account-export.cbor in Resources */,
 				7D5345414C00000100000006 /* request.cbor in Resources */,
 				7D5345414C0000010000000D /* request-frames.json in Resources */,
@@ -673,7 +680,6 @@
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */,
 				F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */,
-				7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */,
 				7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */,
 				F10000000000000100000001 /* UnifiedScanTests.swift in Sources */,
 				F25000000000000100000002 /* SelectedScanStateTests.swift in Sources */,
@@ -683,6 +689,7 @@
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
 				F202612030000000100000002 /* SetupFlowTests.swift in Sources */,
 				F202612030000000100000004 /* AppPrivacyCoverTests.swift in Sources */,
+				F202612090000000100000002 /* ScreenshotShieldTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
 				7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */,
 				4A4352454400000100000004 /* CredentialProtocolTestClient.swift in Sources */,
@@ -716,6 +723,8 @@
 				7D4D57414C00000100000001 /* MultiWallet.swift in Sources */,
 				4A4352454400000100000001 /* IOSCredentialPrompt.swift in Sources */,
 				4A4352454400000100000002 /* IOSAppPrivacyCover.swift in Sources */,
+				4A53534E5000000100000001 /* IOSSessionSnapshot.swift in Sources */,
+				F202612090000000100000001 /* IOSScreenshotShield.swift in Sources */,
 				4A4352454400000100000003 /* IOSCredentialNativeSurface.swift in Sources */,
 				E34ACAB2B669F3DF2991960F /* IOSCredentialOperation.swift in Sources */,
 				C655070D07E8A33F3253E2BD /* IOSCredentialChannel.swift in Sources */,
@@ -730,15 +739,14 @@
 				7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */,
 				F20261201000000100000001 /* HomePresentationEffects.swift in Sources */,
 				7D5345414C00000100000091 /* QrLifetime.swift in Sources */,
-				7D5345414C00000100000090 /* QrAutoClosePreferenceTransaction.swift in Sources */,
 				7D5345414C0000010000002A /* VaultRetirement.swift in Sources */,
 				7D5345414C00000100000024 /* WordDisplay.swift in Sources */,
 				7D5041535300000100000060 /* VaultPassphrase.swift in Sources */,
-				7D5041535300000100000061 /* PassphraseViewController.swift in Sources */,
 				7D5345414C00000100000023 /* VaultPhrase.swift in Sources */,
 				7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */,
 				7D5345414C0000010000000B /* CameraAdmission.swift in Sources */,
-				7D5345414C0000010000000A /* RecoveryViewController.swift in Sources */,
+				7D5253544F574E4552000001 /* RecoveryOwner.swift in Sources */,
+				7D5345414C0000010000000A /* NativeSecretPresentation.swift in Sources */,
 				7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */,
 				F202612030000000100000001 /* SetupFlow.swift in Sources */,
 				7D5345414C00000100000007 /* RecoverySession.swift in Sources */,
@@ -840,7 +848,7 @@
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Profile;
@@ -1012,7 +1020,7 @@
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -1066,7 +1074,7 @@
 				SUPPORTED_PLATFORMS = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;

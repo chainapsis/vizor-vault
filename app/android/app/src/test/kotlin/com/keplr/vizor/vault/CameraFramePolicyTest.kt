@@ -32,6 +32,14 @@ class CameraFramePolicyTest {
     }
 
     @Test
+    fun `only a ur drawn in uppercase is lowercased`() {
+        assertEquals("ur:test-request/1-2/abcd", CameraFramePolicy.lowercaseUr("UR:TEST-REQUEST/1-2/ABCD"))
+        for (text in listOf("ur:test-request/ABCD", "Ur:TEST", "zcash:tmABC", "tmABC", "UR", "")) {
+            assertEquals(text, CameraFramePolicy.lowercaseUr(text))
+        }
+    }
+
+    @Test
     fun `shared spend sends exact bounded raw ur`() {
         val handle = "0a".repeat(32)
         val fragment = "ur:test-request/1-2/lpadamcscy"

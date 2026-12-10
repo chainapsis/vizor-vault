@@ -25,6 +25,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     await loadCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
     await loadMaterialSymbolsTestFont();
   });
   testWidgets('capture public Testnet Home and Experimental settings', (
@@ -51,14 +52,6 @@ void main() {
               'name': '0.0.3',
               'build': 'public-host',
               'supportedNetworkUpgrade': 'public fixture',
-            };
-          }
-          if (call.method == 'qrAutoCloseRead') {
-            return {
-              'version': 1,
-              'enabled': true,
-              'revision': 0,
-              'retryRequired': false,
             };
           }
           if (call.method == 'autoLockRead') {

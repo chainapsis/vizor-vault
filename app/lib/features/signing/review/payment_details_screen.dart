@@ -8,11 +8,13 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
-import '../../../core/design/widgets/pool_badge.dart';
 import '../../../core/design/widgets/warn_mark.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import 'review_presentation.dart';
-import 'sapling_payment_chip.dart';
+import 'owned_move_presentation.dart';
+import 'review_pool_flow.dart';
+import 'review_decision_facts.dart';
+import 'review_details_components.dart' show ReviewSigningAccountValue;
 
 /// The product transaction facts still come from the immutable native review.
 class PaymentDetailsScreen extends StatelessWidget {
@@ -20,32 +22,21 @@ class PaymentDetailsScreen extends StatelessWidget {
     super.key,
     required this.review,
     required this.account,
-    required this.moreDetails,
     required this.onBack,
     this.moveZat,
     this.kindLabel,
+    this.isPassphraseWallet = false,
   });
 
   final SpendReview review;
   final String account;
-  final Widget moreDetails;
+  final bool isPassphraseWallet;
   final VoidCallback onBack;
   final int? moveZat;
   final String? kindLabel;
 
   @override
   Widget build(BuildContext context) {
-    final sources = {
-      for (final pool in review.poolBalances)
-        if (pool.inputZat != 0) pool.pool,
-    };
-    final saplingChip = saplingPaymentChip([review]);
-    final destinations = saplingChip != null
-        ? review.paymentDestinations.map((output) => output.pool).toSet()
-        : {
-            for (final pool in review.poolBalances)
-              if (pool.outputZat != 0) pool.pool,
-          };
     final hasTransparent =
         review.transparentInputs.isNotEmpty ||
         review.outputs.any((output) => output.pool == SpendPool.transparent);
@@ -59,52 +50,44 @@ class PaymentDetailsScreen extends StatelessWidget {
         );
       }
     }
-    final hasOneTimeInput = review.inputs.any(
-      (input) =>
-          input.authorization == SpendInputAuthorization.required &&
-          input.addressSource == SpendInputAddressSource.oneTime,
-    );
     final c = context.colors;
     final t = context.type;
     final move = moveZat;
+    final owned = reviewProvesOwnedDestinations([review]);
     final unit = review.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
     String amount(int value) => move == null
         ? formatZat(value)
         : '${formatReviewZecAmount(value)} $unit';
 
-    final publicRecipients = review.paymentDestinations
-        .where((output) => output.pool == SpendPool.transparent)
-        .length;
-    final allPublic =
-        publicRecipients > 0 &&
-        publicRecipients == review.paymentDestinations.length;
     final publicOutputs = review.outputs
         .where(
           (output) =>
               output.pool == SpendPool.transparent && output.amountZat > 0,
         )
         .length;
-    final kind = kindLabel != null
-        ? KindRow(kindLabel!)
-        : saplingChip != null
-        ? KindRow(saplingChip.label)
-        : move != null
-        ? const KindRow('Migration')
-        : hasOneTimeInput
-        ? const KindRow(ScreenCopy.oneTimeAddress, caveat: 'Experimental')
-        : publicRecipients > 0
-        ? KindRow(
-            allPublic ? ScreenCopy.transparent : 'Mixed',
-            caveat: '$publicRecipients transparent',
-          )
-        : const KindRow(ScreenCopy.shieldedPayment);
     return StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
       content: [
-        Section(children: [kind]),
+        Section(
+          children: [
+            DetailRow(
+              label: ScreenCopy.signingWith,
+              valueContent: ReviewSigningAccountValue(
+                accountLabel: account,
+                isPassphraseWallet: isPassphraseWallet,
+              ),
+            ),
+            DetailRow(
+              label: ScreenCopy.networkLabel,
+              value: review.network == SpendNetwork.testnet
+                  ? ScreenCopy.zcashTestnet
+                  : ScreenCopy.zcashMainnet,
+            ),
+          ],
+        ),
         sectionGap,
-        if (sources.isNotEmpty || destinations.isNotEmpty) ...[
+        if (review.poolBalances.isNotEmpty) ...[
           Section(
             label: 'Pools',
             children: [
@@ -116,24 +99,7 @@ class PaymentDetailsScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        for (final pool in sources) _PoolTag(pool),
-                        if (sources.isNotEmpty && destinations.isNotEmpty)
-                          Semantics(
-                            label: ScreenCopy.to,
-                            child: Icon(
-                              VaultIcons.arrowForward,
-                              size: 20,
-                              color: c.inkTertiary,
-                            ),
-                          ),
-                        for (final pool in destinations) _PoolTag(pool),
-                      ],
-                    ),
+                    ReviewPoolFlow(reviews: [review]),
                     const SizedBox(height: 12),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -184,48 +150,25 @@ class PaymentDetailsScreen extends StatelessWidget {
                         ),
                   value: amount(pool.inputZat),
                 ),
+            ...reviewNonstandardInputRows(review),
           ],
         ),
         sectionGap,
         Section(
           label: ScreenCopy.outputs,
           children: [
-            if (move != null) ...[
-              DetailRow(label: 'To this vault', value: amount(move)),
-              DetailRow(
-                label: 'Change · yours',
-                value: amount(
-                  review.outputs.fold(
-                        0,
-                        (sum, output) => sum + output.amountZat,
-                      ) -
-                      move,
-                ),
-              ),
-            ] else ...[
-              for (final output in review.paymentDestinations)
-                DetailRow(
-                  label: 'To ${compactReviewAddress(output.address)}',
-                  value: amount(output.amountZat),
-                ),
-              if (review.internalOutputs.isNotEmpty)
-                DetailRow(
-                  label: 'Change · yours',
-                  value: amount(
-                    review.internalOutputs.fold<int>(
-                      0,
-                      (total, output) => total + output.amountZat,
-                    ),
-                  ),
-                ),
-            ],
+            if (kindLabel == 'Shielding' && move != null)
+              DetailRow(label: 'Shielded value increase', value: amount(move)),
+            ...reviewOutputRows(review, move: owned && move != null),
             DetailRow(label: 'Fee', value: amount(review.feeZat)),
           ],
         ),
         sectionGap,
         Section(
           label: ScreenCopy.expiry,
-          footer: "Vizor Vault can't see the current block height.",
+          footer: review.scope is DependentSpendScope
+              ? '${ScreenCopy.offlineChainLimit} ${ScreenCopy.scheduleDetail}'
+              : "Vizor Vault can't see the current block height.",
           children: [
             if (review.expiryHeight == 0)
               const DetailRow(
@@ -237,20 +180,9 @@ class PaymentDetailsScreen extends StatelessWidget {
                 label: 'Expires at block',
                 value: formatBlockHeight(review.expiryHeight),
               ),
+            ...reviewScheduleRows(review),
           ],
         ),
-        sectionGap,
-        Section(
-          children: [
-            DetailRow(
-              label: ScreenCopy.accountLabel,
-              value:
-                  '$account · ${review.network == SpendNetwork.testnet ? 'Testnet' : 'Mainnet'}',
-            ),
-          ],
-        ),
-        sectionGap,
-        moreDetails,
       ],
       actions: [
         VaultButton.secondary(label: 'Back to review', onPressed: onBack),
@@ -268,40 +200,3 @@ String _poolName(SpendPool pool) => switch (pool) {
   SpendPool.orchard => ScreenCopy.orchard,
   SpendPool.ironwood => ScreenCopy.ironwood,
 };
-
-class _PoolTag extends StatelessWidget {
-  const _PoolTag(this.pool);
-  final SpendPool pool;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: pool == SpendPool.transparent ? c.warnSoft : c.surfaceSunken,
-        shape: const RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.all(Radius.circular(10)),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(7, 4, 9, 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PoolIcon(shielded: pool != SpendPool.transparent),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                _poolName(pool),
-                style: context.type.callout.copyWith(
-                  color: c.ink,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

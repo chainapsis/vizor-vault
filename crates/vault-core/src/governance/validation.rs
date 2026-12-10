@@ -372,6 +372,12 @@ pub fn validate_delegation(
             spend
                 .verify_nullifier(Some(fvk))
                 .map_err(|_| custom("governance nullifier"))?;
+            if spend
+                .alpha()
+                .is_some_and(|alpha| alpha.to_bytes() == [0; 32])
+            {
+                return Err(custom("zero spend randomizer"));
+            }
             spend
                 .verify_rk(Some(fvk))
                 .map_err(|_| custom("governance randomized key"))?;

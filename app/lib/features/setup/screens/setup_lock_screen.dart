@@ -266,56 +266,66 @@ class _BiometricChoice extends StatelessWidget {
       SetupBiometricAvailability.noHardware => '',
     };
     final c = context.colors;
+    final flip = !available || onChanged == null
+        ? null
+        : (bool next) {
+            Haptics.toggle();
+            onChanged!(next);
+          };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DecoratedBox(
-          decoration: ShapeDecoration(
-            color: c.surface,
-            shadows: VaultShadows.raised(c),
-            shape: RoundedSuperellipseBorder(
-              borderRadius: BorderRadius.circular(VaultRadius.card),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
+        Semantics(
+          key: const ValueKey(VaultSemanticIds.setupLockBiometricsSwitch),
+          identifier: VaultSemanticIds.setupLockBiometricsSwitch,
+          label: 'Use $name after the PIN or password',
+          hint: detail,
+          toggled: value,
+          enabled: flip != null,
+          onTap: flip == null ? null : () => flip(!value),
+          excludeSemantics: true,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: flip == null ? null : () => flip(!value),
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: c.surface,
+                shadows: VaultShadows.raised(c),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(VaultRadius.card),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: Text(
-                        name,
-                        style: context.type.headline.copyWith(
-                          color: available ? c.ink : c.inkSecondary,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            name,
+                            style: context.type.headline.copyWith(
+                              color: available ? c.ink : c.inkSecondary,
+                            ),
+                          ),
                         ),
-                      ),
+                        Switch.adaptive(
+                          value: value,
+                          onChanged: flip,
+                          activeTrackColor: c.ok,
+                        ),
+                      ],
                     ),
-                    Semantics(
-                      key: const ValueKey(
-                        VaultSemanticIds.setupLockBiometricsSwitch,
-                      ),
-                      identifier: VaultSemanticIds.setupLockBiometricsSwitch,
-                      label: 'Use $name after the PIN or password',
-                      child: Switch.adaptive(
-                        value: value,
-                        onChanged: !available || onChanged == null
-                            ? null
-                            : (next) {
-                                Haptics.toggle();
-                                onChanged!(next);
-                              },
-                        activeTrackColor: c.ok,
+                    Text(
+                      detail,
+                      style: context.type.callout.copyWith(
+                        color: c.inkSecondary,
                       ),
                     ),
                   ],
                 ),
-                Text(
-                  detail,
-                  style: context.type.callout.copyWith(color: c.inkSecondary),
-                ),
-              ],
+              ),
             ),
           ),
         ),

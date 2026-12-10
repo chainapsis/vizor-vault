@@ -24,7 +24,7 @@ void main() {
               body: SizedBox(
                 width: 272,
                 child: BalancedText(
-                  'Update Vizor Vault to read this request',
+                  'Check for a Vizor Vault update',
                   style: context.type.title,
                 ),
               ),

@@ -42,7 +42,7 @@ void main() {
         home: PaymentDetailsScreen(
           review: review,
           account: 'Public fixture vault',
-          moreDetails: const SizedBox.shrink(),
+
           onBack: () {},
         ),
       ),

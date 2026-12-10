@@ -27,12 +27,16 @@ class WelcomeScreen extends StatelessWidget {
     this.notice,
     this.onBack,
     this.onReviewExposure,
+    this.resetDelayed = false,
+    this.resetPending = false,
     super.key,
   });
 
   final VoidCallback? onCreate, onRestore;
   final String? notice;
   final VoidCallback? onReviewExposure, onBack;
+  final bool resetDelayed;
+  final bool resetPending;
 
   @override
   Widget build(BuildContext context) {
@@ -182,6 +186,8 @@ class WelcomeScreen extends StatelessWidget {
                                               child: VizorShield(),
                                             ),
                                             children: [
+                                              if (resetDelayed)
+                                                const _ResetGuidance(),
                                               VaultButton(
                                                 key: const ValueKey(
                                                   'welcome-create',
@@ -190,7 +196,10 @@ class WelcomeScreen extends StatelessWidget {
                                                 glow: true,
                                                 identifier: VaultSemanticIds
                                                     .setupCreate,
-                                                onPressed: onCreate,
+                                                onPressed: resetDelayed
+                                                    ? null
+                                                    : onCreate,
+                                                busy: resetPending,
                                               ),
                                               VaultButton.secondary(
                                                 key: const ValueKey(
@@ -199,7 +208,10 @@ class WelcomeScreen extends StatelessWidget {
                                                 label: 'Restore from secret passphrase',
                                                 identifier: VaultSemanticIds
                                                     .setupRestore,
-                                                onPressed: onRestore,
+                                                onPressed: resetDelayed
+                                                    ? null
+                                                    : onRestore,
+                                                busy: resetPending,
                                               ),
                                             ],
                                           ),
@@ -278,18 +290,21 @@ class WelcomeScreen extends StatelessWidget {
           const SizedBox(height: 52),
           Dock(
             children: [
+              if (resetDelayed) const _ResetGuidance(),
               VaultButton(
                 key: const ValueKey('welcome-create'),
                 label: 'Set up new vault',
                 glow: true,
                 identifier: VaultSemanticIds.setupCreate,
-                onPressed: onCreate,
+                onPressed: resetDelayed ? null : onCreate,
+                busy: resetPending,
               ),
               VaultButton.secondary(
                 key: const ValueKey('welcome-restore'),
                 label: 'Restore from secret passphrase',
                 identifier: VaultSemanticIds.setupRestore,
-                onPressed: onRestore,
+                onPressed: resetDelayed ? null : onRestore,
+                busy: resetPending,
               ),
               const Padding(
                 padding: EdgeInsets.only(top: 10),
@@ -301,6 +316,23 @@ class WelcomeScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ResetGuidance extends StatelessWidget {
+  const _ResetGuidance();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Semantics(
+      liveRegion: true,
+      child: Text(
+        'Setup is still closing. If this stays, close and reopen the app.',
+        textAlign: TextAlign.center,
+        style: context.type.body.copyWith(color: context.colors.inkSecondary),
+      ),
+    ),
+  );
 }
 
 /// Measures the words/actions first, then gives the artwork the remaining room.
