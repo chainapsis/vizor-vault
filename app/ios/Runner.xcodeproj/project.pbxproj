@@ -12,6 +12,7 @@
 		4A4352454400000100000004 /* CredentialProtocolTestClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000004 /* CredentialProtocolTestClient.swift */; };
 		4A4352454400000100000003 /* IOSCredentialNativeSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */; };
 		4A4352454400000100000002 /* IOSAppPrivacyCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000002 /* IOSAppPrivacyCover.swift */; };
+		4A53534E5000000100000001 /* IOSSessionSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A53534E5000000200000001 /* IOSSessionSnapshot.swift */; };
 		F202612090000000100000001 /* IOSScreenshotShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612090000000200000001 /* IOSScreenshotShield.swift */; };
 		4A4352454400000100000001 /* IOSCredentialPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000001 /* IOSCredentialPrompt.swift */; };
 		E34ACAB2B669F3DF2991960F /* IOSCredentialOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36D55B3E5DE38ACC91BBACB9 /* IOSCredentialOperation.swift */; };
@@ -141,6 +142,7 @@
 		4A4352454400000200000004 /* CredentialProtocolTestClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProtocolTestClient.swift; sourceTree = "<group>"; };
 		4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialNativeSurface.swift; sourceTree = "<group>"; };
 		4A4352454400000200000002 /* IOSAppPrivacyCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAppPrivacyCover.swift; sourceTree = "<group>"; };
+		4A53534E5000000200000001 /* IOSSessionSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSSessionSnapshot.swift; sourceTree = "<group>"; };
 		F202612090000000200000001 /* IOSScreenshotShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSScreenshotShield.swift; sourceTree = "<group>"; };
 		4A4352454400000200000001 /* IOSCredentialPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialPrompt.swift; sourceTree = "<group>"; };
 		36D55B3E5DE38ACC91BBACB9 /* IOSCredentialOperation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialOperation.swift; sourceTree = "<group>"; };
@@ -389,6 +391,7 @@
 				7D4D57414C00000200000001 /* MultiWallet.swift */,
 				4A4352454400000200000001 /* IOSCredentialPrompt.swift */,
 				4A4352454400000200000002 /* IOSAppPrivacyCover.swift */,
+				4A53534E5000000200000001 /* IOSSessionSnapshot.swift */,
 				F202612090000000200000001 /* IOSScreenshotShield.swift */,
 				4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */,
 				36D55B3E5DE38ACC91BBACB9 /* IOSCredentialOperation.swift */,
@@ -720,6 +723,7 @@
 				7D4D57414C00000100000001 /* MultiWallet.swift in Sources */,
 				4A4352454400000100000001 /* IOSCredentialPrompt.swift in Sources */,
 				4A4352454400000100000002 /* IOSAppPrivacyCover.swift in Sources */,
+				4A53534E5000000100000001 /* IOSSessionSnapshot.swift in Sources */,
 				F202612090000000100000001 /* IOSScreenshotShield.swift in Sources */,
 				4A4352454400000100000003 /* IOSCredentialNativeSurface.swift in Sources */,
 				E34ACAB2B669F3DF2991960F /* IOSCredentialOperation.swift in Sources */,

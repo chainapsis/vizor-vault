@@ -78,7 +78,8 @@ void main() {
           final app = AppController(
             signer,
             vaultService: vault,
-            passphraseService: PassphraseFake(),
+
+            passphraseService: PassphraseFake(sessions: vault.sessions),
           );
           await app.refreshInventory();
           final boundary = GlobalKey();

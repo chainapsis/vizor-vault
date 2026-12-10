@@ -12,6 +12,7 @@ mod auto_lock;
 mod installation;
 pub(super) mod network;
 mod passphrase_context;
+mod presentation;
 mod privacy;
 pub(super) mod private_work;
 mod session;
@@ -28,6 +29,10 @@ pub use passphrase_context::{
     vault_passphrase_context_cancel, vault_passphrase_context_close_begin,
     vault_passphrase_context_close_commit, vault_passphrase_context_commit,
     vault_passphrase_context_status, vault_passphrase_context_submit,
+};
+pub use presentation::{
+    VaultSessionSnapshotResult, VaultWalletContextCheckResult, vault_session_snapshot,
+    vault_wallet_context_check,
 };
 #[cfg(target_os = "android")]
 pub(crate) use privacy::delivery_failed as privacy_delivery_failed;
@@ -188,6 +193,7 @@ pub(super) struct ViewingOwner {
     private_work: private_work::Registry,
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
+    presentation: presentation::Presentation,
 }
 
 #[derive(Clone)]
@@ -424,6 +430,7 @@ pub(super) fn cleanup_if_poisoned() -> bool {
     viewing.private_work = std::mem::take(&mut retired_viewing.private_work);
     viewing.session_control = std::mem::take(&mut retired_viewing.session_control);
     viewing.privacy_cover = std::mem::take(&mut retired_viewing.privacy_cover);
+    viewing.presentation = std::mem::take(&mut retired_viewing.presentation);
     viewing.generation = retired_viewing.generation.wrapping_add(1);
     // Worker drops release payloads before these counts. Keep them to avoid
     // underflow or a false drain claim while poisoned workers are unwinding.

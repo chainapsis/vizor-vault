@@ -117,6 +117,12 @@ pub(super) struct PrivacyCover {
     lock_epoch: Option<u64>,
 }
 
+impl PrivacyCover {
+    pub(super) fn inventory_unavailable(&self) -> bool {
+        self.inventory == 3
+    }
+}
+
 impl Default for PrivacyCover {
     fn default() -> Self {
         Self {

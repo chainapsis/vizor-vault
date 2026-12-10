@@ -47,6 +47,7 @@ void main() {
     app = AppController(
       signer,
       vaultService: vault,
+
       networkService: RemovalNetworkService(),
       passphraseService: context,
       accountDisplayNameStore: EditorStore()

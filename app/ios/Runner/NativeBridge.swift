@@ -406,7 +406,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private lazy var selectedAuthorizationPresenter = IOSSelectedWalletAuthorizationPresenter(
     host: self, store: multiWallet, worker: rustQueue)
   private let multiWalletMutationLock = NSLock()
+  // Existing OS worker cancellation fence, never a Dart session revision.
   private var multiWalletMutationEpoch: UInt64 = 1
+  private var sessionSnapshot = IOSSessionSnapshot()
   private enum EntrySelectionFence: Equatable {
     case selected(IOSWalletSelectionSession)
     case absent
@@ -851,6 +853,51 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     default: return facts | 3
     }
   }
+  private var sessionNativeCleanupFault: Bool {
+    wordDisplayCleanupFault || multiWalletCleanupFault || storageGate.hasCleanupFault ||
+      recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault ||
+      vault.hasCleanupFault || signingRounds.hasCleanupFault || addressScans.hasCleanupFault ||
+      unifiedScans.hasCleanupFault
+  }
+
+  // Transport failure is terminal for this bridge, not a session revision.
+  private var sessionDeliveryFailed = false
+  private func sessionDeliveryDidFail() {
+    precondition(Thread.isMainThread)
+    guard !sessionDeliveryFailed else { return }
+    sessionDeliveryFailed = true
+    recoveryAdmission.latchFault()
+    // Use the existing unknown-outcome retirement and immediate-lock effects.
+    // The latch precedes effects: revocation can publish another event.
+    resetSensitiveState()
+  }
+
+  @discardableResult
+  private func publishSessionState() -> Bool {
+    precondition(Thread.isMainThread)
+    guard !sessionDeliveryFailed else { return false }
+    guard let fields = sessionSnapshot.fields(nativeFault: sessionNativeCleanupFault),
+          let channel = credentialChannel else {
+      sessionDeliveryDidFail(); return false
+    }
+    let sent = channel.invoke("sessionState", fields: fields) { [weak self, weak channel] data in
+      // A detached engine's late callback cannot retire its successor.
+      guard let self, let channel, self.credentialChannel === channel else { return }
+      // Before privacyAttach, a missing receiver is known bootstrap absence.
+      if data == nil && channel.peerAttached { self.sessionDeliveryDidFail() }
+    }
+    if !sent { sessionDeliveryDidFail() }
+    return sent && !sessionDeliveryFailed
+  }
+
+  private func contextError(_ failure: IOSSessionSnapshot.Failure, completion: Bool) -> FlutterError {
+    let fields = sessionSnapshot.fields(nativeFault: sessionNativeCleanupFault)
+    let storage: Bool
+    if case .storage = failure { storage = true }
+    else { storage = fields == nil || fields?["fault"] as? String == "storage" }
+    return Self.flutterError(code: storage ? "vault_storage" :
+      (completion ? "vault_context_changed" : "vault_cancelled"), message: "Wallet context changed.")
+  }
   var walletLockFailureRequiresGuidance: Bool {
     precondition(Thread.isMainThread)
     return sessionLockPending && sessionLockFailed
@@ -1098,7 +1145,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testGenericReset: (() -> Bool)? = nil,
        testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
        testSigningRounds: IOSSigningRoundCoordinator? = nil, testAddressWork: IOSPrivateWork? = nil,
-       testWalletDataContext: (id: String, context: IOSWalletContext)? = nil,
+       testSessionSnapshot: IOSSessionSnapshot? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
     multiWallet = testMultiWallet
@@ -1116,7 +1163,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
     if let testSigningRounds { signingRounds = testSigningRounds }
     if let testAddressWork { addressWork = testAddressWork }
-    walletDataContext = testWalletDataContext
+    if let testSessionSnapshot { sessionSnapshot = testSessionSnapshot }
     installAutoLockProtection()
   }
   #endif
@@ -1817,17 +1864,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
   }
 
-  private func publishMultiWalletRetirement(_ method: String, publicFramePainted: Bool = false) {
+  private func publishMultiWalletRetirement(publicFramePainted: Bool = false) {
     precondition(Thread.isMainThread)
     multiWalletMutationLock.lock()
     multiWalletMutationEpoch &+= 1
-    let epoch = Int64(multiWalletMutationEpoch)
     multiWalletMutationLock.unlock()
     if !publicFramePainted || !lifecycleGate.foregroundActive || privacyCover.requiresCover {
       privacyCover.require(selectionChanged: true)
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     }
-    channel?.invokeMethod(method, arguments: ["version": 1, "epoch": epoch])
+    _ = publishSessionState()
   }
 
   private func lockMultiWalletAfterBackground() {
@@ -1838,7 +1884,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       return
     }
     if !wasPending {
-      publishMultiWalletRetirement("walletSelectionRetired")
+      publishMultiWalletRetirement()
       credentialOperations.revoke(reason: "lock")
       retireWalletCredentialWork()
     }
@@ -2420,8 +2466,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     bootstrapOneTimeAddressVerification()
     recoveryPresentationSource = presenter
     credentialChannel = IOSCredentialChannel(messenger: messenger,
+      publishSessionState: { [weak self] in self?.publishSessionState() ?? false },
       handler: { [weak self] method, fields, packet, reply in
-        guard let self else {
+        guard let self, !self.sessionDeliveryFailed else {
           reply(IOSCredentialOperationOwner.failure(String(repeating: "0", count: 64), "unavailable")); return
         }
         if method.hasPrefix("extraWord.") {
@@ -2492,8 +2539,19 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       name: Self.channelName,
       binaryMessenger: messenger
     )
-    channel.setMethodCallHandler { [weak self] call, result in
-      self?.handle(call, result: result)
+    channel.setMethodCallHandler { [weak self, weak channel] call, result in
+      guard let self, let channel, self.channel === channel else {
+        result(Self.flutterError(code: "vault_storage", message: "Session state is unavailable.")); return
+      }
+      self.handle(call) { [weak self, weak channel] value in
+        guard let self, let channel, self.channel === channel else {
+          result(Self.flutterError(code: "vault_inactive", message: "The host engine changed.")); return
+        }
+        guard self.publishSessionState() else {
+          result(Self.flutterError(code: "vault_storage", message: "Session state is unavailable.")); return
+        }
+        result(value)
+      }
     }
     self.channel = channel
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -3072,15 +3130,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     privacyCover.require(republish: true)
   }
 
-  private var walletDataContext: (id: String, context: IOSWalletContext)?
-  private static let walletContextStarts: Set<String> = [
-    "revealAccount", "revealReceiveAddress", "startUnifiedScan", "startSigningScan", "startVaultAddressScan",
-  ]
-  private static let walletContextMethods = walletContextStarts.union([
-    "readAccountReveal", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState",
-    "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "verifyVaultAddress",
-  ])
-
   private static let credentialStartMethods: Set<String> = [
     "vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
     "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView",
@@ -3088,35 +3137,44 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   ]
 
   private func handle(_ incoming: FlutterMethodCall, result: @escaping FlutterResult) {
-    let contextual = Self.walletContextMethods.contains(incoming.method)
-    var fields = incoming.arguments as? [String: Any]
-    let context = contextual ? vault.walletContext() : nil
-    let contextID = fields?["id"] as? String
-    if contextual {
-      guard let context, context.matches(["kind": fields?.removeValue(forKey: "contextKind") as Any,
-              "generation": fields?.removeValue(forKey: "contextGeneration") as Any]),
-            Self.walletContextStarts.contains(incoming.method) ||
-              (walletDataContext?.id == contextID && walletDataContext?.context == context) else {
-        result(Self.flutterError(code: vault.hasCleanupFault ? "vault_storage" : "vault_cancelled", message: "Wallet context changed.")); return
-      }
+    guard !sessionDeliveryFailed else {
+      result(Self.flutterError(code: "vault_storage", message: "Session state is unavailable.")); return
     }
-    let call = contextual ? FlutterMethodCall(methodName: incoming.method, arguments: fields) : incoming
+    let expectedMessenger = credentialMessenger.map { ObjectIdentifier($0 as AnyObject) }
+    // Report native cleanup uncertainty before any protected admission. Public
+    // methods are still classified independently by the Rust context checker.
+    if sessionNativeCleanupFault { _ = sessionSnapshot.fields(nativeFault: true) }
+    let decision: IOSSessionSnapshot.Decision
+    switch sessionSnapshot.contextCheck(stage: 1, method: incoming.method, arguments: incoming.arguments) {
+    case .success(let accepted): decision = accepted
+    case .failure(let failure):
+      if case .storage = failure { sessionDeliveryDidFail() }
+      result(contextError(failure, completion: false)); return
+    }
+    var fields = incoming.arguments as? [String: Any]
+    if decision.required {
+      fields?.removeValue(forKey: "contextKind")
+      fields?.removeValue(forKey: "contextGeneration")
+    }
+    let call = decision.required ? FlutterMethodCall(methodName: incoming.method, arguments: fields) : incoming
     func observeContext(_ reply: @escaping FlutterResult) -> FlutterResult {
-      guard let context else { return reply }
       return { [weak self] value in
         guard let self else { return }
+        guard self.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == expectedMessenger else {
+          reply(Self.flutterError(code: "vault_inactive", message: "The host engine changed.")); return
+        }
         if value is FlutterError || value as AnyObject === FlutterMethodNotImplemented as AnyObject { reply(value); return }
-        guard self.vault.walletContext() == context else {
-          reply(Self.flutterError(code: self.vault.hasCleanupFault ? "vault_storage" : "vault_context_changed", message: "Wallet context changed.")); return
+        switch self.sessionSnapshot.contextCheck(stage: 2, method: incoming.method,
+          arguments: incoming.arguments, reply: value) {
+        case .failure(let failure):
+          if case .storage = failure { self.sessionDeliveryDidFail() }
+          reply(self.contextError(failure, completion: true))
+        case .success(let checked):
+          if let context = checked.context, var payload = value as? [String: Any] {
+            payload["context"] = context.fields
+            reply(payload)
+          } else { reply(value) }
         }
-        if Self.walletContextStarts.contains(call.method), let contextID { self.walletDataContext = (contextID, context) }
-        else if call.method == "acknowledgeSigningScanHidden", let contextID,
-                self.walletDataContext?.id == contextID,
-                let owner = IOSWalletContext.successorOwner(id: contextID, value: value) {
-          self.walletDataContext = (owner, context)
-        }
-        if var payload = value as? [String: Any] { payload["context"] = context.fields; reply(payload) }
-        else { reply(value) }
       }
     }
     guard Self.credentialStartMethods.contains(call.method) else {
@@ -4015,11 +4073,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }) { return }
       if !hasAccountReveal { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
       result(["version": 1, "status": "absent"])
-    case "passphraseWalletStatus":
-      guard IOSPassphraseRequest.parsesStatus(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid hidden vault status request.")); return
-      }
-      result((["version": 1] as [String: Any]).merging(vault.walletContext()?.fields ?? ["kind": "unavailable", "generation": "0"]) { _, value in value })
     case "closePassphraseWallet":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid hidden vault closure.")); return
@@ -4231,7 +4284,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           case .success(false):
             // Fresh entry may already retain cleared public paint. A required
             // OS/fault cover still wins; this hint grants no setup authority.
-            self.publishMultiWalletRetirement("walletAdditionRetired", publicFramePainted: painted)
+            self.publishMultiWalletRetirement(publicFramePainted: painted)
             self.rustQueue.async {
               #if DEBUG
               self.testBeforeWalletAdditionTransfer?()

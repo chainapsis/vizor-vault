@@ -7,6 +7,82 @@ import UIKit
 final class CredentialChannelTests: XCTestCase {
   private let codec = FlutterStandardMethodCodec.sharedInstance()
 
+  func testSessionProjectionRejectsInvalidAbiWithoutInventingState() throws {
+    XCTAssertEqual(MemoryLayout<VaultSessionSnapshotResult>.size, 40)
+    XCTAssertEqual(MemoryLayout<VaultWalletContextCheckResult>.size, 24)
+    let valid = VaultSessionSnapshotResult(status: 0, selection: 2, hidden: 1, fault: 0,
+      revision: UInt64(Int64.max), generation: 0, kind: 0, flags: 3)
+    let fields = try XCTUnwrap(IOSSessionSnapshot.decode(valid))
+    XCTAssertEqual(fields["selection"] as? String, "open")
+    XCTAssertEqual(fields["revision"] as? String, String(Int64.max))
+    XCTAssertEqual((fields["context"] as? [String: Any])?["kind"] as? String, "unavailable")
+    XCTAssertEqual(fields["lockFailed"] as? Bool, true)
+    XCTAssertEqual(fields["addition"] as? Bool, true)
+    for edit: (inout VaultSessionSnapshotResult) -> Void in [
+      { $0.status = 9 }, { $0.revision = 0 }, { $0.revision = UInt64(Int64.max) + 1 },
+      { $0.selection = 0 }, { $0.selection = 5 }, { $0.hidden = 4 },
+      { $0.fault = 2 }, { $0.flags = 4 }, { $0.kind = 3 }, { $0.generation = 1 }
+    ] {
+      var invalid = valid; edit(&invalid)
+      XCTAssertNil(IOSSessionSnapshot.decode(invalid))
+    }
+  }
+
+  func testContextMetadataCopiesOnlyBoundedRawRoutingScalars() throws {
+    let data = try XCTUnwrap(IOSSessionSnapshot.metadata(method: "publicGuidance",
+      arguments: ["id": String(repeating: "x", count: 129), "contextKind": 1,
+        "contextGeneration": "9", "primary": Data(repeating: 1, count: 4096),
+        "memo": String(repeating: "private", count: 1000)],
+      reply: ["version": true, "id": "raw-id", "ownerId": ["nested": true],
+        "phase": "raw-phase", "outcome": "é", "value": ["secret": true]]))
+    let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(Set(fields.keys), ["method", "contextGeneration", "reply"])
+    let reply = try XCTUnwrap(fields["reply"] as? [String: Any])
+    XCTAssertEqual(Set(reply.keys), ["id", "phase"])
+    XCTAssertEqual(reply["id"] as? String, "raw-id")
+    XCTAssertLessThanOrEqual(data.count, 1024)
+    XCTAssertNil(IOSSessionSnapshot.metadata(method: String(repeating: "x", count: 129), arguments: nil))
+  }
+
+  func testContextAbiValidationAndStagesHaveNoNativeMethodPolicy() throws {
+    var result = VaultWalletContextCheckResult(status: 0, required: 1, kind: 2,
+      reserved: 0, generation: UInt64.max)
+    var stages: [UInt32] = []
+    let snapshot = IOSSessionSnapshot(check: { stage, _ in stages.append(stage); return result })
+    let accepted = try snapshot.contextCheck(stage: 1, method: "arbitraryMethod", arguments: nil).get()
+    XCTAssertTrue(accepted.required)
+    XCTAssertEqual(accepted.context?.generation, UInt64.max)
+    result.required = 0; result.kind = 0; result.generation = 0
+    XCTAssertFalse(try snapshot.contextCheck(stage: 2, method: "arbitraryMethod", arguments: nil).get().required)
+    XCTAssertEqual(stages, [1, 2])
+    for edit: (inout VaultWalletContextCheckResult) -> Void in [
+      { $0.reserved = 1 }, { $0.required = 2 }, { $0.kind = 1 }, { $0.generation = 1 },
+      { $0.status = 15 }, { $0.status = 999 }
+    ] {
+      result = VaultWalletContextCheckResult(status: 0, required: 0, kind: 0, reserved: 0, generation: 0)
+      edit(&result)
+      if case .success = snapshot.contextCheck(stage: 1, method: "anything", arguments: nil) {
+        XCTFail("Malformed ABI response must not authorize a call")
+      }
+    }
+  }
+
+  func testSnapshotPublishesBeforeOutboundEventAndSecretReplyWithoutRecursion() {
+    let messenger = WordDisplayTestMessenger()
+    var trace: [String] = []
+    var channel: IOSCredentialChannel!
+    messenger.sent = { trace.append($0.method) }
+    channel = IOSCredentialChannel(messenger: messenger, publishSessionState: {
+      channel.invoke("sessionState", fields: ["version": 1]) { _ in }
+    }, handler: { _, _, _, reply in reply(["version": 1]) }, didDetach: {})
+    XCTAssertTrue(channel.invoke("privacyCover", fields: ["version": 1]) { _ in })
+    XCTAssertEqual(trace, ["sessionState", "privacyCover"])
+    trace.removeAll()
+    messenger.handler?(codec.encode(FlutterMethodCall(methodName: "fixture", arguments: ["version": 1]))) { _ in trace.append("reply") }
+    XCTAssertEqual(trace, ["sessionState", "reply"])
+    channel.detach()
+  }
+
   func testExtraWordSubmitAloneAdmits256ByteInputBeforeOwnerValidation() throws {
     for (method, count, accepted) in [("extraWord.submit", 256, true),
                                      ("extraWord.submit", 257, false),
@@ -356,7 +432,7 @@ final class WordDisplayTests: XCTestCase {
     for detach in [false, true] {
       let messenger = WordDisplayTestMessenger()
       var finish: ((Any?) -> Void)?
-      let channel = IOSCredentialChannel(messenger: messenger, handler: { _, _, _, reply in finish = reply }, didDetach: {})
+      let channel = IOSCredentialChannel(messenger: messenger, publishSessionState: { true }, handler: { _, _, _, reply in finish = reply }, didDetach: {})
       var transport: Data?, replied = false
       messenger.handler?(codec.encode(FlutterMethodCall(methodName: "wordDisplay.phrase.consume", arguments: request.fields))) {
         transport = $0; replied = true
@@ -375,6 +451,28 @@ final class WordDisplayTests: XCTestCase {
       }
       channel.detach()
     }
+  }
+
+  func testSnapshotFailureErasesWordPacketBeforeFailureReply() throws {
+    let messenger = WordDisplayTestMessenger()
+    var finish: ((Any?) -> Void)?
+    let channel = IOSCredentialChannel(messenger: messenger, publishSessionState: { false },
+      handler: { _, _, _, reply in finish = reply }, didDetach: {})
+    var wiped = false
+    var received: [String: Any]?
+    messenger.handler?(codec.encode(FlutterMethodCall(methodName: "wordDisplay.phrase.consume", arguments: request.fields))) { bytes in
+      XCTAssertTrue(wiped, "Erase precedes any failed delivery")
+      received = bytes.flatMap { self.codec.decodeEnvelope($0) as? [String: Any] }
+    }
+    let packet = try IOSWordDisplayPacket(request: request,
+      dictionary: IOSRecoveryDictionary.load(), index: { _ in 0 })
+    packet.afterErase = { wiped = $0.allSatisfy { $0 == 0 } }
+    finish?(packet)
+    XCTAssertTrue(wiped)
+    XCTAssertNil(packet.transportCopy())
+    XCTAssertEqual(received?["code"] as? String, "cleanupUncertain")
+    XCTAssertNil(received?["words"])
+    channel.detach()
   }
 
   func testObserverDoesNotReadOrBlockChannelAndConsumeIsOneUse() throws {
@@ -568,8 +666,13 @@ final class QuizDisplayTests: XCTestCase {
 
 private final class WordDisplayTestMessenger: NSObject, FlutterBinaryMessenger {
   var handler: FlutterBinaryMessageHandler?
-  func send(onChannel channel: String, message: Data?) {}
-  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) { callback?(nil) }
+  var sent: ((FlutterMethodCall) -> Void)?
+  func send(onChannel channel: String, message: Data?) { send(onChannel: channel, message: message, binaryReply: nil) }
+  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    if let message { sent?(codec.decodeMethodCall(message)) }
+    callback?(codec.encodeSuccessEnvelope(nil))
+  }
   func setMessageHandlerOnChannel(_ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler?) -> Int64 {
     self.handler = handler; return 1
   }

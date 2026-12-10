@@ -56,8 +56,9 @@ mountSettings(
   );
   final app = AppController(
     signer,
-    passphraseService: passphrase,
+    passphraseService: passphrase..sessions = vault.sessions,
     vaultService: vault,
+
     accountService: RecordingAccountService(),
     addressService: RecordingAddressService(),
     sharedSpendService: RecordingSharedSpendService(),

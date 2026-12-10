@@ -268,8 +268,9 @@ void main() {
         ..installChannel();
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
+
         retirementService: retirement,
         sharedSpendService: shared,
         requestCameraService: _Camera(),
@@ -441,7 +442,7 @@ void main() {
         });
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(() {

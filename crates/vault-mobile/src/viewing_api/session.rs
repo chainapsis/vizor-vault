@@ -115,6 +115,17 @@ impl SessionControl {
         }
     }
 
+    pub(super) fn presentation_flags(&self) -> (bool, bool) {
+        (self.lock_failed, self.close.is_some())
+    }
+
+    pub(super) fn report_cleanup_fault(&mut self) {
+        if !self.cleanup_fault {
+            self.cleanup_fault = true;
+            self.touch();
+        }
+    }
+
     pub(super) fn cleanup_faulted(&self) -> bool {
         self.cleanup_fault
     }

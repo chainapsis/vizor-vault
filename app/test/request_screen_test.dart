@@ -159,9 +159,10 @@ void main() {
             key: boundary,
             child: VaultApp(
               credentialClient: appCredentialClient(),
-              passphraseService: PassphraseFake(),
+              passphraseService: PassphraseFake(sessions: vault.sessions),
               controller: signer,
               vaultService: vault,
+
               accountService: RecordingAccountService(),
               sharedSpendService: service,
               requestCameraService: RequestCamera(),

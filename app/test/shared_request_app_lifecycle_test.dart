@@ -55,15 +55,16 @@ final class _LifecycleRig {
     request.installChannel();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       accountService: account,
       phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
-      walletSelectionEvents: walletSelections,
+
       waitForHiddenFrame: () => onHiddenFrame?.call() ?? Future<void>.value(),
     );
   }
@@ -76,7 +77,7 @@ final class _LifecycleRig {
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   late final RecordingSharedSpendService request;
   Future<void> Function()? onHiddenFrame;
   late final AppController app;
@@ -194,7 +195,7 @@ void main() {
 
         expect(rig.request.terminated, [id]);
         expect(rig.app.section, AppSection.home);
-        expect(rig.vault.walletLocks, 1);
+        expect(rig.vault.walletLocks, 0);
         expect(rig.vault.authenticatedInspections, 2);
         expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
         expect(
@@ -459,7 +460,7 @@ void main() {
 
     expect(rig.app.recoveryMessage, isNull);
     expect(rig.app.requests.hasOwner, isFalse);
-    expect(rig.vault.walletLocks, 1);
+    expect(rig.vault.walletLocks, 0);
     expect(rig.vault.authenticatedInspections, 2);
   });
 

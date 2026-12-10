@@ -35,11 +35,15 @@ final class PassphraseTests: XCTestCase {
     XCTAssertNil(input(admitted + "a"))
   }
 
-  func testStatusRequestRequiresExactIntegerVersionPacket() {
-    XCTAssertTrue(IOSPassphraseRequest.parsesStatus(["version": NSNumber(value: 1)]))
-    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(["version": true]))
-    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(["version": 1, "id": "extra"]))
-    XCTAssertFalse(IOSPassphraseRequest.parsesStatus(nil))
+  func testContextReplyMetadataRequiresIntegerVersion() throws {
+    for (version, copied) in [(NSNumber(value: 1), true), (NSNumber(value: true), false),
+                              (NSNumber(value: 1.5), false)] {
+      let bytes = try XCTUnwrap(IOSSessionSnapshot.metadata(method: "fixture", arguments: nil,
+        reply: ["version": version]))
+      let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+      let reply = try XCTUnwrap(fields["reply"] as? [String: Any])
+      XCTAssertEqual(reply["version"] != nil, copied)
+    }
   }
 
   func testContextOwnerKeepsOneTokenAcrossMismatchAndPreparedCommit() throws {

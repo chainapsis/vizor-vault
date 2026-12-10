@@ -125,13 +125,12 @@ class MainActivityLaunchTest {
         assertEquals(locked.wire(), activity.inventoryWithSetupInterruption(locked))
     }
 
-    @Test fun lifecycleRetirementEventIsExactAndPositive() {
-        val first = nextWalletSelectionRetiredEvent()
-        val second = nextWalletSelectionRetiredEvent()
-        assertEquals(setOf("version", "epoch"), first.keys)
-        assertEquals(1, first["version"])
-        assertTrue((first["epoch"] as Long) > 0)
-        assertTrue((second["epoch"] as Long) > (first["epoch"] as Long))
+    @Test fun projectionRetirementIsValueFreeAndUsesTheRustRevision() {
+        val fields = SessionSnapshot(4, 0, 0, 7, 0uL, 0, 1).fields()
+        assertEquals("7", fields["revision"])
+        assertEquals("locking", fields["selection"])
+        assertEquals(true, fields["lockFailed"])
+        assertFalse(fields.containsKey("epoch"))
     }
 
     @Test fun explicitLockSettlesWithoutRetirementEventWhileLifecycleStillPublishesOne() {
@@ -147,7 +146,21 @@ class MainActivityLaunchTest {
             }
             override fun setMessageHandler(channel: String, handler: io.flutter.plugin.common.BinaryMessenger.BinaryMessageHandler?) = Unit
         }
-        ReflectionHelpers.setField(activity, "accountChannel", io.flutter.plugin.common.MethodChannel(messenger, "native"))
+        var revision = 0L
+        activity.sessionPresentationDriver = object : SessionPresentationDriver {
+            override fun snapshot(nativeFault: Boolean) = SessionSnapshot(
+                if (TestSessionEnvironment.process.isDraining()) 4 else 1, 0,
+                if (nativeFault) 1 else 0, ++revision, 0uL, 0, 0)
+            override fun check(stage: Int, metadata: ByteArray): SessionContextCheck? = error("No data call")
+        }
+        val endpoint = object : CredentialOperationEndpoint {
+            override fun receive(command: CredentialOperationCommand, completed: (CredentialOperationReply) -> Unit) = error("No secret call")
+            override fun engineDetached() = Unit
+            override fun transportFailed() = fail("Unexpected session delivery failure")
+        }
+        val transport = CredentialOperationChannel(messenger, endpoint, publishSessionState = { true }, sessionDeliveryFailed = {})
+        ReflectionHelpers.setField(activity, "credentialOperationChannel", transport)
+
         activity.lifecycleWalletLock = { true }
         val values = mutableListOf<Any?>()
         val reply = object : io.flutter.plugin.common.MethodChannel.Result {
@@ -165,7 +178,7 @@ class MainActivityLaunchTest {
             assertTrue(events.isEmpty())
             assertFalse(TestSessionEnvironment.process.isDraining())
             MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }.invoke(activity)
-            assertEquals(listOf("walletSelectionRetired"), events)
+            assertEquals(listOf("sessionState"), events)
             assertTrue(privacyCover(activity).held)
         } finally {
             MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply { isAccessible = true }.invoke(activity)

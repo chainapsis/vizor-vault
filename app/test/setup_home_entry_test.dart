@@ -54,8 +54,9 @@ void main() {
           final controller = AppController(
             signer,
             vaultService: vault,
+
             recoveryService: recovery,
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             accountService: account,
           );
           addTearDown(() async {

@@ -320,9 +320,10 @@ void main() {
       final app = AppController(
         signer,
         vaultService: vault,
+
         retirementService: retirement,
         networkService: RemovalNetworkService(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
       );
       addTearDown(() {
         app.dispose();
@@ -352,9 +353,10 @@ void main() {
     final app = AppController(
       signer,
       vaultService: vault,
+
       retirementService: retirement,
       networkService: RemovalNetworkService(),
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
     );
     addTearDown(() {
       app.dispose();

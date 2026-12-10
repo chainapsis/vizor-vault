@@ -263,6 +263,77 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_privacyTransition
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_sessionSnapshot<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    native_fault: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(output) = env.new_byte_array(40) else {
+            return ptr::null_mut();
+        };
+        let value = vault_session_snapshot(u32::try_from(native_fault).unwrap_or(2));
+        let mut packet = [0_u8; 40];
+        packet[..4].copy_from_slice(&(value.status as u32).to_be_bytes());
+        packet[4..8].copy_from_slice(&value.selection.to_be_bytes());
+        packet[8..12].copy_from_slice(&value.hidden.to_be_bytes());
+        packet[12..16].copy_from_slice(&value.fault.to_be_bytes());
+        packet[16..24].copy_from_slice(&value.revision.to_be_bytes());
+        packet[24..32].copy_from_slice(&value.generation.to_be_bytes());
+        packet[32..36].copy_from_slice(&value.kind.to_be_bytes());
+        packet[36..].copy_from_slice(&value.flags.to_be_bytes());
+        env.set_byte_array_region(&output, 0, &packet.map(|b| b as i8))
+            .map_or(ptr::null_mut(), |()| output.into_raw())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_walletContextCheck<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    stage: jint,
+    input: JByteBuffer<'local>,
+    length: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        if !(1..=1024).contains(&length) {
+            return ptr::null_mut();
+        }
+        let Ok(capacity) = env.get_direct_buffer_capacity(&input) else {
+            return ptr::null_mut();
+        };
+        if capacity != length as usize {
+            return ptr::null_mut();
+        }
+        let Ok(address) = env.get_direct_buffer_address(&input) else {
+            return ptr::null_mut();
+        };
+        if address.is_null() {
+            return ptr::null_mut();
+        }
+        // Allocate before a successful reply may change its data-owner binding.
+        let Ok(output) = env.new_byte_array(24) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: The direct buffer's native owner guarantees exact live,
+        // immutable metadata bytes; no borrowed field escapes this call.
+        let value = unsafe {
+            vault_wallet_context_check(u32::try_from(stage).unwrap_or(0), address, capacity)
+        };
+        let mut packet = [0_u8; 24];
+        packet[..4].copy_from_slice(&(value.status as u32).to_be_bytes());
+        packet[4..8].copy_from_slice(&value.required.to_be_bytes());
+        packet[8..12].copy_from_slice(&value.kind.to_be_bytes());
+        packet[12..16].copy_from_slice(&value.reserved.to_be_bytes());
+        packet[16..].copy_from_slice(&value.generation.to_be_bytes());
+        env.set_byte_array_region(&output, 0, &packet.map(|b| b as i8))
+            .map_or(ptr::null_mut(), |()| output.into_raw())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginVaultRemovalFiles<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

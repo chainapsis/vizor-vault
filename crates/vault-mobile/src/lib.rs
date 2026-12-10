@@ -64,14 +64,16 @@ pub use viewing_api::private_work::{
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
     VaultAutoLockResult, VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
-    VaultPassphraseContextStateResult, VaultPrivacyCoverResult, VaultSessionTransitionResult,
-    VaultViewingInstallResult, vault_auto_lock_event, vault_custody_passphrase_context_prepare,
+    VaultPassphraseContextStateResult, VaultPrivacyCoverResult, VaultSessionSnapshotResult,
+    VaultSessionTransitionResult, VaultViewingInstallResult, VaultWalletContextCheckResult,
+    vault_auto_lock_event, vault_custody_passphrase_context_prepare,
     vault_custody_viewing_install_prepare, vault_passphrase_context_begin,
     vault_passphrase_context_cancel, vault_passphrase_context_close_begin,
     vault_passphrase_context_close_commit, vault_passphrase_context_commit,
     vault_passphrase_context_status, vault_passphrase_context_submit, vault_privacy_transition,
-    vault_session_transition, vault_viewing_install_begin, vault_viewing_install_cancel,
-    vault_viewing_install_commit, vault_viewing_invalidate, vault_viewing_status,
+    vault_session_snapshot, vault_session_transition, vault_viewing_install_begin,
+    vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
+    vault_viewing_status, vault_wallet_context_check,
 };
 pub use wallet_api::vault_wallet_call;
 

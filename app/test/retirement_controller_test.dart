@@ -94,19 +94,20 @@ class RetirementRig {
     app = AppController(
       signer,
       connections: connections,
-      passphraseService: passphrase,
+      passphraseService: passphrase..sessions = vault.sessions,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
       vaultService: vault,
+
       waitForHiddenFrame: waitForHiddenFrame,
       prepareExplicitLock: prepareExplicitLock,
       recoveryService: recoveryClient ?? recovery,
       oneTimeAddressVerificationService: oneTimeAddressVerificationService,
       phraseService: phrase,
       accountService: account,
-      retirementService: retirement,
+      retirementService: retirement..sessions = vault.sessions,
       networkService: RemovalNetworkService(),
-      walletSelectionEvents: walletSelections,
+
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
@@ -116,7 +117,7 @@ class RetirementRig {
   late final VaultController signer;
   final MemoryVaultService vault;
   final retirement = RecordingRetirementService();
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   final passphrase = PassphraseFake();
   final names = EditorStore()
     ..stored = AccountDisplayName.fromLocalInput('Main');
@@ -378,8 +379,6 @@ void main() {
     final selectedEntry = Completer<VaultEntryResult>();
     rig.vault.onEntry = () => selectedEntry.future;
     rig.walletSelections.retire(1);
-    // Actual background retires the selected base wallet too.
-    rig.passphrase.selected = WalletContextKind.base;
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await settle();
     expect(rig.vault.inspections, reads);
@@ -570,7 +569,9 @@ void main() {
       await pending;
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
-      expect(rig.app.hasViewingContext, isFalse);
+      // A later admitted snapshot may still describe a Rust context; the
+      // contradictory receipt cannot reopen private UI or change that fact.
+      expect(rig.app.canManageWallet, isFalse);
     },
   );
 

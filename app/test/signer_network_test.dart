@@ -76,7 +76,7 @@ void main() {
           Future.error(const NativeFailure('vault_network_mismatch'));
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(app.dispose);

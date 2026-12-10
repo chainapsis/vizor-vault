@@ -97,11 +97,11 @@ class _Rig {
         AccountDisplay.fromNative(fixture(), lifetime: lifetime);
     app = AppController(
       signer,
-      passphraseService: passphrase,
+      passphraseService: passphrase..sessions = vault.sessions,
       vaultService: vault,
+
       accountService: account,
       accountNow: () => now,
-      walletSelectionEvents: walletSelections,
     );
   }
 
@@ -113,7 +113,7 @@ class _Rig {
   final account = RecordingAccountService();
   final passphrase = PassphraseFake();
   final presentation = _Presentation();
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   Duration now = Duration.zero;
   QrLifetime lifetime = const TimedQrLifetime(Duration(seconds: 120));
   late final AppController app;
@@ -1420,7 +1420,7 @@ void main() {
       expect(rig.account.cancellations, [id]);
       expect(find.byType(QrFramePlayer), findsNothing);
       expect(find.byType(HomeScreen), findsOneWidget);
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.walletLocks, 0);
       expect(rig.vault.authenticatedInspections, 2);
     },
   );

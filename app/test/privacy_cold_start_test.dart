@@ -9,7 +9,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
-import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 
@@ -66,9 +65,7 @@ void main() {
       );
       expect(find.bySemanticsLabel('Private route'), findsNothing);
       expect(privacy.covered, isTrue);
-      rig.vault.onLock = () async =>
-          throw const NativeFailure('vault_unavailable');
-      await rig.app.refreshInventory();
+      rig.walletSelections.fault();
       for (var i = 0; i < 4; i++) {
         await tester.pump();
       }
@@ -103,8 +100,9 @@ void main() {
     rig.app.onNativePrivacyCover(
       const PrivacyCover(4, 1, PrivacyState.unavailable),
     );
-    expect(rig.app.stage, AppStage.loading);
-    expect(rig.app.recoveryMessage, isNull);
+    // A real Rust fault is separate from the initial unavailable cover.
+    rig.walletSelections.fault();
+    expect(rig.app.stage, AppStage.storageBlocked);
     read.complete(empty);
     await pending;
     await _turns();
@@ -170,64 +168,49 @@ void main() {
       );
     }
 
-    test('cold ${android ? 'android' : 'ios'} unavailable with failed Lock '
-        'cannot reach Welcome without L', () async {
-      final rig = RetirementRig()..empty();
-      addTearDown(rig.dispose);
-      rig.vault.onLock = () async {
-        throw const NativeFailure('vault_unavailable');
-      };
-      rig.app.onNativePrivacyCover(
-        const PrivacyCover(4, 1, PrivacyState.unavailable),
-      );
-      expect(rig.app.stage, AppStage.loading);
-      expect(rig.app.recoveryMessage, isNull);
-      await rig.app.refreshInventory();
-      await _turns();
-      expect(rig.vault.walletLocks, 1);
-      expect(rig.vault.inspections, 0);
-      expect(rig.vault.authenticatedInspections, 0);
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.app.recoveryMessage, AppMessage.custodyCleanupUncertain);
-      expect(rig.app.canManageWallet, isFalse);
-      expect(rig.app.hasViewingContext, isFalse);
-      rig.app.onNativePrivacyCover(
-        PrivacyCover(5, android ? 2 : 1, PrivacyState.unavailable),
-      );
-      await _turns();
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.app.recoveryMessage, AppMessage.custodyCleanupUncertain);
-      expect(rig.vault.walletLocks, 1);
-      expect(rig.vault.inspections, 0);
-    });
-  }
-  test('exact cold Lock ACK can precede its L publication', () async {
-    final rig = RetirementRig()..empty();
-    final ack = Completer<void>();
-    Future<void>? pending;
-    addTearDown(() async {
-      await rig.dispose();
-      if (!ack.isCompleted) ack.complete();
-      await pending;
-    });
-    rig.vault.onLock = () => ack.future;
-    rig.app.onNativePrivacyCover(
-      const PrivacyCover(4, 1, PrivacyState.unavailable),
+    test(
+      'cold ${android ? 'android' : 'ios'} failed native Lock snapshot cannot reach Welcome',
+      () async {
+        final rig = RetirementRig()..empty();
+        addTearDown(rig.dispose);
+        rig.walletSelections.locking(failed: true);
+        rig.app.onNativePrivacyCover(
+          const PrivacyCover(4, 1, PrivacyState.unavailable),
+        );
+        await rig.app.refreshInventory();
+        await _turns();
+        expect(rig.vault.walletLocks, 0);
+        expect(rig.vault.inspections, 0);
+        expect(rig.vault.authenticatedInspections, 0);
+        expect(rig.app.stage, AppStage.storageBlocked);
+        expect(rig.app.recoveryMessage, AppMessage.custodyCleanupUncertain);
+        expect(rig.app.canManageWallet, isFalse);
+        expect(rig.app.hasViewingContext, isFalse);
+        rig.app.onNativePrivacyCover(
+          PrivacyCover(5, android ? 2 : 1, PrivacyState.locked),
+        );
+        await _turns();
+        expect(rig.app.stage, AppStage.storageBlocked);
+        expect(rig.app.recoveryMessage, AppMessage.custodyCleanupUncertain);
+        expect(rig.vault.walletLocks, 0);
+      },
     );
-    pending = rig.app.refreshInventory();
-    await _turns();
-    expect(rig.vault.walletLocks, 1);
-    expect(rig.app.stage, AppStage.loading);
-    expect(rig.vault.inspections, 0);
-    ack.complete();
-    await pending;
+  }
+
+  test('cold native completion preceding its privacy publication needs no Dart Lock', () async {
+    final rig = RetirementRig()..empty();
+    addTearDown(rig.dispose);
+    rig.walletSelections.locked();
+    await rig.app.refreshInventory();
     await _turns();
     expect(rig.app.stage, AppStage.welcome);
     expect(rig.app.recoveryMessage, isNull);
-    // A new U after the completed read is a real failure, not a default.
+    expect(rig.vault.walletLocks, 0);
     rig.app.onNativePrivacyCover(
       const PrivacyCover(7, 2, PrivacyState.unavailable),
     );
+    expect(rig.app.privacyLockFailure, isFalse);
+    rig.walletSelections.fault();
     await _turns();
     expect(rig.app.stage, AppStage.storageBlocked);
     expect(rig.app.privacyLockFailure, isTrue);

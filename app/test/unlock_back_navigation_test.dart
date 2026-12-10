@@ -47,8 +47,9 @@ void main() {
         controller: signer,
         credentialClient: native,
         vaultService: vault,
+
         recoveryService: RecordingRecoveryService(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         connectionStateService: ConnectionFake(),
         screenshotBlockedEvents: screenshots.stream,
       ),
@@ -126,8 +127,9 @@ void main() {
               controller: signer,
               credentialClient: native,
               vaultService: vault,
+
               recoveryService: recovery,
-              passphraseService: PassphraseFake(),
+              passphraseService: PassphraseFake(sessions: vault.sessions),
               connectionStateService: ConnectionFake(),
             ),
           );

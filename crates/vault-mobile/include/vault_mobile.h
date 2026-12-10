@@ -150,6 +150,39 @@ typedef struct VaultSessionTransitionResult {
 VaultSessionTransitionResult vault_session_transition(uint32_t event,
     uint64_t now_ms, uint64_t ticket);
 
+/* Value-free presentation, not custody admission. Selection locked1/open2/
+ * switching3/locking4, hidden none0/opening1/open2/closing3, fault none0/storage1,
+ * context kind unavailable0/base1/passphrase2. Flags lock-failed1/addition2.
+ * native_fault is a reported cleanup failure (0/1), latched in the owner.
+ * Revision is positive int64 and advances when the published facts change. */
+typedef struct VaultSessionSnapshotResult {
+  uint32_t status;
+  uint32_t selection;
+  uint32_t hidden;
+  uint32_t fault;
+  uint64_t revision;
+  uint64_t generation;
+  uint32_t kind;
+  uint32_t flags;
+} VaultSessionSnapshotResult;
+VaultSessionSnapshotResult vault_session_snapshot(uint32_t native_fault);
+
+/* One bounded metadata-only context check: stage1 admission/stage2 success.
+ * The <=1024-byte JSON contains method, optional contextKind/contextGeneration/id
+ * and optional reply {version,id,ownerId,phase,outcome}; never whole payloads.
+ * Rust alone classifies methods and binds the current value-producing owner.
+ * required0 means no context applies; otherwise kind/generation are the exact
+ * checked echo. This observation grants no custody authority. */
+typedef struct VaultWalletContextCheckResult {
+  uint32_t status;
+  uint32_t required;
+  uint32_t kind;
+  uint32_t reserved;
+  uint64_t generation;
+} VaultWalletContextCheckResult;
+VaultWalletContextCheckResult vault_wallet_context_check(uint32_t stage,
+    const uint8_t *metadata, size_t length);
+
 /* Window proof only: release never grants custody admission.
  * Events: bind1, protect2, observe3, settle4, word-settled5, retry6,
  * ready7, removed8, detach9, snapshot10.

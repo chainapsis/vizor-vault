@@ -1,3 +1,4 @@
+import '../../../core/native/session_state.dart';
 import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/credential_operation_start.dart';
@@ -261,7 +262,7 @@ String _credentialSteps(
   required bool thenBiometrics,
 }) => thenBiometrics ? '$credential, then $biometric' : credential;
 
-abstract interface class VaultClient {
+abstract interface class VaultClient implements SessionStateEventClient {
   Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
   Future<bool> capacityReached();
@@ -282,6 +283,9 @@ abstract interface class VaultClient {
 }
 
 class PlatformVaultClient implements VaultClient {
+  @override
+  Stream<SessionState> get sessionStates =>
+      PlatformSessionStateEvents.instance.sessionStates;
   PlatformVaultClient({this.credentialOperations});
   final CredentialOperationRunner? credentialOperations;
   static const _channel = PlatformCapabilityClient.channel;

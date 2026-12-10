@@ -618,9 +618,10 @@ void main() {
           VaultApp(
             credentialClient: appCredentialClient(),
             connectionStateService: ConnectionFake(),
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             controller: signer,
             vaultService: vault,
+
             recoveryService: recovery,
           ),
         );
@@ -704,9 +705,10 @@ void main() {
             VaultApp(
               credentialClient: appCredentialClient(),
               connectionStateService: ConnectionFake(),
-              passphraseService: PassphraseFake(),
+              passphraseService: PassphraseFake(sessions: vault.sessions),
               controller: signer,
               vaultService: vault,
+
               recoveryService: recovery,
             ),
           );
@@ -784,9 +786,10 @@ void main() {
           VaultApp(
             credentialClient: appCredentialClient(),
             connectionStateService: ConnectionFake(),
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             controller: signer,
             vaultService: vault,
+
             recoveryService: recovery,
           ),
         );
@@ -877,7 +880,7 @@ void main() {
       VaultApp(
         credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         key: const ValueKey('locked'),
         controller: signer,
         vaultService: vault,
@@ -924,7 +927,7 @@ void main() {
       VaultApp(
         credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         key: const ValueKey('inconsistent'),
         controller: signer,
         vaultService: vault,
@@ -942,7 +945,7 @@ void main() {
       VaultApp(
         credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         key: const ValueKey('missing'),
         controller: signer,
         vaultService: vault,
@@ -971,7 +974,7 @@ void main() {
       );
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(() {
@@ -1070,7 +1073,7 @@ void main() {
       VaultApp(
         credentialClient: appCredentialClient(),
         connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         controller: signer,
         vaultService: vault,
       ),
@@ -1112,8 +1115,9 @@ void main() {
     );
     final app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       unifiedScanService: unified,
       unifiedCameraService: camera,
       waitForHiddenFrame: () async {},
@@ -1247,7 +1251,7 @@ void main() {
             child: VaultApp(
               credentialClient: appCredentialClient(),
               connectionStateService: ConnectionFake(),
-              passphraseService: PassphraseFake(),
+              passphraseService: PassphraseFake(sessions: vault.sessions),
               controller: signer,
               vaultService: vault,
             ),
@@ -1316,7 +1320,7 @@ void main() {
         VaultApp(
           credentialClient: appCredentialClient(),
           connectionStateService: ConnectionFake(),
-          passphraseService: PassphraseFake(),
+          passphraseService: PassphraseFake(sessions: vault.sessions),
           controller: signer,
           vaultService: vault,
         ),
@@ -2232,7 +2236,8 @@ void main() {
             controller: signer,
             connectionStateService: service,
             vaultService: vault,
-            passphraseService: PassphraseFake(),
+
+            passphraseService: PassphraseFake(sessions: vault.sessions),
           ),
         ),
       );

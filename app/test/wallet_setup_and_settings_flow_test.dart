@@ -83,8 +83,9 @@ void main() {
         signer,
         connections: connections,
         vaultService: vault,
+
         recoveryService: recovery,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         accountService: account,
         accountDisplayNameStore: _Names(),
         accountAvatarStore: MemoryAvatarStore(),

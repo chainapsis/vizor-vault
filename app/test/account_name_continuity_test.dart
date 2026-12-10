@@ -98,7 +98,8 @@ class _Rig {
       signer,
       credentialOperations: const TerminalCredentialRunner(),
       vaultService: vault,
-      passphraseService: passphrase,
+
+      passphraseService: passphrase..sessions = vault.sessions,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
       oneTimeAddressVerificationService: qr,

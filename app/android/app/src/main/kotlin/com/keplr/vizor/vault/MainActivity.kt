@@ -93,14 +93,6 @@ internal fun vaultLauncherIntent(component: ComponentName): Intent = Intent(Inte
     addCategory(Intent.CATEGORY_LAUNCHER)
 }
 
-private val walletSelectionRetirementEpoch = java.util.concurrent.atomic.AtomicLong(0)
-
-internal fun nextWalletSelectionRetiredEvent(): Map<String, Any> {
-    val epoch = walletSelectionRetirementEpoch.incrementAndGet()
-    check(epoch > 0)
-    return linkedMapOf<String, Any>("version" to 1, "epoch" to epoch)
-}
-
 internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (code) {
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
@@ -222,7 +214,7 @@ open class MainActivity : FlutterActivity() {
         var pendingFinish: Boolean? = null
         var credential: CredentialOperationOwner? = null
     }
-    private var walletDataContext: Pair<String, WalletContext>? = null
+    internal var sessionPresentationDriver: SessionPresentationDriver = RustSessionPresentationDriver
     @Volatile private var nativeScope: NativeScope? = null
     private fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope {
         sessionSelection.requireAdmission()
@@ -324,15 +316,31 @@ open class MainActivity : FlutterActivity() {
         appPrivacyCover.selectionTransition()
     }
 
-    /** One-way authority notification; OS privacy readiness has its own global owner. */
-    private fun publishWalletRetirement(
-        method: String,
-        retired: Map<String, Any> = nextWalletSelectionRetiredEvent(),
-        publicFramePainted: Boolean = false,
-    ) {
+    private var sessionDeliveryFailed = false
+    private fun sessionDeliveryDidFail() {
+        if (sessionDeliveryFailed) return
+        // Terminal transport binding failure, not a second session authority.
+        // Latch before effects: cleanup can synchronously publish revocations.
+        sessionDeliveryFailed = true
+        AndroidVaultStorageGate.process.block()
+        runCatching { sessionPresentationDriver.snapshot(true) }
+        runCatching { appPrivacyCover.protectForOsTransition() }
+        runCatching { credentialOperations?.transportFailed() }
+        runCatching { retirePrivateForInactivity(preserveNativeVault = false, stopped = true) }
+        runCatching { lockWalletForLifecycle() }
+    }
+    private fun publishSessionState(): Boolean {
+        if (sessionDeliveryFailed) return false
+        val snapshot = runCatching { sessionPresentationDriver.snapshot(custodyFault) }.getOrNull()
+        val delivered = snapshot != null && credentialOperationChannel?.sessionState(snapshot.fields()) == true
+        if (!delivered) sessionDeliveryDidFail()
+        return delivered && !sessionDeliveryFailed
+    }
+
+    private fun publishSessionRetirement(publicFramePainted: Boolean = false) {
         if (!publicFramePainted || !isForeground || appPrivacyCover.held)
             appPrivacyCover.selectionTransition(selectionRetired = true)
-        accountChannel?.invokeMethod(method, retired)
+        if (credentialOperationChannel != null) publishSessionState()
     }
 
     private fun retryWalletLockOnForeground() {
@@ -382,8 +390,7 @@ open class MainActivity : FlutterActivity() {
             runOnUiThread(::showWalletLockFailureGuidance); return
         } ?: return
         sessionLockTask = lease
-        val retired = nextWalletSelectionRetiredEvent()
-        runOnUiThread { publishWalletRetirement("walletSelectionRetired", retired) }
+        runOnUiThread { publishSessionRetirement() }
         driveSessionLock(lease, synchronousFirst = true) { result ->
             runOnUiThread {
                 if (sessionLockTask?.id != lease.id) return@runOnUiThread
@@ -1351,7 +1358,7 @@ open class MainActivity : FlutterActivity() {
                             return@fold
                         }
                         // Cleared public entry paint may already cover this transfer; OS/fault plates still win.
-                        publishWalletRetirement("walletAdditionRetired", publicFramePainted = painted)
+                        publishSessionRetirement(publicFramePainted = painted)
                         probeExecutor.execute {
                             var transfer = runCatching { beginNativeWalletAddition(::current) }
                             var lockConfirmed = transfer.isSuccess
@@ -2088,6 +2095,8 @@ open class MainActivity : FlutterActivity() {
         )
         credentialOperations = registry
         operationTransport = CredentialOperationChannel(flutterEngine.dartExecutor.binaryMessenger, registry,
+            publishSessionState = ::publishSessionState,
+            sessionDeliveryFailed = { if (credentialOperationChannel === operationTransport) sessionDeliveryDidFail() },
             wordInterrupted = {
                 extraWordInput?.close()
                 if (recoveryOwner?.restoreInputActive == true) interruptSetupFlow()
@@ -2121,24 +2130,49 @@ open class MainActivity : FlutterActivity() {
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { incoming, originalResult ->
-                val contextual = incoming.method in WalletContextRead.methods
-                val context = if (contextual) rustAdmission.withPolicyBarrier { nativeVault.walletContext() } else null
-                val contextArguments = incoming.arguments as? Map<*, *>
-                val contextId = contextArguments?.get("id") as? String
-                if (contextual && (context == null || contextArguments?.get("contextKind") != context.fields()["kind"] ||
-                    contextArguments?.get("contextGeneration") != context.fields()["generation"] ||
-                    incoming.method !in WalletContextRead.starts && walletDataContext != (contextId to context))) {
-                    originalResult.error("vault_cancelled", "Wallet context changed.", null)
+                if (credentialFlutterEngine !== flutterEngine) {
+                    originalResult.error("vault_inactive", "The host engine changed.", null)
                     return@setMethodCallHandler
                 }
-                val observed = context?.let { WalletContextRead(it) { rustAdmission.withPolicyBarrier { nativeVault.walletContext() } } }
+                if (custodyFault) sessionPresentationDriver.snapshot(true)
+                val metadata = runCatching { sessionContextMetadata(incoming.method, incoming.arguments) }.getOrNull()
+                val admitted = if (metadata == null) null else sessionPresentationDriver.check(1, metadata)
+                if (metadata != null && admitted == null) sessionDeliveryDidFail()
+                if (admitted == null || admitted.status != 0) {
+                    if (admitted?.status == 9) sessionDeliveryDidFail()
+                    val published = publishSessionState()
+                    originalResult.error(if (published) "vault_cancelled" else "vault_storage", "Wallet context changed.", null)
+                    return@setMethodCallHandler
+                }
+                val contextual = admitted.required
+                val contextArguments = incoming.arguments as? Map<*, *>
                 val incoming = if (contextual) MethodCall(incoming.method, contextArguments!! - setOf("contextKind", "contextGeneration")) else incoming
-                fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = observed?.wrap(reply) { value ->
-                    if (incoming.method in WalletContextRead.starts && contextId != null) walletDataContext = contextId to context!!
-                    else if (incoming.method == "acknowledgeSigningScanHidden" && contextId != null && walletDataContext?.first == contextId) {
-                        WalletContextRead.successorOwner(contextId, value)?.let { walletDataContext = it to context!! }
+                fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = object : MethodChannel.Result {
+                    override fun success(value: Any?) {
+                        if (credentialFlutterEngine !== flutterEngine) {
+                            reply.error("vault_inactive", "The host engine changed.", null); return
+                        }
+                        val checked = if (contextual) runCatching { sessionPresentationDriver.check(2,
+                            sessionContextMetadata(incoming.method, contextArguments, value)) }.getOrNull() else admitted
+                        if (contextual && (checked == null || checked.status == 9)) sessionDeliveryDidFail()
+                        if (contextual && (checked == null || checked != admitted)) {
+                            error("vault_context_changed", "Wallet context changed.", null); return
+                        }
+                        if (!publishSessionState()) { reply.error("vault_storage", "Session state is unavailable.", null); return }
+                        reply.success(if (contextual && value is Map<*, *>) value + ("context" to admitted.fields) else value)
                     }
-                } ?: reply
+                    override fun error(code: String, message: String?, details: Any?) {
+                        if (credentialFlutterEngine !== flutterEngine) {
+                            reply.error("vault_inactive", "The host engine changed.", null); return
+                        }
+                        if (publishSessionState()) reply.error(code, message, details)
+                        else reply.error("vault_storage", "Session state is unavailable.", null)
+                    }
+                    override fun notImplemented() {
+                        if (credentialFlutterEngine === flutterEngine) publishSessionState()
+                        reply.notImplemented()
+                    }
+                }
                 val operation = (incoming.arguments as? Map<*, *>)?.get("operation")
                 val converted = incoming.method in CredentialWorkMessenger.starts
                 if (converted && !CredentialOperationProtocol.operation(operation)) {
@@ -2399,7 +2433,6 @@ open class MainActivity : FlutterActivity() {
                             else result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
                         }
                     }
-                    "passphraseWalletStatus" -> handlePassphraseWalletStatus(call.arguments, result)
                     "closePassphraseWallet" -> {
                         val arguments = call.arguments as? Map<*, *>
                         val id = arguments?.get("id") as? String
@@ -3471,18 +3504,6 @@ open class MainActivity : FlutterActivity() {
         runCatching { AndroidAutoLock.read(presentationStore) }.getOrNull()
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
-
-    internal fun handlePassphraseWalletStatus(arguments: Any?, result: MethodChannel.Result) {
-        val request = arguments as? Map<*, *>
-        if (request == null || request.size != 1 || request["version"] != 1) {
-            result.error("invalid_argument", "Invalid hidden vault status request.", null)
-        } else {
-            // Context status is an observation. Serialize it with mutations
-            // without invalidating the completed entry's unchanged selection.
-            val context = rustAdmission.withPolicyBarrier { nativeVault.walletContext() }
-            result.success(mapOf("version" to 1) + (context?.fields() ?: mapOf("kind" to "unavailable", "generation" to "0")))
-        }
-    }
 
     private fun readPresentation(result:MethodChannel.Result) {
         if(!isForeground||custodyFault||custodyBusy){result.error("vault_inactive","Account name is unavailable now.",null);return}

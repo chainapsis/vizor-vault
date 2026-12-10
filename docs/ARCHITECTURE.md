@@ -265,10 +265,11 @@ Change Confirm uses Back. Setup Set Back returns lockChoice as above.
 #### One global privacy host
 
 `privacyAttach({version:1})` promptly returns exactly `{version:1,attached:true}`;
-native asynchronously publishes its current privacy tuple afterward. The only
-native privacy event is `privacyCover` with exactly
+native asynchronously publishes its current session snapshot and privacy tuple
+afterward. The shared credential-channel incoming handler accepts `sessionState`
+and `privacyCover`. `privacyCover` retains exactly
 `{version:1,coverEpoch,selectionEpoch,state}`. Both epochs are positive int64.
-State is `open|locked|empty|lockUnconfirmed|unavailable`, a native fact rather than
+State is `open|locked|empty|lockUnconfirmed|unavailable`, a Rust fact rather than
 a screen identifier. SelectionEpoch is a lock/selection privacy generation,
 not the Rust selection session. Lock/replacement/removal/custody-state transitions
 advance the privacy generation; a same-vault PIN change does not.
@@ -276,6 +277,36 @@ Each managed Lock, explicit or background, advances selectionEpoch exactly once.
 Rust projects the existing Lock retirement epoch across pending, completion,
 executor retry and late frame acknowledgements; native reports do not recount it.
 An already-painted public Lock retains this accounting without installing a plate.
+
+`sessionState` is exactly `{version:1,revision,selection,hidden,context,fault,
+lockFailed,addition}`. Revision is a positive int64 encoded as a canonical decimal
+string. Selection is `locked|open|switching|locking`; hidden is
+`none|opening|open|closing`; fault is `none|storage`. `lockFailed` and `addition`
+are booleans for the current Rust executor outcome and wallet-addition owner.
+Context is exactly `{kind,generation}`: `unavailable` with `"0"`, or
+`base|passphrase` with a positive uint64 decimal generation. No wallet identity,
+secret, authority handle or presentation instruction is included. Rust observes
+all these facts under the existing viewing mutex and advances revision on a
+changed projection; exhaustion fails closed. A storage-fault report latches the
+existing Rust cleanup fault, while an unavailable OS inventory suppresses the
+viewing echo until a verified observation recovers it without clearing a fault.
+Native publishes this snapshot first in the same main-thread turn before a
+privacy tuple, secret-channel event/reply or main-channel settlement. Publication
+never waits for rendering. Unknown snapshot delivery uses the existing native
+transport-failure retirement, bounded against callback reentry.
+
+Dart adopts only newer revisions, renders their context/Lock facts, and echoes
+that context with wallet-data calls. It does not classify actual background,
+poll hidden status or derive Lock/context replacement from privacy epochs.
+The metadata-only `vault_wallet_context_check` is the sole method classifier and
+data-owner binding check. It validates the exact echoed kind/generation before
+admission and again on successful completion, including scan-owner transfer.
+Native forwards only bounded method, context, id and reply-routing scalars;
+whole requests, credentials or private payloads never enter this JSON parser.
+The fixed snapshot/context results are 40/24 bytes on C and JNI. `selection`
+alone is not viewing admission: an opening/closing/faulted selection can have
+an unavailable context. The privacy tuple still has its separate exact-frame
+release handshake below; neither snapshot grants custody.
 
 The existing Rust viewing owner stores the privacy tuple, window context,
 attachment and removal permission. Native supplies storage-inventory and OS

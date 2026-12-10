@@ -27,6 +27,12 @@ pub(super) struct Registry {
     faults: u32,
 }
 
+impl Registry {
+    pub(super) fn faulted(&self) -> bool {
+        self.faults != 0
+    }
+}
+
 fn kind_bit(kind: u32) -> Option<u32> {
     match kind {
         VAULT_WORK_ADDRESS_SCAN => Some(1 << VAULT_WORK_ADDRESS_SCAN),

@@ -694,6 +694,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   var outboundReply: ((FlutterMethodCall, @escaping (Any?) -> Void) -> Void)?
   var automaticPrivacyReady = true
   private(set) var privacyTuple: [String: Any]?
+  private(set) var sessionState: [String: Any]?
   var hasCredentialHandler: Bool { handlers[IOSCredentialChannel.name] != nil }
 
   func configure(_ bridge: NativeBridge, presenter: UIViewController?) {
@@ -819,7 +820,9 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     let call = codec.decodeMethodCall(message)
     outbound?(call)
     if channel == IOSCredentialChannel.name {
-      if call.method == "privacyCover", let tuple = call.arguments as? [String: Any] {
+      if call.method == "sessionState", let fields = call.arguments as? [String: Any] {
+        sessionState = fields
+      } else if call.method == "privacyCover", let tuple = call.arguments as? [String: Any] {
         privacyTuple = tuple
         if automaticPrivacyReady {
           DispatchQueue.main.async { [weak self] in self?.secretCall("privacyReady", arguments: tuple) }
@@ -848,16 +851,12 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
 
   func call(_ method: String, arguments: Any?, completion: @escaping (Any?) -> Void) {
     let contextMethods: Set<String> = ["revealAccount", "revealReceiveAddress", "readAccountReveal", "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState", "startSigningScan", "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "startVaultAddressScan", "verifyVaultAddress"]
-    if contextMethods.contains(method), var fields = arguments as? [String: Any], fields["contextKind"] == nil {
-      call("passphraseWalletStatus", arguments: ["version": 1]) { value in
-        if var context = value as? [String: Any] {
-          context.removeValue(forKey: "version")
-          fields["contextKind"] = context["kind"]
-          fields["contextGeneration"] = context["generation"]
-          self.call(method, arguments: fields, completion: completion)
-        } else { completion(value) }
-      }
-      return
+    var arguments = arguments
+    if contextMethods.contains(method), var fields = arguments as? [String: Any],
+       fields["contextKind"] == nil, let context = sessionState?["context"] as? [String: Any] {
+      fields["contextKind"] = context["kind"]
+      fields["contextGeneration"] = context["generation"]
+      arguments = fields
     }
     let originalCompletion = completion
     let completion: (Any?) -> Void = { value in
@@ -867,7 +866,6 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     let starts: Set<String> = ["vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
       "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView", "revealAccount",
       "revealReceiveAddress", "finishSharedSpend", "continueSetupFlow", "networkSwitch"]
-    var arguments = arguments
     var operation: String?
     if starts.contains(method), arguments == nil || arguments is [String: Any] {
       var fields = arguments as? [String: Any] ?? ["version": 1]
@@ -908,6 +906,22 @@ final class IOSTestPrivateWork: IOSPrivateWork {
 }
 
 final class VaultTests: XCTestCase {
+  static func syntheticSessionSnapshot() -> IOSSessionSnapshot {
+    IOSSessionSnapshot(read: { _ in
+      VaultSessionSnapshotResult(status: 0, selection: 2, hidden: 0, fault: 0,
+        revision: 1, generation: 9, kind: 1, flags: 0)
+    }, check: { _, bytes in
+      let fields = (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any]
+      guard let kind = fields?["contextKind"] as? String,
+            let generation = fields?["contextGeneration"] as? String else {
+        return VaultWalletContextCheckResult(status: 0, required: 0, kind: 0, reserved: 0, generation: 0)
+      }
+      return VaultWalletContextCheckResult(status: kind == "base" && generation == "9" ? 0 : 15,
+        required: 1, kind: kind == "base" && generation == "9" ? 1 : 0,
+        reserved: 0, generation: kind == "base" && generation == "9" ? 9 : 0)
+    })
+  }
+
   static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator, ownerID: String,
                                    storageGate: IOSVaultStorageGate = IOSVaultStorageGate()) -> NativeBridge {
     let admission = IOSRustAdmission()
@@ -917,7 +931,82 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
     return NativeBridge(testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds,
-      testWalletDataContext: (ownerID, IOSWalletContext(kind: .base, generation: 9)))
+      testSessionSnapshot: syntheticSessionSnapshot())
+  }
+
+  func testSessionProjectionPrecedesMainChannelReply() {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission), admission: admission,
+      testSessionSnapshot: Self.syntheticSessionSnapshot())
+    let peer = NativeBridgeTestMessenger()
+    var trace: [String] = []
+    onMain {
+      peer.configure(bridge, presenter: nil)
+      peer.outbound = { trace.append($0.method) }
+      peer.call("vaultInventory", arguments: nil) { _ in trace.append("reply") }
+    }
+    XCTAssertEqual(Array(trace.suffix(2)), ["sessionState", "reply"])
+  }
+
+  func testFailedSessionPublicationUsesBoundedExistingCleanupPath() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    var reads = 0
+    let snapshot = IOSSessionSnapshot(read: { _ in
+      reads += 1
+      return VaultSessionSnapshotResult(status: 9, selection: 1, hidden: 0, fault: 1,
+        revision: 0, generation: 0, kind: 0, flags: 1)
+    })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testSessionSnapshot: snapshot)
+    let peer = NativeBridgeTestMessenger()
+    let finished = expectation(description: "failed-delivery lock drained")
+    bridge.testMultiWalletBackgroundLock = {}
+    bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+    onMain {
+      peer.configure(bridge, presenter: nil)
+      XCTAssertTrue(bridge.testRecoveryAdmissionHasFault)
+      XCTAssertNil(peer.sessionState, "No synthetic successful projection on ABI failure")
+      XCTAssertTrue(bridge.requiresPrivacyCover)
+      XCTAssertEqual(reads, 1, "Cleanup publication reentry is bounded")
+    }
+    wait(for: [finished], timeout: 3)
+  }
+
+  func testMalformedContextAbiRetiresBeforeAdmissionOrSuccessfulReply() {
+    for failedStage: UInt32 in [1, 2] {
+      let admission = IOSRustAdmission()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission)
+      var checks = 0
+      let snapshot = IOSSessionSnapshot(read: { _ in
+        VaultSessionSnapshotResult(status: 0, selection: 1, hidden: 0, fault: 0,
+          revision: 1, generation: 0, kind: 0, flags: 0)
+      }, check: { stage, _ in
+        checks += 1
+        return VaultWalletContextCheckResult(status: 0, required: stage == failedStage ? 2 : 0,
+          kind: 0, reserved: 0, generation: 0)
+      })
+      let bridge = NativeBridge(testVault: coordinator, admission: admission,
+        testSessionSnapshot: snapshot)
+      let peer = NativeBridgeTestMessenger()
+      let finished = expectation(description: "context ABI failure Lock stage \(failedStage)")
+      bridge.testMultiWalletBackgroundLock = {}
+      bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+      onMain { peer.configure(bridge, presenter: nil) }
+      let result = bridgeCall(peer, "vaultInventory", nil) as? FlutterError
+      XCTAssertEqual(result?.code, "vault_storage")
+      let checksAfterFailure = checks
+      XCTAssertEqual((bridgeCall(peer, "vaultInventory", nil) as? FlutterError)?.code, "vault_storage")
+      XCTAssertEqual(checks, checksAfterFailure, "A failed transport cannot admit another call")
+      onMain {
+        XCTAssertTrue(bridge.testRecoveryAdmissionHasFault)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+      }
+      wait(for: [finished], timeout: 3)
+    }
   }
 
   func testWalletDataContextMismatchRejectsBeforeCredentialOrPrivateOwnerAdmission() throws {
@@ -926,7 +1015,7 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testSessionSnapshot: Self.syntheticSessionSnapshot())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive() }
     let id = String(repeating: "ab", count: 32)
@@ -949,30 +1038,33 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual((bridgeCall(messenger, "cancelAccountReveal", ["version": 1, "id": id]) as? [String: Any])?["status"] as? String, "absent")
   }
 
-  func testWalletContextObservationIsExactAndDoesNotCarryAnAuthorization() {
-    let hidden = IOSWalletContext(kind: .passphrase, generation: UInt64.max)
-    XCTAssertTrue(hidden.matches(["kind": "passphrase", "generation": "18446744073709551615"]))
-    let malformed: [[String: Any]] = [["kind": "base", "generation": "18446744073709551615"],
-      ["kind": "passphrase", "generation": "1"], ["kind": "passphrase", "generation": UInt64.max],
-      ["kind": "passphrase", "generation": "18446744073709551615", "extra": true]]
-    for value in malformed {
-      XCTAssertFalse(hidden.matches(value))
-    }
+  func testWalletContextObservationIsExactAndDoesNotCarryAnAuthorization() throws {
+    var raw = VaultSessionSnapshotResult(status: 0, selection: 2, hidden: 2, fault: 0,
+      revision: 1, generation: UInt64.max, kind: 2, flags: 0)
+    let fields = try XCTUnwrap(IOSSessionSnapshot.decode(raw))
+    let context = try XCTUnwrap(fields["context"] as? [String: Any])
+    XCTAssertEqual(context["generation"] as? String, "18446744073709551615")
+    XCTAssertEqual(context["kind"] as? String, "passphrase")
+    XCTAssertEqual(Set(context.keys), ["kind", "generation"])
+    raw.kind = 0
+    XCTAssertNil(IOSSessionSnapshot.decode(raw))
+    raw.generation = 0
+    XCTAssertEqual((IOSSessionSnapshot.decode(raw)?["context"] as? [String: Any])?["kind"] as? String, "unavailable")
   }
 
-  func testNativeSigningOutcomesTransferOnlyTheirValidatedOwnerContext() {
+  func testNativeSigningOutcomesTransferOnlyTheirValidatedOwnerContext() throws {
     let id = String(repeating: "ab", count: 32), replacement = String(repeating: "cd", count: 32)
-    let context = IOSWalletContext(kind: .passphrase, generation: 2)
-    for (outcome, phase, owner) in [("reviewed", "reviewing", id), ("replaced", "reviewing", replacement), ("replay", "response", id)] {
-      let reply: [String: Any] = ["version": 1, "id": id, "ownerId": owner, "outcome": outcome, "phase": phase]
-      var binding = (id: id, context: context)
-      if let next = IOSWalletContext.successorOwner(id: binding.id, value: reply) { binding = (next, context) }
-      XCTAssertEqual(binding.id, owner)
-      XCTAssertEqual(binding.context, context)
-      for changed in [["id": replacement], ["ownerId": String(repeating: "0", count: 64)],
-                      ["phase": "scanning"], ["outcome": "unknown"]] {
-        XCTAssertNil(IOSWalletContext.successorOwner(id: id, value: reply.merging(changed) { _, next in next }))
-      }
+    // Rust validates and transfers owners. Swift forwards only raw scalar metadata.
+    for outcome in ["reviewed", "replaced", "replay", "unknown"] {
+      let payload: [String: Any] = ["version": 1, "id": id, "ownerId": replacement,
+        "outcome": outcome, "phase": "reviewing", "response": Data([1, 2, 3])]
+      let bytes = try XCTUnwrap(IOSSessionSnapshot.metadata(method: "acknowledgeSigningScanHidden",
+        arguments: ["id": id, "contextKind": "passphrase", "contextGeneration": "2"], reply: payload))
+      let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+      let reply = try XCTUnwrap(fields["reply"] as? [String: Any])
+      XCTAssertEqual(Set(reply.keys), ["version", "id", "ownerId", "outcome", "phase"])
+      XCTAssertEqual(reply["outcome"] as? String, outcome)
+      XCTAssertEqual(reply["ownerId"] as? String, replacement)
     }
   }
 
@@ -7649,6 +7741,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(response?["status"] as? String, "locked")
       onMain {
         XCTAssertEqual(retirements, 0, "An explicit caller must not retire its own in-flight Lock")
+        XCTAssertEqual(peer.sessionState?["selection"] as? String, "locked")
         XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
         XCTAssertEqual(bridge.requiresPrivacyCover, !painted)
         let stale = peer.privacyReady(old)
@@ -7809,16 +7902,21 @@ final class VaultTests: XCTestCase {
     let finished = expectation(description: "native lock drained")
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
-    var retirements = 0
+    var lockingRevisions = Set<String>()
     onMain {
-      peer.outbound = { if $0.method == "walletSelectionRetired" { retirements += 1 } }
+      peer.outbound = { call in
+        if call.method == "sessionState", let fields = call.arguments as? [String: Any],
+           fields["selection"] as? String == "locking", let revision = fields["revision"] as? String {
+          lockingRevisions.insert(revision)
+        }
+      }
       bridge.testMultiWalletBackgroundLock = {
         started.fulfill()
         guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
       }
       bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
       bridge.willResignActive(); bridge.resetSensitiveState()
-      XCTAssertEqual(retirements, 1)
+      XCTAssertFalse(lockingRevisions.isEmpty)
       XCTAssertTrue(bridge.requiresPrivacyCover)
       XCTAssertNotNil(context.window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
       XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "stale")
@@ -8010,13 +8108,17 @@ final class VaultTests: XCTestCase {
     let peer = NativeBridgeTestMessenger()
     var events: [String] = []
     onMain {
-      peer.outbound = { if ["walletAdditionRetired", "walletSelectionRetired"].contains($0.method) { events.append($0.method) } }
+      peer.outbound = { call in
+        if call.method == "sessionState", let fields = call.arguments as? [String: Any],
+           fields["addition"] as? Bool == true { events.append("addition") }
+      }
       peer.configure(bridge, presenter: nil)
       bridge.didBecomeActive()
     }
     XCTAssertEqual((bridgeCall(peer, "beginWalletAddition", ["version": 1]) as? [String: Any])?["status"] as? String, "locked")
     onMain {
-      XCTAssertEqual(events, ["walletAdditionRetired"])
+      XCTAssertFalse(events.isEmpty)
+      XCTAssertEqual(peer.sessionState?["addition"] as? Bool, true)
       XCTAssertTrue(bridge.requiresPrivacyCover, "A missing attached window cannot be visually released")
     }
     let locked = expectation(description: "background revokes addition authority")
@@ -8905,12 +9007,15 @@ final class VaultTests: XCTestCase {
       let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
         object: nil, queue: .main) { _ in sceneCoverInstallations += 1 }
       defer { NotificationCenter.default.removeObserver(observer) }
-      onMain { peer.outbound = { if $0.method == "walletAdditionRetired" { retirements += 1 } } }
+      onMain { peer.outbound = { call in
+        if call.method == "sessionState", let fields = call.arguments as? [String: Any],
+           fields["addition"] as? Bool == true { retirements += 1 }
+      } }
       let response = bridgeCall(peer, "beginWalletAddition",
         ["version": 1, "publicFramePainted": true]) as? [String: Any]
       XCTAssertEqual(response?["status"] as? String, "locked")
       onMain {
-        XCTAssertEqual(retirements, 1)
+        XCTAssertGreaterThan(retirements, 0)
         XCTAssertEqual(bridge.requiresPrivacyCover, covered)
         XCTAssertEqual(sceneCoverInstallations, covered ? 1 : 0,
           "SceneDelegate must not install a second plate over cleared public paint")
@@ -8939,7 +9044,8 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     var retirementEvents = 0
     messenger.outbound = { call in
-      if call.method == "walletAdditionRetired" { retirementEvents += 1 }
+      if call.method == "sessionState", let fields = call.arguments as? [String: Any],
+         fields["addition"] as? Bool == true { retirementEvents += 1 }
     }
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
@@ -9579,11 +9685,11 @@ final class VaultTests: XCTestCase {
     let lockStarted = expectation(description: "background selection lock started")
     let lockFinished = expectation(description: "background selection lock finished")
     let allowLock = DispatchSemaphore(value: 0)
-    var events: [[String: Any]] = []
+    var events: [String: [String: Any]] = [:]
     messenger.outbound = { call in
-      if call.method == "walletSelectionRetired",
-         let arguments = call.arguments as? [String: Any] {
-        events.append(arguments)
+      if call.method == "sessionState", let arguments = call.arguments as? [String: Any],
+         arguments["selection"] as? String == "locking", let revision = arguments["revision"] as? String {
+        events[revision] = arguments
       }
     }
     bridge.testMultiWalletBackgroundLock = {
@@ -9605,10 +9711,10 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(events.count, 1,
         "A duplicate background callback must not publish a second pending retirement")
     }
-    let event = events.first
-    XCTAssertEqual(Set(event?.keys.map { $0 } ?? []), ["version", "epoch"])
+    let event = events.values.first
+    XCTAssertEqual(Set(event?.keys.map { $0 } ?? []), ["version", "revision", "selection", "hidden", "context", "fault", "lockFailed", "addition"])
     XCTAssertEqual(event?["version"] as? Int, 1)
-    XCTAssertGreaterThan((event?["epoch"] as? NSNumber)?.int64Value ?? 0, 0)
+    XCTAssertGreaterThan(UInt64(event?["revision"] as? String ?? "") ?? 0, 0)
     wait(for: [lockStarted], timeout: 1)
     allowLock.signal()
     wait(for: [lockFinished], timeout: 1)

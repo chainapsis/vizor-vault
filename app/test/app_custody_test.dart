@@ -28,20 +28,20 @@ void main() {
   late MemoryVaultService vault;
   late RecordingRecoveryService recovery;
   late AppController app;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
 
   setUp(() {
     native = CustodyObservationNative();
     signer = VaultController(native);
     vault = MemoryVaultService();
     recovery = RecordingRecoveryService();
-    walletSelections = RecordingWalletSelectionEvents();
+    walletSelections = vault.sessions;
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: RecordingAddressService(),
       vaultService: vault,
-      walletSelectionEvents: walletSelections,
+
       recoveryService: recovery,
       accountService: RecordingAccountService(),
       sharedSpendService: RecordingSharedSpendService(),
@@ -453,10 +453,10 @@ void main() {
       app.dispose();
       app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         addressService: RecordingAddressService(),
         vaultService: vault,
-        walletSelectionEvents: walletSelections,
+
         recoveryService: recovery,
         accountService: RecordingAccountService(),
         sharedSpendService: RecordingSharedSpendService(),
