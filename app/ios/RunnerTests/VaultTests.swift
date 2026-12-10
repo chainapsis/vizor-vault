@@ -896,6 +896,7 @@ final class IOSTestPrivateWork: IOSPrivateWork {
   private(set) var pending: Set<UInt64> = []
   var failEnd = false
   var refuseBegin = false
+  var failPhase = false
   private(set) var faulted = false
   func begin() -> UInt64? {
     guard !faulted, !refuseBegin else { return nil }
@@ -904,7 +905,7 @@ final class IOSTestPrivateWork: IOSPrivateWork {
   private(set) var phases: [UInt64: IOSPrivateWorkPhase] = [:]
   var retirements: [UInt64: IOSPrivateWorkRetirement] = [:]
   func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool {
-    guard pending.contains(ticket), retirement(ticket) == .live else { return false }
+    guard !failPhase, pending.contains(ticket), retirement(ticket) == .live else { return false }
     phases[ticket] = phase
     return true
   }
@@ -12723,5 +12724,89 @@ private extension IOSVaultCoordinator {
                        completion: @escaping PhraseCompletion) {
     revealPhrase(id: id, conceal: conceal, diagnostics: diagnostics,
       readAuthorized: { _ = self.consumePhrase(id: id) }, completion: completion)
+  }
+}
+
+
+final class PrivateWorkEffectsTests: XCTestCase {
+  func testRetirementRetainsExactDebtUntilResourceCleanup() {
+    let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+    var retired = 0
+    let first = effects.begin(VAULT_WORK_SECRET_REVEAL) { _ in retired += 1 }!
+    let second = effects.begin(VAULT_WORK_SIGNING_ROUND) { _ in XCTFail("Not retired") }!
+    work.retirements[first.ticket] = .inactive
+    effects.applyRetirements(); effects.applyRetirements()
+    XCTAssertEqual(retired, 1)
+    XCTAssertEqual(work.pending, Set([first.ticket, second.ticket]))
+    first.end(confirmed: true); first.end(confirmed: true)
+    XCTAssertEqual(work.pending, Set([second.ticket]))
+    XCTAssertFalse(work.faulted)
+  }
+
+  func testTransferRebindsOnlyTheExactLiveTicket() {
+    let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+    var deliveries: [String] = []
+    let owner = effects.begin(VAULT_WORK_UNIFIED_SCAN) { _ in deliveries.append("neutral") }!
+    XCTAssertTrue(owner.transfer { _ in deliveries.append("selected") })
+    XCTAssertEqual(work.pending, Set([owner.ticket]))
+    work.retirements[owner.ticket] = .background
+    effects.applyRetirements()
+    XCTAssertEqual(deliveries, ["selected"])
+    XCTAssertFalse(owner.transfer { _ in deliveries.append("late") })
+    owner.end(confirmed: true)
+    XCTAssertTrue(work.pending.isEmpty)
+  }
+
+  func testUnconfirmedPhaseFaultsAndConcealsBeforeAnyPublication() {
+    let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+    work.failPhase = true
+    var deliveries: [IOSPrivateWorkRetirement] = []
+    let owner = effects.begin(VAULT_WORK_SETUP) { deliveries.append($0) }!
+    XCTAssertFalse(owner.phase(.retained))
+    XCTAssertEqual(deliveries, [.unknown])
+    XCTAssertTrue(work.faulted)
+    XCTAssertTrue(work.pending.contains(owner.ticket))
+  }
+
+  func testReentrantCleanupCannotDeliverToAnEndedOwner() {
+    let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+    var first: IOSPrivateWorkRegistration!, second: IOSPrivateWorkRegistration!
+    var deliveries: [UInt64] = []
+    first = effects.begin(VAULT_WORK_SIGNING_ROUND) { _ in
+      deliveries.append(first.ticket)
+      second.end(confirmed: true)
+    }!
+    second = effects.begin(VAULT_WORK_UNIFIED_SCAN) { _ in
+      deliveries.append(second.ticket)
+      first.end(confirmed: true)
+    }!
+    work.retirements[first.ticket] = .lock
+    work.retirements[second.ticket] = .lock
+    effects.applyRetirements()
+    // Whichever callback runs first ends its peer before that peer's snapshot
+    // entry is visited. Only the surviving exact owner can receive an effect.
+    XCTAssertEqual(deliveries.count, 1)
+    XCTAssertEqual(work.pending, Set(deliveries))
+    effects.applyRetirements()
+    XCTAssertEqual(deliveries.count, 1)
+    XCTAssertEqual(work.pending, Set(deliveries))
+    XCTAssertFalse(work.faulted)
+    first.end(confirmed: true); second.end(confirmed: true)
+    XCTAssertTrue(work.pending.isEmpty)
+  }
+
+  func testUnconfirmedCleanupAndUnknownReceiptsKeepFaultSticky() {
+    for unknown in [false, true] {
+      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      var reason: IOSPrivateWorkRetirement?
+      let owner = effects.begin(VAULT_WORK_SECRET_REVEAL) { reason = $0 }!
+      if unknown {
+        work.retirements[owner.ticket] = .unknown
+        effects.applyRetirements()
+        XCTAssertEqual(reason, .unknown)
+      } else { owner.end(confirmed: false) }
+      XCTAssertTrue(work.faulted)
+      XCTAssertNil(effects.begin(VAULT_WORK_CREDENTIAL) { _ in })
+    }
   }
 }

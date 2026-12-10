@@ -223,3 +223,84 @@ final class IOSRustPrivateWork: IOSPrivateWork {
   func fault() { _ = vault_work_fault(kind) }
   var faulted: Bool { vault_work_faults() != 0 }
 }
+
+/// Exact-ticket callback routing only. Rust owns retirement policy; this table
+/// cannot authorize custody or prove that physical resources have drained.
+/// Its coordinators admit, transfer and settle these bindings on the main thread.
+final class IOSPrivateWorkEffects {
+  private let makeWork: (UInt32) -> IOSPrivateWork
+  private var owners: [ObjectIdentifier: IOSPrivateWorkRegistration] = [:]
+
+  init(makeWork: @escaping (UInt32) -> IOSPrivateWork) { self.makeWork = makeWork }
+
+  func begin(_ kind: UInt32, retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
+    let work = makeWork(kind)
+    guard let ticket = work.begin() else { return nil }
+    let registration = IOSPrivateWorkRegistration(work: work, ticket: ticket, retire: retire) { [weak self] owner in
+      self?.owners.removeValue(forKey: ObjectIdentifier(owner))
+    }
+    owners[ObjectIdentifier(registration)] = registration
+    return registration
+  }
+
+  func applyRetirements() {
+    // Cleanup can detach this or another binding while effects are dispatched.
+    for owner in Array(owners.values) { owner.applyRetirement() }
+  }
+}
+
+final class IOSPrivateWorkRegistration {
+  private let work: IOSPrivateWork
+  let ticket: UInt64
+  private var retire: ((IOSPrivateWorkRetirement) -> Void)?
+  private let detach: (IOSPrivateWorkRegistration) -> Void
+  private var retirementApplied = false
+  private var ended = false
+
+  init(work: IOSPrivateWork, ticket: UInt64, retire: @escaping (IOSPrivateWorkRetirement) -> Void,
+       detach: @escaping (IOSPrivateWorkRegistration) -> Void) {
+    self.work = work; self.ticket = ticket; self.retire = retire; self.detach = detach
+  }
+
+  var faulted: Bool { work.faulted }
+  var live: Bool { !ended && work.retirement(ticket) == .live }
+
+  func phase(_ phase: IOSPrivateWorkPhase) -> Bool {
+    guard !ended, !retirementApplied else { return false }
+    if work.phase(ticket, phase) { return true }
+    let reason = work.retirement(ticket)
+    dispatch(reason == .live ? .unknown : reason)
+    return false
+  }
+
+  func transfer(retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> Bool {
+    guard !ended, !retirementApplied, live else { return false }
+    self.retire = retire
+    return true
+  }
+
+  func applyRetirement() {
+    guard !ended, !retirementApplied else { return }
+    let reason = work.retirement(ticket)
+    guard reason != .live else { return }
+    dispatch(reason)
+  }
+
+  private func dispatch(_ reason: IOSPrivateWorkRetirement) {
+    retirementApplied = true
+    if reason == .unknown { work.fault() }
+    retire?(reason)
+  }
+
+  func fault() { work.fault() }
+
+  /// Only the exact payload/authorization/resource cleanup receipt calls this.
+  func end(confirmed: Bool) {
+    guard !ended else { return }
+    ended = true
+    if !confirmed { work.fault() }
+    retire = nil
+    detach(self)
+    work.end(ticket)
+  }
+}

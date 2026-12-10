@@ -171,3 +171,77 @@ internal class RustPrivateWork(private val kind: Int) : PrivateWork {
         const val SETUP = 6
     }
 }
+
+/**
+ * Routes Rust's exact-ticket retirement facts to the resource owner. Membership is
+ * neither custody admission nor proof that a camera, worker or callback drained.
+ * Like its owning coordinators, this routing table is confined to the main thread.
+ */
+internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
+    private val owners = linkedSetOf<PrivateWorkRegistration>()
+
+    fun begin(kind: Int, retire: (PrivateWorkRetirement) -> Unit): PrivateWorkRegistration? {
+        val work = makeWork(kind)
+        val ticket = work.begin() ?: return null
+        return PrivateWorkRegistration(work, ticket, retire) { owners.remove(it) }
+            .also { owners.add(it) }
+    }
+
+    fun applyRetirements() {
+        // The callback can end itself or another exact owner.
+        owners.toList().forEach { it.applyRetirement() }
+    }
+}
+
+internal class PrivateWorkRegistration(
+    private val work: PrivateWork,
+    val ticket: Long,
+    retire: (PrivateWorkRetirement) -> Unit,
+    private val detach: (PrivateWorkRegistration) -> Unit,
+) {
+    private var retire: ((PrivateWorkRetirement) -> Unit)? = retire
+    private var retirementApplied = false
+    private var ended = false
+    val faulted: Boolean get() = work.faulted
+    val live: Boolean get() = !ended && work.retirement(ticket) == PrivateWorkRetirement.LIVE
+
+    fun phase(phase: PrivateWorkPhase): Boolean {
+        if (ended || retirementApplied) return false
+        if (work.phase(ticket, phase)) return true
+        val reason = work.retirement(ticket)
+        dispatch(if (reason == PrivateWorkRetirement.LIVE) PrivateWorkRetirement.UNKNOWN else reason)
+        return false
+    }
+
+    /** Transfer only the exact admitted owner, before its retirement was applied. */
+    fun transfer(retire: (PrivateWorkRetirement) -> Unit): Boolean {
+        if (ended || retirementApplied || !live) return false
+        this.retire = retire
+        return true
+    }
+
+    fun applyRetirement() {
+        if (ended || retirementApplied) return
+        val reason = work.retirement(ticket)
+        if (reason == PrivateWorkRetirement.LIVE) return
+        dispatch(reason)
+    }
+
+    private fun dispatch(reason: PrivateWorkRetirement) {
+        retirementApplied = true
+        if (reason == PrivateWorkRetirement.UNKNOWN) work.fault()
+        try { retire?.invoke(reason) } catch (_: Exception) { work.fault() }
+    }
+
+    fun fault() = work.fault()
+
+    /** Invoke only after this owner's payload, authorization and resources settled. */
+    fun end(confirmed: Boolean) {
+        if (ended) return
+        ended = true
+        if (!confirmed) work.fault()
+        retire = null
+        detach(this)
+        work.end(ticket)
+    }
+}
