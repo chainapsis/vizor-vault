@@ -3129,6 +3129,33 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(work.pending.isEmpty)
   }
 
+  func testInterruptedExplicitLockDoesNotReplayItsRetiredExecutorToTheNextCaller() throws {
+    let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    let mutex = NSLock()
+    var claims: [UInt64] = []
+    var interrupt = true
+    sessions.sessionTransitionOverride = { command, now, ticket in
+      var value = vault_session_transition(command, now, ticket)
+      mutex.lock(); defer { mutex.unlock() }
+      if command == 2, value.status == 0 { claims.append(value.ticket) }
+      if command == 3, value.status == 0, interrupt { interrupt = false; value.status = 15 }
+      return value
+    }
+    let first = bridgeCall(messenger, "lockVaultWallet", ["version": 1])
+    XCTAssertEqual((first as? FlutterError)?.code, "vault_inactive")
+    let second = bridgeCall(messenger, "lockVaultWallet", ["version": 1])
+    XCTAssertEqual((second as? [String: Any])?["status"] as? String, "locked")
+    mutex.lock(); let tickets = claims; mutex.unlock()
+    XCTAssertEqual(tickets.count, 2)
+    XCTAssertNotEqual(tickets.first, tickets.last)
+  }
+
   func testRetiredMetadataRootRejectsQueuedPublicationAndReportsItsExactEndFailure() throws {
     for failEnd in [false, true] {
       let (store, _, directory) = try actualMultiWalletStore()
@@ -9686,6 +9713,8 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual((lockReply as? FlutterError)?.code, "vault_busy",
           "Inactive admission refuses the request without starting another Lock")
       } else {
+        XCTAssertNil((lockReply as? FlutterError)?.code,
+          "Foreground Lock must report its actual receipt; pending=\(bridge.testMultiWalletBackgroundLockIsPending), flags=\(vault_session_transition(8, 0, 0).flags), owner=\(coordinator.storageGate.currentOwner != nil), observations=\(coordinator.storageGate.hasObservations), vaultBusy=\(coordinator.isBusy), presentation=\(bridge.hasPrivatePresentation)")
         XCTAssertEqual((lockReply as? [String: Any])?["status"] as? String, "locked")
       }
       XCTAssertNil(onMainValue { bridge.testCredentialPrompt })
@@ -9749,6 +9778,14 @@ final class VaultTests: XCTestCase {
     let setupID = String(repeating: "b", count: 64)
     var introductionSnapshot: [String: Any]?
     func observe(_ raw: Any?) {
+      if enrollmentFailure == .storage, let failure = raw as? FlutterError {
+        XCTAssertEqual(failure.code, "vault_storage")
+        guard outcome == nil else { return }
+        XCTAssertNil(introductionSnapshot, "Uncertain cleanup cannot continue to recovery words")
+        outcome = .failure(.storage)
+        finished.fulfill()
+        return
+      }
       guard let packet = raw as? [String: Any], let phase = packet["phase"] as? String else {
         XCTFail("Setup must return a public snapshot"); return
       }
@@ -13149,6 +13186,21 @@ final class PrivateCredentialWorkTests: XCTestCase {
 }
 
 final class PrivateWorkEffectsTests: XCTestCase {
+  func testExpiredJoinFaultsUndrainedWorkWithoutClaimingAnEndReceipt() {
+    let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+    let held = effects.begin(VAULT_WORK_CREDENTIAL) { _ in }!
+    var replies = 0
+    let expire = effects.applyRetirementsAndJoin { clean in XCTAssertFalse(clean); replies += 1 }
+    let later = effects.begin(VAULT_WORK_SETUP) { _ in }!
+    expire(); expire()
+    XCTAssertEqual(replies, 1)
+    XCTAssertTrue(work.faulted)
+    XCTAssertEqual(work.pending, [held.ticket, later.ticket])
+    held.end(confirmed: true); later.end(confirmed: true)
+    XCTAssertEqual(replies, 1)
+    XCTAssertTrue(work.pending.isEmpty)
+  }
+
   func testRetirementRetainsExactDebtUntilResourceCleanup() {
     let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
     var retired = 0

@@ -736,3 +736,9 @@ the exact Rust executor receipt before reporting success. Repeated callers
 share that executor's reply; newly admitted live work requires a fresh Rust
 fence. Lock never waits on the registry's pending mask inside Rust's storage
 step, which would cycle against the last native worker's own cleanup.
+The native join shares the 120-second Lock budget. Expiry reports failure and
+faults undrained captured work without ending its registration or claiming that
+the resource drained. An interrupted receipt clears only its matching native
+executor reference so a later explicit retry can claim a fresh Rust executor.
+Credential-less completions retain a terminal transport receipt without
+requesting new private-work admission after the native purpose has settled.

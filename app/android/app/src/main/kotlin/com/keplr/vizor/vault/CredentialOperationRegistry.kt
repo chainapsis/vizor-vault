@@ -16,13 +16,25 @@ internal class CredentialOperationRegistry(
 
     fun admit(operation: String, initialReply: (CredentialOperationStep) -> Unit,
         current: () -> Boolean, cancelParent: () -> Unit): CredentialOperationOwner {
+        return create(operation, initialReply, current, cancelParent, workEffects)
+    }
+
+    /** Retain only a terminal transport receipt for a purpose that never requested input. */
+    fun completed(operation: String, initialReply: (CredentialOperationStep) -> Unit,
+        outcome: String, selectionSession: String?, value: Map<String, Any?>?) {
+        val owner = create(operation, initialReply, { false }, {}, null)
+        owner.completed(outcome, selectionSession, value = value)
+    }
+
+    private fun create(operation: String, initialReply: (CredentialOperationStep) -> Unit,
+        current: () -> Boolean, cancelParent: () -> Unit, work: PrivateWorkEffects?): CredentialOperationOwner {
         if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
         require(CredentialOperationProtocol.operation(operation))
         active?.close()
         active = null
         lateinit var owner: CredentialOperationOwner
-        owner = CredentialOperationOwner(workEffects, operation, initialReply,
+        owner = CredentialOperationOwner(work, operation, initialReply,
             current = { !detached && active === owner && current() }, safe = safe,
             protect = protect, revoked = revoked, cancelParent = cancelParent,
             settled = { if (detached && active === it) { it.close(); active = null } })

@@ -16,6 +16,7 @@ final class IOSCredentialOperationOwner {
     var delayDeadline: TimeInterval?
     var challengePending = false
     var revoked = false
+    var revocationNotified = false
     var admitted = false
     var terminal: [String: Any]?
     var completing = false
@@ -92,9 +93,12 @@ final class IOSCredentialOperationOwner {
     }, challenge: { [weak self, weak operation] in
       guard let self, let operation, self.active === operation else { return }
       self.newChallenge(operation)
-    }, interrupted: { [weak operation] in
-      operation?.revoked = true
-      operation?.eraseToken()
+    }, interrupted: { [weak self, weak operation] in
+      guard let self, let operation, self.active === operation else { return }
+      // A parent's synchronous close may settle before the registry visits this
+      // child's effect. Notify while the exact operation is still observable.
+      if !operation.revoked { self.revoke(reason: "selectionReplaced") }
+      operation.eraseToken()
     }, settled: { [weak operation, weak prompt] in
       if let operation, operation.prompt === prompt {
         operation.biometricEnrollmentRetired = operation.biometricEnrollmentRetired ||
@@ -223,9 +227,16 @@ final class IOSCredentialOperationOwner {
   }
 
   func revoke(reason: String?, allowRewind: Bool = false) {
-    guard let operation = active, !operation.revoked else { return }
+    guard let operation = active else { return }
+    let alreadyRevoked = operation.revoked
     operation.revoked = true; operation.eraseToken()
-    if let reason { sendRevoked(operation.id, reason) }
+    // A parent can interrupt the prompt before this exact work effect arrives.
+    // The peer still needs its event to join the pending terminal cleanup.
+    if let reason, !operation.revocationNotified {
+      operation.revocationNotified = true
+      sendRevoked(operation.id, reason)
+    }
+    guard !alreadyRevoked else { return }
     let handled = operation.cancel(allowRewind && operation.current() && safe(), reason)
     if !handled {
       operation.prompt?.interrupt(reason == "capture" ? .screenCaptureActive :

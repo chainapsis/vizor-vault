@@ -309,19 +309,29 @@ final class IOSPrivateWorkEffects {
   }
 
   /// Every result follows that exact owner's real native/resource cleanup.
-  func applyRetirementsAndJoin(_ completion: @escaping (Bool) -> Void) {
+  @discardableResult
+  func applyRetirementsAndJoin(_ completion: @escaping (Bool) -> Void) -> () -> Void {
     let snapshot = Array(owners.values)
-    guard !snapshot.isEmpty else { completion(true); return }
+    guard !snapshot.isEmpty else { completion(true); return {} }
     var remaining = snapshot.count
     var confirmed = true
+    var replied = false
     for owner in snapshot {
       owner.whenEnded { clean in
+        guard !replied else { return }
         confirmed = confirmed && clean
         remaining -= 1
-        if remaining == 0 { completion(confirmed) }
+        if remaining == 0 { replied = true; completion(confirmed) }
       }
     }
     snapshot.forEach { $0.applyRetirement() }
+    // Deadline failure never attests cleanup or removes the exact native debt.
+    return {
+      guard !replied else { return }
+      replied = true
+      snapshot.forEach { $0.faultIfPending() }
+      completion(false)
+    }
   }
 }
 
@@ -343,6 +353,11 @@ final class IOSPrivateWorkRegistration {
 
   var faulted: Bool { work.faulted }
   var live: Bool { !ended && work.retirement(ticket) == .live }
+  /// Captured on main; workers query only the immutable exact Rust receipt.
+  func liveReceipt() -> () -> Bool {
+    let work = work, ticket = ticket
+    return { work.retirement(ticket) == .live }
+  }
 
   func phase(_ phase: IOSPrivateWorkPhase) -> Bool {
     guard !ended, !retirementApplied else { return false }
@@ -372,6 +387,7 @@ final class IOSPrivateWorkRegistration {
   }
 
   func fault() { work.fault() }
+  func faultIfPending() { if !ended { work.fault() } }
   func whenEnded(_ completion: @escaping (Bool) -> Void) {
     if ended { completion(cleanupConfirmed) } else { endWaiters.append(completion) }
   }

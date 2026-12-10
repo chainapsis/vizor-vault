@@ -25,7 +25,7 @@ class MainActivityPrivateWorkLockTest {
     }
 
     @Test fun busyLockJoinsItsExactRootAndReusesTheSameExecutorReceipt() {
-        for (failEnd in listOf(false, true)) {
+        for ((failEnd, interrupted) in listOf(false to false, true to false, false to true)) {
             val activity = testMainActivityController().get()
             activity.setContentView(FrameLayout(activity))
             val work = TestPrivateWork()
@@ -57,6 +57,15 @@ class MainActivityPrivateWorkLockTest {
             var steps = 0
             val stepped = CountDownLatch(1)
             activity.lifecycleWalletLock = { steps++; stepped.countDown(); true }
+            val original = activity.sessionSelection.driver
+            var interrupt = interrupted
+            activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+                val receipt = original.call(command, now, ticket)
+                if (command == SessionCommand.LOCK_STEP && receipt.status == 0 && interrupt) {
+                    interrupt = false
+                    receipt.copy(status = 15)
+                } else receipt
+            }, { 0 }, {}, { true })
             val lock = MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", MethodChannel.Result::class.java,
                 Boolean::class.javaPrimitiveType).apply { isAccessible = true }
             val first = Reply(); lock.invoke(activity, first, false)
@@ -65,10 +74,12 @@ class MainActivityPrivateWorkLockTest {
                 .get(activity) as java.util.concurrent.ExecutorService
             worker.submit {}.get(2, TimeUnit.SECONDS)
             shadowOf(Looper.getMainLooper()).idle()
-            assertNull(first.value); assertNull(first.error)
+            assertNull(first.value)
+            if (interrupted) assertEquals("vault_inactive", first.error) else assertNull(first.error)
             val second = Reply(); lock.invoke(activity, second, false)
+            worker.submit {}.get(2, TimeUnit.SECONDS)
             shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(1, steps)
+            assertEquals(if (interrupted) 2 else 1, steps)
             work.failEnd = failEnd
             MainActivity::class.java.getDeclaredMethod("finishScope", scope.javaClass,
                 Boolean::class.javaPrimitiveType, kotlin.jvm.functions.Function0::class.java)
@@ -77,7 +88,7 @@ class MainActivityPrivateWorkLockTest {
             assertEquals(setOf(ticket), work.pending)
             child.close()
             shadowOf(Looper.getMainLooper()).idle()
-            for (reply in listOf(first, second)) {
+            for (reply in if (interrupted) listOf(second) else listOf(first, second)) {
                 if (failEnd) assertEquals("vault_storage", reply.error)
                 else assertEquals("locked", (reply.value as Map<*, *>)["status"])
             }

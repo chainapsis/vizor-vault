@@ -1019,7 +1019,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     protectedDataAvailableObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.protectedDataDidBecomeAvailableNotification,
       object: nil, queue: .main) { [weak self] _ in
-        self?.resumeCustodyIfReady()
+        guard let self else { return }
+        // Foreground can arrive before protected data. Report the now-safe OS
+        // fact again so Rust can reopen admission without another scene cycle.
+        if self.lifecycleGate.foregroundActive {
+          self.autoLock.didBecomeActive()
+          self.privateWorkEffects.applyRetirements()
+        }
+        self.resumeCustodyIfReady()
       }
   }
 
@@ -1946,11 +1953,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     let root = storageGate.currentOwner
     let registeredRoot = root.map(privateWorkEffects.ownsRoot) ?? false
-    let busy = custodyUnavailable || hasPrivatePresentation || walletAttempt != nil ||
-      walletPasscodeChange != nil || responseDisplayId != nil
+    // The existing Rust Lock fence is joinable/retryable; unrelated native
+    // resources still need their own registered root before Lock can join them.
+    let needsRoot = vault.isBusy || scanPreviewPresentation.hasWork ||
+      recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable ||
+      hasAccountReveal || signingRounds.hasOwner || addressScans.hasOwner || unifiedScans.hasOwner ||
+      walletAttempt != nil || walletPasscodeChange != nil || responseDisplayId != nil
     guard !storageGate.removalPending, !storageGate.hasObservations, !cameraPermission.isPending,
           root == nil || registeredRoot, !cameraAdmissions.hasOwner || registeredRoot,
-          !busy || privateWorkEffects.hasWork || sessionLockTask != nil else {
+          !needsRoot || registeredRoot,
+          !credentialOperations.hasPrivateWork || privateWorkEffects.hasWork else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
     let skipPlate = publicFramePainted && lifecycleGate.foregroundActive && !privacyCover.requiresCover &&
@@ -1974,15 +1986,19 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var reply: FlutterResult? = result
     var cleanup: Bool?
     var receipt: VaultSessionTransitionResult?
+    var deadline: DispatchWorkItem?
+    var expireJoin: (() -> Void)?
     func finish() {
       guard let closed = receipt, reply != nil, closed.status != 0 || cleanup != nil else { return }
       let callback = reply; reply = nil
-      guard self.sessionLockTask == nil || self.sessionLockTask == lease,
+      deadline?.cancel(); deadline = nil; expireJoin = nil
+      let replaced = self.sessionLockTask != nil && self.sessionLockTask != lease
+      if self.sessionLockTask == lease { self.sessionLockTask = nil }
+      guard !replaced,
             closed.status != 15,
             closed.status != 0 || self.sessionTransitions.isCurrent(lease) else {
         callback?(Self.flutterError(code: "vault_inactive", message: "Wallet lock was interrupted.")); return
       }
-      if self.sessionLockTask == lease { self.sessionLockTask = nil }
       if closed.status == 0, cleanup == true, !self.sessionNativeCleanupFault {
         self.autoLock.didLock()
         if skipPlate && self.lifecycleGate.foregroundActive && !self.privacyCover.requiresCover {
@@ -1996,7 +2012,20 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           message: "Wallet lock did not complete."))
       }
     }
-    privateWorkEffects.applyRetirementsAndJoin { clean in cleanup = clean; finish() }
+    expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean in cleanup = clean; finish() }
+    let timeout = DispatchWorkItem { [weak self] in
+      guard let self, reply != nil else { return }
+      expireJoin?()
+      expireJoin = nil
+      guard let callback = reply else { return }
+      reply = nil; deadline = nil
+      if self.sessionLockTask == lease { self.sessionLockTask = nil }
+      _ = self.sessionTransitions.call(.failed, ticket: lease)
+      self.privacyCover.require(republish: true)
+      callback(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete."))
+    }
+    deadline = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: timeout)
     driveSessionLock(lease) { closed in receipt = closed; finish() }
   }
 
@@ -2946,7 +2975,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     #endif
     cameraPermission.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
+    let externalOwner = privateWorkEffects.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
     vault.didEnterBackground(allowIdleReset: !externalOwner)
@@ -4946,8 +4975,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     multiWalletMutationLock.lock()
     let ticket = multiWalletMutationEpoch
     multiWalletMutationLock.unlock()
+    let workIsLive = owner.privateWork?.liveReceipt() ?? { false }
     let current = { [weak self] in
-      guard let self, use.isCurrent, owner.privateWork?.live == true else { return false }
+      guard let self, use.isCurrent, workIsLive() else { return false }
       self.multiWalletMutationLock.lock(); defer { self.multiWalletMutationLock.unlock() }
       return self.multiWalletMutationEpoch == ticket
     }

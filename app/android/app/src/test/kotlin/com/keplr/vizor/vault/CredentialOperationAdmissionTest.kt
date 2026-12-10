@@ -72,6 +72,28 @@ class CredentialOperationAdmissionTest {
         }
     }
 
+    @Test fun settledCredentialLessSuccessNeverRegistersNewWorkAndRetainsItsExactReceipt() {
+        val registry = CredentialOperationRegistry(PrivateWorkEffects {
+            fail("A settled purpose cannot request a fresh work registration")
+            TestPrivateWork()
+        }, { false }, {}, { _, _ -> }, { it(CredentialOperationReply.Attached) },
+            { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
+        val reply = Reply()
+        val start = CredentialOperationAdmission(operation, registry, reply)
+        val committed = mapOf("version" to 1, "status" to "opened")
+        start.success(committed)
+        assertNull(start.owner)
+        assertNull(reply.code)
+        val fields = reply.value as Map<*, *>
+        assertEquals("completed", (fields["result"] as Map<*, *>)["outcome"])
+        assertEquals(committed, (fields["result"] as Map<*, *>)["value"])
+        assertFalse(registry.hasPrivateWork)
+        registry.receive(CredentialOperationCommand.Revoke(operation)) {
+            assertEquals(fields, (it as CredentialOperationReply.Step).step.fields())
+        }
+        assertEquals(1, reply.calls)
+    }
+
     @Test fun aPrivacyPublicationFailureCannotStrandTheAlreadySettledNativeFailure() {
         val reply = Reply()
         val start = CredentialOperationAdmission(operation, registry(), reply,

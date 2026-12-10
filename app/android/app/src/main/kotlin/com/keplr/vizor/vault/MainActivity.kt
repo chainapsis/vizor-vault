@@ -472,7 +472,14 @@ open class MainActivity : FlutterActivity() {
         if (gate.removalPending || gate.hasObservations || cameraPermission.isPending) return false
         if (root != null && !privateWorkEffects.ownsRoot(root)) return false
         if (cameraAdmissions.hasOwner && root == null) return false
-        return !custodyBusy || privateWorkEffects.hasWork
+        val needsRoot = frozenPreview.hasOwner || nativeVault.isBusy || walletFlow != null ||
+            biometricConfiguration != null || recoveryStarting || setupBeginPending || setupFlow != null ||
+            recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false ||
+            extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null ||
+            sharedSpends.hasOwner || addressScans.hasOwner || addressPrivacyId != null ||
+            unifiedScans.hasOwner || unifiedPrivacyId != null
+        if (needsRoot && root == null) return false
+        return credentialOperations?.hasPrivateWork != true || privateWorkEffects.hasWork
     }
 
     /** Explicit Lock joins Rust's executor and each exact native cleanup receipt. */
@@ -491,15 +498,18 @@ open class MainActivity : FlutterActivity() {
         var cleanup: Boolean? = null
         var receipt: SessionTransitionResult? = null
         var replied = false
+        var deadline: Runnable? = null
         fun finish() {
             val closed = receipt ?: return
             if (replied || closed.status == 0 && cleanup == null) return
             replied = true
-            if ((sessionLockTask != null && sessionLockTask?.id != lease.id) || closed.status == 15 ||
+            deadline?.let(accountHandler::removeCallbacks)
+            val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
+            if (sessionLockTask?.id == lease.id) sessionLockTask = null
+            if (replaced || closed.status == 15 ||
                 closed.status == 0 && !sessionSelection.current(lease)) {
                 result.error("vault_inactive", "Wallet lock was interrupted.", null); return
             }
-            if (sessionLockTask?.id == lease.id) sessionLockTask = null
             if (closed.status == 0 && cleanup == true && !custodyFault) {
                 if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
                 else appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
@@ -509,7 +519,20 @@ open class MainActivity : FlutterActivity() {
                 result.error(if (closed.status == 5) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
             }
         }
-        privateWorkEffects.applyRetirementsAndJoin { clean -> cleanup = clean; finish() }
+        val expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean -> cleanup = clean; finish() }
+        deadline = Runnable {
+            if (!replied) {
+                expireJoin()
+                if (!replied) {
+                    replied = true
+                    if (sessionLockTask?.id == lease.id) sessionLockTask = null
+                    sessionSelection.failed(lease)
+                    showWalletLockFailureGuidance()
+                    result.error("vault_storage", "Wallet lock did not complete.", null)
+                }
+            }
+        }
+        if (!replied) accountHandler.postDelayed(checkNotNull(deadline), 120_000)
         driveSessionLock(lease, synchronousFirst = false) { closed -> receipt = closed; finish() }
     }
 

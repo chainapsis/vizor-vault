@@ -166,6 +166,11 @@ pub extern "C" fn vault_work_phase(ticket: u64, phase: u32) -> VaultNativeStatus
 /// tickets return UINT32_MAX; querying never claims cleanup has completed.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_retirement(ticket: u64) -> u32 {
+    // A healthy viewing mutex cannot attest live work if another custody
+    // owner is poisoned. Native must conceal and drain that exact work.
+    if crate::ensure_custody_healthy().is_err() {
+        return u32::MAX;
+    }
     owner().lock().map_or(u32::MAX, |viewing| {
         viewing
             .private_work
@@ -577,5 +582,25 @@ mod tests {
             vault_work_fault(VAULT_WORK_ADDRESS_SCAN),
             VaultNativeStatus::Internal
         );
+    }
+
+    #[test]
+    fn poisoned_session_cannot_report_registered_secret_work_as_live() {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = vault_work_begin(VAULT_WORK_SECRET_REVEAL);
+        assert_ne!(ticket, 0);
+        assert_eq!(vault_work_retirement(ticket), 0);
+        let _ = std::thread::spawn(|| {
+            let _held = crate::OWNER.get().unwrap().lock();
+            panic!("poison the session owner for this test");
+        })
+        .join();
+        assert!(!owner().is_poisoned());
+        assert_eq!(vault_work_retirement(ticket), u32::MAX);
+        // Unknown liveness is not an end receipt; exact native drain still owes end.
+        assert_eq!(vault_work_pending(), 1 << VAULT_WORK_SECRET_REVEAL);
+        assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+        assert_eq!(vault_work_pending(), 0);
+        assert_eq!(vault_work_retirement(ticket), u32::MAX);
     }
 }

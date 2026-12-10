@@ -244,17 +244,27 @@ internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
     }
 
     /** Joins exact owner receipts; membership or a Rust pending mask is no drain receipt. */
-    fun applyRetirementsAndJoin(completion: (Boolean) -> Unit) {
+    fun applyRetirementsAndJoin(completion: (Boolean) -> Unit): () -> Unit {
         val snapshot = owners.toList()
-        if (snapshot.isEmpty()) { completion(true); return }
+        if (snapshot.isEmpty()) { completion(true); return {} }
         var remaining = snapshot.size
         var confirmed = true
+        var replied = false
         snapshot.forEach { owner -> owner.whenEnded { clean ->
+            if (replied) return@whenEnded
             confirmed = confirmed && clean
             remaining--
-            if (remaining == 0) completion(confirmed)
+            if (remaining == 0) { replied = true; completion(confirmed) }
         } }
         snapshot.forEach { it.applyRetirement() }
+        // Deadline failure is not a cleanup receipt: retain each exact debt.
+        return {
+            if (!replied) {
+                replied = true
+                snapshot.forEach { it.faultIfPending() }
+                completion(false)
+            }
+        }
     }
 }
 
@@ -302,6 +312,7 @@ internal class PrivateWorkRegistration(
     }
 
     fun fault() = work.fault()
+    fun faultIfPending() { if (!ended) work.fault() }
     fun whenEnded(completion: (Boolean) -> Unit) {
         if (ended) completion(cleanupConfirmed) else endWaiters.add(completion)
     }

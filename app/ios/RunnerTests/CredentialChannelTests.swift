@@ -314,6 +314,30 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.settled, 1)
   }
 
+  func testParentPromptInterruptionStillPublishesExactRevocationBeforeCleanupSettles() throws {
+    let h = OperationHarness()
+    h.completeCancellation = false
+    try h.start()
+    let unused = try h.packet()
+    h.prompt.interrupt(.recoveryInterrupted)
+    XCTAssertTrue(h.owner.isRevoked)
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    h.owner.revoke(reason: "background")
+    h.owner.revoke(reason: "lock")
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    XCTAssertEqual(h.cancellations, 1, "The exact parent cancellation is idempotent")
+    try h.call("verify", unused)
+    XCTAssertEqual(h.comparisons, 0)
+    try h.call("revoke", ["version": 1, "operation": h.id])
+    XCTAssertEqual(h.owner.operationID, h.id, "Revocation joins actual cleanup")
+    h.owner.complete(id: h.id, value: ["phase": "failed", "code": "vault_recovery_interrupted"])
+    XCTAssertNil(h.owner.operationID)
+    XCTAssertEqual(h.replies.last?["next"] as? String, "done")
+    XCTAssertEqual(((h.replies.last?["result"] as? [String: Any])?["value"] as? [String: Any])?["code"] as? String,
+      "vault_recovery_interrupted")
+    XCTAssertEqual(h.settled, 1)
+  }
+
   func testPreAdmissionPurposeErrorPreservesCodeAndFixedDetailsOnlyOnStart() throws {
     let h = OperationHarness()
     var first: Any?
