@@ -4142,12 +4142,16 @@ final class VaultTests: XCTestCase {
 
     let entered = expectation(description: "accepted close waits before its real native commit")
     sessions.passphraseCloseStepOverride = { ticket, nowMs in
-      if sessions.passphraseCloseSteps == 1 {
+      let heldFirstClose = sessions.passphraseCloseSteps == 1
+      if heldFirstClose {
         entered.fulfill()
         XCTAssertEqual(releaseCommit.wait(timeout: .now() + 8), .success)
       }
       let result = vault_session_transition(7, nowMs, ticket)
-      XCTAssertEqual(result.status, 0)
+      // Only the deliberately held call must join this exact Lock. Later
+      // callbacks can be stale after the fresh selection below; the real
+      // adapter still validates and fences those callbacks.
+      if heldFirstClose { XCTAssertEqual(result.status, 0) }
       return result
     }
     let closed = expectation(description: "close joins the completed device Lock")
