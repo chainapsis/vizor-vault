@@ -57,12 +57,10 @@ class MainActivityQuizHandoffTest {
         }
         var cancellation: VaultFailureCode? = null
         val terminal = mutableListOf<Map<String, Any>>()
-        private var resumingDisplay = false
         lateinit var overlay: AndroidRecoveryOwner
         val parent = SetupFlowOwner(testSetupPrivateWork(), id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, { cancellation = it }, backupAction = {
-                resumingDisplay = it == "resumeDisplay"
-                try { overlay.continuePublicBackup(it) } finally { resumingDisplay = false }
+                overlay.continuePublicBackup(it)
             })
         val privacy: AppPrivacyCover
         private var tuple: AppPrivacyTuple? = null
@@ -95,7 +93,7 @@ class MainActivityQuizHandoffTest {
                     assertTrue(overlay.detachForPublic())
                     parent.publishPublic(phase, later, if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
                         if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizTriesLeft else null) { snapshot ->
-                        if (phase == SetupBackupPhase.WORDS_READY || resumingDisplay && phase == SetupBackupPhase.QUIZ_READY) install(snapshot)
+                        if (phase == SetupBackupPhase.WORDS_READY) install(snapshot)
                     }
                 }, completion = {})
             set("recoveryOwner", overlay)
