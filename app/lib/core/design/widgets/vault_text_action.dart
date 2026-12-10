@@ -61,7 +61,7 @@ class VaultTextAction extends StatelessWidget {
             child: Text(
               label,
               textAlign: TextAlign.center,
-              style: context.type.callout.copyWith(fontWeight: FontWeight.w600),
+              style: context.type.headline,
             ),
           ),
           if (chevron) ...[
