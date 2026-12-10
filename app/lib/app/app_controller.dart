@@ -1050,10 +1050,24 @@ class AppController extends ChangeNotifier {
     if (lease != null) {
       _sessionRetiredOwners.remove(lease);
       _privateOwner.settle(lease, outcome);
-      _operationPresentations.remove(lease)?.complete();
+      final presentation = _operationPresentations.remove(lease);
+      presentation?.complete();
       _discardClosedSessionRequestNotice();
-      if (_active && stage == AppStage.loading && _pendingInventory != null) {
-        scheduleMicrotask(() => unawaited(_drainInventory()));
+      // An OS sheet can return before its shell operation settles.
+      if (_active &&
+          (stage == AppStage.loading || stage == AppStage.shell) &&
+          _pendingInventory != null) {
+        // Settings owns its authoritative readback before the public result
+        // settles. An inventory read must not make that readback unavailable.
+        unawaited(
+          (presentation?.ready ?? Future<void>.value()).then((_) {
+            if (!_disposed &&
+                _active &&
+                (stage == AppStage.loading || stage == AppStage.shell)) {
+              return _drainInventory();
+            }
+          }),
+        );
       }
     }
   }
