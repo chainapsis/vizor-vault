@@ -691,12 +691,9 @@ setting applies to the next background epoch, never extends an existing one.
 
 ## Private work cleanup registry
 
-Receive-address verification registers a nonsecret, exact operation ticket in
-`ViewingOwner`. Both native address owners end that ticket after native
-verification work and their owned buffers have drained, before reporting that
-cleanup. Registration is bounded
-to 16 concurrent tickets. A failed registration refuses the operation and
-retires any already-acquired lease.
+Native private work registers a nonsecret, exact operation ticket in
+`ViewingOwner`. Registration is bounded to 16 concurrent tickets. A failed
+registration refuses the operation and retires any already-acquired lease.
 
 The registry records address scans, secret reveals, signing rounds, unified
 scans, captured credential operations and setup. Native reports an actual
@@ -720,9 +717,18 @@ Unknown end tickets and uncertain cleanup share the session's process-sticky Rus
 new registrations are refused even after the old native owner is replaced.
 Lock, viewing invalidation and terminal poisoned-secret cleanup preserve these
 receipts and faults. The registry's pending mask does not attest camera or
-callback drain. Existing capture records and storage-root uses separately join
-that asynchronous debt and the hidden acknowledgement before release. Camera
-debt and other feature owners retain their existing cleanup and lifecycle
-admission until their registrations move into this owner. Receive-address
-verification is currently wired to registration/end; the other native owners
-have not yet adopted the new kind/phase/retirement interface.
+callback drain. Both bridges bind address, reveal, signing, unified scan,
+credential and setup work to their actual native owner. Captured credentials
+and their retained parent capabilities have separate exact registrations.
+Setup reports its private entry/display/quiz and retained public checkpoints
+before advancing. Native applies Rust's retirement decisions outside Rust
+locks; foreground UI and OS-resource gates still constrain publication.
+
+Capture records, nested storage-root uses and hidden acknowledgements retain
+their asynchronous cleanup debt. A storage-root registration ends only after
+its exact root requested closure and every accepted child use drained.
+Explicit Lock joins each captured registration's terminal cleanup receipt and
+the exact Rust executor receipt before reporting success. Repeated callers
+share that executor's reply; newly admitted live work requires a fresh Rust
+fence. Lock never waits on the registry's pending mask inside Rust's storage
+step, which would cycle against the last native worker's own cleanup.

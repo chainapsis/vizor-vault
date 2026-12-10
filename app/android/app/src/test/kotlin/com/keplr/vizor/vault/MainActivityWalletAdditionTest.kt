@@ -195,6 +195,7 @@ class MainActivityWalletAdditionTest {
 
     private inline fun <reified T : MainActivity> activity(): T =
         testMainActivityController(T::class.java).get().also { activity ->
+            TestActivityPrivateWork(activity)
             injectPrivateWork(activity)
             activity.setContentView(FrameLayout(activity))
             MainActivity::class.java.getDeclaredField("isForeground").apply {

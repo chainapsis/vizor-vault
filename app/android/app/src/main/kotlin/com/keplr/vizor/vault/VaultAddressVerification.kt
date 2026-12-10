@@ -157,6 +157,7 @@ internal class AndroidVaultAddressScan(
     private val protect: () -> Unit,
     private val selectedNetwork: () -> Int,
     private val work: PrivateWork,
+    private val rootWork: (String) -> PrivateWorkRegistration?,
 ) {
     data class Adoption(val handle: String, val lifetime: AndroidQrLifetime)
     private enum class Phase { PREPARING, SCANNING, COMPLETING, STOPPING_CAMERA, CANDIDATE, AUTHORIZING, PRESENTING, RETIRING }
@@ -187,10 +188,13 @@ internal class AndroidVaultAddressScan(
         if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
         var current: Operation? = null
         try {
+            val parent = rootWork(id)
+            if (parent != null && (parent.kind != RustPrivateWork.ADDRESS_SCAN || !parent.live))
+                throw VaultFailure(VaultFailureCode.CANCELLED)
             val begun = consumeQrLifetimeLeasePacket(beginNative(), scheduler.now())
             val network = selectedNetwork()
             if (network !in 1..2) throw VaultFailure(VaultFailureCode.NATIVE)
-            val admitted = Operation(id, begun.lifetime, network, work.begin())
+            val admitted = Operation(id, begun.lifetime, network, if (parent == null) work.begin() else null, parent)
             current = admitted; operation = admitted; admitted.handle = begun.lease
             admitted.hex = admitted.handle!!.joinToString("") { "%02x".format(it) }
             activeFailure(admitted)?.let { throw VaultFailure(it) }

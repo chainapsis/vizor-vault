@@ -449,6 +449,7 @@ class MainActivityLaunchTest {
 
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
         val activity = launchController().get()
+        TestActivityPrivateWork(activity)
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         val network = kind.enumConstants!!.single { (it as Enum<*>).name == "NETWORK" }

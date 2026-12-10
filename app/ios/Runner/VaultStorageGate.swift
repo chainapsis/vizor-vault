@@ -21,6 +21,8 @@ final class IOSVaultStorageGate {
   var hasCleanupFault: Bool { synchronized { fault } }
   func block() { synchronized { fault = true } }
   var removalPending: Bool { synchronized { removal != nil } }
+  var currentOwner: Owner? { synchronized { owner } }
+  var hasObservations: Bool { synchronized { observations != 0 } }
   func hasForeignOwner(_ expected: Owner?) -> Bool {
     synchronized { owner != nil && owner !== expected }
   }
@@ -257,11 +259,21 @@ final class IOSRustPrivateWork: IOSPrivateWork {
 final class IOSPrivateWorkEffects {
   private let makeWork: (UInt32) -> IOSPrivateWork
   private var owners: [ObjectIdentifier: IOSPrivateWorkRegistration] = [:]
+  var hasWork: Bool { !owners.isEmpty }
+  var hasLiveWork: Bool { owners.values.contains { $0.live } }
+  func ownsRoot(_ root: IOSVaultStorageGate.Owner) -> Bool {
+    guard let work = root.privateWork else { return false }
+    return owners[ObjectIdentifier(work)] === work
+  }
 
   init(makeWork: @escaping (UInt32) -> IOSPrivateWork) { self.makeWork = makeWork }
 
   func begin(_ kind: UInt32, retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
-    let work = makeWork(kind)
+    begin(kind, using: makeWork(kind), retire: retire)
+  }
+
+  func begin(_ kind: UInt32, using work: IOSPrivateWork,
+             retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
     guard let ticket = work.begin() else { return nil }
     let registration = IOSPrivateWorkRegistration(kind: kind, work: work, ticket: ticket, retire: retire) { [weak self] owner in
       self?.owners.removeValue(forKey: ObjectIdentifier(owner))
@@ -286,6 +298,22 @@ final class IOSPrivateWorkEffects {
     // Cleanup can detach this or another binding while effects are dispatched.
     for owner in Array(owners.values) { owner.applyRetirement() }
   }
+
+  /// Every result follows that exact owner's real native/resource cleanup.
+  func applyRetirementsAndJoin(_ completion: @escaping (Bool) -> Void) {
+    let snapshot = Array(owners.values)
+    guard !snapshot.isEmpty else { completion(true); return }
+    var remaining = snapshot.count
+    var confirmed = true
+    for owner in snapshot {
+      owner.whenEnded { clean in
+        confirmed = confirmed && clean
+        remaining -= 1
+        if remaining == 0 { completion(confirmed) }
+      }
+    }
+    snapshot.forEach { $0.applyRetirement() }
+  }
 }
 
 final class IOSPrivateWorkRegistration {
@@ -297,6 +325,7 @@ final class IOSPrivateWorkRegistration {
   private var retirementApplied = false
   private var ended = false
   private var cleanupConfirmed = false
+  private var endWaiters: [(Bool) -> Void] = []
 
   init(kind: UInt32, work: IOSPrivateWork, ticket: UInt64, retire: @escaping (IOSPrivateWorkRetirement) -> Void,
        detach: @escaping (IOSPrivateWorkRegistration) -> Void) {
@@ -334,6 +363,9 @@ final class IOSPrivateWorkRegistration {
   }
 
   func fault() { work.fault() }
+  func whenEnded(_ completion: @escaping (Bool) -> Void) {
+    if ended { completion(cleanupConfirmed) } else { endWaiters.append(completion) }
+  }
 
   /// Only the exact payload/authorization/resource cleanup receipt calls this.
   @discardableResult
@@ -345,6 +377,8 @@ final class IOSPrivateWorkRegistration {
     detach(self)
     work.end(ticket)
     cleanupConfirmed = confirmed && !work.faulted
+    let waiters = endWaiters; endWaiters.removeAll()
+    waiters.forEach { $0(cleanupConfirmed) }
     return cleanupConfirmed
   }
 }

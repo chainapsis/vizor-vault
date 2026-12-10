@@ -23,6 +23,7 @@ class MainActivityTransientInactivityTest {
     private class Fixture {
         val id = "ab".repeat(32)
         val activity = testMainActivityController().get()
+        val work = TestActivityPrivateWork(activity)
         val scheduler = RoundScheduler()
         val native = RoundNativeFake().apply { frameState = 1 }
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner()
@@ -53,7 +54,7 @@ class MainActivityTransientInactivityTest {
             set("sharedSpends\$delegate", lazyOf(shared))
             set("nativeVault\$delegate", lazyOf(vault))
             set("addressScans\$delegate", lazyOf(AndroidVaultAddressScan(vault, scheduler, { false }, { false },
-                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork())))
+                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork(), { _ -> null })))
             set("requestKeepAwake\$delegate", lazyOf(keepAwake))
             val scopeKind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
             val kind = scopeKind.enumConstants!!.single { (it as Enum<*>).name == "SHARED_SPEND" }
@@ -63,8 +64,15 @@ class MainActivityTransientInactivityTest {
         }
         fun get(name: String): Any? = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)
         fun set(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
-        fun lifecycle(name: String) { ReflectionHelpers.callInstanceMethod<Void>(activity, name); scheduler.drain() }
-        fun scanning(): String = rounds.start(id).getOrThrow().handle
+        fun lifecycle(name: String) {
+            if (name == "onPause") work.retire(PrivateWorkRetirement.INACTIVE)
+            if (name == "onStop") work.retire(PrivateWorkRetirement.BACKGROUND)
+            ReflectionHelpers.callInstanceMethod<Void>(activity, name); scheduler.drain()
+        }
+        fun scanning(): String {
+            if (owner.privateWork == null) work.bind(RustPrivateWork.SIGNING_ROUND, owner) { rounds.interrupt() }
+            return rounds.start(id).getOrThrow().handle
+        }
         fun reviewed(): Map<String, Any?> {
             native.frameState = 3
             val alias = scanning()
@@ -178,6 +186,11 @@ class MainActivityTransientInactivityTest {
             override fun setMessageHandler(channel: String, handler: io.flutter.plugin.common.BinaryMessenger.BinaryMessageHandler?) {}
         }
         f.set("accountChannel", io.flutter.plugin.common.MethodChannel(messenger, "test/account"))
+        f.owner.close()
+        f.set("nativeScope", null)
+        val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+        MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(f.activity, kind.enumConstants.single { it.toString() == "ACCOUNT" }, "ef".repeat(32), false)
         f.set("accountDisplayId", "ef".repeat(32))
         f.lifecycle("onPause")
         val revoked = sent.single { it.method == "privacyRevoked" }
@@ -190,6 +203,7 @@ class MainActivityTransientInactivityTest {
         f.set("nativeScope", null)
         f.set("phraseStarting", true) // No unrelated generic Rust session exists in this fixture.
         val entry = ExtraWordInputOwner("cd".repeat(32), f.vault, { true }) {}
+        f.work.bind(RustPrivateWork.CREDENTIAL, f.owner) { entry.close() }
         f.set("extraWordInput", entry)
         var token: Any? = null
         entry.begin { token = it["token"] }

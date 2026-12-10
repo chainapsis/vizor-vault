@@ -37,6 +37,7 @@ class CredentialWorkCompletionTest {
         WorkActivity.pending = null
         WorkLogObserver.observed.clear()
         activity = testMainActivityController().get()
+        TestActivityPrivateWork(activity)
         activity.setContentView(android.widget.FrameLayout(activity))
         ReflectionHelpers.setField(activity, "isForeground", true)
         shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)

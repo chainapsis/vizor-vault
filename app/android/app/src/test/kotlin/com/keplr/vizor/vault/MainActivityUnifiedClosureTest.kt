@@ -31,6 +31,7 @@ class MainActivityUnifiedClosureTest {
         var rounds: AndroidSigningRoundAdapter? = null
         var sdk: RoundNativeFake? = null
         val activity = testMainActivityController().get()
+        val work = TestActivityPrivateWork(activity)
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val captureUse = owner.acquireUse()
         val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
         val physical: CameraAdmission
@@ -74,6 +75,10 @@ class MainActivityUnifiedClosureTest {
             val scopeType = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
             val scope = scopeType.declaredConstructors.single().apply { isAccessible = true }.newInstance(kind, id, owner, 1L)
             field("nativeScope", scope); field("currentCapture", record)
+            work.bind(RustPrivateWork.UNIFIED_SCAN, owner) {
+                MainActivity::class.java.getDeclaredMethod("interruptScanOwners", Boolean::class.javaPrimitiveType)
+                    .apply { isAccessible = true }.invoke(activity, false)
+            }
         }
         private fun field(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
         fun call(handler: String, method: String, args: Map<String, Any?>, reply: Reply = Reply()): Reply {
@@ -245,12 +250,14 @@ class MainActivityUnifiedClosureTest {
         val idleVault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
             f.scheduler, sessions, { error("No new owner") }, {})
         val idleAddress = AndroidVaultAddressScan(idleVault, f.scheduler, { false }, { false },
-            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork())
+            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork(), { _ -> null })
         for ((name, value) in listOf("nativeVault\$delegate" to idleVault, "addressScans\$delegate" to idleAddress)) {
             MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(f.activity, lazyOf(value))
         }
         val pause = MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }
+        f.work.retire(PrivateWorkRetirement.INACTIVE)
         pause.invoke(f.activity)
+        if (stop) f.work.retire(PrivateWorkRetirement.BACKGROUND)
         if (stop) MainActivity::class.java.getDeclaredMethod("onStop").apply { isAccessible = true }.invoke(f.activity)
         f.scheduler.drain()
         assertEquals(0, f.sdk!!.approvals)

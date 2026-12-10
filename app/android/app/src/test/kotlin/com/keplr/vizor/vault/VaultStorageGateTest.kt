@@ -14,6 +14,27 @@ private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
 
 
 class VaultStorageGateTest {
+    @Test fun retirementJoinRequiresEachExactNativeReceiptAndActualRootChildDrain() {
+        for (failEnd in listOf(false, true)) {
+            val gate = AndroidVaultStorageGate(); val root = gate.reserveOwner(); val child = root.acquireUse()
+            val work = TestPrivateWork(); val effects = PrivateWorkEffects { work }
+            val parent = effects.bind(RustPrivateWork.CREDENTIAL, root, { it() }, {}, { root.close() })!!
+            val operation = effects.begin(RustPrivateWork.CREDENTIAL) {}!!
+            assertTrue(effects.ownsRoot(root)); assertTrue(effects.hasLiveWork)
+            work.retirements[parent.ticket] = PrivateWorkRetirement.LOCK
+            work.retirements[operation.ticket] = PrivateWorkRetirement.LOCK
+            work.failEnd = failEnd
+            var joined: Boolean? = null
+            effects.applyRetirementsAndJoin { joined = it }
+            assertNull(joined); assertFalse(effects.hasLiveWork)
+            operation.end(confirmed = true)
+            assertNull(joined)
+            child.close()
+            assertEquals(!failEnd, joined)
+            assertFalse(effects.hasWork); assertFalse(effects.ownsRoot(root))
+        }
+    }
+
     @Test fun terminalReceiptWaitsForEveryExactChildAndIsDeliveredOnlyOnce() {
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()

@@ -28,6 +28,7 @@ internal class AndroidCameraPermissionGate(
     )
     private val lock = Any()
     private var pending: Pending? = null
+    val isPending: Boolean get() = synchronized(lock) { pending != null }
 
     fun reserve(reply: (Result<Boolean>) -> Unit): Ticket = synchronized(lock) {
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)

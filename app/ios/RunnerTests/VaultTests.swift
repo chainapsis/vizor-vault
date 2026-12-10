@@ -3069,6 +3069,50 @@ final class VaultTests: XCTestCase {
     let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
   }
 
+  func testBusyExplicitLockJoinsExactResourceRootAndSharesTheRustExecutorReceipt() throws {
+    let admission = IOSRustAdmission(), sessions = FaultVaultSessions(), gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate, sessions: sessions)
+    let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+    let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: coordinator, admission: admission,
+      testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    let root = try gate.reserveOwner(), child = try root.acquireUse()
+    let registration = try XCTUnwrap(effects.bind(VAULT_WORK_CREDENTIAL, root: root,
+      protect: { XCTFail("Exact clean root") }, retire: { _ in root.close() }))
+    work.retirements[registration.ticket] = .lock
+    let mutex = NSLock()
+    var steps = 0
+    sessions.sessionTransitionOverride = { command, now, ticket in
+      if command == 3 { mutex.lock(); steps += 1; mutex.unlock() }
+      return vault_session_transition(command, now, ticket)
+    }
+    let firstDone = expectation(description: "first Lock joins actual native drain")
+    let secondDone = expectation(description: "second Lock shares the same exact receipt")
+    var first: Any?, second: Any?
+    onMain {
+      messenger.call("lockVaultWallet", arguments: ["version": 1]) { first = $0; firstDone.fulfill() }
+    }
+    let rustFinished = expectation(for: NSPredicate { _, _ in
+      vault_session_transition(8, 0, 0).flags & 2 == 0
+    }, evaluatedWith: nil)
+    wait(for: [rustFinished], timeout: 8)
+    onMain {
+      XCTAssertNil(first)
+      XCTAssertEqual(work.pending, [registration.ticket])
+      messenger.call("lockVaultWallet", arguments: ["version": 1]) { second = $0; secondDone.fulfill() }
+      XCTAssertNil(second)
+      child.close()
+    }
+    wait(for: [firstDone, secondDone], timeout: 8)
+    XCTAssertEqual((first as? [String: Any])?["status"] as? String, "locked")
+    XCTAssertEqual((second as? [String: Any])?["status"] as? String, "locked")
+    mutex.lock(); let actualSteps = steps; mutex.unlock()
+    XCTAssertEqual(actualSteps, 1)
+    XCTAssertTrue(work.pending.isEmpty)
+  }
+
   func testAccountObservationCannotReplayOrRetainStorageAfterEngineReplacement() throws {
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
@@ -3855,7 +3899,7 @@ final class VaultTests: XCTestCase {
       cameraOccupied: { registry.hasOwner }, beginNative: begin,
       registerCamera: { registry.beginScan($0, purpose: .receiveAddress) },
       clearCamera: { registry.clearHandle($0)?() }, cancelNative: cancelNative,
-      revoke: revoke, protect: protect, work: work)
+      revoke: revoke, protect: protect, work: work, workEffects: IOSPrivateWorkEffects { _ in work })
   }
 
   private func acceptAddress(_ owner: IOSVaultAddressScan, registry: IOSCameraAdmissionRegistry,
@@ -4875,7 +4919,7 @@ final class VaultTests: XCTestCase {
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
     wait(for: [reading], timeout: 8)
     onMain {
-      coordinator.willResignActive(allowIdleReset: false)
+      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false)
       coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.cancelPassphrase(id: "passphrase") { result in
         XCTAssertEqual(try? result.get(), true)
@@ -4933,7 +4977,7 @@ final class VaultTests: XCTestCase {
     beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
     wait(for: [opened], timeout: 8)
-    onMain { coordinator.willResignActive(allowIdleReset: false) }
+    onMain { coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false) }
     awaitCleanup(coordinator)
     onMain {
       XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
@@ -5337,8 +5381,8 @@ final class VaultTests: XCTestCase {
     wait(for: [reading], timeout: 8)
     onMain {
       inactive = true
-      coordinator.willResignActive(allowIdleReset: false)
-      coordinator.willResignActive(allowIdleReset: false)
+      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: true)
+      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: true)
     }
     resume.signal()
     wait(for: [premature], timeout: 0.2)
@@ -5395,7 +5439,7 @@ final class VaultTests: XCTestCase {
 
     wait(for: [reading], timeout: 8)
     onMain {
-      coordinator.willResignActive(allowIdleReset: false)
+      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false)
       coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.didEnterBackground(allowIdleReset: false)
     }
@@ -5867,7 +5911,7 @@ final class VaultTests: XCTestCase {
         cancelNative: { observed in
           XCTAssertEqual(withUnsafeBytes(of: observed) { Array($0) }, [UInt8](repeating: 0x42, count: 32))
           cancellations += 1; return cancelled
-        }, revoke: { _ in }, protect: {}, work: work)
+        }, revoke: { _ in }, protect: {}, work: work, workEffects: IOSPrivateWorkEffects { _ in work })
       let admission = IOSCameraAdmission(token: 1, viewId: 1, handle: String(repeating: "1", count: 64), generation: 1, purpose: .unified)
       let stopped = IOSUnifiedCaptureStop(handle: admission.handle, admission: admission)
       onMain {
@@ -5945,7 +5989,7 @@ final class VaultTests: XCTestCase {
     wait(for: [processed], timeout: 8)
     onMain {
       active = false
-      coordinator.willResignActive(allowIdleReset: false)
+      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false)
       owner.interrupt()
     }
     resume.signal(); wait(for: [delivered], timeout: 8)
@@ -6768,7 +6812,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pairingExports, 0)
     XCTAssertEqual(sessions.pairingRenders, 0)
     XCTAssertNil(handle)
-    onMain { coordinator.willResignActive() }
+    onMain { coordinator.willResignActive(preserveAdmittedOperation: true) }
     XCTAssertTrue(captured.isCurrent(), "Authentication-owned inactivity preserves the exact admitted parent")
     onMain { coordinator.didBecomeActive() }
     let pin = IOSWalletPIN()
@@ -11564,12 +11608,12 @@ final class VaultTests: XCTestCase {
     let delivered = expectation(description: "account reveal ready")
     onMain { coordinator.exportAccount(id: Self.accountRevealId) { _ in delivered.fulfill() } }
     wait(for: [delivered], timeout: 8)
-    onMain { coordinator.willResignActive() }
+    onMain { coordinator.willResignActive(preserveAdmittedOperation: false) }
     awaitCleanup(coordinator)
     onMain {
       coordinator.didEnterBackground()
       coordinator.didEnterBackground()
-      coordinator.willResignActive()
+      coordinator.willResignActive(preserveAdmittedOperation: false)
       XCTAssertEqual(sessions.resets, 1)
       coordinator.didBecomeActive()
       coordinator.didEnterBackground()
@@ -12785,6 +12829,26 @@ private extension IOSVaultCoordinator {
 
 
 final class PrivateWorkRootDrainTests: XCTestCase {
+  func testRetirementJoinRequiresEveryNativeReceiptAndActualRootChildDrain() throws {
+    for failEnd in [false, true] {
+      let gate = IOSVaultStorageGate(), root = try gate.reserveOwner(), child = try root.acquireUse()
+      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      let parent = try XCTUnwrap(effects.bind(VAULT_WORK_CREDENTIAL, root: root, protect: {}, retire: { _ in root.close() }))
+      let operation = try XCTUnwrap(effects.begin(VAULT_WORK_CREDENTIAL, retire: { _ in }))
+      XCTAssertTrue(effects.ownsRoot(root)); XCTAssertTrue(effects.hasLiveWork)
+      work.retirements[parent.ticket] = .lock; work.retirements[operation.ticket] = .lock
+      work.failEnd = failEnd
+      var joined: Bool?
+      effects.applyRetirementsAndJoin { joined = $0 }
+      XCTAssertNil(joined); XCTAssertFalse(effects.hasLiveWork)
+      _ = operation.end(confirmed: true)
+      XCTAssertNil(joined)
+      child.close()
+      XCTAssertEqual(joined, !failEnd)
+      XCTAssertFalse(effects.hasWork); XCTAssertFalse(effects.ownsRoot(root))
+    }
+  }
+
   func testTerminalReceiptWaitsForEveryChildAndRemainsExactAfterReplacement() throws {
     let gate = IOSVaultStorageGate(), owner = try gate.reserveOwner()
     let first = try owner.acquireUse(), second = try owner.acquireUse()

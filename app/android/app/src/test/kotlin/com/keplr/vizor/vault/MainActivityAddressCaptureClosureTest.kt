@@ -34,19 +34,37 @@ class MainActivityAddressCaptureClosureTest {
     }
 
     @Test fun transientPauseStillDiscardsAStandaloneAddressScan() {
-        val f = Fixture()
-        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
-        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
-        assertTrue(AndroidAutoLock.deviceSafe(f.activity))
-        val idle = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(), f.scheduler,
+        val activity = testMainActivityController().get()
+        val work = TestActivityPrivateWork(activity)
+        val scheduler = RoundScheduler()
+        val id = "12".repeat(32)
+        val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(activity, kind.enumConstants.single { it.toString() == "ADDRESS" }, id, false)
+        val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
+        val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
                 if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session")
-            } as VaultNativeSessions, { f.owner }, {})
-        MainActivity::class.java.getDeclaredField("nativeVault\$delegate").apply { isAccessible = true }.set(f.activity, lazyOf(idle))
-        MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true }.set(f.activity, true)
-        MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(f.activity)
-        f.scheduler.drain()
-        assertEquals(listOf(false), f.revocations)
+            } as VaultNativeSessions, { root }, {})
+        val revocations = mutableListOf<Boolean>()
+        val addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { false },
+            { java.nio.ByteBuffer.allocate(44).putInt(0).put(ByteArray(32) { 3 }).putInt(2).putInt(0).array() },
+            { error("No candidate") }, { true }, {}, { 0 }, { _, cancelled -> revocations.add(cancelled) },
+            {}, { 2 }, TestPrivateWork(), { root.privateWork })
+        for ((name, value) in listOf("nativeVault\$delegate" to vault, "addressScans\$delegate" to addresses)) {
+            MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, lazyOf(value))
+        }
+        org.robolectric.Shadows.shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+        org.robolectric.Shadows.shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true }.set(activity, true)
+        addresses.start(id) { assertTrue(it.isSuccess) }
+        work.retire(PrivateWorkRetirement.INACTIVE)
+        MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(activity)
+        scheduler.drain()
+        assertEquals(listOf(false), revocations)
+        addresses.acknowledgeHidden(id) { assertTrue(it.isSuccess) }
+        scheduler.drain()
+        root.close()
     }
 
     private class Reply : MethodChannel.Result {
@@ -95,7 +113,7 @@ class MainActivityAddressCaptureClosureTest {
                 { owner }, {})
             addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
                 { error("No new scan") }, { addressClassification() }, { false }, { registry.clearHandle(it)?.invoke() },
-                { nativeCancelStatus }, { _, userCancelled -> revocations.add(userCancelled) }, { protections++ }, { 2 }, TestPrivateWork())
+                { nativeCancelStatus }, { _, userCancelled -> revocations.add(userCancelled) }, { protections++ }, { 2 }, TestPrivateWork(), { _ -> null })
             val lease = AndroidQrLifetimeLease(ByteArray(32) { 0x34 }, if (timed) AndroidQrLifetime.Timed(scheduler.now() + 100) else AndroidQrLifetime.Untimed)
             try {
                 addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),

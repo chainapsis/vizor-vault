@@ -25,3 +25,26 @@ internal class TestPrivateWork : PrivateWork {
 
 internal fun testSetupPrivateWork(): PrivateWorkRegistration =
     PrivateWorkEffects { TestPrivateWork() }.begin(RustPrivateWork.SETUP) {}!!
+
+/** Explicit scripted Rust facts for Activity fixtures that never load JNI. */
+internal class TestActivityPrivateWork(private val activity: MainActivity) {
+    private val works = mutableListOf<Pair<Int, TestPrivateWork>>()
+    val effects: PrivateWorkEffects get() = MainActivity::class.java.getDeclaredField("privateWorkEffects")
+        .apply { isAccessible = true }.get(activity) as PrivateWorkEffects
+    init {
+        activity.privateWorkFactory = { kind -> TestPrivateWork().also { works.add(kind to it) } }
+        (activity.sessionSelection.driver as TestSessionDriver).onFence = { retire(PrivateWorkRetirement.LOCK) }
+    }
+    fun retire(reason: PrivateWorkRetirement) {
+        works.forEach { (kind, work) -> work.pending.toList().forEach { ticket ->
+            val phase = work.phases[ticket] ?: if (kind in 3..5) PrivateWorkPhase.RETAINED else PrivateWorkPhase.PRIVATE
+            if (work.retirement(ticket) == PrivateWorkRetirement.LIVE &&
+                (reason != PrivateWorkRetirement.INACTIVE || phase == PrivateWorkPhase.PRIVATE)) {
+                work.retirements[ticket] = reason
+            }
+        } }
+    }
+    fun bind(kind: Int, root: AndroidVaultStorageGate.Owner,
+        retire: (PrivateWorkRetirement) -> Unit): PrivateWorkRegistration =
+        checkNotNull(effects.bind(kind, root, { it() }, { error("Unexpected native cleanup fault") }, retire))
+}

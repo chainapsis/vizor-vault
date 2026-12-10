@@ -12,6 +12,8 @@ internal class AndroidVaultStorageGate {
     private var observationGeneration = 0L
     val hasCleanupFault: Boolean get() = synchronized(lock) { fault }
     val removalPending: Boolean get() = synchronized(lock) { removal != null }
+    val currentOwner: Owner? get() = synchronized(lock) { nativeOwner }
+    val hasObservations: Boolean get() = synchronized(lock) { users != 0 }
     fun block() = synchronized(lock) { fault = true }
     // UI identity only. Unlike an observation ticket, this grants no access and
     // remains comparable when a real cleanup fault must show a public failure.
@@ -213,6 +215,9 @@ internal class RustPrivateWork(private val kind: Int) : PrivateWork {
  */
 internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
     private val owners = linkedSetOf<PrivateWorkRegistration>()
+    val hasWork: Boolean get() = owners.isNotEmpty()
+    val hasLiveWork: Boolean get() = owners.any { it.live }
+    fun ownsRoot(root: AndroidVaultStorageGate.Owner): Boolean = root.privateWork in owners
 
     fun begin(kind: Int, retire: (PrivateWorkRetirement) -> Unit): PrivateWorkRegistration? {
         val work = makeWork(kind)
@@ -237,6 +242,20 @@ internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
         // The callback can end itself or another exact owner.
         owners.toList().forEach { it.applyRetirement() }
     }
+
+    /** Joins exact owner receipts; membership or a Rust pending mask is no drain receipt. */
+    fun applyRetirementsAndJoin(completion: (Boolean) -> Unit) {
+        val snapshot = owners.toList()
+        if (snapshot.isEmpty()) { completion(true); return }
+        var remaining = snapshot.size
+        var confirmed = true
+        snapshot.forEach { owner -> owner.whenEnded { clean ->
+            confirmed = confirmed && clean
+            remaining--
+            if (remaining == 0) completion(confirmed)
+        } }
+        snapshot.forEach { it.applyRetirement() }
+    }
 }
 
 internal class PrivateWorkRegistration(
@@ -250,6 +269,7 @@ internal class PrivateWorkRegistration(
     private var retirementApplied = false
     private var ended = false
     private var cleanupConfirmed = false
+    private val endWaiters = mutableListOf<(Boolean) -> Unit>()
     val faulted: Boolean get() = work.faulted
     val live: Boolean get() = !ended && work.retirement(ticket) == PrivateWorkRetirement.LIVE
 
@@ -282,6 +302,9 @@ internal class PrivateWorkRegistration(
     }
 
     fun fault() = work.fault()
+    fun whenEnded(completion: (Boolean) -> Unit) {
+        if (ended) completion(cleanupConfirmed) else endWaiters.add(completion)
+    }
 
     /** Invoke only after this owner's payload, authorization and resources settled. */
     fun end(confirmed: Boolean): Boolean {
@@ -292,6 +315,8 @@ internal class PrivateWorkRegistration(
         detach(this)
         work.end(ticket)
         cleanupConfirmed = confirmed && !work.faulted
+        val waiters = endWaiters.toList(); endWaiters.clear()
+        waiters.forEach { runCatching { it(cleanupConfirmed) } }
         return cleanupConfirmed
     }
 }

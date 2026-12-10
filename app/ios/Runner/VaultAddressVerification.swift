@@ -214,7 +214,8 @@ final class IOSVaultAddressScan {
     let lifetime: IOSQrLifetime
     let storageOwner: IOSVaultStorageGate.Owner
     let network: IOSVaultNetwork
-    let ticket: UInt64?
+    var ticket: UInt64?
+    var standaloneWork: IOSPrivateWorkRegistration?
     var parentWork: IOSPrivateWorkRegistration?
     private var protected = false
     func protect(_ action: () -> Void) {
@@ -252,6 +253,7 @@ final class IOSVaultAddressScan {
   private let revoke: (String) -> Void
   private let protect: () -> Void
   private let work: IOSPrivateWork
+  private let workEffects: IOSPrivateWorkEffects
   private var operation: Operation?
   var hasOwner: Bool { operation != nil }
   var hasCleanupFault: Bool { work.faulted || coordinator.hasCleanupFault }
@@ -261,11 +263,13 @@ final class IOSVaultAddressScan {
        foreground: @escaping () -> Bool, cameraOccupied: @escaping () -> Bool,
        beginNative: @escaping () -> VaultQrLifetimeLeaseResult, registerCamera: @escaping (String) -> Bool,
        clearCamera: @escaping (String) -> Void, cancelNative: @escaping (VaultNativeToken) -> UInt32,
-       revoke: @escaping (String) -> Void, protect: @escaping () -> Void, work: IOSPrivateWork) {
+       revoke: @escaping (String) -> Void, protect: @escaping () -> Void, work: IOSPrivateWork,
+       workEffects: IOSPrivateWorkEffects) {
     self.coordinator = coordinator; self.now = now; self.foreground = foreground; self.cameraOccupied = cameraOccupied
     self.beginNative = beginNative; self.registerCamera = registerCamera; self.clearCamera = clearCamera
     self.cancelNative = cancelNative; self.revoke = revoke; self.protect = protect
     self.work = work
+    self.workEffects = workEffects
   }
 
   func start(id: String, completion: @escaping (Result<Adoption, IOSVaultFailure>) -> Void) {
@@ -286,12 +290,17 @@ final class IOSVaultAddressScan {
       let failure: IOSVaultFailure = hasCleanupFault ? .storage : (begin.status == 4 ? .busy : .unavailable)
       root.close(); completion(.failure(failure)); return
     }
-    let current = Operation(id: id, lifetime: qrLifetime, storageOwner: root, network: .selected, ticket: work.begin())
-    if let ticket = current.ticket {
+    let current = Operation(id: id, lifetime: qrLifetime, storageOwner: root, network: .selected, ticket: nil)
+    let registration = workEffects.begin(VAULT_WORK_ADDRESS_SCAN, using: work, retire: { [weak self, weak current] reason in
+      guard let self, let current else { return }
+      self.retire(current, reason: reason == .unknown ? .storage : .cancelled)
+    })
+    current.standaloneWork = registration; current.ticket = registration?.ticket
+    root.privateWork = registration
+    if let registration {
       root.whenDrained { [work, protect, coordinator] clean in
         let finish = {
-          if !clean { work.fault() }
-          work.end(ticket)
+          _ = registration.end(confirmed: clean)
           if work.faulted { coordinator.storageGate.block(); current.protect(protect) }
           let terminal = current.terminal; current.terminal = nil
           terminal?()

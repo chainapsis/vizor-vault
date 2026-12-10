@@ -65,6 +65,7 @@ class MainActivityQuizHandoffTest {
         private val storage: AndroidVaultStorageGate.Owner
 
         init {
+            TestActivityPrivateWork(activity)
             activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath)
             activity.setContentView(root)
             controller.visible()
