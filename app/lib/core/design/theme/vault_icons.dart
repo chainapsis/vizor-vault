@@ -27,6 +27,8 @@ abstract final class VaultIcons {
   ); // chevron_right
   static const check = IconData(0xe668, fontFamily: _symbols); // check
   static const close = IconData(0xe5cd, fontFamily: _symbols); // close
+  /// Bare information mark, without a surrounding circle.
+  static const infoI = IconData(0xf59b, fontFamily: _symbols); // info_i
   static const more = IconData(0xe5d3, fontFamily: _symbols); // more_horiz
   /// Exclamation mark.
   static const alert = IconData(0xe645, fontFamily: _symbols); // priority_high

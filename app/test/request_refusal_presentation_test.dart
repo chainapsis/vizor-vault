@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
@@ -13,35 +14,51 @@ import 'package:vizor_vault/features/signing/screens/request_refusal_presentatio
 import 'support/vault_semantic_finders.dart';
 
 void main() {
-  testWidgets('refusal has one terminal exit beside its correction', (
-    tester,
-  ) async {
-    var exits = 0;
-    var updates = 0;
-    final presentation = requestRefusalPresentation(
-      const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
-      ios: true,
-    )!;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: RequestRefusalPage(
-          presentation: presentation,
-          detail: presentation.detail,
-          close: () => exits++,
-          exitIdentifier: 'test.home',
-          onUpdate: () => updates++,
+  testWidgets(
+    'update refusal restores the lock mark and update-first actions',
+    (tester) async {
+      var exits = 0;
+      var updates = 0;
+      final presentation = requestRefusalPresentation(
+        const ControllerMessage(
+          ControllerMessageCode.unsupportedRequestVersion,
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(ScreenCopy.howToUpdate));
-    expect(updates, 1);
-    expect(exits, 0);
-    expect(find.byType(CloseButtonRound), findsNothing);
-    await tester.tap(vaultControl('test.home'));
-    expect(exits, 1);
-  });
+        ios: true,
+      )!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RequestRefusalPage(
+            presentation: presentation,
+            detail: presentation.detail,
+            close: () => exits++,
+            exitIdentifier: 'test.home',
+            onUpdate: () => updates++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ScreenCopy.howToUpdate));
+      expect(updates, 1);
+      expect(exits, 0);
+      expect(find.byType(CloseButtonRound), findsOneWidget);
+      expect(find.byType(VaultLogoMetal), findsOneWidget);
+      expect(
+        tester
+            .widget<VaultButton>(
+              find.widgetWithText(VaultButton, ScreenCopy.howToUpdate),
+            )
+            .kind,
+        VaultButtonKind.primary,
+      );
+      expect(
+        tester.getTopLeft(find.text(ScreenCopy.howToUpdate)).dy,
+        lessThan(tester.getTopLeft(find.text(ScreenCopy.backToHome)).dy),
+      );
+      await tester.tap(vaultControl('test.home'));
+      expect(exits, 1);
+    },
+  );
   for (final inline in [false, true]) {
     for (final ios in [false, true]) {
       testWidgets('account mismatch stays neutral inline=$inline ios=$ios', (
@@ -123,9 +140,11 @@ void main() {
             widget is VaultButton && widget.kind == VaultButtonKind.primary,
       );
       expect(filled, findsOneWidget);
-      final quiet = find.byType(ResultAction);
-      expect(quiet, findsOneWidget);
-      await tester.tap(quiet);
+      final correction = code == ControllerMessageCode.unsupportedRequestVersion
+          ? find.text(ScreenCopy.howToUpdate)
+          : find.byType(ResultAction);
+      expect(correction, findsOneWidget);
+      await tester.tap(correction);
       await tester.pumpAndSettle();
       expect(corrections, 1);
       expect(exits, 0);
@@ -170,10 +189,27 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(ResultScaffold), findsOneWidget);
-        expect(find.byType(CloseButtonRound), findsNothing);
-        expect(find.text(ScreenCopy.close), findsOneWidget);
-        expect(find.text(ScreenCopy.backToHome), findsNothing);
+        final update = code == ControllerMessageCode.unsupportedRequestVersion;
+        expect(
+          find.byType(ResultScaffold),
+          update && inline ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.byType(CloseButtonRound),
+          update ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text(ScreenCopy.close),
+          update ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.text(ScreenCopy.backToHome),
+          update ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byType(VaultLogoMetal),
+          update ? findsOneWidget : findsNothing,
+        );
         expect(find.text(presentation.title), findsOneWidget);
         if (code == ControllerMessageCode.signingNetworkUnverified) {
           expect(

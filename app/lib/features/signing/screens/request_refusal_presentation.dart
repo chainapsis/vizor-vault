@@ -5,6 +5,14 @@ import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/vault_result.dart';
+import '../../../core/design/widgets/vault_logo.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/task_components.dart'
+    show VaultInlineDetails;
 import '../../settings/screens/offline_update_screen.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -124,6 +132,7 @@ class RequestRefusalPage extends StatelessWidget {
     required this.detail,
     required this.close,
     required this.exitIdentifier,
+    this.closeIdentifier = VaultSemanticIds.actionClose,
     this.onPrimary,
     this.onUpdate,
     this.shellHandlesBack = false,
@@ -133,6 +142,7 @@ class RequestRefusalPage extends StatelessWidget {
   final String? detail;
   final VoidCallback close;
   final String exitIdentifier;
+  final String closeIdentifier;
   final VoidCallback? onPrimary;
   final VoidCallback? onUpdate;
   final bool shellHandlesBack;
@@ -140,6 +150,7 @@ class RequestRefusalPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final action = presentation.action;
+    if (action == RefusalAction.update) return _updateBuild(context);
     final correction = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)
         : onPrimary;
@@ -174,6 +185,61 @@ class RequestRefusalPage extends StatelessWidget {
     );
   }
 
+  Widget _updateBuild(BuildContext context) {
+    final update = onUpdate ?? () => _showUpdateGuide(context);
+    if (context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
+        null) {
+      return StepScaffold(
+        close: true,
+        closeIdentifier: closeIdentifier,
+        onClose: close,
+        handlesSystemBack: !shellHandlesBack,
+        centered: true,
+        hero: const Padding(
+          padding: EdgeInsets.only(top: 56),
+          child: VaultLogoMetal(size: 152),
+        ),
+        title: presentation.title,
+        subtitle: detail,
+        content: const [_UnsignedRequestNote()],
+        actions: [
+          VaultButton(
+            label: ScreenCopy.howToUpdate,
+            identifier: VaultSemanticIds.settingsOfflineUpdate,
+            onPressed: update,
+          ),
+          VaultButton.plain(
+            label: ScreenCopy.backToHome,
+            identifier: exitIdentifier,
+            onPressed: close,
+          ),
+        ],
+      );
+    }
+    return ResultScaffold(
+      close: true,
+      closeIdentifier: closeIdentifier,
+      onClose: close,
+      handlesSystemBack: !shellHandlesBack,
+      hero: const VaultLogoMetal(size: 176),
+      title: presentation.title,
+      detail: detail ?? '',
+      assurance: ScreenCopy.nothingWasSigned,
+      actions: [
+        VaultButton(
+          label: ScreenCopy.howToUpdate,
+          identifier: VaultSemanticIds.settingsOfflineUpdate,
+          onPressed: update,
+        ),
+        VaultButton.plain(
+          label: ScreenCopy.backToHome,
+          identifier: exitIdentifier,
+          onPressed: close,
+        ),
+      ],
+    );
+  }
+
   void _showUpdateGuide(BuildContext context) {
     Navigator.of(context).push<void>(
       PageRouteBuilder<void>(
@@ -186,4 +252,38 @@ class RequestRefusalPage extends StatelessWidget {
       ),
     );
   }
+}
+
+class _UnsignedRequestNote extends StatelessWidget {
+  const _UnsignedRequestNote();
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: DecoratedBox(
+      decoration: ShapeDecoration(
+        color: context.colors.surfaceSunken,
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 9, 18, 9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(VaultIcons.shield, size: 20, color: context.colors.ink),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                ScreenCopy.nothingWasSigned,
+                textAlign: TextAlign.center,
+                style: context.type.callout.copyWith(
+                  color: context.colors.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

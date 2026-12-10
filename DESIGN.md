@@ -331,18 +331,22 @@ radius and a 3-point stroke.
   existing neutral ownership marks keep their own glyph. Full-screen results
   share ResultScaffold and announce their outcome heading. VaultResult fixes
   five presentations: retry uses a caution exclamation mark and a filled retry;
-  close-only uses a neutral X and a filled Close; recovery-blocked uses a
+  close-only uses a neutral bare i (Material Symbols Rounded info_i, U+F59B) and a filled Close; recovery-blocked uses a
   danger X and the existing admitted recovery action; pre-sign refusal uses a
-  neutral X, filled Close and the unsigned assurance; non-blocking notice uses
-  a small caution exclamation mark inside a sheet with its header X. Full-page
+  neutral bare i, filled Close and the unsigned assurance; non-blocking notice uses
+  a small neutral bare i inside a sheet with its header X. Full-page
   variants have no duplicate header X. Secondary actions use quiet text below
   the main action. Typed refusal corrections retain their existing callback
   and availability below Close. System Back keeps the same exit owner.
   Variants never create admission, retries, exits or recovery authority.
+  The unsupported-request-version page retains the Vault lock mark, primary
+  How to update, secondary Back to home and its existing header exit. Home
+  connection warnings retain their large Wi-Fi illustration, hidden title
+  header and existing spacing instead of the notice presentation.
   Preserve success badges, no-action locked/removal results, rich address
   verdicts, setup step returns and inline/camera surfaces. Notice sheets retain
   their existing facts and corrective actions. Use the short Notice header;
-  place a longer factual heading in the scroll body below its caution mark.
+  place a longer factual heading in the scroll body below its neutral information mark.
   If full-scaled actions consume
   the available height, scroll the body and actions together below the header.
   Elsewhere, show Back only for a real previous step. Quiet result actions use

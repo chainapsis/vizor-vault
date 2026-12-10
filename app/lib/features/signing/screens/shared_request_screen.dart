@@ -485,6 +485,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               refusalPresentation.detail ?? _requestStatusMessage(controller),
           close: widget.onExit,
           exitIdentifier: VaultSemanticIds.actionCloseRequest,
+          closeIdentifier: VaultSemanticIds.requestCancel,
           shellHandlesBack: true,
           onPrimary: action,
         ),

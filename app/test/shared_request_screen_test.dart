@@ -1017,8 +1017,14 @@ void main() {
             code == 'binding_mismatch' ||
             code == 'unsupported_version';
         expect(find.byType(ResultScaffold), findsOneWidget);
-        expect(find.byType(ResultBadge), findsOneWidget);
-        expect(find.byType(VaultLogoMetal), findsNothing);
+        expect(
+          find.byType(ResultBadge),
+          code == 'unsupported_version' ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.byType(VaultLogoMetal),
+          code == 'unsupported_version' ? findsOneWidget : findsNothing,
+        );
         expect(
           find.text(ScreenCopy.nothingWasSigned),
           ported ? findsOneWidget : findsNothing,
@@ -1030,7 +1036,14 @@ void main() {
           retry ? findsOneWidget : findsNothing,
         );
         expect(find.text(ScreenCopy.tryAgain), findsNothing);
-        expect(find.text(ScreenCopy.close), findsOneWidget);
+        expect(
+          find.text(
+            code == 'unsupported_version'
+                ? ScreenCopy.backToHome
+                : ScreenCopy.close,
+          ),
+          findsOneWidget,
+        );
         expect(find.text(ScreenCopy.scanNewRequest), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.settingsOfflineUpdate),
@@ -1159,8 +1172,16 @@ void main() {
             ControllerMessageCode.signingNetworkUnverified,
           );
         }
-        expect(find.byType(VaultLogoMetal), findsNothing);
-        expect(tester.widget<ResultBadge>(find.byType(ResultBadge)).tone, tone);
+        if (code == 'unsupported_version') {
+          expect(find.byType(VaultLogoMetal), findsOneWidget);
+          expect(find.byType(ResultBadge), findsNothing);
+        } else {
+          expect(find.byType(VaultLogoMetal), findsNothing);
+          expect(
+            tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
+            tone,
+          );
+        }
         expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
         expect(find.byType(SlideToApprove), findsNothing);
         expect(controller.review, isNull);
@@ -1179,7 +1200,9 @@ void main() {
           primaryControls: [
             if (settings) ScreenCopy.refusalOpenSettings,
             if (scenario == 'unsupported-version') ScreenCopy.howToUpdate,
-            ScreenCopy.close,
+            code == 'unsupported_version'
+                ? ScreenCopy.backToHome
+                : ScreenCopy.close,
           ],
           evidence: {
             'failureCode': code,

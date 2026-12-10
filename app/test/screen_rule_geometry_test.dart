@@ -419,26 +419,35 @@ void main() {
     },
   );
 
-  testWidgets('update refusal uses the shared neutral mark and one exit', (
-    tester,
-  ) async {
-    final presentation = requestRefusalPresentation(
-      const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
-      ios: false,
-    )!;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: RequestRefusalPage(
-          presentation: presentation,
-          detail: presentation.detail,
-          close: () {},
-          exitIdentifier: 'home',
+  testWidgets(
+    'update refusal retains the base lock mark and update-first actions',
+    (tester) async {
+      final presentation = requestRefusalPresentation(
+        const ControllerMessage(
+          ControllerMessageCode.unsupportedRequestVersion,
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(tester.widget<ResultBadge>(find.byType(ResultBadge)).size, 72);
-    expect(find.byType(ResultScaffold), findsOneWidget);
-  });
+        ios: false,
+      )!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RequestRefusalPage(
+            presentation: presentation,
+            detail: presentation.detail,
+            close: () {},
+            exitIdentifier: 'home',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<VaultLogoMetal>(find.byType(VaultLogoMetal)).size,
+        176,
+      );
+      expect(find.byType(ResultBadge), findsNothing);
+      expect(find.text(ScreenCopy.howToUpdate), findsOneWidget);
+      expect(find.text(ScreenCopy.backToHome), findsOneWidget);
+      expect(find.byType(ResultScaffold), findsOneWidget);
+    },
+  );
 }
