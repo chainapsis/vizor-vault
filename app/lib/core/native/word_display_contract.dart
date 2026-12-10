@@ -20,10 +20,16 @@ enum WordDisplayEnd {
   closed,
   cancelled,
   continued,
+  suspended,
   interrupted,
   capture,
   exposure,
   expired,
+}
+
+/// A settled setup display, whose exact parent is still retained by native.
+final class SetupDisplaySuspended implements Exception {
+  const SetupDisplaySuspended();
 }
 
 /// Correlation with the existing purpose, never a read grant or display ticket.
@@ -111,7 +117,11 @@ sealed class WordDisplayReply {
             .where((c) => c.name == value['reason'])
             .firstOrNull;
         if (reason != null &&
-            (request.setup || reason != WordDisplayEnd.continued) &&
+            (request.setup ||
+                !{
+                  WordDisplayEnd.continued,
+                  WordDisplayEnd.suspended,
+                }.contains(reason)) &&
             const {'settled', 'uncertain'}.contains(value['cleanup'])) {
           return WordDisplayTerminal(
             reason,

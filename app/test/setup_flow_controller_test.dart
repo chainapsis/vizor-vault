@@ -7,6 +7,9 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/state/setup_flow_controller.dart';
 
 final class ControlledSetupClient implements RecoveryClient {
+  @override
+  Future<SetupFlowSnapshot> resumeDisplay(SetupFlowSnapshot suspended) =>
+      throw StateError('This fixture must script a fresh display');
   int generation = 0;
   int continues = 0;
   int cancellations = 0;

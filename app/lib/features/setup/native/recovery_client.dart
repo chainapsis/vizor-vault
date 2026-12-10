@@ -256,6 +256,7 @@ abstract interface class RecoveryClient {
     SetupFlowSnapshot frame,
     SetupBackupAction action,
   );
+  Future<SetupFlowSnapshot> resumeDisplay(SetupFlowSnapshot suspended);
   Future<SetupFlowSnapshot> awaitCompletion(SetupFlowSnapshot saving);
   Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner);
   Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner);
@@ -453,6 +454,39 @@ class PlatformRecoveryClient implements RecoveryClient {
       throw const NativeFailure('invalid_recovery_result');
     }
     return result;
+  }
+
+  @override
+  Future<SetupFlowSnapshot> resumeDisplay(SetupFlowSnapshot suspended) async {
+    if (!const {
+      SetupFlowPhase.wordsReady,
+      SetupFlowPhase.quizReady,
+    }.contains(suspended.phase)) {
+      throw const NativeFailure('invalid_argument');
+    }
+    final next = SetupFlowSnapshot.parse(
+      await _credentialAdvance(suspended, {'action': 'resumeDisplay'}),
+      suspended.id,
+      generation: suspended.generation,
+    );
+    final phaseAllowed =
+        next.phase.terminal ||
+        next.phase == suspended.phase ||
+        (suspended.phase == SetupFlowPhase.quizReady &&
+            const {
+              SetupFlowPhase.backupConfirmed,
+              SetupFlowPhase.backupExhausted,
+            }.contains(next.phase));
+    if (!phaseAllowed ||
+        next.revision == null ||
+        next.revision! <= suspended.revision! ||
+        (next.phase == SetupFlowPhase.quizReady &&
+            (next.round! < suspended.round! ||
+                next.round! > suspended.round! + 1 ||
+                next.triesLeft! > suspended.triesLeft!))) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return next;
   }
 
   @override

@@ -17,6 +17,7 @@ final class QuizDisplayController extends ChangeNotifier
     required this.cancelNative,
     required this.onFailure,
     required this.onComplete,
+    this.onSuspended,
     this.onPublished,
   }) : _frame = initial;
   final QuizDisplayClient client;
@@ -24,6 +25,7 @@ final class QuizDisplayController extends ChangeNotifier
   final Future<void> Function() cancelNative;
   final Future<void> Function(NativeFailure) onFailure;
   final void Function(SetupFlowSnapshot) onComplete;
+  final Future<void> Function(SetupFlowSnapshot)? onSuspended;
   final VoidCallback? onPublished;
   bool _hasPublished = false;
   bool get hasPublished => _hasPublished;
@@ -36,8 +38,10 @@ final class QuizDisplayController extends ChangeNotifier
   QuizAnswered? _answer;
   QuizAnswered? get answer => _answer;
   bool _busy = false, _closed = false, _disposed = false, _started = false;
+  bool _suspended = false;
+  Completer<void>? _exchange;
   bool get canChoose =>
-      !_closed && !_busy && _answer == null && _choices != null;
+      !_closed && !_suspended && !_busy && _answer == null && _choices != null;
   StreamSubscription<PrivacyCover>? _privacy;
   Timer? _feedback;
   Future<void>? _cancellation;
@@ -50,15 +54,30 @@ final class QuizDisplayController extends ChangeNotifier
     _privacy = client.privacyCovers.listen((next) {
       if (privacy != null && !next.supersedes(privacy!)) return;
       privacy = next;
-      unawaited(close());
+      if (const {
+        PrivacyState.lockUnconfirmed,
+        PrivacyState.unavailable,
+      }.contains(next.state)) {
+        unawaited(close());
+      } else {
+        _suspend();
+      }
     });
     if (!isCurrent() ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
         const {
           PrivacyState.lockUnconfirmed,
           PrivacyState.unavailable,
         }.contains(privacy?.state)) {
       await close();
+      return;
+    }
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      if (WidgetsBinding.instance.lifecycleState ==
+          AppLifecycleState.inactive) {
+        _suspend();
+      } else {
+        await close();
+      }
       return;
     }
     await _advance();
@@ -69,6 +88,7 @@ final class QuizDisplayController extends ChangeNotifier
     _busy = true;
     _selected = slot;
     _notify();
+    final exchange = _exchange = Completer<void>();
     try {
       final reply = await client.chooseQuiz(QuizDisplayRequest(_frame), slot);
       if (_closed || !isCurrent()) return;
@@ -81,6 +101,7 @@ final class QuizDisplayController extends ChangeNotifier
       }
       _answer = reply;
       _notify();
+      if (_suspended) return;
       // Cosmetic timing only; native has already verified and spent the attempt.
       _feedback = Timer(
         Duration(
@@ -92,18 +113,26 @@ final class QuizDisplayController extends ChangeNotifier
         },
       );
     } catch (error) {
-      await _fail(error);
+      if (error is NativeFailure && error.code == 'vault_phrase_interrupted') {
+        _suspend();
+      } else {
+        await _fail(error);
+      }
+    } finally {
+      if (identical(_exchange, exchange)) _exchange = null;
+      exchange.complete();
     }
   }
 
   Future<void> _advance() async {
-    if (_closed || !isCurrent()) return;
+    if (_closed || _suspended || !isCurrent()) return;
     final previous = _frame;
     final answer = _answer;
     _retireChoices();
     _busy = true;
     _notify();
     bool abandoned = false;
+    final exchange = _exchange = Completer<void>();
     try {
       final pending = client.advanceQuiz(QuizDisplayRequest(previous)).then((
         reply,
@@ -137,6 +166,10 @@ final class QuizDisplayController extends ChangeNotifier
           throw const NativeFailure('recovery_unavailable');
         }
         _frame = frame;
+        if (_suspended) {
+          reply.choices.dispose();
+          return;
+        }
         _choices = reply.choices;
         _hasPublished = true;
         _busy = false;
@@ -163,7 +196,14 @@ final class QuizDisplayController extends ChangeNotifier
       }
     } catch (error) {
       abandoned = true;
-      await _fail(error);
+      if (error is NativeFailure && error.code == 'vault_phrase_interrupted') {
+        _suspend();
+      } else {
+        await _fail(error);
+      }
+    } finally {
+      if (identical(_exchange, exchange)) _exchange = null;
+      exchange.complete();
     }
   }
 
@@ -180,6 +220,29 @@ final class QuizDisplayController extends ChangeNotifier
     _feedback = null;
     _retireChoices();
     _notify();
+  }
+
+  void _suspend() {
+    if (_closed || _suspended) return;
+    _suspended = true;
+    _feedback?.cancel();
+    _feedback = null;
+    _choices?.dispose();
+    _choices = null;
+    _selected = null;
+    _notify();
+    unawaited(_drainSuspension());
+  }
+
+  Future<void> _drainSuspension() async {
+    while (_exchange != null) {
+      final pending = _exchange!;
+      await pending.future;
+    }
+    if (_closed || !isCurrent()) return;
+    final current = _frame;
+    retire();
+    await onSuspended?.call(current);
   }
 
   Future<void> _fail(Object error) async {
@@ -199,7 +262,11 @@ final class QuizDisplayController extends ChangeNotifier
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) unawaited(close());
+    if (state == AppLifecycleState.inactive) {
+      _suspend();
+    } else if (state != AppLifecycleState.resumed) {
+      unawaited(close());
+    }
   }
 
   void _notify() {
