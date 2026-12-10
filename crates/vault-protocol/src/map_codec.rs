@@ -46,7 +46,7 @@ fn number(f: &Fields<'_>, k: u8) -> Result<u64, Error> {
 pub(crate) fn small(f: &Fields<'_>, k: u8) -> Result<u8, Error> {
     u8::try_from(number(f, k)?).map_err(|_| Error::CborShape)
 }
-pub(crate) fn index(f: &Fields<'_>, k: u8) -> Result<u32, Error> {
+fn index(f: &Fields<'_>, k: u8) -> Result<u32, Error> {
     u32::try_from(number(f, k)?).map_err(|_| Error::CborShape)
 }
 pub(crate) fn bytes<'a>(f: &Fields<'a>, k: u8) -> Result<&'a [u8], Error> {
@@ -173,11 +173,9 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         UrMessageType::Account => Schema::Account,
         UrMessageType::RoundRequest => Schema::RoundRequest,
         UrMessageType::RoundResponse => Schema::RoundResponse,
-        UrMessageType::PqRequest
-        | UrMessageType::PqResponse
-        | UrMessageType::PqKeysRequest
-        | UrMessageType::PqKeysResponse
-        | UrMessageType::Unknown => return Err(Error::UnsupportedRequest),
+        UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
+            return Err(Error::UnsupportedRequest);
+        }
     };
     let f = fields(body, schema)?;
     match kind {
@@ -316,11 +314,9 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             crate::signing_round::validate_response_shape(&value)?;
             Ok(Message::SigningRoundResponse(Box::new(value)))
         }
-        UrMessageType::PqRequest
-        | UrMessageType::PqResponse
-        | UrMessageType::PqKeysRequest
-        | UrMessageType::PqKeysResponse
-        | UrMessageType::Unknown => Err(Error::UnsupportedRequest),
+        UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
+            Err(Error::UnsupportedRequest)
+        }
     }
 }
 
