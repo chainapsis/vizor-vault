@@ -95,8 +95,8 @@ final class IOSCredentialOperationOwner {
       self.newChallenge(operation)
     }, interrupted: { [weak self, weak operation] failure in
       guard let self, let operation, self.active === operation else { return }
-      // Preserve deliberate parent cancellation. A lifecycle interruption still
-      // notifies the exact peer before synchronous cleanup can settle the child.
+      // Notify the exact peer before synchronous settlement, without converting
+      // deliberate parent cancellation into a selection-replacement cause.
       if !operation.revoked {
         let reason: String? = switch failure {
         case .cancelled: nil
@@ -105,7 +105,7 @@ final class IOSCredentialOperationOwner {
         case .expired: "expired"
         default: "selectionReplaced"
         }
-        self.revoke(reason: reason)
+        self.revoke(notificationReason: reason ?? "selectionReplaced", cancellationReason: reason)
       }
       operation.eraseToken()
     }, settled: { [weak operation, weak prompt] in
@@ -236,20 +236,25 @@ final class IOSCredentialOperationOwner {
   }
 
   func revoke(reason: String?, allowRewind: Bool = false) {
+    revoke(notificationReason: reason, cancellationReason: reason, allowRewind: allowRewind)
+  }
+
+  private func revoke(notificationReason: String?, cancellationReason: String?,
+                      allowRewind: Bool = false) {
     guard let operation = active else { return }
     let alreadyRevoked = operation.revoked
     operation.revoked = true; operation.eraseToken()
     // A parent can interrupt the prompt before this exact work effect arrives.
     // The peer still needs its event to join the pending terminal cleanup.
-    if let reason, !operation.revocationNotified {
+    if let reason = notificationReason, !operation.revocationNotified {
       operation.revocationNotified = true
       sendRevoked(operation.id, reason)
     }
     guard !alreadyRevoked else { return }
-    let handled = operation.cancel(allowRewind && operation.current() && safe(), reason)
+    let handled = operation.cancel(allowRewind && operation.current() && safe(), cancellationReason)
     if !handled {
-      operation.prompt?.interrupt(reason == "capture" ? .screenCaptureActive :
-        reason == "screenshot" ? .screenshotTaken : .cancelled)
+      operation.prompt?.interrupt(cancellationReason == "capture" ? .screenCaptureActive :
+        cancellationReason == "screenshot" ? .screenshotTaken : .cancelled)
     }
   }
 

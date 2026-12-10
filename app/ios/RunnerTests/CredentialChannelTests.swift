@@ -337,14 +337,14 @@ final class CredentialChannelTests: XCTestCase {
     let unused = try h.packet()
     h.prompt.interrupt(.cancelled)
     XCTAssertTrue(h.owner.isRevoked)
-    XCTAssertTrue(h.revocations.isEmpty)
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
     guard h.cancellationReasons.count == 1 else {
       XCTFail("The exact parent must receive one cancellation"); return
     }
     XCTAssertNil(h.cancellationReasons[0], "Deliberate cancellation is not selection replacement")
     h.owner.revoke(reason: "background")
     h.owner.revoke(reason: "lock")
-    XCTAssertEqual(h.revocations, ["background"])
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
     XCTAssertEqual(h.cancellations, 1)
     try h.call("verify", unused)
     XCTAssertEqual(h.comparisons, 0)
