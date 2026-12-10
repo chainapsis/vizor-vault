@@ -52,6 +52,9 @@ PreferredSizeWidget vaultAppBar(
         )
       : title;
   var contentHeight = titleHeight;
+  if (headerTitle is PreferredSizeWidget) {
+    contentHeight = headerTitle.preferredSize.height;
+  }
   if (headerTitle is Text && headerTitle.data != null && titleWidth > 0) {
     final measuredStyle = MediaQuery.boldTextOf(context)
         ? headerTitle.style?.merge(const TextStyle(fontWeight: FontWeight.bold))

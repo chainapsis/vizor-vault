@@ -50,6 +50,7 @@ import '../review/special_request_review.dart';
 import '../review/spend_review_details.dart';
 import '../review/signing_intent_review.dart';
 import '../review/owned_move_presentation.dart';
+import '../review/review_layout.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
@@ -869,6 +870,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     : const EdgeInsets.only(left: 10),
                 title: currentPresentation && (showingResponse || familyReview)
                     ? const SizedBox.shrink()
+                    : showingReview && isOneTimePayment
+                    ? reviewTitleWithExperimental(
+                        context,
+                        pageTitle,
+                        availableWidth:
+                            MediaQuery.sizeOf(context).width -
+                            2 * (currentPresentation ? 68 : 58),
+                      )
                     : Text(
                         showingResponse ? ScreenCopy.scanResponse : pageTitle,
                       ),
@@ -1137,11 +1146,22 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               familyReview) ...[
                                             Semantics(
                                               header: true,
-                                              child: Text(
-                                                pageTitle,
-                                                textAlign: TextAlign.center,
-                                                style: context.type.title,
-                                              ),
+                                              child: isOneTimePayment
+                                                  ? reviewTitleWithExperimental(
+                                                      context,
+                                                      pageTitle,
+                                                      availableWidth:
+                                                          bounds.maxWidth -
+                                                          inset * 2,
+                                                      titleStyle:
+                                                          context.type.title,
+                                                    )
+                                                  : Text(
+                                                      pageTitle,
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      style: context.type.title,
+                                                    ),
                                             ),
                                             const SizedBox(height: 12),
                                           ],
@@ -1273,6 +1293,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 'shared-bound-review',
                                               ),
                                               child: SigningIntentReview(
+                                                oneTimeInTitle:
+                                                    isOneTimePayment,
                                                 connectionWarning:
                                                     widget.connectionWarning,
                                                 key: ValueKey(contentIdentity),

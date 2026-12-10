@@ -8,6 +8,7 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import 'review_presentation.dart';
 import 'review_route.dart';
+import 'review_layout.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/review/review_memo.dart';
@@ -89,21 +90,22 @@ class SpecialRequestReview extends StatelessWidget {
     final vote = round.voting;
     final unit = round.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
     if (vote != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            key: const ValueKey('review-action-amount'),
-            label:
-                '${ScreenCopy.votingPower} ${formatReviewZecAmount(vote.delegatedAmountZat)} $unit',
-            excludeSemantics: true,
-            child: AmountHero(
-              amount: formatReviewZecAmount(vote.delegatedAmountZat),
-              unit: unit,
-            ),
+      return SigningReviewLayout(
+        value: Semantics(
+          key: const ValueKey('review-action-amount'),
+          label:
+              '${ScreenCopy.votingPower} ${formatReviewZecAmount(vote.delegatedAmountZat)} $unit',
+          excludeSemantics: true,
+          child: AmountHero(
+            amount: formatReviewZecAmount(vote.delegatedAmountZat),
+            unit: unit,
           ),
+        ),
+        warnings: [
           ?connectionWarning,
           if (connectionWarning == null) const SizedBox(height: 24),
+        ],
+        keyRows: [
           Section(
             children: [
               DetailRow(
@@ -128,7 +130,6 @@ class SpecialRequestReview extends StatelessWidget {
                 value: walletName,
                 valueLeading: accountAvatar,
               ),
-              const KindRow('Voting'),
               if (round.network == SpendNetwork.testnet)
                 const DetailRow(
                   label: 'Network',
@@ -144,13 +145,14 @@ class SpecialRequestReview extends StatelessWidget {
               ),
             ],
           ),
-          sectionGap,
-          DetailsLink(
+        ],
+        details: ReviewDetailsEntry(
+          child: DetailsLink(
             label: ScreenCopy.delegationDetails,
             identifier: VaultSemanticIds.reviewDelegationDetails,
             onPressed: openDetails,
           ),
-        ],
+        ),
       );
     }
 
@@ -228,32 +230,31 @@ class SpecialRequestReview extends StatelessWidget {
         ),
       ),
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewSource,
-          child: Semantics(
-            key: const ValueKey('review-action-amount'),
-            excludeSemantics: true,
-            label: [
-              '${shielding ? ScreenCopy.youShield : ScreenCopy.youMove} ${formatReviewZecAmount(amount)} $unit',
-              'From $walletName',
-              if (round.network == SpendNetwork.testnet)
-                ' · ${ScreenCopy.zcashTestnet}',
-            ].join('\n'),
-            child: AmountHero(
-              amount: formatReviewZecAmount(amount),
-              unit: unit,
-              verticalPadding: 24,
-              caption: notes == null
-                  ? null
-                  : notes == 1
-                  ? '1 note in one transaction'
-                  : '$notes notes in one transaction',
-            ),
+    return SigningReviewLayout(
+      value: VaultIdentifiedSemantics(
+        identifier: VaultSemanticIds.reviewSource,
+        child: Semantics(
+          key: const ValueKey('review-action-amount'),
+          excludeSemantics: true,
+          label: [
+            '${shielding ? ScreenCopy.youShield : ScreenCopy.youMove} ${formatReviewZecAmount(amount)} $unit',
+            'From $walletName',
+            if (round.network == SpendNetwork.testnet)
+              ' · ${ScreenCopy.zcashTestnet}',
+          ].join('\n'),
+          child: AmountHero(
+            amount: formatReviewZecAmount(amount),
+            unit: unit,
+            verticalPadding: 24,
+            caption: notes == null
+                ? null
+                : notes == 1
+                ? '1 note in one transaction'
+                : '$notes notes in one transaction',
           ),
         ),
+      ),
+      warnings: [
         ?connectionWarning,
         if (connectionWarning == null)
           SizedBox(
@@ -263,20 +264,23 @@ class SpecialRequestReview extends StatelessWidget {
           const Note(ScreenCopy.saplingToIronwoodPrivacy, tone: NoteTone.warn),
           const SizedBox(height: 16),
         ],
+      ],
+      keyRows: [
         Section(children: facts),
         if (round.changeIndexUnusual)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: ChangeIndexUnusualWarning(),
           ),
-        const SizedBox(height: 24),
-        DetailsLink(
+      ],
+      details: ReviewDetailsEntry(
+        child: DetailsLink(
           label: ScreenCopy.transactionDetails,
-          subtitle: ScreenCopy.transactionDetailsContents,
           identifier: VaultSemanticIds.reviewTransactionDetails,
+          subtitle: ScreenCopy.transactionDetailsContents,
           onPressed: openDetails,
         ),
-      ],
+      ),
     );
   }
 }

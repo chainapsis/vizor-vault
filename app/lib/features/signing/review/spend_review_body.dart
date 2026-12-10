@@ -10,6 +10,7 @@ import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import 'review_details_components.dart';
 import 'review_route.dart';
+import 'review_layout.dart';
 import 'spend_review_details.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -46,9 +47,8 @@ class SigningRoundReviewBody extends StatelessWidget {
       );
     }
     if (review.members.length == 1) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      return SigningReviewLayout(
+        keyRows: [
           SpendReviewBody(
             review: review.members.single.review.review,
             accountName: accountName,
@@ -125,9 +125,8 @@ class SigningRoundReviewBody extends StatelessWidget {
     }
     // Native aggregate totals already remove dependent intermediate funding.
     // Never sum member inputs or retained intermediate outputs here.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return SigningReviewLayout(
+      keyRows: [
         if (showSigningAccount)
           ..._signingFacts(accountLabel, review.network, isPassphraseWallet),
         if (review.externalOutgoingZat > 0)
@@ -195,9 +194,8 @@ class _VotingRoundReviewBody extends StatelessWidget {
   final bool isPassphraseWallet, showSigningAccount;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
+  Widget build(BuildContext context) => SigningReviewLayout(
+    keyRows: [
       if (showSigningAccount)
         ..._signingFacts(
           accountLabel,
