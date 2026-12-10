@@ -281,30 +281,11 @@ class _CredentialPresentation extends StatefulWidget {
       _CredentialPresentationState();
 }
 
-class _CredentialPresentationState extends State<_CredentialPresentation>
-    with SingleTickerProviderStateMixin {
+class _CredentialPresentationState extends State<_CredentialPresentation> {
   final _mark = GlobalKey();
   final _title = GlobalKey();
-  late final _transition = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 140),
-    value: 1,
-  );
-  Animation<double> _incomingOpacity = const AlwaysStoppedAnimation(1);
-  Animation<double> _outgoingOpacity = const AlwaysStoppedAnimation(0);
   CredentialMethodShape Function()? _shape;
-  CredentialMethodShape? _outgoing;
   CredentialMethodShape? _methodOrigin;
-
-  @override
-  void initState() {
-    super.initState();
-    _transition.addListener(() {
-      if (_transition.value >= .5 && _outgoing != null) {
-        setState(() => _outgoing = null);
-      }
-    });
-  }
 
   VoidCallback _registerShape(CredentialMethodShape Function() shape) {
     _shape = shape;
@@ -314,88 +295,37 @@ class _CredentialPresentationState extends State<_CredentialPresentation>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context) && _outgoing != null) {
-      _outgoing = null;
-      _finishTransition();
-    }
-  }
-
-  @override
   void didUpdateWidget(_CredentialPresentation oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.frame.identity != widget.frame.identity) {
-      final incomingFrom = _outgoingOpacity.value;
-      final outgoingFrom = _incomingOpacity.value;
-      final shape =
+      // Native switches the empty controls directly. Their layout follows the
+      // OS keyboard inset; a second fade would hide that movement. Keep only
+      // public geometry to continue the logo's position through a closing IME.
+      _methodOrigin =
           oldWidget.frame.flow == CredentialFlow.unlock &&
               oldWidget.frame.method != widget.frame.method &&
               !MediaQuery.disableAnimationsOf(context)
           ? _shape?.call()
           : null;
       _shape = null;
-      _methodOrigin = shape;
-      _outgoing = shape?.hasContent == true ? shape : null;
-      if (_outgoing == null) {
-        _finishTransition();
-      } else {
-        _transition.stop();
-        _transition.value = 0;
-        _incomingOpacity = Tween(
-          begin: incomingFrom,
-          end: 1.0,
-        ).chain(CurveTween(curve: Curves.easeOut)).animate(_transition);
-        _outgoingOpacity = Tween(begin: outgoingFrom, end: 0.0)
-            .chain(
-              CurveTween(curve: const Interval(0, .5, curve: Curves.easeOut)),
-            )
-            .animate(_transition);
-        _transition.forward();
-      }
     }
   }
 
-  void _finishTransition() {
-    _transition.stop();
-    _transition.value = 1;
-    _incomingOpacity = const AlwaysStoppedAnimation(1);
-    _outgoingOpacity = const AlwaysStoppedAnimation(0);
-  }
-
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      CredentialRouteForm(
-        key: ValueKey(widget.frame.identity),
-        controller: widget.controller,
-        frame: widget.frame,
-        markKey: _mark,
-        titleKey: _title,
-        entryOpacity: _incomingOpacity,
-        registerShape: _registerShape,
-        methodOrigin: _methodOrigin,
-      ),
-      if (_outgoing case final shape?)
-        ExcludeSemantics(
-          child: ExcludeFocus(
-            child: IgnorePointer(
-              child: FadeTransition(
-                opacity: _outgoingOpacity,
-                child: Material(type: MaterialType.transparency, child: shape),
-              ),
-            ),
-          ),
-        ),
-    ],
+  Widget build(BuildContext context) => CredentialRouteForm(
+    key: ValueKey(widget.frame.identity),
+    controller: widget.controller,
+    frame: widget.frame,
+    markKey: _mark,
+    titleKey: _title,
+    registerShape: _registerShape,
+    methodOrigin: _methodOrigin,
   );
 
   @override
   void dispose() {
     _shape = null;
-    _outgoing = null;
-    _transition.dispose();
+    _methodOrigin = null;
     super.dispose();
   }
 }
