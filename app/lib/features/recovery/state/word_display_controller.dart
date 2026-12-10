@@ -83,7 +83,8 @@ final class WordDisplayController extends ChangeNotifier
           },
         ),
       );
-      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      if (WidgetsBinding.instance.lifecycleState != null &&
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
         if (WidgetsBinding.instance.lifecycleState ==
             AppLifecycleState.inactive) {
           _concealForTransient();
@@ -99,8 +100,9 @@ final class WordDisplayController extends ChangeNotifier
         } else if (_retired ||
             _disposed ||
             !isCurrent() ||
-            WidgetsBinding.instance.lifecycleState !=
-                AppLifecycleState.resumed) {
+            (WidgetsBinding.instance.lifecycleState != null &&
+                WidgetsBinding.instance.lifecycleState !=
+                    AppLifecycleState.resumed)) {
           reply.dispose();
           await close();
         } else {

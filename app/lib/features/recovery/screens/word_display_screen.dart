@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_privacy_host.dart';
+import '../../../app/privacy_cover_controller.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/word_display_contract.dart';
@@ -95,6 +97,8 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
   bool _continuing = false;
   bool _resuming = false;
   bool _retryResume = false;
+  bool _started = false;
+  PrivacyCoverController? _privacy;
   StreamSubscription<PrivacyCover>? _privacyResume;
   late final _words = WordDisplayController(
     widget.client,
@@ -118,7 +122,30 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
       unawaited(_resumeDisplay());
     });
     _unregisterWords = widget.registerWordRetirement?.call(_words.retire);
-    unawaited(_run());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final privacy = AppPrivacyScope.maybeOf(context);
+    if (!identical(privacy, _privacy)) {
+      _privacy?.removeListener(_privacyChanged);
+      _privacy = privacy;
+      privacy?.addListener(_privacyChanged);
+    }
+    _privacyChanged();
+  }
+
+  void _privacyChanged() {
+    if (!mounted || _privacy?.covered == true) return;
+    if (!_started &&
+        (WidgetsBinding.instance.lifecycleState == null ||
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed)) {
+      _started = true;
+      unawaited(_run());
+    }
+    unawaited(_resumeDisplay());
   }
 
   Future<void> _run() async {
@@ -139,7 +166,10 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
     if (!mounted ||
         !_resumePending ||
         _continuing ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        _privacy?.covered == true ||
+        (WidgetsBinding.instance.lifecycleState != null &&
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed)) {
       return;
     }
     if (_resuming) {
@@ -161,9 +191,13 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _resumeDisplay();
+      _privacyChanged();
     } else if (state != AppLifecycleState.inactive) {
       _resumePending = false;
+      if (!_started) {
+        _started = true;
+        unawaited(_words.close());
+      }
     }
   }
 
@@ -192,6 +226,7 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _privacy?.removeListener(_privacyChanged);
     unawaited(_privacyResume?.cancel());
     _unregisterWords?.call();
     _words.dispose();

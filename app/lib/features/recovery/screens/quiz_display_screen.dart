@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 
+import '../../../app/app_privacy_host.dart';
+import '../../../app/privacy_cover_controller.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/design/motion/shaker.dart';
 import '../../../core/design/motion/swap.dart';
@@ -440,6 +442,8 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
   SetupFlowSnapshot? _resumeFrame;
   bool _resuming = false;
   bool _retryResume = false;
+  bool _started = false;
+  PrivacyCoverController? _privacy;
   StreamSubscription<PrivacyCover>? _privacyResume;
   @override
   void initState() {
@@ -476,14 +480,40 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
       },
     );
     _unregister = widget.registerWordRetirement?.call(quiz.retire);
-    unawaited(quiz.run());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final privacy = AppPrivacyScope.maybeOf(context);
+    if (!identical(privacy, _privacy)) {
+      _privacy?.removeListener(_privacyChanged);
+      _privacy = privacy;
+      privacy?.addListener(_privacyChanged);
+    }
+    _privacyChanged();
+  }
+
+  void _privacyChanged() {
+    if (!mounted || _privacy?.covered == true) return;
+    if (!_started &&
+        (WidgetsBinding.instance.lifecycleState == null ||
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed)) {
+      _started = true;
+      unawaited(_quiz?.run());
+    }
+    unawaited(_resumeDisplay());
   }
 
   Future<void> _resumeDisplay() async {
     final current = _resumeFrame;
     if (!mounted ||
         current == null ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        _privacy?.covered == true ||
+        (WidgetsBinding.instance.lifecycleState != null &&
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed)) {
       return;
     }
     if (_resuming) {
@@ -507,15 +537,20 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _resumeDisplay();
+      _privacyChanged();
     } else if (state != AppLifecycleState.inactive) {
       _resumeFrame = null;
+      if (!_started) {
+        _started = true;
+        unawaited(_quiz?.close());
+      }
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _privacy?.removeListener(_privacyChanged);
     unawaited(_privacyResume?.cancel());
     _unregister?.call();
     _quiz?.dispose();
