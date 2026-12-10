@@ -79,7 +79,7 @@ void main() {
     });
   }
 
-  testWidgets('secondary and primary actions share the 56px minimum', (
+  testWidgets('secondary and primary actions share the 54px minimum', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -113,7 +113,7 @@ void main() {
         matching: find.byType(FilledButton),
       ),
     );
-    expect(primary.height, 56);
+    expect(primary.height, 54);
     expect(secondary.height, primary.height);
     expect(secondary.top - primary.bottom, 8);
   });

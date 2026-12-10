@@ -211,7 +211,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
             title: ShellCopy.screenshotBlockedTitle,
             detail: ShellCopy.screenshotBlockedBody,
             noticeIcon: VaultIcons.screenshotOff,
-            showNoticeHeader: false,
             onClose: onClose,
           ),
         ),
