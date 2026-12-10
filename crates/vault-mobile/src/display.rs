@@ -1050,6 +1050,13 @@ mod tests {
         let bytes = message.encode().unwrap();
         let marked = account_bytes_display(&bytes).unwrap();
         assert!(marked.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
+        // Android accepts the purpose-6 display only with this exact ending.
+        assert!(marked.ends_with(br#","quantumStorage":true}"#));
+        assert!(
+            !account_bytes_display(&without)
+                .unwrap()
+                .ends_with(br#"true}"#)
+        );
         let marked: serde_json::Value = serde_json::from_slice(&marked).unwrap();
         assert_eq!(marked["quantumStorage"], true);
         // Every other field is that of the same QR's display.
