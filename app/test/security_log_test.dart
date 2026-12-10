@@ -56,18 +56,6 @@ void main() {
       'events': List.generate(20, (_) => event),
     };
     expect(await client.read(session), hasLength(20));
-    reply = {
-      'version': 1,
-      'session': session,
-      'events': [
-        {'kind': 3, 'timestamp': 100},
-        {'kind': 10, 'timestamp': 100},
-      ],
-    };
-    expect((await client.read(session)).map((event) => event.kind), [
-      SecurityEventKind.signed,
-      SecurityEventKind.sharedKeys,
-    ]);
     for (final invalid in [
       {'version': true, 'session': session, 'events': []},
       {'version': 1, 'session': '0200000000000000', 'events': []},
@@ -78,7 +66,7 @@ void main() {
       },
       for (final bad in [
         {'kind': true, 'timestamp': 100},
-        {'kind': 11, 'timestamp': 100},
+        {'kind': 10, 'timestamp': 100},
         {'kind': 3, 'timestamp': -1},
         {'kind': 3, 'timestamp': 8640000000000001},
         {'kind': 3, 'timestamp': 100, 'address': 'not-admitted'},
