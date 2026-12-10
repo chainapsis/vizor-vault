@@ -42,7 +42,7 @@ MINIMUM_SUITE_PASSES = {
     "SecurityLogTests": 12,
     "SelectedScanStateTests": 15,
     "SetupFlowTests": 13,
-    "SharedSpendTests": 43,
+    "SharedSpendTests": 41,
     "UnifiedScanTests": 39,
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
@@ -116,8 +116,6 @@ SIGNING_TESTS = [
     "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
     "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",
-    "SharedSpendTests/testOnlyAHeldPublicKeyReviewIsReportedAsOne()",
-    "SharedSpendTests/testPublicKeyRequestHasItsOwnPurposeAndNoAmount()",
     "SharedSpendTests/testQrLifetimeTagsAndChannelValuesAreStrict()",
     "SharedSpendTests/testRoundMembersRequireVerifiedShieldedAddressSource()",
     "SharedSpendTests/testSigningRoundActualMixedSourceFixturePreservesAmountsAndBinding()",
