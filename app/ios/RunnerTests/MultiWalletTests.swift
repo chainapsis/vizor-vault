@@ -201,8 +201,11 @@ final class MultiWalletTests: XCTestCase {
 
   /// The Simulator does not expose NSFileProtectionKey. Keep production
   /// verification unchanged while still exercising real modes and backup flags.
-  private func files(_ directory: URL, actualFullSync: Bool = false) -> IOSWalletFiles {
+  private func files(
+    _ directory: URL, actualFullSync: Bool = false, unprotected: String? = nil
+  ) -> IOSWalletFiles {
     let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
+      if location.lastPathComponent == unprotected { throw IOSVaultFailure.corrupt }
       let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
       var isDirectory: ObjCBool = false
       guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
@@ -612,8 +615,7 @@ final class MultiWalletTests: XCTestCase {
   }
 
   private func walletAdditionMetadata(origin: UInt8) throws -> Data {
-    try IOSWalletAdditionMetadata(
-      origin: origin, setupMonth: "2026-11", walletStart: .none).bytes
+    try IOSWalletAdditionMetadata(origin: origin, setupMonth: "2026-11").bytes
   }
 
   private struct PublicAdditionDraft {
@@ -888,7 +890,7 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertNotEqual(premature.status, 0)
       XCTAssertNil(premature.response.data)
       vault_mobile_free(premature.response)
-      let authorized = try store.verifyAccountReveal(
+      let authorized = try store.verifySelectedOperation(
         pin: pin([1, 2, 3, 4, 5, 6]), lease: lease,
         selectedSession: try store.selectionSession(), policy: policy,
         deadline: IOSMonotonicClock.now() + 120, current: { true })
@@ -926,14 +928,14 @@ final class MultiWalletTests: XCTestCase {
     defer { _ = vault_custody_export_cancel(begun.lease) }
     let lease = withUnsafeBytes(of: begun.lease) { Data($0) }
     let before = try walletFiles.snapshot()
-    XCTAssertThrowsError(try store.verifyAccountReveal(
+    XCTAssertThrowsError(try store.verifySelectedOperation(
       pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
       policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { false })) {
       XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
     }
     XCTAssertEqual(try walletFiles.snapshot(), before)
     var observedCheckpoint = false
-    XCTAssertThrowsError(try store.verifyAccountReveal(
+    XCTAssertThrowsError(try store.verifySelectedOperation(
       pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
       policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: {
         if (try? walletFiles.snapshot().counter) != before.counter {
@@ -952,15 +954,15 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertNil(denied.response.data)
     vault_mobile_free(denied.response)
     XCTAssertEqual(vault_custody_export_cancel(begun.lease), 0)
-    let cancelled = try store.verifyAccountReveal(
+    let cancelled = try store.verifySelectedOperation(
       pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
       policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
     XCTAssertNotEqual(cancelled.outcome, .ok)
     XCTAssertTrue(cancelled.continuation.isEmpty)
   }
 
-  func testPresentationWireRequires154BytesAndPreservesWalletStartAndSessionByteOrder() throws {
-    var bytes = Data(repeating: 0, count: 154)
+  func testPresentationWireRequires149BytesAndPreservesSessionByteOrder() throws {
+    var bytes = Data(repeating: 0, count: 149)
     let name = Data("Account 0".utf8)
     bytes[0] = 0
     bytes[1] = UInt8(name.count)
@@ -970,9 +972,7 @@ final class MultiWalletTests: XCTestCase {
     bytes[132] = 2
     bytes[133] = 1
     bytes.replaceSubrange(134..<141, with: Data("2026-11".utf8))
-    bytes[141] = 1
-    bytes.replaceSubrange(142..<146, with: withUnsafeBytes(of: UInt32(202303).bigEndian) { Data($0) })
-    bytes.replaceSubrange(146..<154, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
+    bytes.replaceSubrange(141..<149, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
 
     let presentation = try bytes.withUnsafeBytes {
       try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
@@ -980,153 +980,47 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(presentation.name, "Account 0")
     XCTAssertEqual(presentation.avatar, 4)
     XCTAssertEqual(presentation.month, "2026-11")
-    XCTAssertEqual(presentation.walletStart, .month(202303))
     XCTAssertEqual(presentation.session.wire, "0102030405060708")
     XCTAssertEqual(IOSWalletSelectionSession(wire: presentation.session.wire), presentation.session)
     XCTAssertNil(IOSWalletSelectionSession(wire: "010203040506070A"))
 
-    XCTAssertThrowsError(try bytes.prefix(149).withUnsafeBytes {
+    XCTAssertThrowsError(try (bytes + Data(repeating: 0, count: 5)).withUnsafeBytes {
       try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
     }) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
   }
 
-  func testPresentationRejectsMonthOutsideSetupMonthButAllowsHeightWithoutHistory() throws {
-    func presentation(
-      setupMonth: String?, walletStart: IOSWalletStartChoice
-    ) -> Data {
-      var bytes = Data(repeating: 0, count: 154)
-      bytes[132] = 2
+  func testPresentationRequiresKnownOriginAndCanonicalOrEmptyMonth() throws {
+    func decode(origin: UInt8, setupMonth: String?, lastMonthByte: UInt8? = nil) throws {
+      var bytes = Data(repeating: 0, count: 149)
+      bytes[132] = origin
       if let setupMonth {
         bytes[133] = 1
         bytes.replaceSubrange(134..<141, with: Data(setupMonth.utf8))
       }
-      let wire = walletStart.wire
-      bytes[141] = wire.kind
-      bytes.replaceSubrange(142..<146,
-        with: withUnsafeBytes(of: wire.value.bigEndian) { Data($0) })
-      bytes.replaceSubrange(146..<154, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
-      return bytes
-    }
-
-    for bytes in [
-      presentation(setupMonth: nil, walletStart: .month(202303)),
-      presentation(setupMonth: "2023-02", walletStart: .month(202303)),
-    ] {
-      XCTAssertThrowsError(try bytes.withUnsafeBytes {
+      if let lastMonthByte { bytes[140] = lastMonthByte }
+      bytes.replaceSubrange(141..<149, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
+      _ = try bytes.withUnsafeBytes {
         try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
-      }) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-    }
-
-    let height = presentation(setupMonth: nil, walletStart: .height(419200))
-    XCTAssertEqual(try height.withUnsafeBytes {
-      try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
-    }.walletStart, .height(419200))
-  }
-
-  func testEffectiveHeightReplyRejectsUnexpectedPublicFieldsAndMalformedExtra() throws {
-    let zeroToken = Data(repeating: 0, count: 32)
-    let validHeight = withUnsafeBytes(of: UInt32(419200).bigEndian) { Data($0) }
-    XCTAssertNil(try IOSMultiWalletStore.decodeSelectedEffectiveHeightReply(
-      outcome: IOSWalletOutcome.ok.rawValue,
-      token: zeroToken,
-      counter: Data(),
-      document: Data(),
-      extra: Data()))
-    XCTAssertEqual(try IOSMultiWalletStore.decodeSelectedEffectiveHeightReply(
-      outcome: IOSWalletOutcome.ok.rawValue,
-      token: zeroToken,
-      counter: Data(),
-      document: Data(),
-      extra: validHeight), 419200)
-
-    var nonzeroToken = zeroToken
-    nonzeroToken[0] = 1
-    let invalidReplies = [
-      (nonzeroToken, Data(), Data(), Data()),
-      (zeroToken, Data([1]), Data(), Data()),
-      (zeroToken, Data(), Data([1]), Data()),
-      (zeroToken, Data(), Data(), Data([1])),
-      (zeroToken, Data(), Data(), Data(repeating: 0, count: 5)),
-      (zeroToken, Data(), Data(),
-        withUnsafeBytes(of: UInt32(419199).bigEndian) { Data($0) }),
-    ]
-    for (token, counter, document, extra) in invalidReplies {
-      XCTAssertThrowsError(try IOSMultiWalletStore.decodeSelectedEffectiveHeightReply(
-        outcome: IOSWalletOutcome.ok.rawValue,
-        token: token,
-        counter: counter,
-        document: document,
-        extra: extra
-      )) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
-    }
-  }
-
-  func testWalletStartChoiceRejectsNonCanonicalKindValuePairs() throws {
-    XCTAssertEqual(try IOSWalletStartChoice(kind: 0, value: 0), .none)
-    XCTAssertEqual(try IOSWalletStartChoice(kind: 1, value: 201810), .month(201810))
-    XCTAssertEqual(try IOSWalletStartChoice(kind: 2, value: 419200), .height(419200))
-
-    for (kind, value) in [(UInt8(0), UInt32(1)), (1, 201809), (1, 202313),
-                          (2, 0), (2, 419199), (3, 0)] {
-      XCTAssertThrowsError(try IOSWalletStartChoice(kind: kind, value: value)) {
-        XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
       }
     }
+    for (origin, month) in [(UInt8(0), nil), (1, "2026-11"), (2, "2026-11"), (2, nil)] as [(UInt8, String?)] {
+      XCTAssertNoThrow(try decode(origin: origin, setupMonth: month))
+    }
+    XCTAssertThrowsError(try decode(origin: 3, setupMonth: "2026-11"))
+    XCTAssertThrowsError(try decode(origin: 2, setupMonth: "2026-13"))
+    XCTAssertThrowsError(try decode(origin: 2, setupMonth: nil, lastMonthByte: 1))
   }
 
-  func testAdditionMetadataUsesFixedThirteenByteWalletStartContract() throws {
-    let none = try IOSWalletAdditionMetadata(
-      origin: 1, setupMonth: "2026-11", walletStart: .none)
-    XCTAssertEqual(none.bytes, Data([1]) + Data("2026-11".utf8) + Data(repeating: 0, count: 5))
-
-    let month = try IOSWalletAdditionMetadata(
-      origin: 2, setupMonth: "2026-11", walletStart: .month(202303))
-    XCTAssertEqual(month.bytes.count, 13)
-    XCTAssertEqual(month.bytes[8], 1)
-    XCTAssertEqual(Array(month.bytes[9..<13]), Array(withUnsafeBytes(of: UInt32(202303).bigEndian) { Data($0) }))
-
-    let height = try IOSWalletAdditionMetadata(
-      origin: 2, setupMonth: "2026-11", walletStart: .height(UInt32.max))
-    XCTAssertEqual(height.bytes[8], 2)
-    XCTAssertEqual(Array(height.bytes[9..<13]), [255, 255, 255, 255])
-
-    XCTAssertThrowsError(try IOSWalletAdditionMetadata(
-      origin: 1, setupMonth: "2026-11", walletStart: .height(419200)))
-    XCTAssertThrowsError(try IOSWalletAdditionMetadata(
-      origin: 2, setupMonth: "2026-11", walletStart: .month(202703)))
-  }
-
-  func testSetupMetadataChannelV2HidesBaseFieldsAndPublishesResolvedHeight() throws {
-    var bytes = Data(repeating: 0, count: 154)
-    bytes[132] = 2
-    bytes[133] = 1
-    bytes.replaceSubrange(134..<141, with: Data("2026-11".utf8))
-    bytes[141] = 2
-    bytes.replaceSubrange(142..<146,
-      with: withUnsafeBytes(of: UInt32(2_041_000).bigEndian) { Data($0) })
-    bytes.replaceSubrange(146..<154, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
-    let presentation = try bytes.withUnsafeBytes {
-      try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
+  func testAdditionMetadataUsesFixedEightByteContract() throws {
+    for origin in [UInt8(1), 2] {
+      let metadata = try IOSWalletAdditionMetadata(origin: origin, setupMonth: "2026-11")
+      XCTAssertEqual(metadata.bytes, Data([origin]) + Data("2026-11".utf8))
+      XCTAssertEqual(try IOSWalletAdditionMetadata(metadata.bytes), metadata)
+      XCTAssertThrowsError(try IOSWalletAdditionMetadata(metadata.bytes + Data(repeating: 0, count: 5)))
     }
-
-    let visible = IOSSetupMetadataChannelValue.encode(
-      network: .mainnet, presentation: presentation, effectiveHeight: 2_041_000)
-    XCTAssertEqual(Set(visible.keys), [
-      "version", "network", "origin", "month", "startKind", "startValue",
-      "effectiveHeight", "session",
-    ])
-    XCTAssertEqual(visible["version"] as? Int, 2)
-    XCTAssertEqual(visible["origin"] as? String, "restored")
-    XCTAssertEqual(visible["startKind"] as? Int, 2)
-    XCTAssertEqual(visible["startValue"] as? Int64, 2_041_000)
-    XCTAssertEqual(visible["effectiveHeight"] as? Int64, 2_041_000)
-    XCTAssertEqual(visible["session"] as? String, "0102030405060708")
-
-    let hidden = IOSSetupMetadataChannelValue.encode(
-      network: .mainnet, presentation: nil, effectiveHeight: nil)
-    for key in ["origin", "month", "startKind", "startValue", "effectiveHeight", "session"] {
-      XCTAssertTrue(hidden[key] is NSNull, "Hidden context exposed \(key)")
-    }
+    XCTAssertThrowsError(try IOSWalletAdditionMetadata(origin: 0, setupMonth: "2026-11"))
+    XCTAssertThrowsError(try IOSWalletAdditionMetadata(origin: 3, setupMonth: "2026-11"))
+    XCTAssertThrowsError(try IOSWalletAdditionMetadata(origin: 2, setupMonth: "2026-13"))
   }
 
   func testNumberedNativePINNameUsesVault() {
@@ -1450,6 +1344,26 @@ final class MultiWalletTests: XCTestCase {
   }
 
   func testUnlockBiometricCancellationReturnsToFreshCredentialsWithoutCompletingFlow() {
+    checkUnlockBiometricRetry(.cancelled)
+  }
+
+  func testUnlockBiometricUnavailabilityReturnsToFreshCredentialsWithoutCompletingFlow() {
+    checkUnlockBiometricRetry(.unavailable)
+    for (type, availability, feedback): (LABiometryType, IOSVaultBiometrics.SetupAvailability, IOSWalletPINFeedback) in [
+      (.faceID, .unavailable, .faceIDUnavailable),
+      (.touchID, .unavailable, .touchIDUnavailable),
+      (.none, .unavailable, .biometricsUnavailable),
+      (.faceID, .lockedOut, .biometricsLockedOut),
+    ] {
+      var presentation = IOSVaultBiometrics.presentation(for: type)
+      presentation.availability = availability
+      checkUnlockBiometricRetry(.unavailable, presentation: presentation, feedback: feedback)
+    }
+  }
+
+  private func checkUnlockBiometricRetry(_ failure: IOSVaultFailure,
+    presentation: IOSVaultBiometrics.Presentation? = nil,
+    feedback: IOSWalletPINFeedback = .biometricCancelled) {
     let retried = expectation(description: "biometric cancellation restores entry")
     let delivered = expectation(description: "only a fresh authenticated attempt completes")
     var controller: IOSCredentialPrompt!
@@ -1464,13 +1378,13 @@ final class MultiWalletTests: XCTestCase {
         XCTAssertTrue(current())
         if attempts == 1 {
           try DispatchQueue.main.sync {
-            controller.testPhaseChanged = { _, feedback in
-              XCTAssertEqual(feedback, .biometricCancelled)
+            controller.testPhaseChanged = { _, actualFeedback in
+              XCTAssertEqual(actualFeedback, feedback)
               retried.fulfill()
             }
           }
-          try DispatchQueue.main.sync { try controller.beginBiometrics() }
-          throw IOSVaultFailure.cancelled
+          try DispatchQueue.main.sync { try controller.beginBiometrics(presentation) }
+          throw failure
         }
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
       })
@@ -1484,11 +1398,44 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertFalse(controller.isAwaitingUnlockBiometrics)
     XCTAssertEqual(attempts, 1)
     XCTAssertEqual(completions, 0)
+    let peer = try! CredentialProtocolTestClient.forPrompt(controller)
+    XCTAssertEqual(peer.lastChallenge?["feedback"] as? String, String(describing: feedback))
     controller.testPhaseChanged = nil
     enter([1, 2, 3, 4, 5, 6], in: controller)
     wait(for: [delivered], timeout: 2)
     XCTAssertEqual(attempts, 2)
     XCTAssertEqual(completions, 1)
+  }
+
+  func testCorrectUnlockCredentialDoesNotSpendMismatchBudgetWhenBiometricsAreUnavailable() throws {
+    var unavailable = false
+    var checks = 0
+    let (store, walletFiles, directory) = try selectedReauthorizationStore(
+      pins: [[1, 2, 3, 4, 5, 6]], authenticate: { _, current in
+        XCTAssertTrue(current())
+        checks += 1
+        if unavailable { throw IOSVaultFailure.unavailable }
+        return false
+      })
+    defer { try? store.lock(); try? FileManager.default.removeItem(at: directory) }
+    try store.lock()
+    checks = 0
+    unavailable = true
+    let document = try walletFiles.snapshot().document
+    for _ in 0..<8 {
+      XCTAssertThrowsError(try store.perform(kind: .unlock,
+        pin: pin([1, 2, 3, 4, 5, 6]), current: { true })) {
+          XCTAssertEqual($0 as? IOSVaultFailure, .unavailable)
+        }
+      XCTAssertEqual(try walletFiles.snapshot().document, document)
+    }
+    XCTAssertEqual(checks, 8, "Correct credentials must reach the second factor without a mismatch delay")
+    unavailable = false
+    let result = try store.perform(kind: .unlock,
+      pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    assertOK(result)
+    XCTAssertEqual(result.delayMilliseconds, 0)
+    XCTAssertEqual(checks, 9)
   }
 
   func testPINAttemptKeepsUnavailableAuthenticationTerminal() {
@@ -1506,6 +1453,26 @@ final class MultiWalletTests: XCTestCase {
     enter([1, 2, 3, 4, 5, 6], in: presented[0])
     wait(for: [delivered], timeout: 2)
     XCTAssertEqual(presented.count, 1)
+  }
+
+  func testNonUnlockBiometricUnavailabilityDoesNotOfferCredentialRetry() {
+    for purpose: IOSWalletPINPurpose in [.authorize, .current, .delete] {
+      let delivered = expectation(description: "non-unlock unavailability remains terminal")
+      var prompt: IOSCredentialPrompt!
+      let flow = IOSWalletPINAttemptFlow(
+        purpose: purpose, worker: DispatchQueue(label: "multi-wallet-test-non-unlock-unavailable"),
+        presenter: { prompt = $0 },
+        attempt: { _, _ in
+          try DispatchQueue.main.sync { try prompt.beginBiometrics() }
+          throw IOSVaultFailure.unavailable
+        })
+      flow.start { result in
+        guard case .failure(.unavailable) = result else { return XCTFail("Only unlock may retry") }
+        delivered.fulfill()
+      }
+      enter([1, 2, 3, 4, 5, 6], in: prompt)
+      wait(for: [delivered], timeout: 2)
+    }
   }
 
   func testPINAttemptDelayDisablesKeypadWithoutRetryingKDF() {
@@ -2530,6 +2497,63 @@ final class MultiWalletTests: XCTestCase {
       kind: .unlock, pin: walletPIN, current: { true }))
   }
 
+  func testMalformedAttemptRecordKeepsInventoryLockedAndUnlockWaitsAtMostOneHour() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let counter = Data(repeating: 0x5A, count: IOSWalletFiles.counterBytes)
+    let shapes: [(String, (URL) throws -> Void)] = [
+      ("size", { try Data([0xA5]).write(to: $0, options: .atomic) }),
+      ("permissions", { location in
+        try counter.write(to: location, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: location.path)
+      }),
+      ("protection", { location in
+        try counter.write(to: location, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: location.path)
+      }),
+    ]
+    for (shape, damage) in shapes {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("multi-wallet-observed-counter-\(shape)-\(UUID().uuidString)",
+                                isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let keychain = MultiWalletRoot64Keychain()
+      let initial = IOSMultiWalletStore(
+        files: files(directory), roots: IOSWalletRootStore(keychain: keychain),
+        clock: { self.walletClock(boot: 1, milliseconds: 10) })
+      try initial.prepareEmptyStore()
+      let walletPIN = pin([1, 2, 3, 4, 5, 6])
+      assertOK(try addPublicWallet(to: initial, pin: walletPIN, origin: 2))
+      try initial.lock()
+      try damage(directory.appendingPathComponent("attempts.bin"))
+
+      let observer = IOSMultiWalletStore(
+        files: files(directory, unprotected: shape == "protection" ? "attempts.bin" : nil),
+        roots: IOSWalletRootStore(keychain: keychain))
+      let observed = observer.observation()
+      XCTAssertEqual(observed.state, .locked,
+        "An unusable attempt record (\(shape)) must not make inventory corrupt")
+      XCTAssertTrue(observed.recoveryEligible, shape)
+      XCTAssertTrue(FileManager.default.fileExists(
+        atPath: directory.appendingPathComponent("attempts.bin").path),
+        "Observation must not repair or remove the attempt record")
+      // The protected action uses an ordinary writer, which can re-protect
+      // its replacement checkpoint.
+      let restarted = IOSMultiWalletStore(
+        files: files(directory), roots: IOSWalletRootStore(keychain: keychain),
+        clock: { self.walletClock(boot: 2, milliseconds: 20) })
+      let delayed = try restarted.perform(kind: .unlock, pin: walletPIN, current: { true })
+      XCTAssertEqual(delayed.outcome, .delayed, shape)
+      XCTAssertEqual(delayed.delayMilliseconds, 3_600_000, shape)
+
+      try Data([0x01]).write(
+        to: directory.appendingPathComponent("wallets.bin"), options: .atomic)
+      XCTAssertEqual(restarted.observation().state, .corrupt,
+        "A malformed custody document beside a present root still reports corrupt")
+    }
+  }
+
   func testCorruptAttemptRecordDoesNotBlockAdditionPresentationOrSelectedRead() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
@@ -2581,6 +2605,31 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(payloadReads, 0)
     XCTAssertNil(try openedFiles.snapshot().counter,
       "A protected read may normalize an unreadable counter but must not invent a checkpoint")
+  }
+
+  func testRustVaultNameRuleIsTheOnlyJudgeAndRefusesAsInput() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-name-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = IOSMultiWalletStore(
+      files: files(directory),
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()))
+    try store.prepareEmptyStore()
+    assertOK(try addPublicWallet(to: store, pin: pin([1, 2, 3, 4, 5, 6]), origin: 2))
+    for rejected in ["line\nbreak", " padded", "e\u{0301}", "left\u{202E}right"] {
+      XCTAssertThrowsError(try store.updateSelectedPresentation(
+        name: rejected, avatar: 3, expectedSession: try store.selectionSession(),
+        current: { true }), rejected) { XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput) }
+    }
+    for accepted in ["\u{2764}\u{FE0F}", "\u{1F600}", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}"] {
+      let saved = try store.updateSelectedPresentation(
+        name: accepted, avatar: 3, expectedSession: try store.selectionSession(),
+        current: { true })
+      XCTAssertEqual(saved.name, accepted)
+      XCTAssertEqual(try store.selectedPresentation().name, accepted)
+    }
   }
 
   func testCounterTempFailureDoesNotLatchSharedWriterUncertainty() throws {
@@ -2671,7 +2720,7 @@ final class MultiWalletTests: XCTestCase {
     let attributed = try XCTUnwrap(label.attributedText)
     let storage = NSTextStorage(attributedString: attributed)
     let manager = NSLayoutManager()
-    let textWidth = (label as? IOSNativeTitleLabel)?.balancedTextRect(in: label.bounds).width ?? label.bounds.width
+    let textWidth = label.bounds.width
     let container = NSTextContainer(size: CGSize(width: textWidth, height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     container.lineBreakMode = .byWordWrapping
@@ -2724,49 +2773,6 @@ final class MultiWalletTests: XCTestCase {
     return lines
   }
 
-  func testOtherNativeSerifTitleRolesKeepTheirGlyphBounds() {
-    onMain {
-      do {
-        try IOSRecoveryStyle.registerFonts()
-        for (width, category) in [
-          (361.0, UIContentSizeCategory.large),
-          (343.0, UIContentSizeCategory.extraLarge),
-          (288.0, UIContentSizeCategory.accessibilityLarge),
-        ] {
-          let host = UIViewController()
-          if #available(iOS 17.0, *) {
-            host.traitOverrides.preferredContentSizeCategory = category
-          }
-          // Public backup result titles are Flutter-owned and covered by
-          // setup_backup_result_layout_test.dart on both platform themes.
-          for (copy, size) in [
-            (IOSNativeCopy.phraseTitle, 24.0),
-            (IOSNativeCopy.passphraseTitle, 28.0),
-          ] {
-            let label = IOSNativeTitleLabel(size: size)
-            label.text = copy
-            host.view.addSubview(label)
-            defer { label.removeFromSuperview() }
-            label.frame = CGRect(x: 0, y: 0, width: width, height: 300)
-            label.setNeedsLayout(); label.layoutIfNeeded()
-            label.frame.size.height = label.sizeThatFits(
-              CGSize(width: width, height: .greatestFiniteMagnitude)).height
-            label.layoutIfNeeded()
-            let expected = try unclippedTitleInk(in: label)
-            let painted = try renderedTitleInk(in: label)
-            XCTAssertFalse(expected.isEmpty, copy)
-            XCTAssertEqual(painted.count, expected.count, "\(copy) at \(width) pt")
-            for (visible, glyphs) in zip(painted, expected) {
-              XCTAssertEqual(visible.height, glyphs.height, accuracy: 1,
-                "\(copy) keeps the full glyph height at \(width) pt")
-            }
-          }
-        }
-      } catch {
-        XCTFail("Could not measure public native titles: \(error)")
-      }
-    }
-  }
 
   func testInitialCaptureRefusalNeverAttemptsWalletAndKeepsChannelCode() {
     let refused = expectation(description: "initial native capture refusal delivered once")
@@ -2884,6 +2890,109 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(released, authorization)
   }
 
+  func testPasscodeChangeDeadlineTimerExpiresIdleNewCredentialPhase() {
+    for purpose in [IOSWalletPINPurpose.set, .confirm] {
+      var now: TimeInterval = 10
+      var scheduled: [(TimeInterval, () -> Void)] = []
+      var cancelledTimers = 0
+      var prompt: IOSCredentialPrompt!
+      var released: [Data] = []
+      let grant = Data(repeating: 0x3c, count: 32)
+      let reached = expectation(description: "\(purpose) phase")
+      let finished = expectation(description: "\(purpose) expiry")
+      let flow = IOSWalletPasscodeChangeFlow(
+        worker: DispatchQueue(label: "credential.change.deadline-timer"),
+        monotonicNow: { now },
+        schedule: { delay, fire in
+          scheduled.append((delay, fire))
+          return { cancelledTimers += 1 }
+        },
+        presenter: { value in
+          prompt = value
+          value.testPhaseChanged = { phase, _ in if phase == purpose { reached.fulfill() } }
+        },
+        oldAttempt: { _, _, _ in
+          IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: grant)
+        },
+        newAttempt: { _, _, _ in
+          XCTFail("An expired grant must not submit the new credential")
+          throw IOSVaultFailure.storage
+        },
+        release: { released.append($0) })
+      var outcome: Result<Void, IOSVaultFailure>?
+      flow.start { outcome = $0; finished.fulfill() }
+      enter([1, 2, 3, 4, 5, 6], in: prompt)
+      if purpose == .confirm {
+        wait(for: [expectation(for: NSPredicate { _, _ in prompt.testPurpose == .set }, evaluatedWith: nil)],
+             timeout: 2)
+        enter([6, 5, 4, 3, 2, 1], in: prompt)
+      }
+      wait(for: [reached], timeout: 2)
+      XCTAssertEqual(scheduled.count, 1, "The grant arms exactly one parent timer")
+      XCTAssertEqual(scheduled.first?.0, 120)
+      now = 129
+      scheduled[0].1()
+      XCTAssertEqual(scheduled.count, 2, "An early fire re-arms for the remaining time")
+      XCTAssertEqual(scheduled.last?.0, 1)
+      XCTAssertNil(outcome)
+      now = 130
+      scheduled[1].1()
+      wait(for: [finished], timeout: 2)
+      guard case .failure(.expired)? = outcome else {
+        XCTFail("\(purpose) expiry must report expired, got \(String(describing: outcome))")
+        continue
+      }
+      XCTAssertEqual(released, [grant])
+      XCTAssertFalse(prompt.isCurrent)
+    }
+  }
+
+  func testPasscodeChangeDeadlineReleasesGrantAfterConfirmBackWithoutResume() throws {
+    var now: TimeInterval = 10
+    var timers: [(TimeInterval, () -> Void)] = []
+    var prompt: IOSCredentialPrompt!
+    var released: [Data] = []
+    var outcome: Result<Void, IOSVaultFailure>?
+    let grant = Data(repeating: 0x5e, count: 32)
+    let set = expectation(description: "Set")
+    let confirm = expectation(description: "Confirm")
+    let finished = expectation(description: "idle rewound parent expires")
+    let flow = IOSWalletPasscodeChangeFlow(
+      worker: DispatchQueue(label: "credential.rewind.deadline"),
+      monotonicNow: { now },
+      schedule: { delay, fire in timers.append((delay, fire)); return {} },
+      presenter: { value in
+        prompt = value
+        value.testPhaseChanged = { purpose, _ in
+          if purpose == .set { set.fulfill() } else if purpose == .confirm { confirm.fulfill() }
+        }
+      },
+      oldAttempt: { _, _, _ in
+        IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: grant)
+      },
+      newAttempt: { _, _, _ in XCTFail("No new credential is submitted"); throw IOSVaultFailure.storage },
+      release: { released.append($0) })
+    flow.start { outcome = $0; finished.fulfill() }
+    enter([1, 2, 3, 4, 5, 6], in: prompt)
+    wait(for: [set], timeout: 2)
+    enter([6, 5, 4, 3, 2, 1], in: prompt)
+    wait(for: [confirm], timeout: 2)
+    XCTAssertTrue(flow.rewindConfirmation())
+    XCTAssertTrue(flow.awaitsSetAdvance)
+    XCTAssertEqual(timers.count, 1)
+    now = 130
+    timers[0].1()
+    wait(for: [finished], timeout: 2)
+    guard case .failure(.expired)? = outcome else {
+      return XCTFail("The rewound parent must expire, got \(String(describing: outcome))")
+    }
+    XCTAssertEqual(released, [grant], "Expiry releases the retained grant without a resume")
+    XCTAssertFalse(flow.awaitsSetAdvance)
+    XCTAssertThrowsError(try flow.resumeSetAdvance()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .expired)
+    }
+  }
+
   func testPasscodeConfirmBackKeepsOriginalAuthorizationDeadlineAndErasesOldCandidate() throws {
     var now: TimeInterval = 10
     let grant = Data(repeating: 0x4a, count: 32)
@@ -2914,7 +3023,7 @@ final class MultiWalletTests: XCTestCase {
         throw IOSVaultFailure.cancelled
       }, release: { released.append($0) })
     flow.start {
-      if case .failure(.cancelled) = $0 {} else { XCTFail("Expected expiry cleanup") }
+      if case .failure(.expired) = $0 {} else { XCTFail("Expected expiry cleanup") }
       finished.fulfill()
     }
     wait(for: [current], timeout: 1)
@@ -2982,8 +3091,8 @@ final class MultiWalletTests: XCTestCase {
         }
       })
     flow.start { result in
-      guard case .failure(.cancelled) = result else {
-        XCTFail("Expiry must release the retained authorization and cancel cleanly")
+      guard case .failure(.expired) = result else {
+        XCTFail("Expiry must release the retained authorization and report expiry")
         terminal.fulfill()
         return
       }
@@ -3207,6 +3316,84 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [locked], timeout: 2)
   }
 
+  private func backgroundTaskBridge(
+    _ label: String
+  ) throws -> (NativeBridge, URL) {
+    let admission = IOSRustAdmission()
+    let bridge = NativeBridge(testVault: IOSVaultCoordinator(admission: admission), admission: admission)
+    let path = FileManager.default.temporaryDirectory
+      .appendingPathComponent("background-task-\(label)-\(UUID().uuidString)", isDirectory: true)
+    let store = IOSVaultPresentationStore(directory: path)
+    try store.writeAutoLockDelay(0)
+    bridge.testAutoLockStore = store
+    bridge.testProtectedDataAvailable = { true }
+    bridge.testAllScenesBackground = { true }
+    return (bridge, path)
+  }
+
+  func testBackgroundRetirementHoldsOneBackgroundTaskUntilLockDrains() throws {
+    let (bridge, path) = try backgroundTaskBridge("drain")
+    defer { try? FileManager.default.removeItem(at: path) }
+    var begins = 0
+    var ended: [UIBackgroundTaskIdentifier] = []
+    let lockStarted = expectation(description: "background lock started")
+    let taskEnded = expectation(description: "background task ended")
+    let allowLock = DispatchSemaphore(value: 0)
+    bridge.testBeginBackgroundTask = { _ in begins += 1; return UIBackgroundTaskIdentifier(rawValue: 41) }
+    bridge.testEndBackgroundTask = { ended.append($0); taskEnded.fulfill() }
+    bridge.testMultiWalletBackgroundLock = {
+      lockStarted.fulfill()
+      _ = allowLock.wait(timeout: .now() + 2)
+    }
+
+    bridge.didBecomeActive()
+    bridge.didEnterBackground()
+    bridge.didEnterBackground()
+    wait(for: [lockStarted], timeout: 1)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    XCTAssertEqual(begins, 1, "AppDelegate and SceneDelegate callbacks share one task")
+    XCTAssertTrue(ended.isEmpty, "The task stays open while Lock is still draining")
+
+    allowLock.signal()
+    wait(for: [taskEnded], timeout: 2)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    XCTAssertEqual(ended, [UIBackgroundTaskIdentifier(rawValue: 41)])
+    XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+    bridge.didBecomeActive()
+  }
+
+  func testBackgroundTaskExpirationEndsOnceBeforeLateLockDrain() throws {
+    let (bridge, path) = try backgroundTaskBridge("expiry")
+    defer { try? FileManager.default.removeItem(at: path) }
+    var expire: (() -> Void)?
+    var ended: [UIBackgroundTaskIdentifier] = []
+    let lockStarted = expectation(description: "background lock started")
+    let lockFinished = expectation(description: "late background lock finished")
+    let allowLock = DispatchSemaphore(value: 0)
+    bridge.testBeginBackgroundTask = { handler in
+      expire = handler
+      return UIBackgroundTaskIdentifier(rawValue: 42)
+    }
+    bridge.testEndBackgroundTask = { ended.append($0) }
+    bridge.testMultiWalletBackgroundLockDidFinish = { lockFinished.fulfill() }
+    bridge.testMultiWalletBackgroundLock = {
+      lockStarted.fulfill()
+      _ = allowLock.wait(timeout: .now() + 2)
+    }
+
+    bridge.didBecomeActive()
+    bridge.didEnterBackground()
+    wait(for: [lockStarted], timeout: 1)
+    try XCTUnwrap(expire)()
+    XCTAssertEqual(ended, [UIBackgroundTaskIdentifier(rawValue: 42)])
+    allowLock.signal()
+    wait(for: [lockFinished], timeout: 2)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    XCTAssertEqual(ended, [UIBackgroundTaskIdentifier(rawValue: 42)],
+      "A late drain must not end the expired task again")
+    bridge.didBecomeActive()
+  }
+
   func testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains() {
     let lockStarted = expectation(description: "background multi-wallet lock started")
     let lockFinished = expectation(description: "background multi-wallet lock finished")
@@ -3248,11 +3435,15 @@ final class MultiWalletTests: XCTestCase {
     let firstAttemptFinished = expectation(description: "timed-out background lock finished")
     let retryFinished = expectation(description: "foreground background-lock retry finished")
     let allowTimeout = DispatchSemaphore(value: 0)
+    let allowRetry = DispatchSemaphore(value: 0)
+    defer { allowTimeout.signal(); allowRetry.signal() }
+    let timeLock = NSLock()
+    var now: TimeInterval = 100
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(admission: admission)
+    let coordinator = IOSVaultCoordinator(admission: admission,
+      now: { timeLock.lock(); defer { timeLock.unlock() }; return now })
     let bridge = NativeBridge(testVault: coordinator, admission: admission)
     var attempts = 0
-    bridge.testMultiWalletBackgroundLockDeadline = { IOSMonotonicClock.now() - 1 }
     bridge.testMultiWalletBackgroundLockDidFinish = {
       if attempts == 1 { firstAttemptFinished.fulfill() }
       else { retryFinished.fulfill() }
@@ -3262,7 +3453,9 @@ final class MultiWalletTests: XCTestCase {
       if attempts == 1 {
         firstAttemptStarted.fulfill()
         _ = allowTimeout.wait(timeout: .now() + 1)
-        throw IOSVaultFailure.busy
+        timeLock.lock(); now = 221; timeLock.unlock()
+      } else {
+        _ = allowRetry.wait(timeout: .now() + 1)
       }
     }
 
@@ -3273,10 +3466,11 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [firstAttemptFinished], timeout: 1)
     onMain {
       XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending,
-        "A timed-out keyless drain must retain its local admission fence")
+        "A timed-out keyless drain must retain its Rust admission fence")
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault,
-        "A command-6 timeout cannot latch a global custody storage fault")
+        "Rust attempt expiry cannot latch a global custody storage fault")
     }
+    allowRetry.signal()
     wait(for: [retryFinished], timeout: 1)
     onMain {
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
@@ -3471,7 +3665,7 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(aborts, 0)
   }
 
-  func testRestoredCredentialBackResumesAdmissionWithoutAWalletStart() throws {
+  func testRestoredCredentialBackResumesAdmission() throws {
     let gate = IOSVaultStorageGate()
     let owner = try gate.reserveOwner()
     defer { owner.close() }
@@ -3479,7 +3673,7 @@ final class MultiWalletTests: XCTestCase {
     let returnedToChoice = expectation(description: "Restore Set Back returns to method choice")
     let completed = expectation(description: "resumed restore completed")
     var controllers: [IOSCredentialPrompt] = []
-    var storedChoice: IOSWalletStartChoice?
+    var storedMetadata: IOSWalletAdditionMetadata?
     var aborts = 0
     var committer: IOSMultiWalletRecoveryCommitter!
     committer = IOSMultiWalletRecoveryCommitter(
@@ -3498,7 +3692,7 @@ final class MultiWalletTests: XCTestCase {
       commitAuthorized: { authorization, proof, _, _, current in
         XCTAssertTrue(current())
         XCTAssertEqual(authorization, Data(repeating: 7, count: 32))
-        storedChoice = try IOSWalletAdditionMetadata(proof.additionMetadata).walletStart
+        storedMetadata = try IOSWalletAdditionMetadata(proof.additionMetadata)
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
       }, cleanupLock: {}, abortDraft: { _ in aborts += 1; return 0 })
     try committer.chooseSetupCredential(.pin, useBiometrics: false) {
@@ -3512,7 +3706,7 @@ final class MultiWalletTests: XCTestCase {
     attachIfNeeded(controllers[0])
     XCTAssertTrue(committer.returnToSetupChoice())
     wait(for: [returnedToChoice], timeout: 1)
-    XCTAssertNil(storedChoice)
+    XCTAssertNil(storedMetadata)
     XCTAssertEqual(aborts, 0)
     try committer.resumeSetupCredential()
     wait(for: [prompts[1]], timeout: 1)
@@ -3520,7 +3714,7 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [prompts[2]], timeout: 1)
     enter([1, 2, 3, 4, 5, 6], in: controllers[1])
     wait(for: [completed], timeout: 2)
-    XCTAssertEqual(storedChoice, IOSWalletStartChoice.none)
+    XCTAssertEqual(storedMetadata?.origin, 2)
     XCTAssertEqual(aborts, 0)
   }
 
@@ -4964,8 +5158,26 @@ final class MultiWalletTests: XCTestCase {
       vault_network_bind_current($0.baseAddress, $0.count)
     }, 0)
     let target: UInt32 = vault_network_state().network == 1 ? 2 : 1
-    let pending = binding.withBytes {
-      vault_network_switch_begin(target, $0.baseAddress, $0.count)
+    var authorization = Data()
+    defer { authorization.resetBytes(in: authorization.startIndex..<authorization.endIndex) }
+    if target == 2 {
+      var challenge = binding.withBytes { vault_network_authorization_begin($0.baseAddress, $0.count) }
+      defer { withUnsafeMutableBytes(of: &challenge.token) { IOSSharedSpendBytes.erase($0) } }
+      XCTAssertEqual(challenge.status, 0)
+      authorization = withUnsafeBytes(of: challenge.token) { Data($0) }
+      let credential = IOSWalletPIN()
+      defer { credential.erase() }
+      [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = credential.append($0) }
+      let verified = try store.verifySelectedOperation(pin: credential, lease: authorization, purpose: .networkSwitch,
+        selectedSession: store.selectionSession(), policy: .credential,
+        deadline: IOSMonotonicClock.now() + 120, current: { true })
+      XCTAssertEqual(verified.outcome, .ok)
+    }
+    let pending = binding.withBytes { generation in
+      authorization.withUnsafeBytes { proof in
+        vault_network_switch_begin(target, generation.baseAddress, generation.count,
+          proof.isEmpty ? nil : proof.bindMemory(to: UInt8.self).baseAddress, proof.count)
+      }
     }
     XCTAssertEqual(pending.status, 0)
     let token = withUnsafeBytes(of: pending.token) { Data($0) }

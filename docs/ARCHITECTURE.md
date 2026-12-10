@@ -32,12 +32,15 @@ Native production code is limited to these six responsibilities:
    OS API.
 3. **One app-wide privacy cover.** Synchronously cover the app on inactivity,
    backgrounding, app switching and capture, and enforce Android `FLAG_SECURE`.
-   Use one cover for the whole app, not a cover per screen.
+   Use one cover for the whole app, not a cover per screen. iOS adds the
+   undocumented app-wide [screenshot shield](SECURITY.md#ios-screenshot-shield)
+   and routes screenshot notifications by its live state.
 4. **Lifecycle authority.** Observe actual background, device-lock and capture
-   state, enforce Auto-lock timing, and revoke tokens when locking.
-5. **Remaining native secret-word surfaces.** Recovery-word entry, including
-   View entered (R), and extra-word entry (E) remain native. The 24-word display
-   (W) and backup quiz (Q) follow the Flutter display-word exception in Security.
+   state, report them to the shared Rust Auto-lock owner, and revoke tokens
+   when locking.
+5. **Flutter secret presentation.** Recovery input and indexed review,
+   extra-word input, word display and backup quiz use their separate
+   bounded Flutter exceptions in Security. Native owns their authority.
 6. **Minimal glue** required for the five responsibilities above.
 
 Native code must not own screen selection, transitions, copy, layout, error
@@ -113,8 +116,9 @@ the security phase machine, candidate/confirmation comparison, durable attempts,
 biometrics, storage, original deadlines and actual worker drain. The security
 exception in [SECURITY.md](SECURITY.md#flutter-credential-entry) remains bounded to
 whole PIN/app-password input. Individual recovery display words have the separate
-W exception below; roots, seed bytes, dictionary indices, extra words and Rust
-read grants never cross.
+W exception below. Recovery input has a separate one-way index submission;
+extra-word input has its bounded transient exception. Roots, seed bytes
+and Rust read grants never cross this boundary.
 
 Use the existing `com.keplr.vizor.vault/secret` channel and StandardMethodCodec.
 Cap every request, reply and incoming event at 4 KiB **before decoding**. Reject
@@ -126,6 +130,31 @@ single-submission capabilities issued internally by native, never read grants.
 Do not log tokens or credential bytes. `operation` is the existing 64-lowercase-hex
 request ID. No credential route ticket, screen revision, activation or rendered
 ACK exists in this protocol.
+
+#### Extra-word input wire
+
+The [extra-word exception](SECURITY.md#flutter-extra-word-entry) uses the same
+4 KiB secret channel. All four methods carry integer `version:1` and a
+64-lowercase-hex `id`. `extraWord.begin`, `extraWord.await` and `extraWord.cancel`
+carry no other fields. `extraWord.submit` carries exactly `token` (32 bytes),
+`primary` and `confirmation` (each at most 256 raw UTF-8 bytes) in addition.
+Only this method's two input byte fields get the 256-byte decoder allowance;
+other credential scalar limits remain unchanged.
+
+Begin and retry return exactly `{version,id,status:"input",token,feedback}`;
+feedback is `none`, `mismatch`, `invalid` or `limit`. Submit may instead return
+`{version,id,status:"accepted"}`. Native registers and retains terminal truth
+before publishing input. Await returns `{version,id,status:"opened"|"cancelled"}`;
+it does not wait for rendering. Cancel confirms `{version,id,status:"closed"|"absent"}`.
+Closed failures use exactly `{version,id,status:"failed",code}`, with code in
+`vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_expired`, `vault_denied`,
+`vault_unavailable`, `vault_storage`. Unknown shape/type/identity fails closed.
+Capabilities never expose a Rust token or authorize a different operation.
+
+Flutter keeps the empty checking form until context, inventory and name adoption
+finish, bounded by the existing 15-second presentation deadline. Native custody
+and attempt deadlines remain authoritative. There is no per-route frame ACK,
+display ticket, native modal or extra channel.
 
 #### Exact operation wire
 
@@ -159,7 +188,7 @@ authority. The secret channel continues to reject every error envelope.
 | Pre-admission code group | Allowed codes |
 | --- | --- |
 | Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
-| Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
+| Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_screenshot_taken`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
 | Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
 
@@ -176,8 +205,11 @@ the operation-step decoder. Neither form of pre-admission error admits an owner.
 `purpose`: `unlock|current|set|confirm|delete|authorize`. `method`: `pin|password`;
 password confirmation is combined in `set`, never a separate `confirm` step.
 `remainingDelayMs` is integer 0..3,600,000. `feedback` is exactly
-`none|mismatch|confirmationMismatch|duplicate|biometricCancelled`; delay text is
-derived locally from the remaining delay. Native still enforces its clock.
+`none|mismatch|confirmationMismatch|duplicate|biometricCancelled|faceIDUnavailable|
+touchIDUnavailable|biometricsUnavailable|biometricsLockedOut`; Face ID and Touch ID
+feedback is iOS-specific; unavailable and locked-out guidance applies to both
+platforms without retiring enrollment. Delay text
+is derived locally from the remaining delay. Native still enforces its clock.
 Failed codes: `invalidRequest|staleOperation|denied|unavailable|cleanupUncertain|
 busy|inactive|expired`. Failed is terminal; a retryable rejection returns a fresh
 needCredential/token instead. Ambiguous transport never automatically resubmits.
@@ -234,13 +266,67 @@ Change Confirm uses Back. Setup Set Back returns lockChoice as above.
 #### One global privacy host
 
 `privacyAttach({version:1})` promptly returns exactly `{version:1,attached:true}`;
-native asynchronously publishes its current privacy tuple afterward. The only
-native privacy event is `privacyCover` with exactly
+native asynchronously publishes its current session snapshot and privacy tuple
+afterward. The shared credential-channel incoming handler accepts `sessionState`
+and `privacyCover`. `privacyCover` retains exactly
 `{version:1,coverEpoch,selectionEpoch,state}`. Both epochs are positive int64.
-State is `open|locked|empty|lockUnconfirmed|unavailable`, a native fact rather than
+State is `open|locked|empty|lockUnconfirmed|unavailable`, a Rust fact rather than
 a screen identifier. SelectionEpoch is a lock/selection privacy generation,
 not the Rust selection session. Lock/replacement/removal/custody-state transitions
 advance the privacy generation; a same-vault PIN change does not.
+Each managed Lock, explicit or background, advances selectionEpoch exactly once.
+Rust projects the existing Lock retirement epoch across pending, completion,
+executor retry and late frame acknowledgements; native reports do not recount it.
+An already-painted public Lock retains this accounting without installing a plate.
+
+`sessionState` is exactly `{version:1,revision,selection,hidden,context,fault,
+lockFailed,addition}`. Revision is a positive int64 encoded as a canonical decimal
+string. Selection is `locked|open|switching|locking`; hidden is
+`none|opening|open|closing`; fault is `none|storage`. `lockFailed` and `addition`
+are booleans for the current Rust executor outcome and wallet-addition owner.
+Context is exactly `{kind,generation}`: `unavailable` with `"0"`, or
+`base|passphrase` with a positive uint64 decimal generation. No wallet identity,
+secret, authority handle or presentation instruction is included. Rust observes
+all these facts under the existing viewing mutex and advances revision on a
+changed projection; exhaustion fails closed. A storage-fault report latches the
+existing Rust cleanup fault, while an unavailable OS inventory suppresses the
+viewing echo until a verified observation recovers it without clearing a fault.
+Native publishes this snapshot first in the same main-thread turn before a
+privacy tuple, secret-channel event/reply or main-channel settlement. Publication
+never waits for rendering. Unknown snapshot delivery uses the existing native
+transport-failure retirement, bounded against callback reentry.
+
+Dart adopts only newer revisions, renders their context/Lock facts, and echoes
+that context with wallet-data calls. It does not classify actual background,
+poll hidden status or derive Lock/context replacement from privacy epochs.
+The metadata-only `vault_wallet_context_check` is the sole method classifier and
+data-owner binding check. It validates the exact echoed kind/generation before
+admission and again on successful completion, including scan-owner transfer.
+Native forwards only bounded method, context, id and reply-routing scalars;
+whole requests, credentials or private payloads never enter this JSON parser.
+The fixed snapshot/context results are 40/24 bytes on C and JNI. `selection`
+alone is not viewing admission: an opening/closing/faulted selection can have
+an unavailable context. The privacy tuple still has its separate exact-frame
+release handshake below; neither snapshot grants custody.
+
+The existing Rust viewing owner stores the privacy tuple, window context,
+attachment and removal permission. Native supplies storage-inventory and OS
+safety observations through `vault_privacy_transition`; it does not supply an
+opened-wallet decision or maintain another epoch counter. Its fixed 40-byte
+result carries only status, reply, context, tuple and effect flags. JNI allocates
+the result buffer before admitting a transition. Android supplies a verified
+passive inventory observation before returning that observation to Dart, so a
+completed cold read cannot retain the initial unknown privacy state. Native
+installs protection
+before calling Rust on an OS transition and retains the actual window binding.
+Removal is two-phase: Rust first permits the exact frame, native removes only
+while that binding and OS safety still match, then Rust confirms removal against
+fresh facts. A failed or unknown completion reinstalls protection and fences the
+same context before native can report success. Old-context callbacks cannot
+alter a successor window; only explicit attachment can replace a retired native
+binding. Tuple changes retire any pending permission for the earlier tuple.
+The shared privacy transition fixture binds Rust
+decisions to both native result decoders and the unchanged Dart tuple.
 
 The app host clears input and renders its matching opaque frame, then sends
 `privacyReady` with that exact tuple. Reply is `{version:1,status:released|unsafe}`
@@ -256,7 +342,7 @@ new cover/ready dependency. Matching fault guidance can release only the visual
 cover; the custody fault stays latched.
 
 `operationRevoked` has exactly `{version:1,operation,reason}` with reason
-`background|capture|lock|expired|selectionReplaced|detached`. Native covers/revokes
+`background|capture|screenshot|lock|expired|selectionReplaced|detached`. Native covers/revokes
 first; Dart clears that operation's input immediately and rejects its late UI
 result. Unused tokens and in-flight verify/commit count as private presentation.
 Temporary inactive clears input but preserves the admitted operation/token;
@@ -267,11 +353,44 @@ renewal. Public waiting/Home/failure/Welcome derive from operation/inventory fac
 selection-retirement events retain native authority but return no rendered ACK.
 Only the global privacyReady handshake can acknowledge the app privacy frame.
 
+### Recovery-word input boundary
+
+Flutter owns the restore editor and indexed editing sheet under the existing
+app-wide privacy cover. Its public BIP39 English dictionary contains 2,048 words;
+the route owns 24 mutable indices and a current lowercase ASCII prefix of at
+most eight letters. It never joins a phrase. The value-free input button retains
+one system input connection as its public ordinal changes. Word 24 closes and
+seals that input; a separate Continue submits without another confirmation page.
+Closing the sheet preserves an unfinished prefix. Selecting an entered position
+erases that prefix and the selected word and tail, without prefilling old input.
+Suggestion and entered-word accessibility labels contain only public ordinals.
+
+`recoveryInput.begin|submit|cancel` reuse the existing 4 KiB secret channel.
+Every command has the exact setup `id/generation/revision` plus a fresh random
+64-hex `operation`; submit adds the one-use 32-byte token and exactly 48 bytes
+of big-endian indices below 2,048. Native checks the current restore parent,
+engine, foreground/global-cover safety and token before synchronously adopting
+the borrowed indices. Decoded fields, reply tokens and encoder allocations have
+the same wipe ownership as credential transport. Replies contain identities and
+closed statuses only, never words or indices.
+
+The native recovery owner retains credential authorization, Rust checksum,
+storage, OS biometrics, wake ownership and actual terminal cleanup. A checksum
+failure consumes the token and erases both drafts; Start over opens fresh empty
+input with a new operation/token. Accepted submission retires Dart buffers before
+awaiting native and keeps constant public paint until the existing setup terminal
+reaches Home or failure. Background, capture or the global cover retires local
+input immediately and cancels the exact parent. A screenshot interrupts with
+`vault_screenshot_taken`, which does not claim words were captured; there is no
+secret-progress RPC, route presentation ticket or render ACK.
+See [Security](SECURITY.md#flutter-recovery-word-entry) for accepted framework
+residue and the independent Android accessibility/keyboard runtime checks.
+
 ### Recovery-word display boundary
 
 The W cutover builds on the credential stage and the individual display-word
-exception in [Security](SECURITY.md#flutter-recovery-word-display). R (including
-View entered) and E remain native; W and Q use the accepted display-word boundary.
+exception in [Security](SECURITY.md#flutter-recovery-word-display). Recovery input
+uses the separate one-way boundary above; extra-word entry is a separate cutover.
 W replaces the native viewing renderer;
 its purpose terminal observation is separate from the credential child.
 
@@ -353,7 +472,8 @@ native/signing gates remain cutover requirements, not host-test claims.
 
 ### Backup quiz boundary
 
-Q uses W's accepted display-word/residue exception; R/E remain native.
+Q uses W's accepted display-word/residue exception. Recovery input uses its
+separate boundary above; extra-word entry is a separate cutover.
 Native/Rust owns the exact create draft, RNG/exclusions, challenge generation,
 slot verification, three shared mistakes across 24 rounds, completion proof
 and erase. Flutter owns presentation, feedback and reference retirement.
@@ -545,12 +665,16 @@ physical QR exchange, actual OS protection, paired-app acceptance or safe funds.
 
 ## Auto-lock lifecycle
 
-The iOS process owner captures the app-wide native preference at actual process
-background: 0, 30 (fresh-install default) or 60 seconds. It uses the existing
-sleep-inclusive monotonic clock and rechecks expiry on foreground return and
-native protected admission, including queued worker currentness. Duplicate
-Scene/AppDelegate callbacks share one background epoch. Temporary inactivity
-does not start a grace period. A stale timer cannot lock a newer epoch.
+One Rust owner in the viewing owner holds the background epoch, the deadline
+and the expiry decision for both platforms. Native reads the app-wide
+preference (0, 30 fresh-install default, or 60 seconds) at actual process
+background and reports each lifecycle event with its sleep-inclusive monotonic
+clock: iOS `CLOCK_MONOTONIC_RAW`, Android `SystemClock.elapsedRealtime`. Rust
+rechecks expiry on foreground return, native protected admission (including
+queued worker currentness on iOS) and each timer. Duplicate background callbacks
+share one epoch. Temporary inactivity does not start a grace period. A stale
+timer carries an old epoch and can neither lock nor reschedule. Native keeps
+callback coalescing, the one timer and the lock request fence.
 
 The global cover and private-input/operation retirement remain immediate during
 grace, including closure of the hidden passphrase context. Only the selected
@@ -570,3 +694,21 @@ Unreadable/corrupt preferences or failed writes force immediate lock and return
 `auto_lock_unavailable`; Dart must not substitute a grace default. The nonsecret
 preference uses the existing protected, backup-excluded app directory. A new
 setting applies to the next background epoch, never extends an existing one.
+
+## Private work cleanup registry
+
+Receive-address verification registers a nonsecret, exact operation ticket in
+`ViewingOwner`. Both native address owners end that ticket after native
+verification work and their owned buffers have drained, before reporting that
+cleanup. Registration is bounded
+to 16 concurrent tickets. A failed registration refuses the operation and
+retires any already-acquired lease.
+
+Unknown end tickets and uncertain cleanup latch a process-sticky Rust fault;
+new registrations are refused even after the old native owner is replaced.
+Lock, viewing invalidation and terminal poisoned-secret cleanup preserve these
+receipts and faults. The registry's pending mask does not attest camera or
+callback drain. Existing capture records and storage-root uses separately join
+that asynchronous debt and the hidden acknowledgement before release. Camera
+debt and other feature owners retain their existing cleanup and lifecycle
+admission until their registrations move into this owner.

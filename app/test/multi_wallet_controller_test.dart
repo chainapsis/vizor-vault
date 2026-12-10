@@ -177,7 +177,7 @@ void main() {
   });
 
   test(
-    'native recovery cancel ends addition and requires numeric entry',
+    'cancelled recovery keeps keyless Welcome without numeric entry',
     () async {
       await rig.app.refreshInventory();
       await rig.app.addWallet();
@@ -187,8 +187,9 @@ void main() {
       rig.vault.onEntry = () async => const VaultEntryCancelled();
       await restoreThroughPreparation(rig.app);
       expect(rig.vault.walletAdditions, 1);
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.vault.authenticatedInspections, 2);
+      expect(rig.app.stage, AppStage.welcome);
+      expect(rig.app.walletEntryState, WalletEntryState.adding);
+      expect(rig.vault.authenticatedInspections, 1);
       expect(rig.app.accountNameAvailable, isFalse);
     },
   );
@@ -205,37 +206,35 @@ void main() {
       expect(rig.app.stage, AppStage.welcome);
       expect(rig.app.recoveryMessage, isNull);
       await rig.app.goBack();
-      expect(rig.app.section, AppSection.home);
+      expect(rig.app.section, AppSection.settings);
       expect(rig.app.recoveryMessage, isNull);
     },
   );
 
-  test('addition Welcome Back locks the selection and awaits fresh credential entry', () async {
-    await rig.app.refreshInventory();
-    rig.app.selectSection(AppSection.settings);
-    final epoch = rig.app.walletPresentationEpoch;
-    await rig.app.addWallet();
-    expect(rig.vault.walletLocks, 0);
-    expect(rig.app.walletEntryState, WalletEntryState.opened);
-    expect(rig.app.walletPresentationEpoch, epoch);
-    expect(rig.app.hasLockedVault, isTrue);
-    expect(rig.app.stage, AppStage.welcome);
-    final entered = Completer<VaultEntryResult>();
-    rig.vault.onEntry = () => entered.future;
-    final back = rig.app.goBack();
-    await settle();
-    expect(rig.app.stage, AppStage.loading);
-    expect(rig.app.hasLockedVault, isFalse);
-    expect(rig.app.hasViewingContext, isFalse);
-    expect(rig.app.accountNameAvailable, isFalse);
-    expect(rig.vault.authenticatedInspections, 2);
-    expect(rig.vault.walletLocks, 1);
-    expect(rig.vault.walletAdditions, 0);
-    entered.complete(VaultEntryOpened(occupied()));
-    await back;
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.app.section, AppSection.home);
-  });
+  test(
+    'pre-action addition Welcome Back returns directly to open Settings',
+    () async {
+      await rig.app.refreshInventory();
+      rig.app.selectSection(AppSection.settings);
+      final epoch = rig.app.walletPresentationEpoch;
+      await rig.app.addWallet();
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.app.walletEntryState, WalletEntryState.opened);
+      expect(rig.app.walletPresentationEpoch, epoch);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.stage, AppStage.welcome);
+      rig.app.continueAdditionIntroduction();
+      await rig.app.goBack();
+      expect(rig.app.showingAdditionIntroduction, isFalse);
+      expect(rig.app.hasViewingContext, isTrue);
+      expect(rig.app.walletPresentationEpoch, epoch);
+      expect(rig.vault.authenticatedInspections, 1);
+      expect(rig.vault.walletLocks, 0);
+      expect(rig.vault.walletAdditions, 0);
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.section, AppSection.settings);
+    },
+  );
 
   test(
     'full precheck returns to the still-open Settings without PIN entry',
@@ -288,7 +287,7 @@ void main() {
     final starting = rig.app.begin();
     await settle();
     final event = rig.walletSelections.retire(1, forAddition: true);
-    expect(event.forAddition, isTrue);
+    expect(event.addition, isTrue);
     expect(rig.app.recoveryPresentationCovered, isTrue);
     expect(rig.vault.authenticatedInspections, 1);
     transfer.complete(WalletAdditionResult.locked);
@@ -369,23 +368,20 @@ void main() {
     expect(rig.app.hasLockedVault, isFalse);
   });
 
-  test(
-    'grace return discards pre-action Welcome without restarting setup',
-    () async {
-      await rig.app.refreshInventory();
-      await rig.app.addWallet();
-      rig.app.onLifecycle(AppLifecycleState.paused);
-      expect(rig.app.stage, AppStage.loading);
-      rig.app.onLifecycle(AppLifecycleState.resumed);
-      await settle();
-      await settle();
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.walletEntryState, WalletEntryState.opened);
-      expect(rig.vault.walletAdditions, 0);
-      expect(rig.vault.walletLocks, 0);
-      expect(rig.vault.authenticatedInspections, 1);
-    },
-  );
+  test('visibility return dismisses public Welcome while retaining the native selection', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    expect(rig.app.stage, AppStage.welcome);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await settle();
+    await settle();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.walletEntryState, WalletEntryState.opened);
+    expect(rig.vault.walletAdditions, 0);
+    expect(rig.vault.walletLocks, 0);
+    expect(rig.vault.authenticatedInspections, 1);
+  });
 
   test(
     'actual background defeats a late successful addition transfer',
@@ -413,24 +409,45 @@ void main() {
   );
 
   test(
-    'Back while capacity is pending locks the source and rejects late full',
+    'a native fault before a late addition reply cannot admit Prepare',
     () async {
       await rig.app.refreshInventory();
       await rig.app.addWallet();
-      final capacity = Completer<bool>();
-      rig.vault.onCapacityReached = () => capacity.future;
+      final transfer = Completer<WalletAdditionResult>();
+      rig.vault.onBeginAddition = () => transfer.future;
       final starting = rig.app.begin();
       await settle();
-      await rig.app.goBack();
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.section, AppSection.home);
-      capacity.complete(true);
+      rig.walletSelections.fault();
+      transfer.complete(WalletAdditionResult.locked);
       await starting;
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.vault.walletAdditions, 0);
-      expect(rig.vault.walletLocks, 1);
+      await settle();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.canManageWallet, isFalse);
+      expect(rig.app.canAttemptRecovery, isFalse);
+      expect(rig.recovery.calls, isEmpty);
+      expect(rig.vault.walletLocks, 0);
     },
   );
+
+  test('Back while capacity is pending returns directly to Settings and rejects late full', () async {
+    await rig.app.refreshInventory();
+    await rig.app.addWallet();
+    rig.app.continueAdditionIntroduction();
+    final capacity = Completer<bool>();
+    rig.vault.onCapacityReached = () => capacity.future;
+    final starting = rig.app.begin();
+    await settle();
+    await rig.app.goBack();
+    expect(rig.app.showingAdditionIntroduction, isFalse);
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.section, AppSection.settings);
+    capacity.complete(true);
+    await starting;
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.section, AppSection.settings);
+    expect(rig.vault.walletAdditions, 0);
+    expect(rig.vault.walletLocks, 0);
+  });
 
   test(
     'late native addition retirement keeps the same prepared route',
@@ -477,7 +494,7 @@ void main() {
     final event = rig.walletSelections.retire(1, forAddition: true);
     transfer.completeError(const NativeFailure('vault_inactive'));
     await starting;
-    expect(event.forAddition, isTrue);
+    expect(event.addition, isTrue);
     expect(rig.app.walletEntryState, WalletEntryState.closed);
     expect(rig.app.recoveryPresentationCovered, isFalse);
   });
@@ -498,8 +515,6 @@ void main() {
     expect(rig.app.stage, AppStage.protection);
     await rig.app.goBack();
     expect(rig.app.stage, AppStage.checklist);
-    await rig.app.goBack();
-    expect(rig.app.setupIntroductionPending, isTrue);
     await rig.app.goBack();
     expect(rig.app.stage, AppStage.welcome);
     await rig.app.goBack();
@@ -750,6 +765,7 @@ void main() {
     final entry = Completer<VaultEntryResult>();
     rig.vault.onEntry = () => entry.future;
     rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.walletSelections.retire(1);
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await settle();
     await settle();
@@ -771,25 +787,19 @@ void main() {
       rig.vault.onEntry = () async => const VaultEntryCancelled();
       await rig.app.closeWalletFull();
       expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.walletLocks, 0);
       expect(rig.vault.authenticatedInspections, 2);
     },
   );
 
   test(
-    'fullscreen PIN cover retains native ownership; actual retirement does not',
+    'temporary inactivity retains pending entry; actual retirement does not',
     () async {
       final entry = Completer<VaultEntryResult>();
       rig.vault.onEntry = () => entry.future;
       final pending = rig.app.refreshInventory();
       await settle();
-      for (final state in [
-        AppLifecycleState.inactive,
-        AppLifecycleState.hidden,
-        AppLifecycleState.paused,
-      ]) {
-        rig.app.onLifecycle(state);
-      }
+      rig.app.onLifecycle(AppLifecycleState.inactive);
       expect(rig.vault.walletLocks, 0);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       entry.complete(VaultEntryOpened(occupied()));
@@ -801,7 +811,7 @@ void main() {
       expect(rig.app.hasLockedVault, isFalse);
       await settle();
       await settle();
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.walletLocks, 0);
       expect(rig.app.hasLockedVault, isFalse);
     },
   );
@@ -824,7 +834,7 @@ void main() {
       await showing;
       await settle();
       await settle();
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.walletLocks, 0);
       expect(rig.vault.authenticatedInspections, 2);
       expect(rig.app.stage, AppStage.storageBlocked);
     },
@@ -843,7 +853,7 @@ void main() {
     await settle();
     expect(rig.app.hasLockedVault, isFalse);
     expect(rig.app.accountNameAvailable, isFalse);
-    expect(rig.vault.walletLocks, 1);
+    expect(rig.vault.walletLocks, 0);
   });
 
   test('explicit Lock ignores a retired request review event', () async {

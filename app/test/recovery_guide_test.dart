@@ -67,8 +67,9 @@ void main() {
           );
           final app = AppController(
             signer,
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             vaultService: vault,
+
             phraseService: phrase,
             accountService: account,
             sharedSpendService: request,
@@ -219,10 +220,20 @@ void main() {
                 vaultControl(VaultSemanticIds.recoveryDetails),
               );
               await tester.pumpAndSettle();
-              expect(find.text('Details').hitTestable(), findsOneWidget);
+              expect(
+                find.text(ScreenCopy.fullRecoverySteps).hitTestable(),
+                findsOneWidget,
+              );
               await tester.tap(vaultControl(VaultSemanticIds.recoveryDetails));
               await tester.pumpAndSettle();
               expect(find.byType(BottomSheet), findsOneWidget);
+              expect(
+                find.descendant(
+                  of: find.byType(BottomSheet),
+                  matching: find.text(ScreenCopy.fullRecoverySteps),
+                ),
+                findsOneWidget,
+              );
               await tester.scrollUntilVisible(
                 find.textContaining('If protected access still works'),
                 250,
@@ -264,7 +275,7 @@ void main() {
                   ? (surface == 'security-guide'
                         ? VaultSemanticIds.actionBack
                         : VaultSemanticIds.setupBackToCheck)
-                  : VaultSemanticIds.settingsRecheck,
+                  : VaultSemanticIds.recoverySteps,
             );
             if (surface == 'security-guide') {
               final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));

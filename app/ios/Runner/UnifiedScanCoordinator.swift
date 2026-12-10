@@ -124,8 +124,10 @@ final class IOSUnifiedScanCoordinator {
     String, VaultRoundScanResult, IOSQrLifetime,
     IOSVaultStorageGate.Owner, String, IOSUnifiedCaptureStop?
   ) -> Result<(session: [String: Any], requestState: String), IOSVaultFailure>
+  /// The Bool marks a deliberate cancelUnifiedScan; the selected owner still
+  /// requalifies it against its own lifecycle and failure state.
   typealias CancelSelected = (
-    IOSUnifiedScanCommand.Selection, String, String,
+    IOSUnifiedScanCommand.Selection, String, String, Bool,
     @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Void
   typealias CloseCamera = (
@@ -153,9 +155,9 @@ final class IOSUnifiedScanCoordinator {
     var selectedConsumer: IOSCaptureConsumer?
     var terminalSourceConsumer: IOSCaptureConsumer?
     var selectedHandle: String?
-    var timer: DispatchWorkItem?
     var lastGuidance: (code: String, network: String?)?
     var pendingFailure: IOSVaultFailure?
+    var userCancelled = false
     var cleanup: Result<Void, IOSVaultFailure>?
     var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
 
@@ -335,7 +337,6 @@ final class IOSUnifiedScanCoordinator {
           current.captureRecord == nil else { return false }
     keepAwake(current.id, false)
     current.phase = .retiring
-    current.timer?.cancel()
     current.storageOwner.block()
     hasCleanupFault = true
     _ = cancelNeutral(current.handle)
@@ -498,7 +499,6 @@ final class IOSUnifiedScanCoordinator {
       id: id, handle: begin.lease, alias: alias, generation: nextGeneration,
       lifetime: lifetime, storageOwner: root, network: selectedNetwork(), purpose: purpose)
     operation = current
-    scheduleExpiry(current)
     guard registerCamera(alias) else {
       retireNeutral(current, failure: .native)
       discardUnpublished(current)
@@ -664,7 +664,7 @@ final class IOSUnifiedScanCoordinator {
     current.phase = .transferring
     let receive: (SelectionSession) -> Void = { selected in
       guard self.operation === current, current.phase == .transferring else {
-        self.cancelSelected(selected.selection, current.id, selected.selectedHandle) { _ in }
+        self.cancelSelected(selected.selection, current.id, selected.selectedHandle, false) { _ in }
         return
       }
       current.frame?.close(); current.frame = nil
@@ -693,7 +693,7 @@ final class IOSUnifiedScanCoordinator {
                 signingRound: current.requestType == VAULT_UR_ROUND_REQUEST.rawValue,
                 progress: .init(unique: unique, expected: expected), now: self.now,
                 changed: self.selectedStateChanged) else {
-          self.cancelSelected(selection, current.id, selected.selectedHandle) { _ in }
+          self.cancelSelected(selection, current.id, selected.selectedHandle, false) { _ in }
           self.retireNeutral(current, failure: .storage)
           completion(.failure(.storage)); return
         }
@@ -701,7 +701,7 @@ final class IOSUnifiedScanCoordinator {
         if selected.requestState == "scanReady",
            !mailbox.publishReady(
              .init(unique: unique, expected: expected), captureClosed: { current.stop != nil }) {
-          self.cancelSelected(selection, current.id, selected.selectedHandle) { _ in }
+          self.cancelSelected(selection, current.id, selected.selectedHandle, false) { _ in }
           self.retireNeutral(current, failure: .storage)
           completion(.failure(.storage)); return
         }
@@ -819,7 +819,7 @@ final class IOSUnifiedScanCoordinator {
     guard acknowledged else { return .failure(.storage) }
     binding.selectionAcknowledged = true
     selectedCaptureBinding = binding
-    current.timer?.cancel(); current.stop = nil
+    current.stop = nil
     current.sourceAdmission = nil
     operation = nil
     return .success([
@@ -870,7 +870,6 @@ final class IOSUnifiedScanCoordinator {
     selectedCaptureBinding = nil
     selectedCleanupFlight = nil
     if let operation, operation.id == command.id, operation.phase == .passive {
-      operation.timer?.cancel()
       operation.stop = nil
       self.operation = nil
     }
@@ -973,7 +972,6 @@ final class IOSUnifiedScanCoordinator {
     guard let current = operation, current.phase == .passive,
           current.id == id, current.selection == selection,
           current.captureRecord == nil else { return completed }
-    current.timer?.cancel()
     current.stop = nil
     operation = nil
     return true
@@ -1075,10 +1073,12 @@ final class IOSUnifiedScanCoordinator {
       return closeReply(command, status: "absent")
     }
     if current.phase == .transferring {
-      setPendingFailure(.cancelled, on: current)
+      setPendingFailure(.cancelled, on: current, userCancelled: true)
     } else if current.phase == .passive {
+      current.userCancelled = true
       retireSelected(current, failure: .cancelled)
     } else if current.phase != .retiring {
+      current.userCancelled = true
       retireNeutral(current, failure: .cancelled)
     }
     return closeReply(command, status: "revoked")
@@ -1134,7 +1134,7 @@ final class IOSUnifiedScanCoordinator {
   ) {
     guard operation === current, current.phase != .retiring else { return }
     keepAwake(current.id, false)
-    current.phase = .retiring; current.timer?.cancel(); current.frame?.close(); current.frame = nil
+    current.phase = .retiring; current.frame?.close(); current.frame = nil
     let released = Self.released(cancelNeutral(current.handle))
     if failure == .storage || !released {
       hasCleanupFault = true
@@ -1164,7 +1164,7 @@ final class IOSUnifiedScanCoordinator {
       hasCleanupFault = true; current.storageOwner.block(); return
     }
     keepAwake(current.id, false)
-    current.phase = .retiring; current.timer?.cancel(); current.frame?.close(); current.frame = nil
+    current.phase = .retiring; current.frame?.close(); current.frame = nil
     closeCapture(current, failure: failure) { capture in
       guard self.operation === current else { return }
       if case .failure = capture { self.hasCleanupFault = true; current.storageOwner.block() }
@@ -1245,16 +1245,18 @@ final class IOSUnifiedScanCoordinator {
       waiters.forEach { $0(.success(())) }
     }
     if let selection = current.selection, let selected = current.selectedHandle {
-      cancelSelected(selection, current.id, selected, finish)
+      cancelSelected(selection, current.id, selected, current.userCancelled, finish)
     } else {
       finish(.success(()))
     }
   }
 
-  private func setPendingFailure(_ failure: IOSVaultFailure, on current: Operation) {
+  private func setPendingFailure(_ failure: IOSVaultFailure, on current: Operation,
+                                 userCancelled: Bool = false) {
     keepAwake(current.id, false)
-    if current.pendingFailure == .expired { return }
+    if current.pendingFailure == .expired { current.userCancelled = false; return }
     current.pendingFailure = failure
+    current.userCancelled = userCancelled
   }
 
   /// A failed start never publishes the handle needed for the hidden-close
@@ -1284,18 +1286,6 @@ final class IOSUnifiedScanCoordinator {
     guard kind == "timed", Set(map.keys) == ["kind", "remainingMs"],
           let remaining = strictUInt32(map["remainingMs"]) else { return nil }
     return IOSQrLifetime.capture(kind: IOSQrLifetime.timedTag, remainingMs: remaining, now: now)
-  }
-
-  private func scheduleExpiry(_ current: Operation) {
-    guard case .timed(let deadline) = current.lifetime else { return }
-    let timer = DispatchWorkItem { [weak self, weak current] in
-      guard let self, let current, self.operation === current else { return }
-      if current.phase == .passive { self.retireSelected(current, failure: .expired) }
-      else if current.phase == .transferring { self.setPendingFailure(.expired, on: current) }
-      else { self.retireNeutral(current, failure: .expired) }
-    }
-    current.timer = timer
-    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now()), execute: timer)
   }
 
   private func sizeGuidance(

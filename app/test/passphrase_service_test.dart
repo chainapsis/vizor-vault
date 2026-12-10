@@ -1,62 +1,92 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+import 'package:vizor_vault/features/wallet/state/extra_word_route_controller.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.keplr.vizor.vault/native');
+  const codec = StandardMethodCodec();
+  const id = 'abababababababababababababababababababababababababababababababab';
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  const id = 'abababababababababababababababababababababababababababababababab';
+  late ExtraWordRouteController route;
+  late PlatformPassphraseClient service;
   Matcher fails(String code) =>
       throwsA(isA<NativeFailure>().having((e) => e.code, 'code', code));
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  setUp(() {
+    route = ExtraWordRouteController();
+    service = PlatformPassphraseClient(route);
+  });
+  tearDown(() {
+    route.dispose();
+    messenger.setMockMethodCallHandler(channel, null);
+    messenger.setMockMessageHandler(credentialChannelName, null);
+  });
 
-  test(
-    'only operation IDs and fixed outcomes cross the passphrase channel',
-    () async {
-      for (final outcome in PassphraseOutcome.values) {
-        messenger.setMockMethodCallHandler(channel, (call) async {
-          expect(call.method, 'launchPassphraseWallet');
-          expect(call.arguments, {'version': 1, 'id': id});
-          return {'version': 1, 'id': id, 'status': outcome.name};
-        });
-        expect(await PlatformPassphraseClient().launch(id), outcome);
-      }
-      for (final method in [
-        'cancelPassphraseWallet',
-        'closePassphraseWallet',
-      ]) {
-        for (final status in ['closed', 'absent']) {
-          messenger.setMockMethodCallHandler(channel, (call) async {
-            expect(call.method, method);
-            expect(call.arguments, {'version': 1, 'id': id});
-            return {'version': 1, 'id': id, 'status': status};
-          });
-          if (method == 'cancelPassphraseWallet') {
-            await PlatformPassphraseClient().cancel(id);
-          } else {
-            await PlatformPassphraseClient().close(id);
-          }
-        }
-      }
-    },
-  );
-
-  test('context status exposes only one of three fixed kinds', () async {
-    for (final kind in WalletContextKind.values) {
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'passphraseWalletStatus');
-        expect(call.arguments, {'version': 1});
-        return {'version': 1, 'kind': kind.name};
+  test('launch uses Flutter admission and retained native terminal', () async {
+    for (final outcome in PassphraseOutcome.values) {
+      messenger.setMockMessageHandler(credentialChannelName, (packet) async {
+        final call = codec.decodeMethodCall(packet!);
+        expect(call.arguments, {'version': 1, 'id': id});
+        return codec.encodeSuccessEnvelope(
+          call.method == 'extraWord.begin'
+              ? {
+                  'version': 1,
+                  'id': id,
+                  'status': 'input',
+                  'token': Uint8List.fromList(List.filled(32, 1)),
+                  'feedback': 'none',
+                }
+              : {'version': 1, 'id': id, 'status': outcome.name},
+        );
       });
-      expect(await PlatformPassphraseClient().context(), kind);
+      final launched = service.launch(id);
+      expect(route.inputEnabled, isFalse);
+      route.admit();
+      expect(await launched, outcome);
+      expect(route.presented, isTrue);
+      route.release();
     }
   });
 
   test(
-    'malformed, expanded and mismatched results never authorize success',
+    'cancel uses secret transport and requires closed cleanup proof',
+    () async {
+      for (final status in ['closed', 'absent']) {
+        messenger.setMockMessageHandler(credentialChannelName, (packet) async {
+          final call = codec.decodeMethodCall(packet!);
+          expect(call.method, 'extraWord.cancel');
+          expect(call.arguments, {'version': 1, 'id': id});
+          return codec.encodeSuccessEnvelope({
+            'version': 1,
+            'id': id,
+            'status': status,
+          });
+        });
+        await service.cancel(id);
+      }
+    },
+  );
+
+  test(
+    'close selected hidden context keeps its exact native operation',
+    () async {
+      for (final status in ['closed', 'absent']) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'closePassphraseWallet');
+          expect(call.arguments, {'version': 1, 'id': id});
+          return {'version': 1, 'id': id, 'status': status};
+        });
+        await service.close(id);
+      }
+    },
+  );
+
+  test(
+    'malformed expanded and mismatched replies never authorize success',
     () async {
       for (final reply in [
         null,
@@ -64,51 +94,31 @@ void main() {
         {'version': 1.0, 'id': id, 'status': 'opened'},
         {'version': 1, 'id': 'ff' * 32, 'status': 'opened'},
         {'version': 1, 'id': id, 'status': 'ready'},
-        {
-          'version': 1,
-          'id': id,
-          'status': 'opened',
-          'passphrase': 'synthetic-only',
-        },
+        {'version': 1, 'id': id, 'status': 'opened', 'unexpected': true},
       ]) {
+        messenger.setMockMessageHandler(
+          credentialChannelName,
+          (_) async => codec.encodeSuccessEnvelope(reply),
+        );
+        await expectLater(service.awaitOpened(id), fails('vault_storage'));
+        await expectLater(service.cancel(id), fails('vault_storage'));
         messenger.setMockMethodCallHandler(channel, (_) async => reply);
-        await expectLater(
-          PlatformPassphraseClient().launch(id),
-          fails('invalid_passphrase_result'),
-        );
-        await expectLater(
-          PlatformPassphraseClient().cancel(id),
-          fails('vault_storage'),
-        );
-        await expectLater(
-          PlatformPassphraseClient().close(id),
-          fails('vault_storage'),
-        );
-      }
-      for (final reply in [
-        null,
-        {},
-        {'version': 1.0, 'kind': 'base'},
-        {'version': 1, 'kind': 'ready'},
-        {'version': 1, 'kind': 'passphrase', 'fingerprint': 'synthetic-only'},
-      ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => reply);
-        await expectLater(
-          PlatformPassphraseClient().context(),
-          fails('invalid_passphrase_result'),
-        );
+        await expectLater(service.close(id), fails('vault_storage'));
       }
     },
   );
 
-  test('invalid IDs fail before invoking any channel method', () async {
+  test('invalid IDs invoke neither transport', () async {
     var calls = 0;
     messenger.setMockMethodCallHandler(channel, (_) async {
       calls++;
       return null;
     });
+    messenger.setMockMessageHandler(credentialChannelName, (_) async {
+      calls++;
+      return null;
+    });
     for (final bad in ['', 'a' * 63, 'A' * 64, 'z' * 64]) {
-      final service = PlatformPassphraseClient();
       await expectLater(service.launch(bad), fails('invalid_passphrase_id'));
       await expectLater(service.cancel(bad), fails('invalid_passphrase_id'));
       await expectLater(service.close(bad), fails('invalid_passphrase_id'));
@@ -117,25 +127,23 @@ void main() {
   });
 
   test(
-    'provider details and missing handlers cannot become a cleanup proof',
+    'native error envelopes cannot prove cleanup or expose provider details',
     () async {
-      messenger.setMockMethodCallHandler(
-        channel,
-        (_) async => throw PlatformException(
-          code: 'private-input',
-          message: 'never forward this',
+      messenger.setMockMessageHandler(
+        credentialChannelName,
+        (_) async => codec.encodeErrorEnvelope(
+          code: 'untrusted-detail',
+          message: 'public failure fixture',
+          details: {'unexpected': true},
         ),
       );
-      final service = PlatformPassphraseClient();
-      await expectLater(service.launch(id), fails('passphrase_unavailable'));
-      await expectLater(service.context(), fails('passphrase_unavailable'));
-      await expectLater(service.cancel(id), fails('vault_storage'));
-      await expectLater(service.close(id), fails('vault_storage'));
+      await expectLater(service.begin(id), throwsA(isA<CredentialFailure>()));
+      await expectLater(service.cancel(id), throwsA(isA<CredentialFailure>()));
       messenger.setMockMethodCallHandler(
         channel,
-        (_) async => throw MissingPluginException(),
+        (_) async => throw PlatformException(code: 'untrusted-detail'),
       );
-      await expectLater(service.launch(id), fails('passphrase_not_supported'));
+      await expectLater(service.close(id), fails('vault_storage'));
     },
   );
 }

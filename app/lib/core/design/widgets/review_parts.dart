@@ -88,6 +88,7 @@ class AmountHero extends StatelessWidget {
     this.chip,
     this.eyebrow,
     this.caption,
+    this.verticalPadding = 44,
   });
 
   /// As sent by Vizor, e.g. "1.25".
@@ -96,6 +97,7 @@ class AmountHero extends StatelessWidget {
   final Widget? chip;
   final String? eyebrow;
   final String? caption;
+  final double verticalPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +119,7 @@ class AmountHero extends StatelessWidget {
 
     // Full width, so the heading is centred on the page whatever its parts.
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 44),
+      padding: EdgeInsets.symmetric(vertical: verticalPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -174,6 +176,9 @@ class DetailRow extends StatelessWidget {
     this.valueColor,
     this.below,
     this.verticalPadding,
+    this.crossAxisAlignment = WrapCrossAlignment.end,
+    this.mergeSemantics = true,
+    this.spacing = 16,
   }) : assert(value == null || valueContent == null);
 
   final String label;
@@ -188,6 +193,9 @@ class DetailRow extends StatelessWidget {
   /// Shown under the line, full width (an address).
   final Widget? below;
   final double? verticalPadding;
+  final WrapCrossAlignment crossAxisAlignment;
+  final bool mergeSemantics;
+  final double spacing;
 
   @override
   Widget build(BuildContext context) {
@@ -206,132 +214,38 @@ class DetailRow extends StatelessWidget {
             fontWeight: FontWeight.w500,
           );
     final vertical = verticalPadding ?? (emphasis ? 15.0 : 13.0);
-    return MergeSemantics(
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: vertical),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.end,
-              spacing: 16,
-              runSpacing: 2,
-              children: [
-                Text(label, style: labelStyle),
-                if (value != null && valueLeading == null)
-                  Text(value!, style: valueStyle),
-                if (value != null && valueLeading != null)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      valueLeading!,
-                      const SizedBox(width: 6),
-                      Flexible(child: Text(value!, style: valueStyle)),
-                    ],
-                  ),
-                if (valueContent != null)
-                  DefaultTextStyle(style: valueStyle, child: valueContent!),
-              ],
-            ),
-            if (below != null) ...[const SizedBox(height: 8), below!],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A caveated request type among the verified facts, below the payee.
-class KindRow extends StatelessWidget {
-  const KindRow(this.kind, {super.key, this.caveat});
-  final String kind;
-  final String? caveat;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final value = context.type.body.copyWith(
-      color: c.ink,
-      fontWeight: FontWeight.w500,
-    );
-    final labelStyle = context.type.body.copyWith(color: c.inkSecondary);
-    final caveatStyle = value.copyWith(
-      color: c.warnInk,
-      fontWeight: FontWeight.w600,
-    );
-    double widthOf(String text, TextStyle style) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: MediaQuery.boldTextOf(context)
-              ? style.copyWith(fontWeight: FontWeight.bold)
-              : style,
-        ),
-        textScaler: MediaQuery.textScalerOf(context),
-        textDirection: Directionality.of(context),
-        maxLines: 1,
-      )..layout();
-      final width = painter.width;
-      painter.dispose();
-      return width;
-    }
-
-    return MergeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final available = box.maxWidth - widthOf('Type', labelStyle) - 16;
-            final words = [
-              for (final word in kind.split(RegExp(r'\s+'))) (word, value),
-              if (caveat != null)
-                for (final word in caveat!.split(RegExp(r'\s+')))
-                  (word, caveatStyle),
-            ];
-            final stacked = words.any(
-              (word) => widthOf(word.$1, word.$2) > available,
-            );
-            Widget values() => Column(
-              crossAxisAlignment: stacked
-                  ? CrossAxisAlignment.start
-                  : CrossAxisAlignment.end,
-              children: [
-                Text(
-                  kind,
-                  textAlign: stacked ? TextAlign.start : TextAlign.end,
-                  style: value,
+    final content = Padding(
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: vertical),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: crossAxisAlignment,
+            spacing: spacing,
+            runSpacing: 2,
+            children: [
+              Text(label, style: labelStyle),
+              if (value != null && valueLeading == null)
+                Text(value!, style: valueStyle),
+              if (value != null && valueLeading != null)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    valueLeading!,
+                    const SizedBox(width: 6),
+                    Flexible(child: Text(value!, style: valueStyle)),
+                  ],
                 ),
-                if (caveat != null)
-                  Text(
-                    caveat!,
-                    textAlign: stacked ? TextAlign.start : TextAlign.end,
-                    style: caveatStyle,
-                  ),
-              ],
-            );
-            if (stacked) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('Type', style: labelStyle),
-                  const SizedBox(height: 2),
-                  values(),
-                ],
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Type', style: labelStyle),
-                const SizedBox(width: 16),
-                Expanded(child: values()),
-              ],
-            );
-          },
-        ),
+              if (valueContent != null)
+                DefaultTextStyle(style: valueStyle, child: valueContent!),
+            ],
+          ),
+          if (below != null) ...[const SizedBox(height: 8), below!],
+        ],
       ),
     );
+    return mergeSemantics ? MergeSemantics(child: content) : content;
   }
 }
 

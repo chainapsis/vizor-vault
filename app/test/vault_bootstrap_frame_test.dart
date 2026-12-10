@@ -54,7 +54,8 @@ void main() {
         credentialClient: privacy,
         controller: signer,
         vaultService: vault,
-        passphraseService: PassphraseFake(),
+
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         connectionStateService: ConnectionFake(),
       ),
     );

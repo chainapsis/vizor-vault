@@ -67,7 +67,8 @@ class RoundResponseFrameTest {
     @Test fun coarseSlotsUseTheirOwnCycleCountAndKeepTheLifetime() {
         val full = metadata.copy(canonicalBytes = 12_800, frameCount = 32)
         assertEquals(listOf(64, 128), full.coarserFrameCounts)
-        for ((index, count) in listOf(32 to 64, 95 to 64, 96 to 128, 223 to 128)) {
+        // The last 32 are repair frames for the first cycle.
+        for ((index, count) in listOf(32 to 64, 95 to 64, 96 to 128, 223 to 128, 224 to 32, 255 to 32)) {
             val frame = parseRoundResponseFrame(packet(index = index, count = count),
                 index, full, AndroidQrLifetime.Timed(2000), 100)
             assertEquals(index, frame.index)
@@ -79,6 +80,8 @@ class RoundResponseFrameTest {
             32, full, AndroidQrLifetime.Timed(2000), 100) }
         rejected { parseRoundResponseFrame(packet(index = 224, count = 128),
             224, full, AndroidQrLifetime.Timed(2000), 100) }
+        rejected { parseRoundResponseFrame(packet(index = 256, count = 32),
+            256, full, AndroidQrLifetime.Timed(2000), 100) }
     }
 
     @Test fun firstMiddleAndLastFramesAreMutableExclusiveCopies() {

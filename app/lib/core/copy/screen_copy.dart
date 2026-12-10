@@ -62,8 +62,6 @@ abstract final class ScreenCopy {
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';
   static const walletLabel = 'Vault';
-  static const walletStarted = 'Started';
-  static const pickWalletStartOnVizor = 'Pick the start date in Vizor Wallet.';
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
   static const later = 'Later';
@@ -192,6 +190,7 @@ abstract final class ScreenCopy {
   static const close = 'Close';
   static const continueAction = 'Continue';
   static const details = 'Details';
+  static const fullRecoverySteps = 'Full recovery steps';
   static const detailsForSupport = 'Details for support';
   static const settings = 'Settings';
   static const experimentalFeatureIsOff = 'Experimental feature is off';
@@ -203,19 +202,6 @@ abstract final class ScreenCopy {
 
   // Account connection.
   static const accountQr = 'Account QR';
-  static const connectCheckWalletStart =
-      'Check the wallet start it shows, then continue.';
-  static String sharedWalletStartHeight(int height) =>
-      'Shared as block $height';
-  static String walletStartHeightSummary(int height) =>
-      'Wallet start: block $height or earlier';
-  static const unknownWalletStart =
-      'This phone doesn’t know when this vault was created. Pick the earliest date you might have used this secret passphrase.';
-  static String createdWalletStartSummary(String month) =>
-      'Wallet start: $month or earlier';
-  static String restoredWalletStartSummary(String month) =>
-      'Wallet start: its original date, not $month';
-  static const unknownWalletStartSummary = 'Wallet start: pick an early date';
 
   // Receive-address verification.
   static const addressHidden = 'Address hidden';
@@ -226,9 +212,8 @@ abstract final class ScreenCopy {
   static const verifyingReceiveAddress = 'Checking this address…';
   static const addressCheckUnavailable = 'Address check unavailable';
   static const scanAddressAgain = 'Return home and scan the address again.';
-  static const scanReceiveAddressInVizor =
-      'Scan the receive address QR in Vizor Wallet.';
-  static const addressQrOnly = 'QR scan only (no text OCR).';
+  static const scanReceiveAddressInVizor = 'Scan an address';
+  static const addressQrOnly = 'Open Receive in Vizor Wallet.';
   static const addressResultType = 'Type';
   static const addressResultShielded = 'Shielded';
   static const addressResultWallet = 'Vault';
@@ -286,6 +271,7 @@ abstract final class ScreenCopy {
   // Storage and address outcome family.
   static const screenRecordingOrMirroringIsOn =
       'Screen recording or mirroring is on';
+  static const screenshotTaken = 'Screenshot taken';
   static const addressCannotBeShown = 'Address can’t be shown';
 
   // Recovery-word viewing and recovery guidance.
@@ -346,7 +332,7 @@ abstract final class ScreenCopy {
       'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.';
   static const restoreOfflineStep = 'Restore on another offline phone';
   static const restoreOfflineStepDetail =
-      'Prepare another offline phone, then enter your existing secret passphrase directly in its native recovery screen.';
+      'Prepare another offline phone, then enter your existing secret passphrase directly in its recovery screen.';
   static const verifyRecoveryStep = 'Verify before using it';
   static const verifyRecoveryStepDetail =
       'Check that the restored account and receiving address match your existing account. Retire the old signer only after verifying recovery.';
@@ -480,7 +466,7 @@ abstract final class ScreenCopy {
   static const networkFee = 'Network fee';
   static const feeAboveStandardWarning = 'Higher than the usual network fee';
   static const changeIndexUnusualWarning =
-      'This change address is far beyond your usual addresses. A restore may not find it.';
+      'Change returns to an address a wallet restore may not find.';
   static const backToYou = 'Back to you';
   static String backToYouOf(int index, int count) =>
       'Back to you $index of $count';
@@ -492,7 +478,7 @@ abstract final class ScreenCopy {
       'Full address, ${reviewAddressGroups(address).join(' ')}';
   static const rawMemoBytes = 'Raw memo bytes';
   static const amount = 'Amount';
-  static String messageSemantics(String message) => 'Message, $message';
+  static String messageSemantics(String message) => '$memo, $message';
   static String rawMemoBytesSemantics(String rawHex) =>
       'Raw memo bytes, $rawHex';
   static String rawZeroMemoBytes(int count) =>
@@ -596,6 +582,9 @@ abstract final class ScreenCopy {
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
   static const responseQr = 'Response QR';
+  static const signed = 'Signed';
+  static const shared = 'Shared';
+  static String signedOf(int index, int count) => 'Signed $index of $count';
   static String closesIn(int minutes, int seconds) =>
       'Closes in $minutes:${seconds.toString().padLeft(2, '0')}';
   static const signingRequest = 'Signing request';
@@ -666,9 +655,9 @@ abstract final class ScreenCopy {
   static const requestClosed = 'Request closed';
   static const requestUnavailable = 'Request unavailable';
   static const nothingWasSigned = 'Nothing was signed.';
-  static const otherWalletRefusal = 'This request is for another vault';
+  static const otherWalletRefusal = "This vault can't sign this request.";
   static const otherWalletRefusalDetail =
-      "Lock Vizor Vault and unlock with that vault's PIN or password, then scan again.";
+      'Check the account in your wallet app.';
   static const lockVault = 'Lock Vizor Vault';
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';

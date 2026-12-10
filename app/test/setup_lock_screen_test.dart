@@ -89,6 +89,116 @@ void main() {
   bool checked(WidgetTester tester, String id) =>
       tester.widget<Semantics>(vaultControl(id)).properties.checked!;
 
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} biometric row owns label taps and semantics',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          final optIns = <bool>[];
+          final haptics = <Object?>[];
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            (call) async {
+              if (call.method == 'HapticFeedback.vibrate') {
+                haptics.add(call.arguments);
+              }
+              return null;
+            },
+          );
+          addTearDown(
+            () => tester.binding.defaultBinaryMessenger
+                .setMockMethodCallHandler(SystemChannels.platform, null),
+          );
+          await mount(
+            tester,
+            platform: platform,
+            onUseBiometricsChanged: optIns.add,
+          );
+          await reveal(tester, find.text('Face ID'));
+          await tester.tap(find.text('Face ID'));
+          await tester.pumpAndSettle();
+          expect(optIns, [true]);
+          expect(haptics, ['HapticFeedbackType.lightImpact']);
+          final row = tester.getSemantics(vaultControl(_biometrics));
+          expect(
+            row.getSemanticsData().flagsCollection.isToggled,
+            Tristate.isFalse,
+          );
+          var children = 0;
+          row.visitChildren((_) {
+            children++;
+            return true;
+          });
+          expect(children, 0);
+          await tester.tap(
+            find.text('An extra check after your PIN or password.'),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byType(Switch));
+          await tester.pumpAndSettle();
+          expect(optIns, [true, true, true]);
+          expect(haptics, List.filled(3, 'HapticFeedbackType.lightImpact'));
+          await mount(
+            tester,
+            platform: platform,
+            useBiometrics: true,
+            onUseBiometricsChanged: optIns.add,
+          );
+          await reveal(tester, find.text('Face ID'));
+          await tester.tap(find.text('Face ID'));
+          await tester.pumpAndSettle();
+          expect(optIns, [true, true, true, false]);
+          expect(haptics, List.filled(4, 'HapticFeedbackType.lightImpact'));
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    for (final availability in [
+      SetupBiometricAvailability.available,
+      SetupBiometricAvailability.notEnrolled,
+      SetupBiometricAvailability.lockedOut,
+      SetupBiometricAvailability.unavailable,
+    ]) {
+      testWidgets(
+        '${platform.name} disabled ${availability.name} row stays inert',
+        (tester) async {
+          final semantics = tester.ensureSemantics();
+          try {
+            final optIns = <bool>[];
+            await mount(
+              tester,
+              platform: platform,
+              availability: availability,
+              enabled: availability != SetupBiometricAvailability.available,
+              onUseBiometricsChanged: optIns.add,
+            );
+            await reveal(tester, find.text('Face ID'));
+            await tester.tap(find.text('Face ID'));
+            await tester.pumpAndSettle();
+            expect(optIns, isEmpty);
+            final row = tester
+                .getSemantics(vaultControl(_biometrics))
+                .getSemanticsData();
+            expect(row.hasAction(SemanticsAction.tap), isFalse);
+            expect(row.flagsCollection.isEnabled, Tristate.isFalse);
+            expect(
+              tester.widget<Switch>(find.byType(Switch)).onChanged,
+              isNull,
+            );
+            if (availability != SetupBiometricAvailability.available) {
+              expect(find.text(_later), findsOneWidget);
+            }
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+    }
+  }
+
   testWidgets('method and opt-in changes wait for caller state', (
     tester,
   ) async {

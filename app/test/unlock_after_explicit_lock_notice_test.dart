@@ -72,6 +72,7 @@ void main() {
         );
         final opened = Completer<VaultEntryResult>();
         rig.vault.onEntry = () => opened.future;
+        rig.walletSelections.locking();
         rig.app.onNativePrivacyCover(
           const PrivacyCover(6, 2, PrivacyState.lockUnconfirmed),
         );
@@ -89,6 +90,7 @@ void main() {
           1,
           reason: 'A stale selection cannot release the current pending fence.',
         );
+        rig.walletSelections.locked();
         rig.app.onNativePrivacyCover(
           PrivacyCover(8, lockedSelection, PrivacyState.locked),
         );
@@ -114,6 +116,7 @@ void main() {
       rig.app.onNativePrivacyCover(
         const PrivacyCover(6, 1, PrivacyState.lockUnconfirmed),
       );
+      rig.walletSelections.fault();
       rig.app.onNativePrivacyCover(
         const PrivacyCover(7, 1, PrivacyState.unavailable),
       );

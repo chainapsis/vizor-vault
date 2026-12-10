@@ -219,7 +219,6 @@ void main() {
             ? [ReviewInputAddressKind.transparent]
             : [ReviewInputAddressKind.shielded],
       );
-      expect(find.text('Standard address'), findsNothing);
       expect(find.text('Refund address'), findsNothing);
       if (scenario == 'transparent') {
         expect(review.transparentInputs.single.valueZat, 85000);

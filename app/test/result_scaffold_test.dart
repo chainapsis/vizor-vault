@@ -13,6 +13,8 @@ import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart'
+    show VaultSupportDetails;
 import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
@@ -86,6 +88,51 @@ Set<String> _resultTitles({required bool ios}) => {
 };
 
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final safeBottom in [0.0, 24.0, 48.0]) {
+      testWidgets(
+        'undocked result clears navigation $platform safe=$safeBottom',
+        (t) async {
+          t.view.devicePixelRatio = 1;
+          t.view.physicalSize = const Size(320, 400);
+          t.view.padding = FakeViewPadding(top: 24, bottom: safeBottom);
+          t.view.viewPadding = FakeViewPadding(top: 24, bottom: safeBottom);
+          addTearDown(t.view.reset);
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light, platform: platform),
+              home: ResultScaffold(
+                hero: const ResultBadge(tone: ResultTone.warn),
+                title: 'Public result',
+                detail: List.filled(30, 'Public explanation.').join(' '),
+                assurance: 'Nothing was signed.',
+                actions: const [],
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          final scroll = t.state<ScrollableState>(
+            find.byType(Scrollable).first,
+          );
+          expect(scroll.position.maxScrollExtent, greaterThan(0));
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await t.pump();
+          final row = find
+              .ancestor(
+                of: find.text('Nothing was signed.'),
+                matching: find.byType(Row),
+              )
+              .first;
+          final viewport = t.getRect(find.byType(SingleChildScrollView));
+          final expected = platform == TargetPlatform.android
+              ? (safeBottom == 48 ? 64.0 : 40.0)
+              : 36.0;
+          expect(viewport.bottom - t.getRect(row).bottom, expected);
+          expect(t.takeException(), isNull);
+        },
+      );
+    }
+  }
   setUpAll(() async {
     await loadCaptureFonts();
     if (iosCaptureFontPath.isEmpty) {
@@ -321,6 +368,7 @@ void main() {
           ..devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         var exits = 0;
+        ModalRoute<void>? supportRoute;
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
@@ -330,7 +378,10 @@ void main() {
               detail: ScreenCopy.prepareNewRequest,
               onClose: () => exits++,
               actions: [
-                const ResultSupportAction(support: Text('Code: synthetic')),
+                VaultSupportDetails(
+                  details: const Text('Code: synthetic'),
+                  onRouteChanged: (route) => supportRoute = route,
+                ),
                 VaultButton.secondary(
                   label: ScreenCopy.close,
                   onPressed: () => exits++,
@@ -344,6 +395,7 @@ void main() {
         await tester.tap(find.text(ScreenCopy.detailsForSupport));
         await tester.pumpAndSettle();
         expect(find.byType(VaultFloatingSheet), findsOneWidget);
+        expect(supportRoute?.isCurrent, isTrue);
         expect(
           find.byKey(const ValueKey('vault-sheet-close-circle')),
           findsOneWidget,
@@ -351,14 +403,16 @@ void main() {
         expect(find.text('Code: synthetic'), findsOneWidget);
         final close = find.descendant(
           of: find.byType(VaultFloatingSheet),
-          matching: find.text(ScreenCopy.close),
+          matching: find.byKey(const ValueKey('vault-sheet-close-circle')),
         );
+        expect(close, findsOneWidget);
         await tester.ensureVisible(close);
         await tester.tap(close);
         await tester.pumpAndSettle();
         expect(find.byType(VaultFloatingSheet), findsNothing);
         expect(find.byType(ResultScaffold), findsOneWidget);
         expect(exits, 0);
+        expect(supportRoute, isNull);
         await tester.tap(find.text(ScreenCopy.close));
         expect(exits, 1);
         expect(tester.takeException(), isNull);

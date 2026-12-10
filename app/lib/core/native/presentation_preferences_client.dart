@@ -119,15 +119,12 @@ final class PlatformAccountDisplayNameClient
     try {
       return await _channel.invokeMethod<Object?>(method, arguments);
     } on PlatformException catch (error) {
-      throw NativeFailure(
-        const {
-              'vault_storage',
-              'vault_busy',
-              'vault_inactive',
-            }.contains(error.code)
-            ? error.code
-            : 'presentation_unavailable',
-      );
+      throw NativeFailure(switch (error.code) {
+        'vault_storage' || 'vault_busy' || 'vault_inactive' => error.code,
+        // Rust's vault-name rule refused the name on either platform.
+        'vault_invalid_input' => 'invalid_account_display_name',
+        _ => 'presentation_unavailable',
+      });
     } catch (_) {
       throw const NativeFailure('presentation_unavailable');
     }

@@ -1307,6 +1307,16 @@ fn analyze_pool(
                     && action.spend().spend_auth_sig().is_some()
                     && action.spend().verify_nullifier(None).is_ok()
                     && action.spend().verify_rk(None).is_ok();
+                // A real spend must randomize the selected account's key.
+                // Verified, preauthorized padding has its own dummy identity.
+                if !is_preauthorized_dummy
+                    && action
+                        .spend()
+                        .alpha()
+                        .is_some_and(|alpha| alpha.to_bytes() == [0; 32])
+                {
+                    return Err(custom("zero spend randomizer"));
+                }
                 let hint = one_time_inputs.get(index).copied().flatten();
                 if is_preauthorized_dummy && hint.is_some() {
                     return Err(custom("one-time metadata on dummy input"));

@@ -1,15 +1,14 @@
 import 'dart:async';
 
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
@@ -73,7 +72,7 @@ void main() {
       'account-failure',
       'receive',
       'receive-failure',
-      'phrase-retry',
+      'phrase-failure',
       'phrase-handoff',
       'device-guide',
       'exposure-guide',
@@ -205,10 +204,9 @@ void main() {
             findsOneWidget,
           );
           expect(rig.app.phraseBusy, scene == 'phrase-handoff');
-          expect(
-            find.byType(SlideToApprove),
-            scene == 'phrase-handoff' ? findsNothing : findsOneWidget,
-          );
+          if (scene == 'phrase-failure') {
+            expect(find.text(ScreenCopy.viewingStopped), findsOneWidget);
+          }
         }
         if (scene.startsWith('online-sheet')) {
           ConnectionSignalPanel.debugDisableMotion = true;
@@ -245,7 +243,7 @@ void main() {
           if (scene == 'home' || scene == 'hidden-home') {
             expect(find.text('Close now').hitTestable(), findsNothing);
             expect(
-              find.byType(PassphraseWalletBadge),
+              find.byType(PassphraseWalletBadge).hitTestable(),
               scene == 'hidden-home' ? findsOneWidget : findsNothing,
             );
           }

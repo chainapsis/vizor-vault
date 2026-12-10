@@ -4,7 +4,7 @@ internal interface ExperimentalPreferenceStore {
     fun read(): Boolean
     fun begin()
     fun write(enabled: Boolean): Boolean
-    fun commit(): QrAutoCloseCommitDurability
+    fun commit(): PresentationCommitDurability
 }
 
 /** One experimental ON/OFF setting. No custody access: serialize preference publication with native admission. */

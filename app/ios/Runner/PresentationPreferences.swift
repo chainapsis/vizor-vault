@@ -4,31 +4,34 @@ import UIKit
 
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
-/// Process-wide selection-lock timing, separate from immediate private-input retirement.
-/// The clock and protected-data check also run on worker admission, not just timers.
+/// Reports lifecycle to the shared Rust Auto-lock owner, which holds the
+/// background epoch, the deadline and the expiry decision. This adapter keeps
+/// only the native lock request and its admission fence until Lock drains.
 final class IOSAutoLockController {
   typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
+  typealias Report = (_ event: UInt32, _ nowMs: UInt64, _ deviceSafe: Bool,
+                      _ delaySeconds: UInt32, _ timerEpoch: UInt64) -> VaultAutoLockResult
   private let mutex = NSLock()
-  private let now: () -> TimeInterval
+  private let now: () -> UInt64
   private let protectedDataAvailable: () -> Bool
   private let schedule: Schedule
+  private let report: Report
   private let requestLock: () -> Void
-  private var background = false
-  private var deadline: TimeInterval?
-  private var epoch: UInt64 = 0
   private var cancelTimer: (() -> Void)?
   private var lockIssued = false
   private var blocked = false
 
-  init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+  init(now: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
        protectedDataAvailable: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
        schedule: @escaping Schedule = { delay, callback in
          let work = DispatchWorkItem(block: callback)
          DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
          return { work.cancel() }
-       }, requestLock: @escaping () -> Void) {
+       },
+       report: @escaping Report = { vault_auto_lock_event($0, $1, $2 ? 1 : 0, $3, $4) },
+       requestLock: @escaping () -> Void) {
     self.now = now; self.protectedDataAvailable = protectedDataAvailable
-    self.schedule = schedule; self.requestLock = requestLock
+    self.schedule = schedule; self.report = report; self.requestLock = requestLock
   }
   deinit { cancelTimer?() }
 
@@ -37,112 +40,64 @@ final class IOSAutoLockController {
     return blocked || !protectedDataAvailable()
   }
 
+  /// A nil delay is an unreadable preference.
   @discardableResult
-  func didEnterBackground(delaySeconds: Int, retirePrivate: () -> Void = {}) -> Bool {
-    precondition([0, 30, 60].contains(delaySeconds))
-    mutex.lock()
-    guard !background else { mutex.unlock(); return false }
-    background = true; epoch &+= 1
-    deadline = now() + Double(delaySeconds)
-    let observed = epoch
-    mutex.unlock()
-    retirePrivate()
-    checkTimer(observed)
-    return true
+  func didEnterBackground(delaySeconds: Int?, retirePrivate: () -> Void = {}) -> Bool {
+    let delay = delaySeconds.flatMap { UInt32(exactly: $0) } ?? .max
+    let (result, notify) = send(VAULT_AUTO_LOCK_BACKGROUND, delay: delay)
+    if result.entered != 0 { retirePrivate() }
+    if notify { requestLock() }
+    return result.entered != 0
   }
 
+  func didResignActive() { if send(VAULT_AUTO_LOCK_INACTIVE).1 { requestLock() } }
+
   func didBecomeActive() {
-    mutex.lock()
-    let notify = enforceLocked()
-    background = false; deadline = nil; epoch &+= 1
-    cancelTimer?(); cancelTimer = nil
-    mutex.unlock()
+    let (_, notify) = send(VAULT_AUTO_LOCK_ACTIVE) { _ in self.cancelTimer?(); self.cancelTimer = nil }
     if notify { requestLock() }
   }
 
   func admitsProtectedWork() -> Bool {
-    mutex.lock()
-    let notify = enforceLocked()
-    let allowed = !background && !blocked && protectedDataAvailable()
-    if allowed { lockIssued = false }
-    mutex.unlock()
+    var allowed = false
+    let (_, notify) = send(VAULT_AUTO_LOCK_ADMISSION) { result in
+      allowed = result.background == 0 && !self.blocked && self.protectedDataAvailable()
+      if allowed { self.lockIssued = false }
+    }
     if notify { requestLock() }
     return allowed
   }
 
-  func lockImmediately() {
-    mutex.lock(); let notify = requireLockLocked(); mutex.unlock()
-    if notify { requestLock() }
-  }
+  func lockImmediately() { if send(VAULT_AUTO_LOCK_LOCK_NOW).1 { requestLock() } }
 
   /// Called only after the existing native lock/drain actually succeeds.
   func didLock() {
     mutex.lock(); blocked = false; mutex.unlock()
   }
 
-  private func enforceLocked() -> Bool {
-    let instant = now()
-    if !protectedDataAvailable() || !instant.isFinite || deadline.map({ instant >= $0 }) == true {
-      return requireLockLocked()
-    }
-    return false
+  private func timerFired(_ epoch: UInt64) {
+    if send(VAULT_AUTO_LOCK_TIMER, epoch: epoch).1 { requestLock() }
   }
 
-  private func requireLockLocked() -> Bool {
-    let notify = !lockIssued
-    lockIssued = true; deadline = nil; epoch &+= 1
-    if notify { blocked = true }
-    cancelTimer?(); cancelTimer = nil
-    return notify
-  }
-
-  private func checkTimer(_ observed: UInt64) {
-    mutex.lock()
-    guard background, observed == epoch, let deadline else { mutex.unlock(); return }
-    let notify = enforceLocked()
-    guard self.deadline != nil else {
-      mutex.unlock()
-      if notify { requestLock() }
-      return
+  /// Returns whether this report issued the native lock request.
+  private func send<Event: BinaryInteger>(_ event: Event, delay: UInt32 = 0, epoch: UInt64 = 0,
+                                          inside: (VaultAutoLockResult) -> Void = { _ in }) -> (VaultAutoLockResult, Bool) {
+    mutex.lock(); defer { mutex.unlock() }
+    let result = report(UInt32(event), now(), protectedDataAvailable(), delay, epoch)
+    var notify = false
+    if result.lock != 0 {
+      notify = !lockIssued
+      lockIssued = true
+      if notify { blocked = true }
+      cancelTimer?(); cancelTimer = nil
+    } else if result.timer_ms > 0 {
+      cancelTimer?()
+      let observed = result.timer_epoch
+      cancelTimer = schedule(Double(result.timer_ms) / 1_000) { [weak self] in self?.timerFired(observed) }
     }
-    let remaining = deadline - now()
-    mutex.unlock()
-    if notify { requestLock(); return }
-    let cancel = schedule(max(0, remaining)) { [weak self] in self?.checkTimer(observed) }
-    mutex.lock()
-    if background, observed == epoch, self.deadline != nil { cancelTimer = cancel }
-    else { cancel() }
-    mutex.unlock()
+    inside(result)
+    return (result, notify)
   }
 }
-
-enum IOSQrAutoClosePolicy: Equatable { case untimed, timed }
-
-struct IOSQrAutoClosePreferenceObservation: Equatable {
-  let policy: IOSQrAutoClosePolicy
-  let retryRequired: Bool
-  var enabled: Bool { policy == .timed }
-
-  static let off = IOSQrAutoClosePreferenceObservation(policy: .untimed, retryRequired: false)
-  static let on = IOSQrAutoClosePreferenceObservation(policy: .timed, retryRequired: false)
-  static let unavailable = IOSQrAutoClosePreferenceObservation(policy: .timed, retryRequired: true)
-}
-
-enum IOSQrAutoCloseCommitDurability: Equatable { case confirmed, uncertain }
-
-enum IOSQrAutoClosePreferenceCommit: Equatable {
-  case committed(IOSQrAutoClosePreferenceObservation, IOSQrAutoCloseCommitDurability)
-  case unchanged(IOSQrAutoClosePreferenceObservation)
-  case unresolved(IOSQrAutoClosePreferenceObservation)
-
-  var observation: IOSQrAutoClosePreferenceObservation {
-    switch self {
-    case let .committed(value, _), let .unchanged(value), let .unresolved(value): value
-    }
-  }
-}
-
-enum IOSQrAutoCloseStoreFaultPoint: Equatable { case beforeUnlink, afterUnlink, beforeDirectorySync }
 
 /// Identity of one experimental ON/OFF setting. Each owns its value and pending files.
 struct IOSExperimentalPreference {
@@ -183,22 +138,11 @@ enum IOSVaultSetupMonth {
   }
 }
 
+/// Transport bounds only. Rust's vault-name rule (SECURITY.md) judges the content.
 enum IOSVaultAccountName {
   static let maxUTF8Bytes = 128
-  static func canonical(_ value: String) -> String? {
-    if value.isEmpty { return "" }
-    guard value == value.trimmingCharacters(in: .whitespacesAndNewlines),
-          !value.allSatisfy({ $0.isWhitespace }),
-          value.precomposedStringWithCanonicalMapping == value,
-          value.lengthOfBytes(using: .utf8) <= maxUTF8Bytes else { return nil }
-    let rejected = CharacterSet.controlCharacters
-      .union(.illegalCharacters).union(.nonBaseCharacters)
-    guard value.unicodeScalars.allSatisfy({ scalar in
-      !rejected.contains(scalar) && scalar.properties.generalCategory != .format
-        && scalar.properties.generalCategory != .privateUse
-        && scalar.properties.generalCategory != .unassigned
-    }) else { return nil }
-    return value
+  static func withinTransportBounds(_ value: String) -> String? {
+    value.utf8.count <= maxUTF8Bytes ? value : nil
   }
 }
 
@@ -209,12 +153,9 @@ enum IOSVaultAvatar: String, CaseIterable {
 }
 
 /// App-wide presentation preferences that contain no wallet identity or name.
-final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSExperimentalPreferenceStoring {
+final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
   private let directory: URL
-  private let removeItem: (URL) throws -> Void
-  private let qrFault: (IOSQrAutoCloseStoreFaultPoint) throws -> Void
   private let experimentalFault: (IOSExperimentalStoreFaultPoint) throws -> Void
-  private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
   private var autoLockURL: URL { directory.appendingPathComponent("auto-lock.v1") }
   private func valueURL(_ preference: IOSExperimentalPreference) -> URL {
     directory.appendingPathComponent("\(preference.fileName).v1")
@@ -224,10 +165,8 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSExper
   }
 
   init(directory: URL,
-       removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
-       qrFault: @escaping (IOSQrAutoCloseStoreFaultPoint) throws -> Void = { _ in },
        experimentalFault: @escaping (IOSExperimentalStoreFaultPoint) throws -> Void = { _ in }) {
-    self.directory = directory; self.removeItem = removeItem; self.qrFault = qrFault
+    self.directory = directory
     self.experimentalFault = experimentalFault
   }
 
@@ -237,7 +176,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSExper
       if errno == ENOENT { return 30 }
       throw IOSPresentationFailure.storage
     }
-    try validateDirectoryForQrPreference()
+    try validateDirectory()
     guard let bytes = try read(autoLockURL, maximum: 2) else { return 30 }
     guard bytes.count == 2, bytes[0] == 1, [0, 30, 60].contains(bytes[1]) else {
       throw IOSPresentationFailure.storage
@@ -257,7 +196,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSExper
       if errno == ENOENT { return false }
       throw IOSPresentationFailure.storage
     }
-    try validateDirectoryForQrPreference()
+    try validateDirectory()
     if try read(pendingURL(preference), maximum: preference.pending.count) != nil {
       throw IOSPresentationFailure.unavailable
     }
@@ -308,77 +247,13 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSExper
       support, name: "vault-presentation-v1"))
   }
 
-  func readQrAutoClosePreference() -> IOSQrAutoClosePreferenceObservation {
-    switch readQrAutoCloseRaw() {
-    case .absent: return .off
-    case .canonicalOn: return .on
-    case .unavailable: return .unavailable
-    }
-  }
-
-  func enableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
-    if readQrAutoCloseRaw() == .canonicalOn { return .unchanged(.on) }
-    do {
-      try write(qrAutoCloseURL, bytes: Self.qrAutoCloseOn)
-      return .committed(.on, .confirmed)
-    } catch {
-      switch readQrAutoCloseRaw() {
-      case .canonicalOn: return .committed(.on, .uncertain)
-      case .absent: return .unchanged(.off)
-      case .unavailable: return .unresolved(.unavailable)
-      }
-    }
-  }
-
-  func disableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
-    switch readQrAutoCloseRaw() {
-    case .absent: return .unchanged(.off)
-    case .unavailable: return .unresolved(.unavailable)
-    case .canonicalOn: break
-    }
-    do {
-      try validateDirectoryForQrPreference()
-      try qrFault(.beforeUnlink)
-      try removeItem(qrAutoCloseURL)
-      try qrFault(.afterUnlink)
-      try qrFault(.beforeDirectorySync)
-      try syncDirectory()
-      return .committed(.off, .confirmed)
-    } catch {
-      return resolveQrDisableFailure()
-    }
-  }
-
-  private func resolveQrDisableFailure() -> IOSQrAutoClosePreferenceCommit {
-    switch readQrAutoCloseRaw() {
-    case .absent:
-      return .committed(
-        IOSQrAutoClosePreferenceObservation(policy: .untimed, retryRequired: true),
-        .uncertain
-      )
-    case .canonicalOn: return .unchanged(.on)
-    case .unavailable: return .unresolved(.unavailable)
-    }
-  }
-
-  private func validateDirectoryForQrPreference() throws {
+  private func validateDirectory() throws {
     let descriptor = open(directory.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard descriptor >= 0 else { throw IOSPresentationFailure.storage }
     defer { close(descriptor) }
     var info = stat()
     guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
       throw IOSPresentationFailure.storage
-    }
-  }
-
-  private func readQrAutoCloseRaw() -> QrAutoCloseRaw {
-    do {
-      guard let bytes = try read(qrAutoCloseURL, maximum: Self.qrAutoCloseOn.count) else {
-        return .absent
-      }
-      return bytes == Self.qrAutoCloseOn ? .canonicalOn : .unavailable
-    } catch {
-      return .unavailable
     }
   }
 
@@ -455,9 +330,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSExper
       throw IOSPresentationFailure.storage
     }
   }
-
-  private enum QrAutoCloseRaw { case absent, canonicalOn, unavailable }
-  private static let qrAutoCloseOn = Data("VZQRAUTO1".utf8)
 
 }
 
@@ -688,6 +560,13 @@ final class IOSExperimentalSettings {
 }
 
 enum IOSPresentationRequest {
+  static func lockWallet(_ value: Any?) -> Bool? {
+    if read(value) { return false }
+    guard var source = value as? [String: Any], Set(source.keys) == ["version", "publicFramePainted"],
+          let painted = strictBoolean(source.removeValue(forKey: "publicFramePainted")), read(source) else { return nil }
+    return painted
+  }
+
   static func read(_ value: Any?) -> Bool {
     guard let source = value as? [String: Any], Set(source.keys) == ["version"],
           isVersionOne(source["version"]) else { return false }
@@ -716,7 +595,7 @@ enum IOSPresentationRequest {
           Set(source.keys) == ["version", "session", "name"] ||
             Set(source.keys) == ["version", "session", "name", "avatar"],
           isVersionTwo(source["version"]), let name = source["name"] as? String,
-          let canonical = IOSVaultAccountName.canonical(name),
+          let canonical = IOSVaultAccountName.withinTransportBounds(name),
           let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
     else { return nil }
     var avatar: IOSVaultAvatar?
@@ -777,7 +656,6 @@ enum IOSPresentationRequest {
     id.count == 64 && id.unicodeScalars.allSatisfy { (48...57).contains($0.value) || (97...102).contains($0.value) }
   }
 }
-
 
 struct IOSAvatarContext: Equatable {
   enum Kind: Equatable { case base, hidden }

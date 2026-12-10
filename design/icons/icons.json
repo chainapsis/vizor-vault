@@ -9,15 +9,13 @@
     "flutter"
   ],
   "back": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "blocked": [
     "flutter"
   ],
   "check": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "chevron_down": [
     "flutter"
@@ -70,8 +68,7 @@
     "flutter"
   ],
   "lock": [
-    "flutter",
-    "native"
+    "flutter"
   ],
   "pause": [
     "flutter"
@@ -120,7 +117,6 @@
     "flutter"
   ],
   "warning": [
-    "flutter",
-    "native"
+    "flutter"
   ]
 }

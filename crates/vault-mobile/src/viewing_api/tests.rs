@@ -121,7 +121,6 @@ fn poisoned_export_drop_releases_identity_before_accounting() {
     let identity = Arc::downgrade(&snapshot.identity);
     let claim = SelectedExportClaim {
         viewing: Some(SelectedDisclosureClaim {
-            wallet_start_height: None,
             snapshot,
             network: selected_network(),
             activation_epoch: network::activation_epoch(),
@@ -471,6 +470,131 @@ fn hidden_failure_results_zero_every_field() {
     let status = vault_passphrase_context_status();
     assert_eq!(status.status, VaultNativeStatus::ViewingUnavailable);
     assert_eq!(status.kind, 0);
+    assert_eq!(status.generation, 0);
+}
+
+#[test]
+fn accepted_hidden_close_joins_only_its_completed_wallet_lock() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload, b"public lock fixture", b"public lock fixture");
+    let hidden = snapshot().unwrap();
+    let closing = vault_passphrase_context_close_begin();
+    assert_eq!(closing.status, VaultNativeStatus::Ok);
+    assert_eq!(wallet_selection::lock(), VaultNativeStatus::Pending);
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::Pending
+    );
+    drop(hidden);
+    assert_eq!(wallet_selection::lock(), VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::Ok
+    );
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload, b"public lock fixture", b"public lock fixture");
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::ViewingStale
+    );
+    assert_eq!(vault_passphrase_context_status().kind, 2);
+}
+
+#[test]
+fn wallet_lock_confirms_a_later_close_only_for_its_retired_hidden_generation() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    for hold_claim in [false, true] {
+        crate::install_viewing_for_test(&payload);
+        open_hidden(&payload, b"public lock fixture", b"public lock fixture");
+        let held = hold_claim.then(|| snapshot().unwrap());
+        assert_eq!(
+            wallet_selection::lock(),
+            if hold_claim {
+                VaultNativeStatus::Pending
+            } else {
+                VaultNativeStatus::Ok
+            }
+        );
+        let closing = vault_passphrase_context_close_begin();
+        assert_eq!(closing.status, VaultNativeStatus::Ok);
+        if hold_claim {
+            assert_eq!(
+                vault_passphrase_context_close_commit(closing.close),
+                VaultNativeStatus::Pending
+            );
+            drop(held);
+            assert_eq!(wallet_selection::lock(), VaultNativeStatus::Ok);
+        }
+        assert_eq!(
+            vault_passphrase_context_close_commit(closing.close),
+            VaultNativeStatus::Ok
+        );
+        crate::install_viewing_for_test(&payload);
+        open_hidden(&payload, b"public lock fixture", b"public lock fixture");
+        assert!(healthy_lock().unwrap().locked_hidden_close.is_none());
+        assert_eq!(
+            vault_passphrase_context_close_commit(closing.close),
+            VaultNativeStatus::ViewingStale
+        );
+        assert_eq!(vault_passphrase_context_status().kind, 2);
+        assert_eq!(wallet_selection::lock(), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
+fn generic_invalidation_does_not_confirm_an_accepted_hidden_close() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload, b"public lock fixture", b"public lock fixture");
+    let closing = vault_passphrase_context_close_begin();
+    assert_eq!(closing.status, VaultNativeStatus::Ok);
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::ViewingStale
+    );
+}
+
+#[test]
+fn context_status_tracks_the_selected_identity_generation_without_exposing_a_capability() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    let base = vault_passphrase_context_status();
+    assert_eq!((base.status, base.kind), (VaultNativeStatus::Ok, 1));
+    assert_ne!(base.generation, 0);
+    open_hidden(
+        &payload,
+        b"public context fixture",
+        b"public context fixture",
+    );
+    let hidden = vault_passphrase_context_status();
+    assert_eq!((hidden.status, hidden.kind), (VaultNativeStatus::Ok, 2));
+    assert_ne!(hidden.generation, base.generation);
+    assert_eq!(hidden.generation, snapshot().unwrap().generation);
+    let closing = vault_passphrase_context_close_begin();
+    assert_eq!(closing.status, VaultNativeStatus::Ok);
+    assert_eq!(vault_passphrase_context_status().generation, 0);
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::Ok
+    );
+    let restored = vault_passphrase_context_status();
+    assert_eq!((restored.status, restored.kind), (VaultNativeStatus::Ok, 1));
+    assert_ne!(restored.generation, base.generation);
+    assert_ne!(restored.generation, hidden.generation);
+    open_hidden(
+        &payload,
+        b"public context fixture",
+        b"public context fixture",
+    );
+    let reopened = vault_passphrase_context_status();
+    assert_eq!(reopened.kind, 2);
+    assert_ne!(reopened.generation, hidden.generation);
 }
 
 #[test]

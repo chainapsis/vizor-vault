@@ -1,11 +1,16 @@
 import 'dart:async';
 
 import '../core/design/widgets/keyboard_toolbar.dart';
+import '../core/design/widgets/step_progress.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/copy/shell_copy.dart';
+import '../core/design/theme/vault_icons.dart';
+import '../core/design/widgets/note.dart';
+import '../core/design/widgets/task_components.dart';
+import '../core/native/privacy_event_client.dart';
 import '../core/native/credential_operation_client.dart';
 import 'privacy_cover_controller.dart';
 import 'app_privacy_host.dart';
@@ -25,7 +30,6 @@ import '../features/signing/native/signing_round_client.dart';
 import '../features/scanning/native/unified_scan_client.dart';
 import '../features/wallet/native/vault_client.dart';
 import '../core/wallet/signer_network_client.dart';
-import '../core/wallet/setup_metadata_client.dart';
 import 'app_controller.dart';
 import '../core/native/word_display_contract.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
@@ -49,7 +53,6 @@ class VaultApp extends StatefulWidget {
     this.retirementService,
     this.accountService,
     this.accountDisplayNameStore,
-    this.setupMetadataService,
     this.sharedSpendService,
     this.requestCameraService,
     this.addressService,
@@ -58,6 +61,7 @@ class VaultApp extends StatefulWidget {
     this.unifiedCameraService,
     this.connectionStateService,
     this.credentialClient,
+    this.screenshotBlockedEvents,
   });
 
   final VaultController controller;
@@ -72,7 +76,6 @@ class VaultApp extends StatefulWidget {
   final AccountClient? accountService;
   final AccountDisplayNameClient? accountDisplayNameStore;
 
-  final SetupMetadataClient? setupMetadataService;
   final SigningRoundClient? sharedSpendService;
   final CameraPermissionClient? requestCameraService;
   final AddressCheckClient? addressService;
@@ -81,6 +84,9 @@ class VaultApp extends StatefulWidget {
   final CameraPermissionClient? unifiedCameraService;
   final ConnectionStateClient? connectionStateService;
   final CredentialOperationClient? credentialClient;
+
+  /// Defaults to the native iOS screenshot-shield event.
+  final Stream<void>? screenshotBlockedEvents;
 
   @override
   State<VaultApp> createState() => _VaultAppState();
@@ -92,6 +98,11 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   late final PrivacyCoverController _privacy;
   late final CredentialRouteController _credentials;
   int _presentationReadinessEpoch = 0;
+  Completer<void>? _explicitLockFrame;
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  StreamSubscription<void>? _screenshotsBlocked;
+  bool _screenshotSheetOpen = false;
+  bool _screenshotSheetPending = false;
   late final _connectionState = ConnectionStateController(
     widget.connectionStateService ?? const PlatformConnectionStateClient(),
   );
@@ -107,7 +118,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     retirementService: widget.retirementService,
     accountService: widget.accountService,
     accountDisplayNameStore: widget.accountDisplayNameStore,
-    setupMetadataService: widget.setupMetadataService,
     sharedSpendService: widget.sharedSpendService,
     requestCameraService: widget.requestCameraService,
     addressService: widget.addressService,
@@ -115,8 +125,26 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     unifiedScanService: widget.unifiedScanService,
     unifiedCameraService: widget.unifiedCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
+    prepareExplicitLock: _prepareExplicitLock,
     initialStage: AppStage.loading,
   );
+
+  Future<bool> _prepareExplicitLock() async {
+    final frame = Completer<void>();
+    _explicitLockFrame = frame;
+    try {
+      await frame.future.timeout(const Duration(milliseconds: 100));
+      return mounted &&
+          _appController.preparingExplicitLock &&
+          identical(_explicitLockFrame, frame);
+    } catch (_) {
+      return false;
+    } finally {
+      if (identical(_explicitLockFrame, frame)) {
+        _explicitLockFrame = null;
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -130,12 +158,20 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
     );
     _credentials.addListener(_releaseInitialFrameWhenReady);
+    _credentials.addListener(_showPendingScreenshotBlocked);
     _privacy = PrivacyCoverController(
       _secretClient,
-      clearInput: _credentials.clearForPrivacy,
+      clearInput: () {
+        _credentials.clearForPrivacy();
+        _appController.extraWords.clearForPrivacy();
+      },
       released: _credentials.restoreAfterPrivacy,
     );
     _privacy.addListener(_privacyChanged);
+    _screenshotsBlocked =
+        (widget.screenshotBlockedEvents ??
+                PlatformPrivacyEventClient.instance.screenshotsBlocked)
+            .listen((_) => _showScreenshotBlocked());
     WidgetsBinding.instance.deferFirstFrame();
     _appController.addListener(_releaseInitialFrameWhenReady);
     if (kDebugMode) bindFixtureNetwork(_appController);
@@ -153,10 +189,48 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     });
   }
 
+  /// Native kept the current flow; this only explains the blank image. It is a
+  /// route above the current screen, so no flow, owner or deadline changes.
+  /// PIN/password entry and the privacy cover sit above the navigator, so the
+  /// sheet waits until they close instead of being dropped.
+  void _showScreenshotBlocked() {
+    if (_screenshotSheetOpen) return;
+    if (_privacy.covered || _credentials.hasOpaquePresentation) {
+      _screenshotSheetPending = true;
+      return;
+    }
+    final context = _navigatorKey.currentState?.overlay?.context;
+    if (context == null) return;
+    _screenshotSheetPending = false;
+    _screenshotSheetOpen = true;
+    unawaited(
+      showVaultDetailsSheet<void>(
+        context,
+        title: ShellCopy.screenshotBlockedTitle,
+        child: Semantics(
+          key: const ValueKey('screenshot-blocked-sheet'),
+          liveRegion: true,
+          child: const Note(
+            ShellCopy.screenshotBlockedBody,
+            icon: VaultIcons.screenshotOff,
+          ),
+        ),
+      ).whenComplete(() => _screenshotSheetOpen = false),
+    );
+  }
+
   void _privacyChanged() {
     final tuple = _privacy.current;
     if (tuple != null) _appController.onNativePrivacyCover(tuple);
     _releaseInitialFrameWhenReady();
+    _showPendingScreenshotBlocked();
+  }
+
+  void _showPendingScreenshotBlocked() {
+    if (!_screenshotSheetPending) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _screenshotSheetPending) _showScreenshotBlocked();
+    });
   }
 
   void _schedulePresentationReadiness() {
@@ -216,8 +290,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     ++_presentationReadinessEpoch;
+    unawaited(_screenshotsBlocked?.cancel());
     _appController.removeListener(_releaseInitialFrameWhenReady);
     _credentials.removeListener(_releaseInitialFrameWhenReady);
+    _credentials.removeListener(_showPendingScreenshotBlocked);
     _privacy.removeListener(_privacyChanged);
     _privacy.dispose();
     _credentials.dispose();
@@ -238,6 +314,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: ShellCopy.vizorVault,
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(Brightness.light),
@@ -245,19 +322,39 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       themeMode: ThemeMode.system,
       scrollBehavior: const VaultScrollBehavior(),
       builder: (context, child) => ListenableBuilder(
-        listenable: _appController,
+        listenable: Listenable.merge([_appController, _credentials]),
         builder: (context, _) => AppPrivacyHost(
           privacy: _privacy,
           lockFailure: _appController.privacyLockFailure,
+          preparingExplicitLock:
+              _appController.preparingExplicitLock &&
+              !_credentials.hasOpaquePresentation,
+          explicitLockFrameKey: ObjectKey(_explicitLockFrame),
+          onExplicitLockPresented: () {
+            final frame = _explicitLockFrame;
+            if (frame != null && !frame.isCompleted) frame.complete();
+          },
           retrying: _appController.failureRetryChecking,
           retryFailed: _appController.failureRetryFailed,
           onRetry: _appController.canRetryFailure
               ? _appController.retryFailure
               : null,
           child: VaultKeyboardToolbar(
-            child: CredentialRoutePresenter(
-              credentials: _credentials,
-              child: child!,
+            child: SetupProgressScope(
+              listenable: _appController,
+              shouldReset: () => _appController.stage == AppStage.welcome,
+              builder: (context) => CredentialRoutePresenter(
+                credentials: _credentials,
+                destinationIdentity: (
+                  _appController.walletPresentationEpoch,
+                  _appController.stage,
+                  _appController.section,
+                  _appController.requests.phase,
+                  _appController.accountDisplay,
+                  _appController.setupFlow.publicFrame,
+                ),
+                child: child!,
+              ),
             ),
           ),
         ),

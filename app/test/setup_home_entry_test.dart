@@ -54,8 +54,9 @@ void main() {
           final controller = AppController(
             signer,
             vaultService: vault,
+
             recoveryService: recovery,
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             accountService: account,
           );
           addTearDown(() async {
@@ -127,7 +128,6 @@ void main() {
             vaultControl(VaultSemanticIds.screenAccountExport),
             findsNothing,
           );
-          expect(find.text('Name your vault'), findsNothing);
           expect(find.byType(HomeScreen), findsOneWidget);
           expect(controller.homeWalletName, 'Vault 1');
           expect(find.byType(StepProgress), findsNothing);
@@ -158,7 +158,6 @@ void main() {
               );
             }
           }
-          expect(find.text('I’m ready').hitTestable(), findsNothing);
           expect(account.reveals, isEmpty);
           await captureDesignSurface(
             tester,

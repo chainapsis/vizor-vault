@@ -11,8 +11,8 @@ import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
-import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
@@ -44,7 +44,7 @@ void main() {
         );
       final biometric = Completer<CredentialStep>();
       final adoption = Completer<VaultEntryResult>();
-      final context = Completer<WalletContextKind>();
+      final context = Completer<AccountDisplayName?>();
       late AppController app;
       final credentials = CredentialRouteController(
         native,
@@ -67,9 +67,10 @@ void main() {
       app = AppController(
         signer,
         vaultService: vault,
+
         credentialOperations: credentials,
-        passphraseService: PassphraseFake()..onContext = () => context.future,
-        accountDisplayNameStore: EditorStore(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
+        accountDisplayNameStore: EditorStore()..onLoad = () => context.future,
         networkService: RemovalNetworkService(),
       );
       addTearDown(() async {
@@ -93,7 +94,7 @@ void main() {
         if (!adoption.isCompleted) {
           adoption.complete(const VaultEntryCancelled());
         }
-        if (!context.isCompleted) context.complete(WalletContextKind.base);
+        if (!context.isCompleted) context.complete(null);
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await native.dispose();
       });
@@ -150,7 +151,7 @@ void main() {
         expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
         expect(find.byType(HomeContent), findsNothing);
       }
-      context.complete(WalletContextKind.base);
+      context.complete(null);
       await inventory;
       for (var frame = 0; frame < 4; frame++) {
         await _paint(tester);
@@ -168,7 +169,7 @@ void main() {
       'ready',
       'failure',
       'expired',
-      'contextExpired',
+      'metadataExpired',
       'afterPromptReady',
       'afterPromptCancel',
       'afterPromptDoneInactive',
@@ -199,7 +200,7 @@ void main() {
           contextFor: (flow) => app.credentialContext(flow),
         );
         final adoption = Completer<VaultEntryResult>();
-        final context = Completer<WalletContextKind>();
+        final context = Completer<AccountDisplayName?>();
         final vault = MemoryVaultService(
           state: VaultState.locked,
           profile: 'android-strongbox',
@@ -216,9 +217,10 @@ void main() {
         app = AppController(
           signer,
           vaultService: vault,
+
           credentialOperations: credentials,
-          passphraseService: PassphraseFake()..onContext = () => context.future,
-          accountDisplayNameStore: EditorStore(),
+          passphraseService: PassphraseFake(sessions: vault.sessions),
+          accountDisplayNameStore: EditorStore()..onLoad = () => context.future,
           networkService: RemovalNetworkService(),
         );
         addTearDown(() async {
@@ -229,7 +231,7 @@ void main() {
           if (!adoption.isCompleted) {
             adoption.complete(const VaultEntryCancelled());
           }
-          if (!context.isCompleted) context.complete(WalletContextKind.base);
+          if (!context.isCompleted) context.complete(null);
           await tester.runAsync(() => Future<void>.delayed(Duration.zero));
           await native.dispose();
         });
@@ -336,7 +338,7 @@ void main() {
           // A result that arrives after expiry cannot adopt Home or spend a
           // second credential capability automatically.
           adoption.complete(VaultEntryOpened(await vault.inventory()));
-          context.complete(WalletContextKind.base);
+          context.complete(null);
           await inventory;
           for (var frame = 0; frame < 4; frame++) {
             await _paint(tester);
@@ -355,24 +357,24 @@ void main() {
           );
           expect(credentials.inputEnabled, isFalse);
         }
-        if (outcome == 'contextExpired') {
+        if (outcome == 'metadataExpired') {
           await tester.pump(const Duration(seconds: 15));
           await _paint(tester);
           expect(find.byType(CredentialRouteForm), findsNothing);
           expect(find.byType(StorageScreen), findsOneWidget);
           expect(find.byType(HomeContent), findsNothing);
-          context.complete(WalletContextKind.base);
+          context.complete(null);
           await inventory;
           for (var frame = 0; frame < 4; frame++) {
             await _paint(tester);
             expect(find.byType(HomeContent), findsNothing);
-            expect(app.hasViewingContext, isFalse);
+            expect(app.canManageWallet, isFalse);
           }
           expect(native.comparisons, 1);
           expect(native.readyCalls, isEmpty);
           return;
         }
-        context.complete(WalletContextKind.base);
+        context.complete(null);
         await inventory;
         for (var frame = 0; frame < 4; frame++) {
           await _paint(tester);

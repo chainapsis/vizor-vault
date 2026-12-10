@@ -1,3 +1,4 @@
+import '../../../core/native/session_state.dart';
 import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/credential_operation_start.dart';
@@ -219,6 +220,12 @@ final class VaultUnlockSettings {
   final bool biometricAvailable;
 
   String get credentialLabel => usesPassword ? 'Password' : 'PIN';
+
+  String get methodLabel => _credentialSteps(
+    credentialLabel,
+    biometricName,
+    thenBiometrics: biometricEnabled,
+  );
 }
 
 enum VaultSigningPolicy { credential, credentialThenBiometrics }
@@ -242,18 +249,28 @@ final class VaultSigningSettings {
 
   String get credentialLabel => usesPassword ? 'Password' : 'PIN';
 
-  String get policyLabel => policy == VaultSigningPolicy.credential
-      ? credentialLabel
-      : '$credentialLabel, then $biometricName';
+  String get policyLabel => _credentialSteps(
+    credentialLabel,
+    biometricName,
+    thenBiometrics: policy == VaultSigningPolicy.credentialThenBiometrics,
+  );
 }
 
-abstract interface class VaultClient {
+String _credentialSteps(
+  String credential,
+  String biometric, {
+  required bool thenBiometrics,
+}) => thenBiometrics ? '$credential, then $biometric' : credential;
+
+abstract interface class VaultClient implements SessionStateEventClient {
   Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
   Future<bool> capacityReached();
   Future<VaultEntryResult> inspect();
-  Future<void> lockWallet();
-  Future<WalletAdditionResult> beginWalletAddition();
+  Future<void> lockWallet({bool publicFramePainted = false});
+  Future<WalletAdditionResult> beginWalletAddition({
+    bool publicFramePainted = false,
+  });
   Future<PasscodeChangeOutcome> changePasscode(String id);
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id);
   Future<VaultUnlockSettings> readUnlockSettings();
@@ -266,6 +283,9 @@ abstract interface class VaultClient {
 }
 
 class PlatformVaultClient implements VaultClient {
+  @override
+  Stream<SessionState> get sessionStates =>
+      PlatformSessionStateEvents.instance.sessionStates;
   PlatformVaultClient({this.credentialOperations});
   final CredentialOperationRunner? credentialOperations;
   static const _channel = PlatformCapabilityClient.channel;
@@ -316,7 +336,8 @@ class PlatformVaultClient implements VaultClient {
     } on PlatformException catch (error) {
       // This is a PIN presentation refusal, not an inventory/storage outcome.
       // Keep it scoped to explicit entry; passive observation stays unchanged.
-      if (error.code == 'vault_screen_capture_active') {
+      if (error.code == 'vault_screen_capture_active' ||
+          error.code == 'vault_screenshot_taken') {
         throw NativeFailure(
           error.code,
           diagnostic: NativeSupportDiagnostic.tryParse(error.details),
@@ -329,11 +350,13 @@ class PlatformVaultClient implements VaultClient {
   }
 
   @override
-  Future<WalletAdditionResult> beginWalletAddition() async {
+  Future<WalletAdditionResult> beginWalletAddition({
+    bool publicFramePainted = false,
+  }) async {
     try {
       final result = await _channel.invokeMapMethod<String, dynamic>(
         'beginWalletAddition',
-        const {'version': 1},
+        {'version': 1, if (publicFramePainted) 'publicFramePainted': true},
       );
       if (result == null ||
           result.length != 2 ||
@@ -357,11 +380,11 @@ class PlatformVaultClient implements VaultClient {
   }
 
   @override
-  Future<void> lockWallet() async {
+  Future<void> lockWallet({bool publicFramePainted = false}) async {
     try {
       final result = await _channel.invokeMapMethod<String, dynamic>(
         'lockVaultWallet',
-        const {'version': 1},
+        {'version': 1, if (publicFramePainted) 'publicFramePainted': true},
       );
       if (result == null ||
           result.length != 2 ||

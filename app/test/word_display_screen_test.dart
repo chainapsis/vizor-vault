@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
 import 'package:vizor_vault/features/recovery/state/word_display_controller.dart';
@@ -22,6 +23,7 @@ void main() {
       (tester) async {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         final semantics = tester.ensureSemantics();
+        final surfaceKey = GlobalKey();
         final native = WordDisplayActor()
           ..heldConsume = Completer<WordDisplayReply>();
         final words = WordDisplayController(
@@ -34,10 +36,12 @@ void main() {
           MaterialApp(
             theme: buildAppTheme(Brightness.light),
             home: WordDisplayScreen(
+              surfaceKey: surfaceKey,
               controller: words,
               onClose: () => unawaited(words.close()),
               onContinue: () {},
-              preparing: const SetupBackupIntroductionScreen(
+              preparing: SetupBackupIntroductionScreen(
+                surfaceKey: surfaceKey,
                 onShowWords: null,
                 onBack: null,
               ),
@@ -57,6 +61,19 @@ void main() {
         expect(find.bySemanticsLabel('Word 1'), findsNothing);
         expect(words.hasPublished, isFalse);
         final owner = native.delivered!;
+        final page = tester.element(find.byType(StepScaffold));
+        final card = find.byKey(const ValueKey('setup-backup-card'));
+        final beforeCard = tester.getRect(card);
+        final beforeTitle = tester.getRect(find.text('Your secret passphrase'));
+        final beforeNotice = tester.getRect(
+          find.text('Never type these words into another phone or app.'),
+        );
+        final scroll = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        scroll.jumpTo(scroll.maxScrollExtent / 2);
+        await tester.pump();
+        final beforeOffset = scroll.pixels;
         if (cancelledBeforeDelivery) {
           await words.close();
           native.heldConsume!.complete(owner);
@@ -77,6 +94,24 @@ void main() {
         expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
         expect(find.bySemanticsLabel('Word 1'), findsOneWidget);
         expect(words.hasPublished, isTrue);
+        expect(tester.element(find.byType(StepScaffold)), same(page));
+        final revealedScroll = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        expect(revealedScroll.pixels, beforeOffset);
+        revealedScroll.jumpTo(0);
+        await tester.pump();
+        expect(tester.getRect(card), beforeCard);
+        expect(
+          tester.getRect(find.text('Your secret passphrase')),
+          beforeTitle,
+        );
+        expect(
+          tester.getRect(
+            find.text('Never type these words into another phone or app.'),
+          ),
+          beforeNotice,
+        );
         words.beginContinuation();
         expect(owner.disposed, isTrue);
         await tester.pumpAndSettle();
@@ -174,15 +209,15 @@ void main() {
                   .rootSemanticsNode!,
             );
             expect(labels.any((label) => label.contains('fixture')), isFalse);
-            for (var position = 1; position <= 24; position++) {
-              expect(find.bySemanticsLabel('Word $position'), findsOneWidget);
-            }
             expect(
-              find.text(
+              find.bySemanticsLabel(
                 'Accessibility reads word positions only, never the words.',
               ),
               findsOneWidget,
             );
+            for (var position = 1; position <= 24; position++) {
+              expect(find.bySemanticsLabel('Word $position'), findsOneWidget);
+            }
             final done = find.widgetWithText(VaultButton, 'Hide');
             expect(tester.getRect(done).bottom, lessThanOrEqualTo(size.height));
             await tester.tap(done);

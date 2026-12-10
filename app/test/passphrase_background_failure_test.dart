@@ -20,16 +20,17 @@ void main() {
         'retired hidden ${close ? 'close' : 'open'} does not republish $code',
         () async {
           final signer = VaultController(CustodyObservationNative());
-          final passphrase = PassphraseFake();
-          final retirement = RecordingWalletSelectionEvents();
+          final retirement = RecordingSessionStates();
+          final passphrase = PassphraseFake(sessions: retirement);
           final app = AppController(
             signer,
             vaultService: MemoryVaultService(
+              sessions: passphrase.sessions,
               state: VaultState.locked,
               profile: 'android-strongbox',
             ),
             passphraseService: passphrase,
-            walletSelectionEvents: retirement,
+            sessionStates: retirement,
           );
           addTearDown(app.dispose);
           addTearDown(signer.dispose);
@@ -63,6 +64,9 @@ void main() {
           final pausedMessage = app.passphraseMessage;
           app.onLifecycle(AppLifecycleState.resumed);
           await operation;
+          for (var turn = 0; turn < 8; turn++) {
+            await Future<void>.delayed(Duration.zero);
+          }
           expect(app.busy, isFalse);
           if (code != 'vault_inactive') {
             expect(app.stage, AppStage.storageBlocked);
@@ -81,6 +85,7 @@ void main() {
         final app = AppController(
           signer,
           vaultService: MemoryVaultService(
+            sessions: passphrase.sessions,
             state: VaultState.locked,
             profile: 'android-strongbox',
           ),

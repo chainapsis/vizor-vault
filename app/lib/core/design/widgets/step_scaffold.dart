@@ -17,6 +17,7 @@ import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'vault_toast.dart';
 import 'keyboard_inset_motion.dart';
+import 'keyboard_dismiss_dock.dart';
 import '../theme/vault_icons.dart';
 
 /// The frame every setup screen shares: a back button and progress at the
@@ -36,9 +37,11 @@ class StepScaffold extends StatelessWidget {
     this.subtitle,
     this.content = const [],
     this.actions = const [],
+    this.dockHorizontalPadding = VaultSpace.page,
     this.showBack = true,
     this.centered = false,
     this.animateContent = true,
+    this.animateHeading = true,
     this.hero,
     this.body,
     this.close = false,
@@ -64,6 +67,7 @@ class StepScaffold extends StatelessWidget {
   final String? subtitle;
   final List<Widget> content;
   final List<Widget> actions;
+  final double dockHorizontalPadding;
   final bool showBack;
 
   /// Centre [content] as well (result and prompt screens). The heading
@@ -72,6 +76,9 @@ class StepScaffold extends StatelessWidget {
 
   /// Opt out when content already owns its reveal, such as a live QR surface.
   final bool animateContent;
+
+  /// Disable when the heading stays in place while its contents update.
+  final bool animateHeading;
 
   /// Optional mark above the title (result badge, illustration).
   final Widget? hero;
@@ -111,6 +118,12 @@ class StepScaffold extends StatelessWidget {
   // Keep paired with KeyboardToolbarHandler's 48pt control and 16pt IME gap.
   static const _iosKeyboardDismissExtent = 48.0 + 16.0;
 
+  /// Keep undocked list endings above Android's navigation bar.
+  static double scrollBottomFor(BuildContext context) =>
+      Theme.of(context).platform == TargetPlatform.android
+      ? math.max(40.0, Dock.restingBottomFor(context))
+      : 40.0;
+
   /// Tasks without setup progress or an illustration use a navigation title.
   bool get titleInBar =>
       progress == null && hero == null && body == null && title != null;
@@ -136,6 +149,7 @@ class StepScaffold extends StatelessWidget {
       if (eyebrow != null)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -153,6 +167,7 @@ class StepScaffold extends StatelessWidget {
       if (title != null && !titleInBar)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Semantics(
               header: true,
@@ -173,6 +188,7 @@ class StepScaffold extends StatelessWidget {
       if (subtitle != null)
         Reveal(
           index: revealIndex++,
+          enabled: animateHeading,
           child: heading(
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -258,7 +274,9 @@ class StepScaffold extends StatelessWidget {
                                               VaultSpace.page,
                                               16,
                                               VaultSpace.page,
-                                              40,
+                                              actions.isEmpty
+                                                  ? scrollBottomFor(context)
+                                                  : 40,
                                             ),
                                             child: Column(
                                               crossAxisAlignment: align,
@@ -307,7 +325,11 @@ class StepScaffold extends StatelessWidget {
                         },
                       ),
                     ),
-                    if (actions.isNotEmpty) Dock(children: actions),
+                    if (actions.isNotEmpty)
+                      Dock(
+                        horizontalPadding: dockHorizontalPadding,
+                        children: actions,
+                      ),
                   ],
                 ),
               ),
@@ -331,42 +353,66 @@ class StepScaffold extends StatelessWidget {
 
 /// Bottom action area, padded for the home indicator.
 class Dock extends StatelessWidget {
-  const Dock({super.key, required this.children, this.below});
+  const Dock({
+    super.key,
+    required this.children,
+    this.below,
+    this.horizontalPadding = VaultSpace.page,
+  });
 
   final List<Widget> children;
   final Widget? below;
+  final double horizontalPadding;
 
   static const gap = VaultSpace.sm;
   static const belowGap = VaultSpace.xl;
 
+  /// Android controls clear the navigation bar by 16pt; iOS keeps its inset.
+  static double restingBottomFor(BuildContext context, {double? safeBottom}) =>
+      math.max(
+        (safeBottom ?? MediaQuery.viewPaddingOf(context).bottom) +
+            (Theme.of(context).platform == TargetPlatform.android
+                ? VaultSpace.md
+                : 0),
+        VaultSpace.md,
+      );
+
   @override
   Widget build(BuildContext context) {
     // The resized scaffold places the last action 12pt above a docked IME,
-    // matching Vizor's mobile footer. At rest retain the home-indicator inset.
-    final restingBottom = math.max(
-      MediaQuery.viewPaddingOf(context).bottom,
-      VaultSpace.md,
-    );
+    // matching Vizor's mobile footer. At rest also clear Android navigation.
+    final restingBottom = restingBottomFor(context);
     final bottom =
         restingBottom +
         (12 - restingBottom) * KeyboardInsetScope.progressOf(context);
     return VaultToastAnchor(
       edge: VaultToastEdge.dock,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          VaultSpace.page,
-          4,
-          VaultSpace.page,
-          bottom,
-        ),
+        padding: EdgeInsets.fromLTRB(0, 4, 0, bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             for (var i = 0; i < children.length; i++) ...[
               if (i > 0) const SizedBox(height: gap),
-              children[i],
+              if (i == children.length - 1)
+                VaultKeyboardDismissDock(
+                  centerAction: children.length > 1,
+                  horizontalPadding: horizontalPadding,
+                  child: children[i],
+                )
+              else
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                  child: children[i],
+                ),
             ],
-            if (below != null) ...[const SizedBox(height: belowGap), below!],
+            if (below != null) ...[
+              const SizedBox(height: belowGap),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                child: below!,
+              ),
+            ],
           ],
         ),
       ),

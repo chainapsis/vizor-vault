@@ -20,13 +20,12 @@ import '../../../core/design/widgets/review_parts.dart'
         DetailRow,
         DetailsLink,
         KindChip,
-        KindRow,
         PayeeCard,
         Section,
         sectionGap;
 import '../../../core/design/widgets/vault_components.dart';
-import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import 'review_route.dart';
+import 'review_layout.dart';
 import 'sapling_payment_chip.dart';
 import 'review_presentation.dart' show memoDirectionalText;
 import '../../../core/design/widgets/task_components.dart';
@@ -34,6 +33,8 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import 'verified_value_flow.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import 'review_pool_flow.dart';
+import 'owned_move_presentation.dart';
 
 // Owned zero-value padding remains in the frozen facts and details, but is
 // not a destination for a validated self-only Sapling move.
@@ -58,6 +59,8 @@ class SigningIntentReview extends StatelessWidget {
     this.onOpenDetails,
     this.walletName,
     this.connectionWarning,
+    this.terminalChangeIndexUnusual,
+    this.showOwnedPaymentRecipient = false,
   });
   final int amountZat;
   final String action;
@@ -65,6 +68,12 @@ class SigningIntentReview extends StatelessWidget {
   final NativeSigningRoundReview? roundReview;
   final String? walletName;
   final Widget? connectionWarning;
+
+  /// The frozen native member flag excludes intermediate change outputs.
+  final bool? terminalChangeIndexUnusual;
+
+  /// A batch member still shows its payment destination when it is owned.
+  final bool showOwnedPaymentRecipient;
   final SpendReview? review;
   final Widget detailsContent;
   final bool detailsIncludeAccount;
@@ -138,7 +147,9 @@ class SigningIntentReview extends StatelessWidget {
         voting == null &&
         (round?.isPayment == true
             ? round!.changeIndexUnusual
-            : review?.changeIndexUnusual ?? false);
+            : terminalChangeIndexUnusual ??
+                  review?.changeIndexUnusual ??
+                  false);
     final noExpiry =
         voting == null && spends.any((spend) => spend.expiryHeight == 0);
     final debit = voting != null
@@ -204,15 +215,19 @@ class SigningIntentReview extends StatelessWidget {
               .where((output) => output.role == SpendOutputRole.ownedInternal)
               .fold<int>(0, (total, output) => total + output.amountZat)
         : 0;
+    final ownedDestinations =
+        voting == null && reviewProvesOwnedDestinations(spends);
     final privacy = voting != null
         ? ScreenCopy.noFundsSent
         : internalOnly
-        ? action == ScreenCopy.youMove
+        ? !ownedDestinations && action == ScreenCopy.youMove
               ? ScreenCopy.movedWithinWallet
               : publicInput
               ? ScreenCopy.retainedPublicInputPrivacy
               : crossPool
               ? ScreenCopy.retainedCrossPoolPrivacy
+              : action == ScreenCopy.youMove
+              ? ScreenCopy.movedWithinWallet
               : ScreenCopy.staysInWallet
         : publicInput
         ? ScreenCopy.publicInputPrivacy
@@ -222,85 +237,89 @@ class SigningIntentReview extends StatelessWidget {
               recipients.every((recipient) => recipient.owned)
         ? ScreenCopy.staysInWallet
         : ScreenCopy.privateIntent;
-    if (singlePayment && onOpenDetails != null) {
-      final recipient = recipients.single;
-      final spend = spends.single;
-      final selectedAlias =
-          walletName ??
-          (isPassphraseWallet ? ModelCopy.account0 : accountName.signingLabel);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          VaultIdentifiedSemantics(
-            identifier: VaultSemanticIds.reviewSource,
-            child: Column(
-              children: [
-                if (saplingPaymentChip(spends) case final chip?) ...[
-                  chip,
-                  const SizedBox(height: 8),
-                ],
-                Semantics(
-                  container: true,
-                  excludeSemantics: true,
-                  label: [
-                    ScreenCopy.actionAmount(action, formatZat(amountZat)),
-                    '${ScreenCopy.fromPrefix}$selectedAlias',
-                    if (spend.network == SpendNetwork.testnet)
-                      ' · ${ScreenCopy.zcashTestnet}',
-                  ].join('\n'),
-                  child: ReviewActionAmount(
-                    action: action,
-                    amountZat: amountZat,
-                    centered: true,
-                  ),
-                ),
-                if (spend.network == SpendNetwork.testnet)
-                  ExcludeSemantics(
-                    child: Text(
-                      '$selectedAlias · ${ScreenCopy.zcashTestnet}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-              ],
-            ),
+    if (voting == null &&
+        onOpenDetails != null &&
+        ownedDestinations &&
+        !(singlePayment && showOwnedPaymentRecipient)) {
+      final sourcePools = {
+        for (final spend in spends)
+          for (final pool in spend.poolBalances)
+            if (pool.inputZat > 0) pool.pool,
+      };
+      final destinationPools = {
+        for (final output in outputs)
+          if (output.amountZat > 0) output.pool,
+      };
+      final showMoves =
+          destinationPools.contains(SpendPool.transparent) ||
+          sourcePools.length != destinationPools.length ||
+          sourcePools.any((pool) => !destinationPools.contains(pool));
+      return SigningReviewLayout(
+        value: VaultIdentifiedSemantics(
+          key: const ValueKey('verified-value-source'),
+          identifier: VaultSemanticIds.reviewSource,
+          child: ReviewActionAmount(
+            action: action,
+            amountZat: amountZat,
+            centered: true,
+            verticalPadding: 24,
+            caption: round != null && round.members.length > 1
+                ? ScreenCopy.transactionCount(round.members.length)
+                : null,
           ),
-          if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
+        ),
+        warnings: [
           ?connectionWarning,
-          if (connectionWarning == null) const SizedBox(height: 24),
           if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
-            VaultCautionCard(text: recipientPrivacyCaution ?? privacy),
+            Note(recipientPrivacyCaution ?? privacy, tone: NoteTone.warn),
             sectionGap,
-          ],
-          VaultIdentifiedSemantics(
-            identifier: VaultSemanticIds.reviewOutputSummary(0),
-            child: PayeeCard(
-              kind: recipient.public
-                  ? ScreenCopy.transparentAddress
-                  : ScreenCopy.shieldedAddress,
-              address: recipient.address,
-              transparent: recipient.public,
-              addressKey: const ValueKey('verified-value-output-address-0'),
-              addressIdentifier: VaultSemanticIds.reviewOutputAddress(0),
-            ),
-          ),
-          sectionGap,
+          ] else
+            const SizedBox(height: 24),
+        ],
+        keyRows: [
           Section(
             children: [
-              if (hasOneTimeInput)
-                const KindRow(
-                  ScreenCopy.oneTimeAddress,
-                  caveat: 'Experimental',
+              if (showMoves)
+                DetailRow(
+                  label: 'Moves',
+                  mergeSemantics: false,
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  valueContent: ReviewPoolFlow(reviews: spends.toList()),
                 ),
-              ReviewMessageRow(
-                value: recipient.memo?.kind == ReviewMemoKind.arbitrary
-                    ? ScreenCopy.memoDataDetails
-                    : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
+              ReviewFactWithWarning(
+                fact: DetailRow(
+                  label: 'Stays in',
+                  value:
+                      walletName ??
+                      (isPassphraseWallet
+                          ? ModelCopy.account0
+                          : accountName.signingLabel),
+                ),
+                warning: changeIndexUnusual
+                    ? const ChangeIndexUnusualWarning()
+                    : null,
               ),
-              if (round != null && round.roundCount > 1)
-                DetailRow(label: ScreenCopy.signingWith, value: selectedAlias),
-              DetailRow(label: 'Tx fee', value: formatZat(fee!)),
-              if (feeAboveStandard) const NetworkFeeWarning(),
-              DetailRow(label: 'Change · yours', value: formatZat(change)),
+              if ((round?.network ?? review!.network) == SpendNetwork.testnet)
+                const DetailRow(
+                  label: ScreenCopy.networkLabel,
+                  value: ScreenCopy.zcashTestnet,
+                ),
+              for (final spend in spends)
+                for (final output in spend.outputs)
+                  if (output.memo case final memo?
+                      when memo.kind != ReviewMemoKind.empty)
+                    if (memo.kind == ReviewMemoKind.arbitrary ||
+                        (memo.decodedText?.isNotEmpty ?? false))
+                      ReviewMessageRow(
+                        value: memo.kind == ReviewMemoKind.arbitrary
+                            ? ScreenCopy.memoDataDetails
+                            : memo.decodedText!,
+                      ),
+              ReviewFactWithWarning(
+                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+              ),
               if (noExpiry)
                 const DetailRow(
                   label: ScreenCopy.expiry,
@@ -316,34 +335,141 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
-          const SizedBox(height: 8),
-          DetailsLink(
+        ],
+        details: ReviewDetailsEntry(
+          child: DetailsLink(
             label: ScreenCopy.transactionDetails,
             identifier: VaultSemanticIds.reviewTransactionDetails,
             onPressed: () => onOpenDetails!(detailsContent),
           ),
+        ),
+      );
+    }
+    if (singlePayment && onOpenDetails != null) {
+      final recipient = recipients.single;
+      final spend = spends.single;
+      final selectedAlias =
+          walletName ??
+          (isPassphraseWallet ? ModelCopy.account0 : accountName.signingLabel);
+      return SigningReviewLayout(
+        value: VaultIdentifiedSemantics(
+          identifier: VaultSemanticIds.reviewSource,
+          child: Column(
+            children: [
+              if (saplingPaymentChip(spends) case final chip?) ...[
+                chip,
+                const SizedBox(height: 8),
+              ],
+              Semantics(
+                container: true,
+                excludeSemantics: true,
+                label: [
+                  ScreenCopy.actionAmount(action, formatZat(amountZat)),
+                  '${ScreenCopy.fromPrefix}$selectedAlias',
+                  if (spend.network == SpendNetwork.testnet)
+                    ' · ${ScreenCopy.zcashTestnet}',
+                ].join('\n'),
+                child: ReviewActionAmount(
+                  action: action,
+                  amountZat: amountZat,
+                  centered: true,
+                ),
+              ),
+              if (spend.network == SpendNetwork.testnet)
+                ExcludeSemantics(
+                  child: Text(
+                    '$selectedAlias · ${ScreenCopy.zcashTestnet}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        warnings: [
+          ?connectionWarning,
+          if (connectionWarning == null) const SizedBox(height: 24),
+          if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
+            VaultCautionCard(text: recipientPrivacyCaution ?? privacy),
+            sectionGap,
+          ],
         ],
+        keyRows: [
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewOutputSummary(0),
+            child: PayeeCard(
+              kind: recipient.public
+                  ? ScreenCopy.transparentAddress
+                  : ScreenCopy.shieldedAddress,
+              address: recipient.address,
+              transparent: recipient.public,
+              addressKey: const ValueKey('verified-value-output-address-0'),
+              addressIdentifier: VaultSemanticIds.reviewOutputAddress(0),
+            ),
+          ),
+          sectionGap,
+          Section(
+            children: [
+              ReviewMessageRow(
+                value: recipient.memo?.kind == ReviewMemoKind.arbitrary
+                    ? ScreenCopy.memoDataDetails
+                    : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
+              ),
+              if (round != null && round.roundCount > 1)
+                DetailRow(label: ScreenCopy.signingWith, value: selectedAlias),
+              ReviewFactWithWarning(
+                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+              ),
+              ReviewFactWithWarning(
+                fact: DetailRow(
+                  label: 'Change · yours',
+                  value: formatZat(change),
+                ),
+                warning: changeIndexUnusual
+                    ? const ChangeIndexUnusualWarning()
+                    : null,
+              ),
+              if (noExpiry)
+                const DetailRow(
+                  label: ScreenCopy.expiry,
+                  value: ScreenCopy.noExpiry,
+                ),
+              VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.reviewTotalDebit,
+                child: DetailRow(
+                  label: 'Total leaving',
+                  value: formatZat(debit!),
+                  emphasis: true,
+                ),
+              ),
+            ],
+          ),
+        ],
+        details: ReviewDetailsEntry(
+          child: DetailsLink(
+            label: ScreenCopy.transactionDetails,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: () => onOpenDetails!(detailsContent),
+          ),
+        ),
       );
     }
     if (voting == null && onOpenDetails != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          VaultIdentifiedSemantics(
-            key: const ValueKey('verified-value-source'),
-            identifier: VaultSemanticIds.reviewSource,
-            child: ReviewActionAmount(
-              action: action,
-              amountZat: amountZat,
-              centered: true,
-              caption: round != null && round.members.length > 1
-                  ? ScreenCopy.transactionCount(round.members.length)
-                  : null,
-            ),
+      return SigningReviewLayout(
+        value: VaultIdentifiedSemantics(
+          key: const ValueKey('verified-value-source'),
+          identifier: VaultSemanticIds.reviewSource,
+          child: ReviewActionAmount(
+            action: action,
+            amountZat: amountZat,
+            centered: true,
+            caption: round != null && round.members.length > 1
+                ? ScreenCopy.transactionCount(round.members.length)
+                : null,
           ),
+        ),
+        warnings: [
           ?connectionWarning,
-          if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
           if (recipientPrivacyCaution != null ||
               internalOnly ||
               publicInput ||
@@ -356,6 +482,8 @@ class SigningIntentReview extends StatelessWidget {
             ),
             sectionGap,
           ],
+        ],
+        keyRows: [
           for (final (index, recipient) in recipients.indexed) ...[
             VaultIdentifiedSemantics(
               key: ValueKey('verified-value-output-summary-$index'),
@@ -392,14 +520,18 @@ class SigningIntentReview extends StatelessWidget {
           ],
           Section(
             children: [
-              if (internalOnly) const KindRow(ScreenCopy.move),
-              DetailRow(
-                label: ScreenCopy.signingWith,
-                value:
-                    walletName ??
-                    (isPassphraseWallet
-                        ? ModelCopy.account0
-                        : accountName.signingLabel),
+              ReviewFactWithWarning(
+                fact: DetailRow(
+                  label: ScreenCopy.signingWith,
+                  value:
+                      walletName ??
+                      (isPassphraseWallet
+                          ? ModelCopy.account0
+                          : accountName.signingLabel),
+                ),
+                warning: changeIndexUnusual
+                    ? const ChangeIndexUnusualWarning()
+                    : null,
               ),
               DetailRow(
                 label: ScreenCopy.networkLabel,
@@ -408,8 +540,10 @@ class SigningIntentReview extends StatelessWidget {
                     ? ScreenCopy.zcashTestnet
                     : ScreenCopy.zcashMainnet,
               ),
-              DetailRow(label: 'Tx fee', value: formatZat(fee!)),
-              if (feeAboveStandard) const NetworkFeeWarning(),
+              ReviewFactWithWarning(
+                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+              ),
               if (noExpiry)
                 const DetailRow(
                   label: ScreenCopy.expiry,
@@ -425,14 +559,14 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
-          sectionGap,
-          DetailsLink(
+        ],
+        details: ReviewDetailsEntry(
+          child: DetailsLink(
             label: ScreenCopy.transactionDetails,
             identifier: VaultSemanticIds.reviewTransactionDetails,
             onPressed: () => onOpenDetails!(detailsContent),
           ),
-        ],
+        ),
       );
     }
     final alias = isPassphraseWallet
@@ -525,15 +659,8 @@ class SigningIntentReview extends StatelessWidget {
                         color: context.secondaryText,
                       ),
                     ),
-                  if (isPassphraseWallet && voting == null)
-                    const PassphraseWalletBadge(),
                 ],
               ),
-              if (isPassphraseWallet && voting != null)
-                const Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: PassphraseWalletBadge(),
-                ),
               if (paymentCollection &&
                   round != null &&
                   round.members.length > 1)
@@ -548,161 +675,140 @@ class SigningIntentReview extends StatelessWidget {
     final individualRecipients = singlePayment
         ? const <_Recipient>[]
         : recipients;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          key: const ValueKey('verified-value-source'),
-          identifier: VaultSemanticIds.reviewSource,
-          container: true,
-          child: LayoutBuilder(
-            builder: (context, bounds) {
-              if (centeredReview != null) return centeredReview;
-              const markGap = 14.0;
-              final badgeBelow =
-                  isPassphraseWallet &&
-                  PassphraseWalletBadge.naturalWidth(context) >
-                      bounds.maxWidth - _IntentMark.diameter - markGap;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const _IntentMark(
-                        icon: VaultGlyph.wallet,
-                        tone: _IntentMarkTone.source,
-                      ),
-                      const SizedBox(width: markGap),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (round?.isPayment == true &&
-                                round!.members.length > 1 &&
-                                !round.hasPaymentRecipient) ...[
-                              Text(action, style: text.bodySmall),
-                              LayoutBuilder(
-                                builder: (context, titleBounds) {
-                                  final title = ScreenCopy.transactionCount(
-                                    round.members.length,
-                                  );
-                                  final direction = Directionality.of(context);
-                                  final scaler = MediaQuery.textScalerOf(
-                                    context,
-                                  );
-                                  final layout = balancedTitleLayout(
-                                    title: title,
-                                    style: DefaultTextStyle.of(context).style
-                                        .merge(VaultType.amount),
-                                    scaler: scaler,
-                                    direction: direction,
-                                    locale: Localizations.maybeLocaleOf(
-                                      context,
+    return SigningReviewLayout(
+      value: Semantics(
+        key: const ValueKey('verified-value-source'),
+        identifier: VaultSemanticIds.reviewSource,
+        container: true,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            if (centeredReview != null) return centeredReview;
+            const markGap = 14.0;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _IntentMark(
+                      icon: VaultGlyph.wallet,
+                      tone: _IntentMarkTone.source,
+                    ),
+                    const SizedBox(width: markGap),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (round?.isPayment == true &&
+                              round!.members.length > 1 &&
+                              !round.hasPaymentRecipient) ...[
+                            Text(action, style: text.bodySmall),
+                            LayoutBuilder(
+                              builder: (context, titleBounds) {
+                                final title = ScreenCopy.transactionCount(
+                                  round.members.length,
+                                );
+                                final direction = Directionality.of(context);
+                                final scaler = MediaQuery.textScalerOf(context);
+                                final layout = balancedTitleLayout(
+                                  title: title,
+                                  style: DefaultTextStyle.of(context).style
+                                      .merge(VaultType.amount),
+                                  scaler: scaler,
+                                  direction: direction,
+                                  locale: Localizations.maybeLocaleOf(context),
+                                  maxWidth: titleBounds.maxWidth,
+                                  bold: MediaQuery.boldTextOf(context),
+                                );
+                                return Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: SizedBox(
+                                    width: layout.width,
+                                    child: Text(
+                                      title,
+                                      style: layout.style,
+                                      textAlign: TextAlign.start,
+                                      textDirection: direction,
+                                      textScaler: scaler,
                                     ),
-                                    maxWidth: titleBounds.maxWidth,
-                                    bold: MediaQuery.boldTextOf(context),
-                                  );
-                                  return Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: SizedBox(
-                                      width: layout.width,
-                                      child: Text(
-                                        title,
-                                        style: layout.style,
-                                        textAlign: TextAlign.start,
-                                        textDirection: direction,
-                                        textScaler: scaler,
-                                      ),
-                                    ),
-                                  );
-                                },
+                                  ),
+                                );
+                              },
+                            ),
+                          ] else
+                            CurrentReviewActionAmount(
+                              action: voting != null
+                                  ? ScreenCopy.votingPower
+                                  : action,
+                              amountZat: amountZat,
+                              uniformDenomination: true,
+                              eyebrowStyle: text.bodySmall?.copyWith(
+                                color: context.secondaryText,
+                                fontSize: 16,
+                                height: 20 / 16,
                               ),
-                            ] else
-                              CurrentReviewActionAmount(
-                                action: voting != null
-                                    ? ScreenCopy.votingPower
-                                    : action,
-                                amountZat: amountZat,
-                                uniformDenomination: true,
-                                eyebrowStyle: text.bodySmall?.copyWith(
-                                  color: context.secondaryText,
-                                  fontSize: 16,
-                                  height: 20 / 16,
-                                ),
-                              ),
-                            const SizedBox(height: 2),
-                            Wrap(
-                              spacing: VaultSpacing.xs,
-                              runSpacing: VaultSpacing.xxs,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Wrap(
-                                  runSpacing: VaultSpacing.xxs,
-                                  children: [
-                                    Text.rich(
-                                      TextSpan(
-                                        text: ScreenCopy.fromPrefix,
-                                        children: [
-                                          TextSpan(
-                                            text: alias,
-                                            style: TextStyle(
-                                              color: heading,
-                                              fontWeight: FontWeight.w500,
-                                            ),
+                            ),
+                          const SizedBox(height: 2),
+                          Wrap(
+                            spacing: VaultSpacing.xs,
+                            runSpacing: VaultSpacing.xxs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Wrap(
+                                runSpacing: VaultSpacing.xxs,
+                                children: [
+                                  Text.rich(
+                                    TextSpan(
+                                      text: ScreenCopy.fromPrefix,
+                                      children: [
+                                        TextSpan(
+                                          text: alias,
+                                          style: TextStyle(
+                                            color: heading,
+                                            fontWeight: FontWeight.w500,
                                           ),
-                                        ],
-                                      ),
-                                      key: const ValueKey('intent-from-alias'),
+                                        ),
+                                      ],
+                                    ),
+                                    key: const ValueKey('intent-from-alias'),
+                                    style: text.bodySmall?.copyWith(
+                                      color: context.secondaryText,
+                                      fontSize: 16,
+                                      height: 20 / 16,
+                                    ),
+                                  ),
+                                  if ((round?.network ?? review!.network) ==
+                                      SpendNetwork.testnet)
+                                    Text(
+                                      ' · ${ScreenCopy.zcashTestnet}',
                                       style: text.bodySmall?.copyWith(
                                         color: context.secondaryText,
                                         fontSize: 16,
                                         height: 20 / 16,
                                       ),
                                     ),
-                                    if ((round?.network ?? review!.network) ==
-                                        SpendNetwork.testnet)
-                                      Text(
-                                        ' · ${ScreenCopy.zcashTestnet}',
-                                        style: text.bodySmall?.copyWith(
-                                          color: context.secondaryText,
-                                          fontSize: 16,
-                                          height: 20 / 16,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                if (isPassphraseWallet && !badgeBelow)
-                                  const PassphraseWalletBadge(),
-                              ],
-                            ),
-                            if (round?.isPayment == true &&
-                                round!.members.length > 1 &&
-                                round.hasPaymentRecipient)
-                              Text(
-                                ScreenCopy.transactionCount(
-                                  round.members.length,
-                                ),
-                                style: text.bodyLarge,
+                                ],
                               ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (badgeBelow)
-                    const Padding(
-                      padding: EdgeInsets.only(top: VaultSpacing.xxs),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: PassphraseWalletBadge(),
+                            ],
+                          ),
+                          if (round?.isPayment == true &&
+                              round!.members.length > 1 &&
+                              round.hasPaymentRecipient)
+                            Text(
+                              ScreenCopy.transactionCount(round.members.length),
+                              style: text.bodyLarge,
+                            ),
+                        ],
                       ),
                     ),
-                ],
-              );
-            },
-          ),
+                  ],
+                ),
+              ],
+            );
+          },
         ),
+      ),
+      keyRows: [
         ?connectionWarning,
         if (!singlePayment && !paymentCollection && effect == null) ...[
           const SizedBox(height: 6),
@@ -965,18 +1071,27 @@ class SigningIntentReview extends StatelessWidget {
                     ),
                   const Divider(),
                 ],
-                IntentSummaryRow(
-                  label: ScreenCopy.networkFee,
-                  amountZat: fee,
-                  dense: singlePayment,
+                ReviewFactWithWarning(
+                  fact: IntentSummaryRow(
+                    label: ScreenCopy.networkFee,
+                    amountZat: fee,
+                    dense: singlePayment,
+                  ),
+                  warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+                  warningPadding: EdgeInsets.zero,
                 ),
-                if (feeAboveStandard) const NetworkFeeWarning(),
                 if (singlePayment && change > 0) ...[
                   const Divider(),
-                  IntentSummaryRow(
-                    label: ScreenCopy.backToYou,
-                    amountZat: change,
-                    dense: true,
+                  ReviewFactWithWarning(
+                    fact: IntentSummaryRow(
+                      label: ScreenCopy.backToYou,
+                      amountZat: change,
+                      dense: true,
+                    ),
+                    warning: changeIndexUnusual
+                        ? const ChangeIndexUnusualWarning()
+                        : null,
+                    warningPadding: EdgeInsets.zero,
                   ),
                 ],
                 const Divider(),
@@ -988,24 +1103,25 @@ class SigningIntentReview extends StatelessWidget {
                   ),
                   const Divider(),
                 ],
-                VaultIdentifiedSemantics(
-                  identifier: VaultSemanticIds.reviewTotalDebit,
-                  child: IntentSummaryRow(
-                    label: ScreenCopy.intentTotal,
-                    amountZat: debit,
-                    strong: true,
-                    dense: singlePayment,
+                ReviewFactWithWarning(
+                  fact: VaultIdentifiedSemantics(
+                    identifier: VaultSemanticIds.reviewTotalDebit,
+                    child: IntentSummaryRow(
+                      label: ScreenCopy.intentTotal,
+                      amountZat: debit,
+                      strong: true,
+                      dense: singlePayment,
+                    ),
                   ),
+                  warning: changeIndexUnusual && !(singlePayment && change > 0)
+                      ? const ChangeIndexUnusualWarning()
+                      : null,
+                  warningPadding: EdgeInsets.zero,
                 ),
               ],
             ],
           ),
         ),
-        if (changeIndexUnusual)
-          const Padding(
-            padding: EdgeInsets.only(top: 12, left: 16, right: 16),
-            child: ChangeIndexUnusualWarning(),
-          ),
         if (voting != null) ...[
           const SizedBox(height: 12),
           Text(
@@ -1215,7 +1331,7 @@ class _VotingFactRow extends StatelessWidget {
 }
 
 /// A shared review/response card row with a stable right edge and exact value.
-/// The source message row with the existing full-text disclosure boundary.
+/// The memo row with the existing full-text disclosure boundary.
 class ReviewMessageRow extends StatelessWidget {
   const ReviewMessageRow({super.key, required this.value});
   final String value;
@@ -1223,11 +1339,12 @@ class ReviewMessageRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => reviewMemoDisclosure(
     text: value,
-    label: 'Message',
+    label: ScreenCopy.memo,
     summaryRow: true,
+    disclosurePadding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
     style: context.type.body,
     shortContent: DetailRow(
-      label: 'Message',
+      label: ScreenCopy.memo,
       valueContent: Text(
         memoDirectionalText(value),
         semanticsLabel: value,

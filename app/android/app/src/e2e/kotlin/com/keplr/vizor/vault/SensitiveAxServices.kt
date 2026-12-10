@@ -78,7 +78,7 @@ abstract class SensitiveAxService : AccessibilityService() {
 
     private fun containsProbe(value: CharSequence?): Boolean {
         val text = value?.toString() ?: return false
-        return text.contains("aban") || text == "art" || text.contains("public-ax-passphrase")
+        return text.contains("aban") || text == "art" || text.contains("zzzz") || text.contains("public-ax-passphrase")
     }
     private fun bundleHasProbe(bundle: Bundle, depth: Int = 0): Boolean {
         if (depth > 4) return false

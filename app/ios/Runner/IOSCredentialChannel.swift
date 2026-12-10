@@ -20,6 +20,7 @@ final class IOSCredentialWirePacket {
   private var cursor = 0
   private let length: Int
   private var finished = false
+  private var inputMaximum = IOSWalletPIN.passwordMaximum
 
   init?(_ data: Data?) {
     guard let data, !data.isEmpty, data.count <= Self.maximumBytes else { return nil }
@@ -42,8 +43,9 @@ final class IOSCredentialWirePacket {
   }
 
   func methodCall() -> (String, [String: Value])? {
-    guard let methodValue = read(), let method = string(methodValue, maximum: 32),
-          case .map(let arguments)? = read(), cursor == length else { return nil }
+    guard let methodValue = read(), let method = string(methodValue, maximum: 32) else { return nil }
+    inputMaximum = method == "extraWord.submit" ? 256 : IOSWalletPIN.passwordMaximum
+    guard case .map(let arguments)? = read(), cursor == length else { return nil }
     return (method, arguments)
   }
 
@@ -99,7 +101,7 @@ final class IOSCredentialWirePacket {
       return .integer(Int64(bitPattern: value))
     case 7, 8:
       guard let count = size(), count <= length - cursor,
-            tag != 8 || count <= IOSWalletPIN.passwordMaximum else { return nil }
+            tag != 8 || count <= inputMaximum else { return nil }
       let range = cursor..<(cursor + count)
       cursor += count
       return tag == 7 ? .utf8(range) : .bytes(range)
@@ -133,30 +135,47 @@ final class IOSCredentialChannel {
   typealias Handler = (String, [String: IOSCredentialWirePacket.Value], IOSCredentialWirePacket, @escaping (Any?) -> Void) -> Void
   private let messenger: FlutterBinaryMessenger
   private let handler: Handler
+  private let publishSessionState: () -> Bool
+  private(set) var peerAttached = false
   private let didDetach: () -> Void
   private var connection: FlutterBinaryMessengerConnection = 0
   private var detached = false
 
-  init(messenger: FlutterBinaryMessenger, handler: @escaping Handler,
+  init(messenger: FlutterBinaryMessenger, publishSessionState: @escaping () -> Bool,
+       handler: @escaping Handler,
        didDetach: @escaping () -> Void) {
     self.messenger = messenger; self.handler = handler; self.didDetach = didDetach
+    self.publishSessionState = publishSessionState
     connection = messenger.setMessageHandlerOnChannel(Self.name, binaryMessageHandler: { [weak self] data, reply in
       let invalid = IOSCredentialOperationOwner.failure(String(repeating: "0", count: 64), "invalidRequest")
       let codec = FlutterStandardMethodCodec.sharedInstance()
-      guard let self else { reply(codec.encodeSuccessEnvelope(invalid)); return }
+      guard let self, !self.detached else { reply(codec.encodeSuccessEnvelope(invalid)); return }
       precondition(Thread.isMainThread)
+      func reject() {
+        let value = self.publishSessionState() ? invalid : IOSCredentialOperationOwner.failure(
+          String(repeating: "0", count: 64), "cleanupUncertain")
+        reply(codec.encodeSuccessEnvelope(value))
+      }
       guard let packet = IOSCredentialWirePacket(data) else {
-        reply(codec.encodeSuccessEnvelope(invalid)); return
+        reject(); return
       }
       defer { packet.finish() }
       guard let (method, fields) = packet.methodCall() else {
-        reply(codec.encodeSuccessEnvelope(invalid)); return
+        reject(); return
       }
+      if method == "privacyAttach", Set(fields.keys) == ["version"],
+         case .integer(1)? = fields["version"] { self.peerAttached = true }
       var replied = false
       self.handler(method, fields, packet) { value in
         precondition(Thread.isMainThread)
         guard !replied else { return }
         replied = true
+        guard self.publishSessionState() else {
+          (value as? IOSWordDisplayPacket)?.close()
+          reply(codec.encodeSuccessEnvelope(IOSCredentialOperationOwner.failure(
+            String(repeating: "0", count: 64), "cleanupUncertain")))
+          return
+        }
         if let packet = value as? IOSWordDisplayPacket {
           guard !self.detached else { packet.close(); reply(nil); return }
           // The engine retains NSData rather than copying it. Establish an
@@ -187,12 +206,16 @@ final class IOSCredentialChannel {
     }
   }
 
-  func invoke(_ method: String, fields: [String: Any], completion: @escaping (Data?) -> Void) {
+  @discardableResult
+  func invoke(_ method: String, fields: [String: Any], completion: @escaping (Data?) -> Void) -> Bool {
     precondition(Thread.isMainThread)
-    guard !detached else { completion(nil); return }
+    guard !detached else { completion(nil); return false }
+    // This event is delivered on the same incoming handler as privacyCover.
+    // Do not recursively publish before publishing the snapshot itself.
+    guard method == "sessionState" || publishSessionState() else { completion(nil); return false }
     let bytes = FlutterStandardMethodCodec.sharedInstance().encode(
       FlutterMethodCall(methodName: method, arguments: fields))
-    guard bytes.count <= IOSCredentialWirePacket.maximumBytes else { completion(nil); return }
+    guard bytes.count <= IOSCredentialWirePacket.maximumBytes else { completion(nil); return false }
     messenger.send(onChannel: Self.name, message: bytes, binaryReply: { [weak self] data in
       guard let self, !self.detached else { completion(nil); return }
       guard data.map({ $0.count <= IOSCredentialWirePacket.maximumBytes }) == true else {
@@ -200,6 +223,7 @@ final class IOSCredentialChannel {
       }
       completion(data)
     })
+    return true
   }
 
   func detach() {

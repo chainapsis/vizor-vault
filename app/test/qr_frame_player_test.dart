@@ -133,6 +133,56 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 }
 
 void main() {
+  testWidgets(
+    'account control group stays fixed across digit and play changes',
+    (tester) async {
+      final frames = _frames(12);
+      addTearDown(() {
+        for (final frame in frames) {
+          frame.close();
+        }
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 327,
+                child: QrFramePlayer(
+                  frames: frames,
+                  isClosed: () => false,
+                  label: 'Public account fixture',
+                  accountPlayback: true,
+                  scanHelpOpen: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final previous = find.byKey(const ValueKey('qr-frame-previous'));
+      final next = find.byKey(const ValueKey('qr-frame-next'));
+      final toggle = find.byKey(const ValueKey('qr-frame-play-pause'));
+      final previousRect = tester.getRect(previous),
+          nextRect = tester.getRect(next);
+      final right = tester.getRect(find.text('Part 1 of 12')).right;
+      for (var index = 2; index <= 12; index++) {
+        await tester.tap(next);
+        await tester.pump();
+        expect(tester.getRect(previous), previousRect);
+        expect(tester.getRect(next), nextRect);
+        expect(tester.getRect(find.text('Part $index of 12')).right, right);
+      }
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(tester.getRect(previous), previousRect);
+      expect(tester.getRect(next), nextRect);
+      expect(tester.getRect(find.text('Part 12 of 12')).right, right);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets('timed QR caption wraps at full scale in a narrow pill', (
     tester,
   ) async {
@@ -231,6 +281,13 @@ void main() {
       final accountInset = await firstBlackPixel(21, 20, side: 318);
       final accountModuleWidth = (318 - 2 * accountInset) / 21;
       expect(accountInset + 20, greaterThanOrEqualTo(4 * accountModuleWidth));
+      for (final side in [240, 295]) {
+        for (final modules in [21, 73, 97, 117]) {
+          final inset = await firstBlackPixel(modules, 16, side: side);
+          final step = (side - 2 * inset) / modules;
+          expect(inset + 16, greaterThanOrEqualTo(4 * step));
+        }
+      }
       expect(await firstBlackPixel(85, 0), greaterThan(0));
       final inset = await firstBlackPixel(21, 28);
       final moduleWidth = (244 - 2 * inset) / 21;

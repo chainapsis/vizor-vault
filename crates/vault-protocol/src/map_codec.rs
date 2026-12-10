@@ -114,11 +114,7 @@ pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Erro
 pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<(), Error> {
     match message {
         Message::AccountExport(a) => {
-            start(
-                e,
-                5 + u64::from(a.display_name.is_some())
-                    + u64::from(a.wallet_start_height.is_some()),
-            )?;
+            start(e, 5 + u64::from(a.display_name.is_some()))?;
             uint(e, 2, a.network as u64)?;
             uint(e, 3, a.account_index.into())?;
             digest(e, 4, a.seed_fingerprint.as_bytes())?;
@@ -128,9 +124,6 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
             if let Some(name) = &a.display_name {
                 key(e, 21)?;
                 enc!(e.str(name));
-            }
-            if let Some(height) = a.wallet_start_height {
-                uint(e, 22, height.into())?;
             }
         }
         Message::SigningRoundRequest(r) => {
@@ -204,11 +197,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                         return Err(Error::ResourceLimit);
                     }
                     a.display_name = Some(name.to_owned());
-                }
-                if f.get(22).is_some() {
-                    let height = index(&f, 22)?;
-                    validate_wallet_start_height(a.network, Some(height))?;
-                    a.wallet_start_height = Some(height);
                 }
                 Ok(())
             })();

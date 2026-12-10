@@ -1,3 +1,5 @@
+import 'support/wallet_context_fixture.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -290,10 +292,9 @@ void main() {
       });
       await _sign(controller, service);
       final id = controller.operationId!;
-      final reply = await PlatformSigningRoundClient().redisplayResponse(
-        id,
-        signingRound: true,
-      );
+      final reply = await PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+      ).redisplayResponse(id, signingRound: true);
       await controller.hideResponse();
       final gate = Completer<SharedSpendResponse>();
       service.onRedisplay = (_, _) => gate.future;
@@ -348,7 +349,8 @@ void main() {
       final app = AppController(
         signer,
         vaultService: vault,
-        passphraseService: PassphraseFake(),
+
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         sharedSpendService: service,
         requestCameraService: RequestCamera(),
       );
@@ -661,7 +663,7 @@ void main() {
         if (recovery.code == 'network_mismatch') {
           expect(
             app.requests.message,
-            SharedRequestController.wrongNetworkMessage,
+            SharedRequestController.requestNetworkMismatchMessage,
           );
           expect(vaultControl(VaultSemanticIds.settingsEntry), findsNothing);
           expect(
@@ -669,6 +671,7 @@ void main() {
             findsNothing,
           );
           expect(vaultControl(VaultSemanticIds.actionRetry), findsNothing);
+          expect(find.text(ScreenCopy.detailsForSupport), findsOneWidget);
         }
         final terminate = Completer<void>();
         addTearDown(() {
@@ -774,6 +777,60 @@ void main() {
       expect(find.textContaining('camera_permission'), findsNothing);
     },
   );
+
+  testWidgets('first network refusal can scan again after owner cleanup', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final signer = VaultController(CustodyObservationNative());
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      passphraseService: PassphraseFake(),
+      sharedSpendService: service,
+      requestCameraService: RequestCamera(),
+      waitForHiddenFrame: () async {},
+    );
+    addTearDown(() async {
+      if (app.requests.hasOwner) await app.requests.close(terminal: true);
+      app.dispose();
+      signer.dispose();
+      await service.dispose();
+    });
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(
+          controller: app,
+          cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+        ),
+      ),
+    );
+    await app.openRequestReview();
+    final id = app.requests.operationId!;
+    service.emitError(id, 'network_mismatch');
+    await tester.runAsync(_flush);
+    await tester.pumpAndSettle();
+    expect(find.text(ScreenCopy.wrongNetwork), findsOneWidget);
+    expect(app.requests.hasOwner, isFalse);
+    expect(service.cancellations, [id]);
+    expect(service.terminated, isEmpty);
+    expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
+    expect(service.approvals, isEmpty);
+    expect(app.requests.protectedReadSerial, 0);
+    await tester.tap(find.text('Scan again'));
+    await tester.runAsync(_flush);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(app.requests.phase, RequestPhase.scanning);
+    expect(service.starts, hasLength(2));
+    expect(service.approvals, isEmpty);
+    expect(app.requests.protectedReadSerial, 0);
+  });
 
   testWidgets('first request cancel exits without a remaining-round prompt', (
     tester,
@@ -933,10 +990,6 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(
-            find.text('Response shown. Finish in your wallet app.'),
-            findsNothing,
-          );
-          expect(
             find.text(
               controllerMessageText(
                 SharedRequestController.unconfirmedResponseMessage,
@@ -944,7 +997,6 @@ void main() {
             ),
             completed ? findsNothing : findsOneWidget,
           );
-          expect(find.text('Show response again'), findsNothing);
           final staleRedisplay = app.redisplayRequestResponse;
           await staleRedisplay();
           expect(app.stage, AppStage.shell);

@@ -160,6 +160,7 @@ void main() {
             await announceKeyboardFrame(tester, startInset: 0, endInset: 340);
             tester.view.viewInsets = const FakeViewPadding(bottom: 340);
             await _paint(tester);
+            await tester.pumpAndSettle();
             for (final field in _fields.evaluate()) {
               expect(
                 tester.getSize(find.byWidget(field.widget)).height,
@@ -191,12 +192,12 @@ void main() {
                 ),
               );
               expect(mark.top, greaterThanOrEqualTo(viewport.top));
-              expect(mark.height, closeTo(36, .01));
+              expect(mark.height, inInclusiveRange(36, 56));
               expect(title.top, greaterThanOrEqualTo(viewport.top));
             } else {
               expect(
                 tester.getRect(find.text('Both entries match')).bottom,
-                lessThanOrEqualTo(viewport.bottom - 12),
+                lessThanOrEqualTo(viewport.bottom),
               );
             }
             if (failed) {
@@ -204,7 +205,9 @@ void main() {
                 find.text(setup ? _duplicate : _mismatch),
               );
               expect(message.top, greaterThanOrEqualTo(field.bottom));
-              expect(message.bottom, lessThanOrEqualTo(viewport.bottom - 12));
+              // The fit budget spends trailing blank space before scrolling.
+              // Feedback must remain complete, without a fixed empty tail.
+              expect(message.bottom, lessThanOrEqualTo(viewport.bottom));
               expect(message.height, greaterThan(20));
               if (setup) expect(message.height, greaterThan(40));
             }

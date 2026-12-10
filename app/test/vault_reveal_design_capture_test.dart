@@ -100,7 +100,6 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.byType(CheckboxListTile), findsNothing);
         if (scene == 'account-consent') {
           expect(find.text('Connect Vizor Wallet'), findsOneWidget);
           expect(

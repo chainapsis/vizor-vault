@@ -159,9 +159,10 @@ void main() {
             key: boundary,
             child: VaultApp(
               credentialClient: appCredentialClient(),
-              passphraseService: PassphraseFake(),
+              passphraseService: PassphraseFake(sessions: vault.sessions),
               controller: signer,
               vaultService: vault,
+
               accountService: RecordingAccountService(),
               sharedSpendService: service,
               requestCameraService: RequestCamera(),
@@ -208,7 +209,6 @@ void main() {
           find.byKey(const ValueKey('request-camera'), skipOffstage: false),
           findsOneWidget,
         );
-        expect(find.text('Start scan'), findsNothing);
         expect(
           vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
           findsOneWidget,
@@ -235,7 +235,6 @@ void main() {
               .displayPercent,
           95,
         );
-        expect(find.text('Review send'), findsNothing);
 
         service.emitScanReady(firstId);
         await _pumpSharedRoute(tester);
@@ -352,16 +351,7 @@ void main() {
         expect(app.recoveryMessage, isNull);
         await tester.pumpAndSettle();
         expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
-        expect(find.text('Show response again'), findsNothing);
-        expect(
-          find.text('Response shown. Finish in your wallet app.'),
-          findsNothing,
-        );
         // Done settles its owner and returns directly to a usable Home.
-        expect(
-          find.byKey(const ValueKey('home-guidance-connection')),
-          findsNothing,
-        );
         expect(
           find.text(
             'The response QR was closed. Check your wallet app before signing this request again.',
@@ -403,15 +393,9 @@ void main() {
         expect(unified.starts, hasLength(2));
         expect(service.starts, isEmpty);
         expect(_scanRequestAppBarTitle, findsOneWidget);
-        expect(find.text('Start scan'), findsNothing);
-        expect(
-          find.text('Response shown. Finish in your wallet app.'),
-          findsNothing,
-        );
         await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
         await _pumpSharedRoute(tester);
         expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
-        expect(find.text('Show response again'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

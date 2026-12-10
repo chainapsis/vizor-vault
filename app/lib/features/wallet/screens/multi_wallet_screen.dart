@@ -4,7 +4,7 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_result.dart';
 
 /// A confirmed removal never queries or reveals the remaining wallet slots.
 class WalletRemovedScreen extends StatelessWidget {
@@ -32,12 +32,15 @@ class WalletFullScreen extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     identifier: 'vault.screen.wallet_full',
     container: true,
-    child: ResultScaffold(
-      hero: const ResultBadge(tone: ResultTone.warn),
+    child: VaultResult(
+      variant: VaultResultVariant.closeOnly,
       title: ShellCopy.cannotAddWallet,
       detail: ShellCopy.walletCapacityReached,
       handlesSystemBack: false,
-      actions: [VaultButton(label: ScreenCopy.done, onPressed: onDone)],
+      primaryAction: VaultResultAction(
+        label: ScreenCopy.done,
+        onPressed: onDone,
+      ),
     ),
   );
 }

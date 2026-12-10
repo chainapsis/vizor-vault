@@ -3,6 +3,7 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/features/settings/screens/settings_screen.dart';
 import 'package:vizor_vault/features/settings/screens/security_log_screen.dart';
 import 'package:vizor_vault/features/settings/native/security_log_client.dart';
@@ -18,7 +20,18 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/visual_capture_helpers.dart';
+import 'support/vault_semantic_finders.dart';
 import 'security_log_test.dart' show RecordingSecurityLog;
+
+class _ReadTrackingSecurityLog extends RecordingSecurityLog {
+  final reads = <String>[];
+
+  @override
+  Future<List<SecurityLogEvent>> read(String session) {
+    reads.add(session);
+    return super.read(session);
+  }
+}
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -199,19 +212,52 @@ void main() {
     expect(find.text('Signed request'), findsNothing);
     expect(find.text('Security log'), findsNothing);
   });
-  testWidgets('hidden Settings has no log row or base-vault count', (
-    tester,
-  ) async {
-    final log = RecordingSecurityLog()
-      ..events = [
-        SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026)),
-      ];
-    final app = await opened(log: log, hidden: true);
-    expect(app.securityLogSession, isNull);
-    await mount(tester, SettingsScreen(controller: app));
-    expect(find.text('Security log'), findsNothing);
-    expect(find.text('1 event'), findsNothing);
-  });
+  testWidgets(
+    'hidden Settings keeps a disabled log row without reading base events',
+    (tester) async {
+      final log = _ReadTrackingSecurityLog()
+        ..events = [
+          SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026)),
+        ];
+      final app = await opened(log: log, hidden: true);
+      expect(app.securityLogSession, isNull);
+      await mount(tester, SettingsScreen(controller: app));
+      final semantics = tester.ensureSemantics();
+      try {
+        final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        expect(find.text('Security log'), findsOneWidget);
+        expect(
+          tester.getSemantics(row).getSemanticsData().flagsCollection.isEnabled,
+          Tristate.isFalse,
+        );
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  (widget is Opacity && widget.opacity == .4) ||
+                  (widget is AnimatedOpacity && widget.opacity == .4),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(log.reads, isEmpty);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(find.byType(SecurityLogScreen), findsNothing);
+        expect(app.section, AppSection.settings);
+        expect(app.securityLogSession, isNull);
+        expect(log.reads, isEmpty);
+        expect(find.text('1 event'), findsNothing);
+        expect(find.text('Signed request'), findsNothing);
+        expect(tester.getSemantics(row).getSemanticsData().value, isEmpty);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
   testWidgets(
     'credential rotation refreshes the log count even when the vault summary is unchanged',
     (tester) async {

@@ -100,6 +100,7 @@ extension IOSVaultFailure {
     case .phraseInterrupted: return "phrase-interrupted"
     case .screenCaptureActive: return "screen-capture-active"
     case .recoveryScreenshotExposure: return "recovery-screenshot-exposure"
+    case .screenshotTaken: return "screenshot-taken"
     case .unavailable: return "unavailable"
     case .missing, .custodyMissing: return "missing"
     case .corrupt, .custodyCorrupt: return "corrupt"

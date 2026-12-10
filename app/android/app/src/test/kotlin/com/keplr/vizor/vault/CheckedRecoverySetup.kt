@@ -54,17 +54,18 @@ internal class CheckedRecoverySetup : AutoCloseable {
     val coordinator = AndroidVaultCoordinator({ exact -> check(exact === owner); store },
         AndroidRustAdmission(), scheduler,
         Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-            arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No protected read in component fixture") } as VaultNativeSessions,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No protected read in component fixture") } as VaultNativeSessions,
         { owner }, {}, nativeAccess = nativeAccess, walletAuthorizationCancel = { token ->
             assertArrayEquals(grant, token)
             releases++
             true
         }).apply { resume() }
 
-    fun present(overlay: AndroidRecoveryOverlay, parent: ViewGroup) {
+    fun present(overlay: AndroidRecoveryOwner, parent: ViewGroup) {
         val before = checks
         credential.cancelParent = overlay::close
-        overlay.present(parent, credential.owner)
+        overlay.start(credential.owner)
         paint(parent)
         repeat(2) {
             assertEquals(if (it == 0) "set" else "confirm", credential.fields["purpose"])
@@ -74,9 +75,6 @@ internal class CheckedRecoverySetup : AutoCloseable {
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(before + 1, checks)
-        assertNull(AndroidRecoveryOverlay::class.java.getDeclaredField("passcodeOverlay").apply {
-            isAccessible = true
-        }.get(overlay))
     }
     private fun paint(parent: ViewGroup) {
         parent.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY),

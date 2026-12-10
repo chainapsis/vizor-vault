@@ -309,7 +309,9 @@ pub(super) fn assert_frame_shows(
     let shown = crate::vault_round_response_frame(handle, slot);
     assert_eq!(shown.status, VaultNativeStatus::Ok);
     assert_eq!((shown.index, shown.frame_count), (slot, count as u32));
-    let qr = QrCode::with_error_correction_level(fragment, EcLevel::M).unwrap();
+    // Frames are drawn in uppercase, which a QR code stores in fewer modules.
+    let qr =
+        QrCode::with_error_correction_level(fragment.to_ascii_uppercase(), EcLevel::M).unwrap();
     assert_eq!(shown.side as usize, qr.width());
     let modules: Vec<u8> = qr
         .into_colors()
@@ -322,7 +324,7 @@ pub(super) fn assert_frame_shows(
 /// Reads every displayed frame. The modules must be those of the response's own
 /// fragments, and the fragments must reassemble into a response.
 pub(super) fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
-    displayed_in(handle, [(400, 20), (200, 40), (100, 79)])
+    displayed_in(handle, [(600, 14), (200, 40), (100, 79)])
 }
 
 /// The same, in cycles of this fragment size and count.
@@ -350,6 +352,18 @@ fn displayed_in(
             slot += 1;
         }
         assert_eq!(reassembled.as_ref(), Some(&response));
+    }
+    // Repair frames for the primary cycle follow, when it has more than one frame.
+    let (size, count) = cycles[0];
+    if count > 1 {
+        let mut encoder = UrFragmentEncoder::for_pq_transparent_response(&response, size).unwrap();
+        for _ in 0..count {
+            encoder.next_fragment().unwrap();
+        }
+        for _ in 0..count {
+            assert_frame_shows(handle, (slot, count), &encoder.next_fragment().unwrap());
+            slot += 1;
+        }
     }
     assert_ne!(
         crate::vault_round_response_frame(handle, slot).status,
@@ -389,7 +403,7 @@ fn completes_shielding(unsigned: &Unsigned, response: &PqTransparentResponse, wa
 
 /// The response to [`move_in`].
 fn displayed_move_in(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
-    displayed_in(handle, [(400, 1), (200, 2), (100, 3)])
+    displayed_in(handle, [(600, 1), (200, 2), (100, 3)])
 }
 
 /// The seed's own transparent keys, through upstream, make the same signatures.
@@ -446,7 +460,7 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
         shown["projected_response_geometry"]["canonical_bytes"],
         7_890
     );
-    assert_eq!(shown["projected_response_geometry"]["fragment_count"], 20);
+    assert_eq!(shown["projected_response_geometry"]["fragment_count"], 14);
     let content = &shown["content"];
     assert_eq!(content["fee_zat"], unsigned.fee);
     assert_eq!(content["total_leaving_zat"], SEND_VALUE + unsigned.fee);
@@ -474,7 +488,7 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     );
     assert_eq!(metadata["itemCount"], 1);
     assert_eq!(metadata["canonicalBytes"], 7_890);
-    assert_eq!(metadata["frameCount"], 20);
+    assert_eq!(metadata["frameCount"], 14);
     response.verify_binding(&request).unwrap();
     completes(&unsigned, &response, &wallet());
 

@@ -29,13 +29,13 @@ final class _Rig {
     app = AppController(
       signer,
       vaultService: vault,
+
       accountService: account,
       phraseService: phrase,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: address,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
-      walletSelectionEvents: walletSelections,
     );
   }
 
@@ -48,7 +48,7 @@ final class _Rig {
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   var retirementEpoch = 0;
   late final AppController app;
 
@@ -108,7 +108,7 @@ void main() {
       expect(rig.app.stage, AppStage.loading);
       expect(rig.app.hasLockedVault, isFalse);
       expect(find.byType(HomeScreen), findsNothing);
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.walletLocks, 0);
       await tester.pump(const Duration(milliseconds: 20));
       expect(
         calls,
@@ -143,7 +143,7 @@ void main() {
       expect(rig.app.stage, AppStage.shell);
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byType(StorageScreen), findsNothing);
-      expect(rig.vault.walletLocks, 2);
+      expect(rig.vault.walletLocks, 0);
       expect(rig.vault.authenticatedInspections, 2);
     },
   );
@@ -197,7 +197,7 @@ void main() {
             'inventory=${rig.vault.inspections} busy=${rig.app.inventoryBusy}',
       );
       expect(rig.vault.authenticatedInspections, 3);
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.walletLocks, 0);
       reentry.complete(
         VaultInventory.fromNative({
           'version': 1,
@@ -212,7 +212,7 @@ void main() {
       expect(rig.vault.authenticatedInspections, 3);
       expect(rig.vault.inspections, 2);
       expect(rig.app.stage, AppStage.shell);
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.walletLocks, 0);
     },
   );
 

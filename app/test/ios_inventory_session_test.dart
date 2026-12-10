@@ -26,7 +26,7 @@ void main() {
   late RecordingPhraseService phrase;
   late RecordingSharedSpendService request;
   late RecordingAddressService address;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
   late AppController app;
   var retirementEpoch = 0;
 
@@ -54,18 +54,18 @@ void main() {
     phrase = RecordingPhraseService();
     request = RecordingSharedSpendService()..installChannel();
     address = RecordingAddressService();
-    walletSelections = RecordingWalletSelectionEvents();
+    walletSelections = vault.sessions;
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       accountService: account,
       phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
-      walletSelectionEvents: walletSelections,
     );
   });
 
@@ -285,7 +285,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(app.storageProblem.entryInspectionCode, isNull);
       expect(app.storageProblem.entryInspectionDiagnostic, isNull);
-      expect(vault.walletLocks, 1);
+      expect(vault.walletLocks, 0);
       expect(vault.authenticatedInspections, 3);
     },
   );
@@ -330,7 +330,12 @@ void main() {
         vault.onInspect = () async => throw NativeFailure(failure);
         await app.refreshInventory();
         expect(app.stage, AppStage.storageBlocked);
-        expect(app.storageProblem.title, 'Storage could not be checked');
+        expect(
+          app.storageProblem.title,
+          failure == 'vault_cancelled'
+              ? 'Enter this vault’s PIN or password'
+              : 'Storage could not be checked',
+        );
         expect(vault.authenticatedInspections, 1);
 
         app.onLifecycle(AppLifecycleState.inactive);
@@ -346,6 +351,25 @@ void main() {
       },
     );
   }
+
+  test(
+    'a cancelled entry cannot hide a later passive storage failure',
+    () async {
+      vault.onInspect = () async =>
+          throw const NativeFailure('vault_cancelled');
+      await app.refreshInventory();
+      expect(app.storageProblem.isEntryCancelled, isTrue);
+      expect(app.storageProblem.entryInspectionCode, 'vault_cancelled');
+      expect(app.storageProblem.requiresRestart, isFalse);
+      vault.onInventory = () async =>
+          throw const NativeFailure('vault_storage');
+      await app.refreshInventory();
+      expect(app.storageProblem.entryInspectionCode, 'vault_cancelled');
+      expect(app.storageProblem.isEntryCancelled, isFalse);
+      expect(app.storageProblem.requiresRestart, isTrue);
+      expect(app.storageProblem.title, 'Storage could not be checked');
+    },
+  );
 
   test('cold prompt completion stays covered until the host resumes', () async {
     final result = Completer<VaultInventory>();
@@ -363,6 +387,38 @@ void main() {
     expect(app.stage, AppStage.shell);
     expect(vault.authenticatedInspections, 1);
   });
+
+  for (final failure in ['vault_cancelled', 'vault_inactive']) {
+    test(
+      'real background retires a pending entry before late $failure',
+      () async {
+        final result = Completer<VaultInventory>();
+        vault.onInspect = () => result.future;
+        final entry = app.refreshInventory();
+        await Future<void>.delayed(Duration.zero);
+        expect(vault.authenticatedInspections, 1);
+        app.onLifecycle(AppLifecycleState.inactive);
+        app.onLifecycle(AppLifecycleState.hidden);
+        app.onLifecycle(AppLifecycleState.paused);
+        retireWalletSelection();
+        vault.onInspect = () async => lockedInventory();
+        app.onLifecycle(AppLifecycleState.resumed);
+        result.completeError(
+          NativeFailure(
+            failure,
+            diagnostic: diagnostic('inventory', 'inactive'),
+          ),
+        );
+        await entry;
+        for (var i = 0; i < 10; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(app.stage, AppStage.shell);
+        expect(app.storageProblem.entryInspectionCode, isNull);
+        expect(vault.authenticatedInspections, 2);
+      },
+    );
+  }
 
   test(
     'a late cold inventory cannot start protected access in the background',
@@ -399,17 +455,17 @@ void main() {
       app.onLifecycle(AppLifecycleState.resumed);
       await Future<void>.delayed(Duration.zero);
       expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 1);
+      expect(vault.inspections, 2);
       app.onLifecycle(AppLifecycleState.hidden);
       retireWalletSelection();
       app.onLifecycle(AppLifecycleState.paused);
       app.onLifecycle(AppLifecycleState.resumed);
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
-      expect(vault.inspections, 2);
+      expect(vault.inspections, 3);
       expect(app.stage, AppStage.shell);
       expect(app.hasLockedVault, isTrue);
-      expect(vault.walletLocks, 1);
+      expect(vault.walletLocks, 0);
       expect(vault.authenticatedInspections, 2);
     },
   );

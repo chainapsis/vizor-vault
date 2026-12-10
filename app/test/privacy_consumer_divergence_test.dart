@@ -22,7 +22,7 @@ void main() {
 
   for (final bumpedSelection in [false, true]) {
     for (final latePending in [false, true]) {
-      test('unavailable requires deliberate retry '
+      test('native storage fault stays latched across deliberate retry '
           '(bumped: $bumpedSelection, late pending: $latePending)', () async {
         final rig = RetirementRig();
         final ack = Completer<void>();
@@ -36,7 +36,6 @@ void main() {
           await refresh;
         });
         await rig.app.refreshInventory();
-        final selected = rig.app.inventory!;
         rig.app.onNativePrivacyCover(
           const PrivacyCover(5, 1, PrivacyState.open),
         );
@@ -45,6 +44,7 @@ void main() {
         rig.vault.onEntry = () => entry.future;
         rig.vault.onLock = () => ack.future;
 
+        rig.walletSelections.fault();
         rig.app.onNativePrivacyCover(
           PrivacyCover(6, bumpedSelection ? 2 : 1, PrivacyState.unavailable),
         );
@@ -110,14 +110,13 @@ void main() {
         expect(rig.app.hasViewingContext, isFalse);
         ack.complete();
         await _turns();
-        expect(rig.vault.authenticatedInspections, entries + 1);
+        expect(rig.vault.authenticatedInspections, entries);
         expect(rig.app.hasViewingContext, isFalse);
-        entry.complete(VaultEntryOpened(selected));
         await retry;
         await _turns();
-        expect(rig.app.stage, AppStage.shell);
-        expect(rig.app.canManageWallet, isTrue);
-        expect(rig.app.recoveryMessage, isNull);
+        expect(rig.app.stage, AppStage.storageBlocked);
+        expect(rig.app.canManageWallet, isFalse);
+        expect(rig.app.recoveryMessage, AppMessage.custodyCleanupUncertain);
       });
     }
   }

@@ -165,11 +165,6 @@ class PhraseBeginResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
 
 
-class QrLifetimePolicyResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("lifetime_kind", ctypes.c_uint32),
-                ("revision", ctypes.c_uint64)]
-
-
 class ViewingInstallResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("install", Token)]
 
@@ -184,8 +179,87 @@ class NetworkSwitchResult(ctypes.Structure):
                 ("requires_read", ctypes.c_uint32)]
 
 
+class NetworkAuthorizationResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("token", Token)]
+
+
 class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
+
+
+def authorize_public_testnet_fixture(library):
+    """Create a real selected public vault and ACK its exact Testnet credential proof.
+
+    Checkpoints use owned memory here; this is C ABI evidence, not OS storage evidence.
+    """
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_wallet_call": ([ctypes.c_uint32, pointer, ctypes.c_size_t], FinishResult),
+        "vault_network_authorization_begin": ([pointer, ctypes.c_size_t], NetworkAuthorizationResult),
+        "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
+        "vault_viewing_invalidate": ([], ctypes.c_uint32),
+        "vault_network_bind_current": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
+    }
+    for name, (arguments, result) in functions.items():
+        getattr(library, name).argtypes = arguments
+        getattr(library, name).restype = result
+
+    def call(command, fields=()):
+        packet = wallet_packet(tuple(fields) + (b"",) * (8 - len(fields)))
+        source = (ctypes.c_uint8 * len(packet)).from_buffer(packet)
+        try:
+            result = library.vault_wallet_call(command, source, len(packet))
+            try:
+                assert result.status == 0
+                return wallet_reply(ctypes.string_at(result.response.data, result.response.len))
+            finally:
+                library.vault_mobile_free(result.response)
+        finally:
+            packet[:] = bytes(len(packet))
+
+    assert library.vault_viewing_invalidate() == 0
+    root = bytearray(call(0)["extra"])
+    document = bytearray(call(1, (root,))["document"])
+    counter = bytearray()
+    pin = bytearray(b"012345")
+    clock = bytes([0xD1]) * 16 + bytes(8)
+    words = (ctypes.c_uint8 * 48).from_buffer_copy(bytes(46) + b"\x00\x66")
+    try:
+        def prepare(kind, material=b"", session=b""):
+            reserved = call(2, (root, document, counter, b"", material, clock, session, bytes([kind])))
+            assert reserved["outcome"] == 0
+            counter[:] = reserved["counter"]
+            checked = call(3, (root, document, counter, pin, b"", clock, reserved["token"]))
+            assert checked["outcome"] == 7
+            counter[:] = checked["counter"]
+            document[:] = checked["document"]
+            return checked
+
+        def ack(prepared):
+            value = call(4, (b"", document, counter, b"", b"", b"", prepared["token"]))
+            assert value["outcome"] == 0
+            return value
+
+        authorized = ack(prepare(6))
+        draft = library.vault_custody_restore(words, len(words))
+        assert draft.status == 0
+        staged = call(14, (root, document, counter, b"", bytes(draft.lease.bytes), b"",
+                           authorized["token"], b"\x022026-11"))
+        assert staged["outcome"] == 7
+        counter[:] = staged["counter"]
+        document[:] = staged["document"]
+        ack(staged)
+        generation = (ctypes.c_uint8 * 32).from_buffer_copy(call(13)["extra"])
+        assert library.vault_network_bind_current(generation, len(generation)) == 0
+        challenge = library.vault_network_authorization_begin(generation, len(generation))
+        assert challenge.status == 0
+        verified = ack(prepare(9, bytes(challenge.token.bytes), call(15)["extra"]))
+        check_account_verification_reply(verified)
+        return generation, challenge.token
+    finally:
+        for value in (root, document, counter, pin):
+            value[:] = bytes(len(value))
+        ctypes.memset(words, 0, len(words))
 
 
 class DisplayResult(ctypes.Structure):
@@ -218,7 +292,8 @@ def main():
     assert public_symbols
     for symbol in sorted(public_symbols):
         assert hasattr(library, symbol), f"declared native ABI missing: {symbol}"
-    for retired in ('vault_custody_challenge', 'vault_custody_check_confirmation', 'vault_custody_confirm'):
+    for retired in ('vault_custody_challenge', 'vault_custody_check_confirmation', 'vault_custody_confirm',
+                    'vault_qr_lifetime_policy', 'vault_qr_lifetime_policy_set'):
         assert retired not in public_symbols and not hasattr(library, retired), retired
     library.vault_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_mobile_call.restype = Buffer
@@ -226,22 +301,6 @@ def main():
     library.vault_wallet_call.restype = FinishResult
     library.vault_mobile_free.argtypes = [Buffer]
     library.vault_mobile_free.restype = None
-    library.vault_qr_lifetime_policy.argtypes = []
-    library.vault_qr_lifetime_policy.restype = QrLifetimePolicyResult
-    library.vault_qr_lifetime_policy_set.argtypes = [ctypes.c_uint32]
-    library.vault_qr_lifetime_policy_set.restype = QrLifetimePolicyResult
-    assert ctypes.sizeof(QrLifetimePolicyResult) == 16
-    assert QrLifetimePolicyResult.revision.offset == 8
-    policy = library.vault_qr_lifetime_policy()
-    assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 1)
-    timed_policy = library.vault_qr_lifetime_policy_set(1)
-    assert (timed_policy.status, timed_policy.lifetime_kind, timed_policy.revision) == (0, 1, 2)
-    unchanged_policy = library.vault_qr_lifetime_policy_set(1)
-    assert unchanged_policy.revision == timed_policy.revision
-    invalid_policy = library.vault_qr_lifetime_policy_set(0)
-    assert (invalid_policy.status, invalid_policy.lifetime_kind, invalid_policy.revision) == (1, 0, 0)
-    policy = library.vault_qr_lifetime_policy_set(2)
-    assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 3)
     library.vault_native_cancel_handle.argtypes = [Token]
     library.vault_native_cancel_handle.restype = ctypes.c_uint32
     for name in ("vault_custody_dictionary",):
@@ -308,6 +367,7 @@ def main():
     library.vault_network_bind_current.restype = ctypes.c_uint32
     library.vault_network_switch_begin.argtypes = [
         ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
     library.vault_network_switch_begin.restype = NetworkSwitchResult
     library.vault_network_switch_prepare.argtypes = [
@@ -529,9 +589,10 @@ def main():
     assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
         initial_network.status, initial_network.network, initial_network.epoch,
     )
-    generation = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([1]) * 32)
-    assert library.vault_network_bind_current(generation, 32) == 0
-    switch = library.vault_network_switch_begin(2, generation, 32)
+    generation, authorization = authorize_public_testnet_fixture(library)
+    assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
+    switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)
+    ctypes.memset(authorization.bytes, 0, 32)
     assert switch.status == 0 and switch.requires_read == 1
     assert library.vault_network_switch_commit(switch.token) == 4
     assert library.vault_network_state().network == 1
@@ -590,7 +651,7 @@ def main():
         assert bytes(wallet_document) == reply["document"]
         assert bytes(wallet_counter) == reply["counter"]
 
-    # The earlier viewing-only fixture is still live. Native setup must refuse
+    # The earlier selected public fixture is still live. Native setup must refuse
     # to replace it implicitly; retire it explicitly without changing networks.
     blocked_wallet = wallet_call(2, root=wallet_root, document=wallet_document,
                                 clock=wallet_clock, kind=b"\x06")
@@ -599,7 +660,7 @@ def main():
         " wait=" + str(blocked_wallet["wait"]) +
         " checkpointBytes=" + str(len(blocked_wallet["counter"])))
     assert not blocked_wallet["counter"] and not blocked_wallet["document"] and not blocked_wallet["extra"]
-    assert library.vault_viewing_invalidate() == 0
+    assert wallet_call(6)["outcome"] == 0
     assert library.vault_viewing_status() == 14
     network_after_retirement = library.vault_network_state()
     assert (network_after_retirement.status, network_after_retirement.network, network_after_retirement.epoch) == (
@@ -626,7 +687,7 @@ def main():
     staged_wallet = wallet_call(14, root=wallet_root, document=wallet_document,
                                counter=wallet_counter, material=bytes(setup_draft.lease.bytes),
                                token=checked_ack["token"],
-                               kind=b"\x02" + b"2026-11" + bytes(5))
+                               kind=b"\x02" + b"2026-11")
     assert staged_wallet["outcome"] == 7 and any(staged_wallet["token"])
     assert len(staged_wallet["extra"]) == 17
     persist_wallet_reply(staged_wallet)

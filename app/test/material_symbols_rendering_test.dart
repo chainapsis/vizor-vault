@@ -45,6 +45,9 @@ void main() {
           VaultIcons.back,
           VaultIcons.shield,
           VaultIcons.warnLine,
+          VaultIcons.infoI,
+          VaultIcons.alert,
+          VaultIcons.close,
         ]) {
           final pixels = await _pixels(icon);
           expect(pixels, contains(isNonZero), reason: 'Glyph must paint ink');

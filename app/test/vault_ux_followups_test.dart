@@ -268,8 +268,9 @@ void main() {
         ..installChannel();
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
+
         retirementService: retirement,
         sharedSpendService: shared,
         requestCameraService: _Camera(),
@@ -441,7 +442,7 @@ void main() {
         });
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(() {
@@ -761,7 +762,13 @@ void main() {
     expect(app.hasLockedVault, isFalse);
     expect(find.text('Mainnet'), findsNothing);
     expect(find.text('Testnet'), findsOneWidget);
-    expect(vaultControl(VaultSemanticIds.settingsTestnet), findsOneWidget);
+    expect(
+      tester
+          .widget<Semantics>(vaultControl(VaultSemanticIds.settingsTestnet))
+          .properties
+          .enabled,
+      isFalse,
+    );
     expect(
       tester
           .widget<Semantics>(vaultControl(VaultSemanticIds.phraseEntry))

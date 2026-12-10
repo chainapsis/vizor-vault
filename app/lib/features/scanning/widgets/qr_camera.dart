@@ -182,6 +182,8 @@ class _QrCameraState extends State<QrCamera>
   _QrCameraClient? _client;
   QrCameraTorchController? _torch;
   Object? _torchOwner;
+  // Last native torch fact for the current view, kept while hidden.
+  ({bool available, bool enabled})? _nativeTorch;
   late final AnimationController _previewCover;
   int _viewEpoch = 0;
   bool _firstFrameSeen = false;
@@ -214,6 +216,7 @@ class _QrCameraState extends State<QrCamera>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _revealFirstFrame();
+      _restoreTorch();
       return;
     }
     final owner = _torchOwner;
@@ -222,6 +225,20 @@ class _QrCameraState extends State<QrCamera>
     // its rendering fact, but never reveal while inactive or after background.
     if (state != AppLifecycleState.inactive) _presentationClosed = true;
     _previewCover.value = 1;
+  }
+
+  /// Android keeps capture running across a focus-only inactive interval, such
+  /// as the notification shade, and reports torch changes only. iOS stops the
+  /// torch on resign and republishes it on resume.
+  void _restoreTorch() {
+    final owner = _torchOwner, torch = _nativeTorch;
+    if (defaultTargetPlatform != TargetPlatform.android ||
+        owner == null ||
+        torch == null ||
+        _presentationClosed) {
+      return;
+    }
+    _torch?._observe(owner, torch.available, torch.enabled);
   }
 
   bool get _foreground =>
@@ -251,6 +268,7 @@ class _QrCameraState extends State<QrCamera>
     final torchOwner = Object();
     _torch = torch;
     _torchOwner = torchOwner;
+    _nativeTorch = null;
     torch?._attach(torchOwner, (enabled) async {
       if (!mounted ||
           _presentationClosed ||
@@ -300,6 +318,10 @@ class _QrCameraState extends State<QrCamera>
             value['available'] == false && value['enabled'] == true) {
           return;
         }
+        _nativeTorch = (
+          available: value['available'] == true,
+          enabled: value['enabled'] == true,
+        );
         torch?._observe(
           torchOwner,
           _foreground && value['available'] == true,

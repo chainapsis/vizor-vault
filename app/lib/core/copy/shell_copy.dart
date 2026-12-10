@@ -32,6 +32,11 @@ abstract final class ShellCopy {
       'Cancel remaining requests';
   static const settings = 'Settings';
   static const notice = 'Notice';
+  static const screenshotBlockedTitle = 'Screenshots are blocked';
+  static const screenshotBlockedBody =
+      'Vizor Vault hides its screen from screenshots, so the image is blank. '
+      'What you were doing continues. If the screenshot shows wallet details, '
+      'delete it from Photos and Recently Deleted.';
   static const back = 'Back';
   static const viewRecoveryWords = 'View secret passphrase';
   static const reviewRecoverySteps = 'Review recovery steps';
@@ -44,7 +49,6 @@ abstract final class ShellCopy {
   static const checkAgain = 'Check again';
   static const details = 'Details';
   static const createWallet = 'Create wallet';
-  static const detailsForSupport = 'Details for support';
   static const checkThisWallet = 'Check this vault';
   static const checkThisWalletBeforeContinuing =
       'Check this vault before continuing.';
@@ -64,7 +68,6 @@ abstract final class ShellCopy {
   static const turnOffBluetoothBeforeSigning =
       'Turn off Bluetooth before signing.';
 
-  static const appliesToNewQRExchanges = 'Applies to new QR exchanges.';
   static const account = 'Account';
   static const name = 'Name';
   static const loading = 'Loading…';

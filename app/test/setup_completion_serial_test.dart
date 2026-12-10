@@ -33,13 +33,13 @@ void main() {
   late RequestCamera requestCamera;
   late RequestCamera addressCamera;
   late AppController app;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
 
   setUp(() {
-    walletSelections = RecordingWalletSelectionEvents();
     native = CustodyObservationNative();
     signer = VaultController(native);
     vault = MemoryVaultService();
+    walletSelections = vault.sessions;
     recovery = RecordingRecoveryService();
     account = RecordingAccountService();
     phrase = RecordingPhraseService();
@@ -49,11 +49,11 @@ void main() {
     addressCamera = RequestCamera();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: addresses,
       addressCameraService: addressCamera,
       vaultService: vault,
-      walletSelectionEvents: walletSelections,
+
       recoveryService: recovery,
       accountService: account,
       phraseService: phrase,
@@ -191,6 +191,7 @@ void main() {
   for (final (code, message) in [
     ('vault_recovery_interrupted', AppMessage.recoveryInterrupted),
     ('vault_screen_capture_active', AppMessage.recoveryScreenCaptureActive),
+    ('vault_screenshot_taken', AppMessage.recoveryScreenshotTaken),
   ]) {
     test(
       'Welcome restore preserves the factual presentation reason $code',

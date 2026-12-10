@@ -68,6 +68,16 @@ class VaultProblem {
       inspectionCode == null &&
       entryInspectionCode == 'vault_screen_capture_active';
 
+  bool get isPasscodeScreenshotRefusal =>
+      kind == VaultProblemKind.unavailable &&
+      inspectionCode == null &&
+      entryInspectionCode == 'vault_screenshot_taken';
+
+  bool get isEntryCancelled =>
+      kind == VaultProblemKind.unavailable &&
+      (inspectionCode == VaultInspectionCode.inspectionCancelled ||
+          (inspectionCode == null && entryInspectionCode == 'vault_cancelled'));
+
   bool get isPasscodeInactiveRefusal =>
       kind == VaultProblemKind.unavailable &&
       inspectionCode == null &&

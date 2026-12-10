@@ -315,7 +315,6 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Vizor Vault'), findsOneWidget);
-    expect(find.text('Your Zcash, under seal.'), findsNothing);
     final create = vaultControl(VaultSemanticIds.setupCreate);
     final restore = vaultControl(VaultSemanticIds.setupRestore);
     expect(tester.getSize(create).width, 345);

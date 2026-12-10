@@ -51,8 +51,9 @@ Future<_ProductRig> _productRig(String scenario) async {
   );
   final app = AppController(
     signer,
-    passphraseService: PassphraseFake(),
+    passphraseService: PassphraseFake(sessions: vault.sessions),
     vaultService: vault,
+
     accountService: accounts,
     addressService: addresses,
     requestCameraService: RequestCamera(),
@@ -231,7 +232,7 @@ void main() {
     'account-consent': ['Show account QR'],
     'account-reveal': ['Done'],
     'receive-verified': ['Done'],
-    'security': ['Auto-close QR screens'],
+    'security': ['Auto-lock'],
     'settings': ['Name and picture'],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Slide to remove'],
@@ -308,7 +309,6 @@ void main() {
             findsOneWidget,
           );
           expect(rig.accounts.reveals, isEmpty);
-          expect(find.byType(CheckboxListTile), findsNothing);
         }
         if (viewport.textScale == 2) {
           _expectActionPlacement(tester, primaryControls);

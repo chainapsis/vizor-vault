@@ -18,6 +18,10 @@ argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"] 
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 # BIP-39 mnemonic checksum and passphrase seed derivation. rust-bitcoin; CC0-1.0.
 bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "alloc"] }
+# NFKD of hidden passphrases into one fixed zeroizing allocation. The same locked version and
+# features bip39 already uses; its own normalizer grows a String and frees unerased copies.
+# Also the NFC check of the one vault-name rule. MIT OR Apache-2.0.
+unicode-normalization = { version = "=0.1.26", default-features = false }
 # OS randomness for entropy, leases, nonces, backup quiz sampling and Sapling signing. MIT OR Apache-2.0.
 getrandom = { version = "0.4", features = ["sys_rng"] }
 # Orchard and Ironwood keys, PCZT bundle verification and spend authorization. zakura-core/common; MIT OR Apache-2.0.

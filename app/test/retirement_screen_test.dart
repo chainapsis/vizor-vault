@@ -20,6 +20,8 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart'
+    show ReviewApprovalDock;
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -45,6 +47,60 @@ void main() {
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
   });
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final safeBottom in [0.0, 24.0, 48.0]) {
+      testWidgets(
+        'undocked removal clears navigation $platform safe=$safeBottom',
+        (t) async {
+          t.view.devicePixelRatio = 1;
+          t.view.physicalSize = const Size(320, 400);
+          t.view.padding = FakeViewPadding(top: 24, bottom: safeBottom);
+          t.view.viewPadding = FakeViewPadding(top: 24, bottom: safeBottom);
+          t.platformDispatcher.textScaleFactorTestValue = 2;
+          final signer = VaultController(CustodyObservationNative());
+          final app = AppController(
+            signer,
+            vaultService: MemoryVaultService(state: VaultState.unavailable),
+            passphraseService: PassphraseFake(),
+          );
+          addTearDown(() {
+            app.dispose();
+            signer.dispose();
+            t.view.reset();
+            t.platformDispatcher.clearTextScaleFactorTestValue();
+          });
+          await app.refreshInventory();
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light, platform: platform),
+              home: RetirementScreen(
+                controller: app,
+                accountName: AccountDisplayName.defaultAccount0,
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          expect(find.byType(ReviewApprovalDock), findsNothing);
+          final scroll = t.state<ScrollableState>(
+            find.byType(Scrollable).first,
+          );
+          expect(scroll.position.maxScrollExtent, greaterThan(0));
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await t.pump();
+          final viewport = t.getRect(find.byType(SingleChildScrollView));
+          final content = t.getRect(
+            find.byKey(const ValueKey('retirement-decision-content')),
+          );
+          final expected =
+              platform == TargetPlatform.android && safeBottom == 48
+              ? 64.0
+              : 40.0;
+          expect(viewport.bottom - content.bottom, expected);
+          expect(t.takeException(), isNull);
+        },
+      );
+    }
+  }
   for (final brightness in Brightness.values) {
     testWidgets(
       'danger removal mark keeps the fixed slide fill in ${brightness.name}',
@@ -228,7 +284,6 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.text('Remove this vault?'), findsOneWidget);
             expect(find.bySemanticsLabel('Keep vault'), findsOneWidget);
-            expect(find.byType(CheckboxListTile), findsNothing);
             final dock = find.byKey(
               const ValueKey('retirement-primary-action-dock'),
             );
@@ -253,7 +308,6 @@ void main() {
             app.openRetirement();
             await tester.pumpAndSettle();
             expect(find.text('Remove this vault?'), findsOneWidget);
-            expect(find.byType(CheckboxListTile), findsNothing);
             expect(tester.takeException(), isNull);
             if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
               final rendered =
@@ -305,7 +359,6 @@ void main() {
               findsNothing,
             );
             expect(find.text('Close'), findsNothing);
-            expect(find.byType(CircularProgressIndicator), findsNothing);
             await tester.binding.handlePopRoute();
             await tester.pump();
             await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));
@@ -329,7 +382,6 @@ void main() {
             expect(find.text('Remove this vault?'), findsOneWidget);
             expect(app.canLaunchRetirement, isTrue);
             expect(app.retirementBusy, isFalse);
-            expect(find.byType(CircularProgressIndicator), findsNothing);
             expect(
               find.bySemanticsLabel('Slide to remove').hitTestable(),
               findsOneWidget,

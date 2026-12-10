@@ -10,7 +10,6 @@ import 'package:vector_math/vector_math.dart' as vm;
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/haptics.dart';
-import '../../../core/copy/shell_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
@@ -24,13 +23,14 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_toast.dart';
 import '../native/home_presentation_client.dart';
 import '../motion/home_motion.dart';
 import '../motion/tilt_parallax.dart';
 import '../motion/unlock_motion.dart';
 import '../widgets/key_lane.dart';
+import '../widgets/home_column.dart';
+import '../widgets/key_disintegration.dart';
 import '../widgets/lock_framing.dart';
 import '../widgets/lock_slot_geometry.dart';
 import '../widgets/lock_skeleton.dart';
@@ -82,7 +82,6 @@ class HomeContent extends StatefulWidget {
     this.isTestnet = false,
     this.scrollStorageKey,
     this.warning,
-    this.autoShowWarning = true,
     this.admittedWithRisk = false,
     this.scanBusy = false,
   });
@@ -96,7 +95,6 @@ class HomeContent extends StatefulWidget {
   final bool animateEntrance;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
-  final bool autoShowWarning;
   final bool admittedWithRisk;
   final bool scanBusy;
 
@@ -197,6 +195,7 @@ class _HomeContentState extends State<HomeContent>
   bool _reduceMotion = false;
 
   Node? _key;
+  KeyDisintegration? _keyDisintegration;
   Node? _shackle;
   vm.Vector3 _keyRestPosition = vm.Vector3.zero();
   vm.Quaternion _keyRestRotation = vm.Quaternion.identity();
@@ -232,6 +231,9 @@ class _HomeContentState extends State<HomeContent>
 
   /// 0 = home, 1 = key presented and ready to drag.
   late final AnimationController _present = AnimationController(vsync: this)
+    ..addListener(_applyPose);
+
+  late final AnimationController _keyExit = AnimationController(vsync: this)
     ..addListener(_applyPose);
 
   late final CurvedAnimation _keyArrive = CurvedAnimation(
@@ -284,14 +286,6 @@ class _HomeContentState extends State<HomeContent>
   double _dragStartValue = 0;
   double _dragUpward = 0;
 
-  /// The network warning has been raised for the time the phone has been
-  /// online. Put away, it does not come back by itself until the phone has
-  /// been offline in between.
-  bool _gateOffered = false;
-
-  /// It is due, but another screen or sheet is in front of home.
-  bool _gatePending = false;
-
   LockFraming get _framing {
     final viewport = _viewport.isEmpty ? const Size(402, 874) : _viewport;
     final slot =
@@ -320,7 +314,9 @@ class _HomeContentState extends State<HomeContent>
         (LockFraming.lockTop - LockFraming.lockBottom);
     final bottom =
         _viewport.height -
-        math.max(12, MediaQuery.paddingOf(context).bottom - 8);
+        (Theme.of(context).platform == TargetPlatform.android
+            ? Dock.restingBottomFor(context)
+            : math.max(12, MediaQuery.paddingOf(context).bottom - 8));
     var top = slot.top;
     var height = (bottom - top - _hintGap - hint.height) / keySpan;
     if (height < 160) {
@@ -460,12 +456,6 @@ class _HomeContentState extends State<HomeContent>
   @override
   void didUpdateWidget(covariant HomeContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.warning == null) {
-      _gateOffered = false;
-      _gatePending = false;
-    } else if (oldWidget.warning == null && _arrivalFinished) {
-      _scheduleGate();
-    }
     if (widget.onScan == null && _stage == _Stage.locked) _resetToHome();
   }
 
@@ -527,9 +517,6 @@ class _HomeContentState extends State<HomeContent>
       _introTimer?.cancel();
       _introTimer = Timer(_introWaitMax, _lockLate);
     }
-    if (_gatePending || (_arrivalFinished && widget.warning != null)) {
-      _scheduleGate();
-    }
   }
 
   void _onEntranceStatus(AnimationStatus status) {
@@ -553,35 +540,7 @@ class _HomeContentState extends State<HomeContent>
       if (_intro && !_arrival.isCompleted) return;
       setState(() => _arrivalFinished = true);
       if (widget.firstRun) widget.onArrivalComplete?.call();
-      _scheduleGate();
     });
-  }
-
-  /// Raises the network warning after this frame: never while building.
-  void _scheduleGate() =>
-      WidgetsBinding.instance.addPostFrameCallback((_) => _offerGate());
-
-  /// Raises the network warning once for each time the phone is found
-  /// online, and only over home itself.
-  void _offerGate() {
-    if (!mounted ||
-        !_shown ||
-        !_arrivalFinished ||
-        !widget.autoShowWarning ||
-        _gateOffered ||
-        widget.warning == null ||
-        widget.admittedWithRisk) {
-      return;
-    }
-    if (!(ModalRoute.isCurrentOf(context) ?? true)) {
-      _gatePending = true;
-      return;
-    }
-    _gateOffered = true;
-    _gatePending = false;
-    // Nobody asked for this sheet: it has to be noticed.
-    Haptics.warning();
-    widget.warning?.call();
   }
 
   @override
@@ -597,6 +556,7 @@ class _HomeContentState extends State<HomeContent>
     _lockFade.dispose();
     _keyArrive.dispose();
     _present.dispose();
+    _keyExit.dispose();
     _insert.dispose();
     _unlock.dispose();
     _homeScroll.dispose();
@@ -618,6 +578,7 @@ class _HomeContentState extends State<HomeContent>
         return;
       }
       _scene = padlock.scene;
+      _keyDisintegration = padlock.keyDisintegration;
       _sceneMade = true;
       setState(() => _look = padlock.look);
       _bindParts(padlock.model);
@@ -760,6 +721,7 @@ class _HomeContentState extends State<HomeContent>
   /// Finds the moving parts by their Blender object names, remembers where
   /// they rest, and gives each part its finish from the look file.
   void _bindParts(Node model) {
+    _keyDisintegration?.reset();
     _look?.applyToModel(model);
     final key = model.getChildByName('KEY');
     final shackle = model.getChildByName('SHACKLE');
@@ -773,6 +735,7 @@ class _HomeContentState extends State<HomeContent>
         key.position - vm.Vector3(0, UnlockMotion.keyStartDrop, _keyAlignDepth);
     _keyRestRotation = key.rotation;
     _shackleRestPosition = shackle.position;
+    _keyDisintegration?.bind(model);
     _applyPose();
   }
 
@@ -795,13 +758,19 @@ class _HomeContentState extends State<HomeContent>
                     framing.screenY(UnlockMotion.keyRestTop, _viewport)) /
                 framing.scale,
           );
-    final hidden = (1 - _present.value) * hiddenDrop;
+    // The key stays seated while it breaks apart, even when Home's framing
+    // starts returning. Its old downward reset only runs once it is hidden.
+    final hidden = _relocking && _keyExit.value < 1
+        ? 0.0
+        : (1 - _present.value) * hiddenDrop;
+    key.visible = _keyExit.value < 1;
     key.position = _keyRestPosition + vm.Vector3(0, pose.keyLift - hidden, 0);
     key.rotation =
         _keyRestRotation *
         vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), pose.keyTurn);
     shackle.position =
         _shackleRestPosition + vm.Vector3(0, pose.shackleLift, 0);
+    _keyDisintegration?.update(_keyExit.value);
   }
 
   /// Scroll offsets change the paint transform without changing layout size.
@@ -842,6 +811,7 @@ class _HomeContentState extends State<HomeContent>
       _scanEpoch++;
       _insert.stop();
     }
+    UnlockMotion.restoreKey(insert: _insert, keyExit: _keyExit);
     _measureSlot();
     unawaited(Haptics.knock());
     setState(() {
@@ -996,12 +966,12 @@ class _HomeContentState extends State<HomeContent>
     _relocking = false;
     _scanEpoch++;
     _scanTimer?.cancel();
-    _unlock.stop();
-    _insert.stop();
-    _present.stop();
-    _unlock.value = 0;
-    _insert.value = 0;
-    _present.value = 0;
+    UnlockMotion.retire(
+      unlock: _unlock,
+      insert: _insert,
+      present: _present,
+      keyExit: _keyExit,
+    );
     _soundFired = false;
     _shackleHapticFired = false;
     _stopEffects();
@@ -1018,6 +988,7 @@ class _HomeContentState extends State<HomeContent>
     _unlock.stop();
     _insert.stop();
     _present.stop();
+    _keyExit.stop();
     _stopEffects();
     _relocking = true;
     setState(() => _stage = _Stage.home);
@@ -1026,6 +997,7 @@ class _HomeContentState extends State<HomeContent>
         unlock: _unlock,
         insert: _insert,
         present: _present,
+        keyExit: _keyExit,
         duration: _presentOut,
         isCurrent: () => mounted && _shown && _relocking && epoch == _scanEpoch,
       ).then((_) {
@@ -1252,23 +1224,6 @@ class _HomeContentState extends State<HomeContent>
     final t = context.type;
     final blocked = widget.warning != null && !widget.admittedWithRisk;
     final passphrase = widget.isHidden;
-    final ignoredStatusHeight =
-        widget.warning != null && widget.admittedWithRisk
-        ? 12 +
-              _NetworkStrip.heightFor(
-                context,
-                maxWidth:
-                    MediaQuery.sizeOf(context).width -
-                    MediaQuery.paddingOf(context).horizontal -
-                    48,
-              )
-        : 0.0;
-    // Keep the actionable content in view by giving the persistent status
-    // space from the decorative lock, rather than adding Home scroll.
-    final lockSlotHeight = (_lockSlotHeight - ignoredStatusHeight).clamp(
-      160.0,
-      _lockSlotHeight,
-    );
 
     Widget enter(int index, Widget child, {double leaveDy = 0}) => _LeaveWith(
       animation: _present,
@@ -1302,92 +1257,79 @@ class _HomeContentState extends State<HomeContent>
               key: widget.scrollStorageKey,
               controller: _homeScroll,
               physics: const ClampingScrollPhysics(),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: IntrinsicHeight(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 39, 24, 16),
-                    child: Column(
-                      children: [
-                        // Reserve the hidden-vault notice inside the header
-                        // gap. Closing it must not move the framed lock.
-                        NotificationListener<SizeChangedLayoutNotification>(
-                          onNotification: (_) {
-                            WidgetsBinding.instance.addPostFrameCallback(
-                              (_) => _measureSlot(),
-                            );
-                            return true;
-                          },
-                          child: SizeChangedLayoutNotifier(
-                            child: Column(
-                              children: [
-                                enter(
-                                  0,
-                                  _header(passphrase: passphrase),
-                                  leaveDy: -8,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        // The lock is drawn by the 3D scene behind, framed to
-                        // exactly this box: its height sets the lock's size
-                        // (and the key's, which shares the camera).
-                        KeyedSubtree(
-                          key: const ValueKey('home-lock-artwork'),
-                          child: SizedBox(
-                            key: _lockSlot,
-                            width: 186,
-                            height: lockSlotHeight,
-                            child: _loadError != null
-                                ? Center(
-                                    child: Text(
-                                      'The lock could not be drawn.',
-                                      textAlign: TextAlign.center,
-                                      style: t.footnote.copyWith(
-                                        color: c.inkSecondary,
-                                      ),
-                                    ),
-                                  )
-                                : _skeletonDue
-                                // In quickly, out quicker; gone before the
-                                // lock fades in.
-                                ? TweenAnimationBuilder<double>(
-                                    tween: Tween(
-                                      begin: 0,
-                                      end: _skeletonShown ? 1 : 0,
-                                    ),
-                                    duration: _skeletonShown
-                                        ? VaultMotion.base
-                                        : VaultMotion.quick,
-                                    curve: VaultMotion.easeOut,
-                                    builder: (context, shown, child) =>
-                                        Opacity(opacity: shown, child: child),
-                                    child: TickerMode(
-                                      enabled: _shown,
-                                      child: const LockSkeleton(),
-                                    ),
-                                  )
-                                : null,
-                          ),
-                        ),
-                        ...[
-                          const SizedBox(height: 36),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 39, 24, 16),
+                child: HomeColumn(
+                  viewportHeight: math.max(0, constraints.maxHeight - 55),
+                  header: NotificationListener<SizeChangedLayoutNotification>(
+                    onNotification: (_) {
+                      WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => _measureSlot(),
+                      );
+                      return true;
+                    },
+                    child: SizeChangedLayoutNotifier(
+                      child: Column(
+                        children: [
                           enter(
-                            1,
-                            VaultToastAnchor(
-                              edge: VaultToastEdge.dock,
-                              child: _scanOrOnline(blocked: blocked),
-                            ),
-                            leaveDy: 16,
+                            0,
+                            _header(passphrase: passphrase),
+                            leaveDy: -8,
                           ),
                         ],
-                        const Spacer(),
-                        const SizedBox(height: 24),
-                        enter(2, _tiles()),
-                      ],
+                      ),
                     ),
                   ),
+                  // The lock is drawn by the 3D scene behind, framed to
+                  // exactly this box: its height sets the lock's size
+                  // (and the key's, which shares the camera).
+                  lock: KeyedSubtree(
+                    key: const ValueKey('home-lock-artwork'),
+                    child: SizedBox(
+                      key: _lockSlot,
+                      width: 186,
+                      height: _lockSlotHeight,
+                      child: _loadError != null
+                          ? Center(
+                              child: Text(
+                                'The lock could not be drawn.',
+                                textAlign: TextAlign.center,
+                                style: t.footnote.copyWith(
+                                  color: c.inkSecondary,
+                                ),
+                              ),
+                            )
+                          : _skeletonDue
+                          // In quickly, out quicker; gone before the
+                          // lock fades in.
+                          ? TweenAnimationBuilder<double>(
+                              tween: Tween(
+                                begin: 0,
+                                end: _skeletonShown ? 1 : 0,
+                              ),
+                              duration: _skeletonShown
+                                  ? VaultMotion.base
+                                  : VaultMotion.quick,
+                              curve: VaultMotion.easeOut,
+                              builder: (context, shown, child) =>
+                                  Opacity(opacity: shown, child: child),
+                              child: TickerMode(
+                                enabled: _shown,
+                                child: const LockSkeleton(),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                  scan: enter(
+                    1,
+                    VaultToastAnchor(
+                      edge: VaultToastEdge.dock,
+                      child: _scanOrOnline(blocked: blocked),
+                    ),
+                    leaveDy: 16,
+                  ),
+                  shortcuts: enter(2, _tiles()),
                 ),
               ),
             ),
@@ -1532,21 +1474,9 @@ class _HomeContentState extends State<HomeContent>
           height: _actionHeight,
           child: Swap(
             child: widget.scanBusy
-                ? Center(
-                    key: const ValueKey('home-scan-busy'),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox.square(
-                          dimension: 16,
-                          child: VaultMotion.reduced(context)
-                              ? const VaultIcon(VaultGlyph.hourglass, size: 16)
-                              : const CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 10),
-                        const Text(ShellCopy.loading),
-                      ],
-                    ),
+                ? const Center(
+                    key: ValueKey('home-scan-busy'),
+                    child: Text('Preparing scanner…'),
                   )
                 : blocked
                 ? Center(
@@ -1823,17 +1753,6 @@ class _NetworkStrip extends StatelessWidget {
       if (!held) const TextSpan(text: ' · ${ScreenCopy.ignoredUntilYouLock}'),
     ],
   );
-
-  static double heightFor(BuildContext context, {required double maxWidth}) {
-    final painter = TextPainter(
-      text: _copy(context, held: false),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: math.max(1, maxWidth - 28 - 16));
-    final height = math.max(8.0, painter.height) + 12;
-    painter.dispose();
-    return height;
-  }
 
   @override
   Widget build(BuildContext context) {

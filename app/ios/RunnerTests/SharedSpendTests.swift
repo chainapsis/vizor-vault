@@ -449,6 +449,10 @@ final class SharedSpendTests: XCTestCase {
     check(96,mutate:{$0.frame_count=128})
     check(223,mutate:{$0.frame_count=128})
     check(224,mutate:{$0.frame_count=128},expect:.native)
+    // The last 32 are repair frames for the first cycle.
+    check(224)
+    check(255)
+    check(256,expect:.native)
     check(0,mutate:{$0.index=1},expect:.native)
     check(0,mutate:{$0.frame_count=31},expect:.native)
     check(0,mutate:{$0.side=113},expect:.native)
@@ -716,8 +720,8 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(0))?.displayId, displayId)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(31))?.index, 31)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(32))?.index, 32)
-    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(223))?.index, 223)
-    XCTAssertNil(IOSSigningRoundRequest.frame(frame(224)))
+    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(255))?.index, 255)
+    XCTAssertNil(IOSSigningRoundRequest.frame(frame(256)))
     for malformed: Any in [true, 1.5, "0", -1] {
       XCTAssertNil(IOSSigningRoundRequest.frame(frame(malformed)))
     }
@@ -1140,6 +1144,54 @@ final class SharedSpendTests: XCTestCase {
           let fresh = try! gate.reserveOwner(); fresh.close()
         }
       }
+    }
+  }
+
+  func testTransientInactivityPausesOnlyUnifiedAndMultiFrameSigningCapture() {
+    XCTAssertTrue(IOSCameraPurpose.unified.pausesOnTransientInactivity)
+    XCTAssertTrue(IOSCameraPurpose.requestReview.pausesOnTransientInactivity)
+    XCTAssertFalse(IOSCameraPurpose.receiveAddress.pausesOnTransientInactivity)
+  }
+
+  func testTransientInactivityKeepsAMultiFrameScanPausedUntilItsOriginalDeadline() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      var clock: TimeInterval = 100
+      var foreground = true
+      var awake = false
+      let idle = IOSIdlePreferenceController(read: { awake }, write: { awake = $0 })
+      let wake = IOSRequestKeepAwakeController(idle: idle)
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { clock }, foreground: { foreground },
+        acknowledge: { _, _ in XCTFail("no hidden acknowledgement") },
+        review: { _, _, _, _ in XCTFail("no review") },
+        finish: { _, _, _, _, _, _, _ in XCTFail("no approval") },
+        redisplay: { _, _, _, _, _ in XCTFail("no response") },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        clearCamera: { _ in },
+        makeAlias: { String(repeating: "1", count: 64) },
+        endKeepAwake: { _ = wake.end(id: $0) },
+        event: { _ in }
+      )
+      let stage = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
+      XCTAssertTrue(coordinator.activateKeepAwake(id: id, begin: wake.begin(id:)))
+      // Transient inactivity: the bridge revokes keep-awake, intake stops, the stage stays.
+      foreground = false
+      XCTAssertTrue(wake.revokeAll()); XCTAssertFalse(awake)
+      XCTAssertFalse(coordinator.allowsCamera(stage.handle))
+      XCTAssertTrue(coordinator.canPauseCamera(stage.handle))
+      coordinator.restoreKeepAwake(begin: wake.begin(id:))
+      XCTAssertFalse(awake, "No grant returns while still inactive")
+      foreground = true
+      coordinator.restoreKeepAwake(begin: wake.begin(id:))
+      XCTAssertTrue(awake, "Return restores the exact scanner grant")
+      XCTAssertTrue(coordinator.allowsCamera(stage.handle))
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertFalse(coordinator.canPauseCamera(String(repeating: "2", count: 64)))
+      clock += 43
+      XCTAssertFalse(coordinator.canPauseCamera(stage.handle), "The original deadline is never renewed")
     }
   }
 
@@ -1759,6 +1811,36 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testStorageFailureRetainsItsCodeWhenItInvalidatesTheWalletContext() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let gate = IOSVaultStorageGate()
+      let rounds = IOSSigningRoundCoordinator(
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, done in done(self.roundHiddenFailure(9)) },
+        review: { _, _, _, _ in XCTFail("Storage failure cannot produce a review") },
+        finish: { _, _, _, _, _, _, _ in XCTFail("Storage failure cannot sign") },
+        redisplay: { _, _, _, _, _ in XCTFail("No response exists") },
+        frame: { _, _, _, _, _, _, _, _ in XCTFail("No response frame exists") },
+        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        clearCamera: { _ in }, makeAlias: { String(repeating: "b", count: 64) }, event: { _ in })
+      let bridge = VaultTests.signingBridgeFixture(rounds, ownerID: id, storageGate: gate)
+      let owner = try! gate.reserveOwner()
+      let scan = try! rounds.adopt(id: id, begin: roundScan(30), storageOwner: owner).get()
+      _ = rounds.acceptFrame(roundScan(30, state: 3, unique: 1, expected: 1), handle: scan.handle)
+      XCTAssertTrue(rounds.cameraStopped(handle: scan.handle, result: roundHidden(31), completeCamera: { true }))
+      let peer = NativeBridgeTestMessenger()
+      peer.configure(bridge, presenter: nil); bridge.didBecomeActive()
+      var reply: Any?
+      peer.call("acknowledgeSigningScanHidden", arguments: ["version": 1, "id": id, "handle": scan.handle]) { reply = $0 }
+      XCTAssertTrue(gate.hasCleanupFault)
+      if let error = reply as? FlutterError { XCTAssertEqual(error.code, "vault_storage") }
+      else { XCTAssertEqual((reply as? [String: Any])?["code"] as? String, "storage") }
+      peer.call("startSigningScan", arguments: ["version": 1, "id": id]) { reply = $0 }
+      XCTAssertEqual((reply as? FlutterError)?.code, "vault_storage")
+    }
+  }
+
   func testExplicitSigningCredentialRevokeWaitsForDrainAndRetriesTheSameReview() {
     checkSigningCredentialRevoke("explicit")
   }
@@ -1802,7 +1884,7 @@ final class SharedSpendTests: XCTestCase {
         frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
         concealRequest: { _ in 0 }, terminalCancel: { _ in nativeTerminations += 1; return 0 },
         clearCamera: { _ in }, makeAlias: { alias += 1; return String(repeating: String(alias), count: 64) }, event: { _ in })
-      let bridge = VaultTests.signingBridgeFixture(rounds)
+      let bridge = VaultTests.signingBridgeFixture(rounds, ownerID: id)
       nativeBridge = bridge
       let peer = NativeBridgeTestMessenger()
       peer.configure(bridge, presenter: host); bridge.didBecomeActive()

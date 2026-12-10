@@ -20,7 +20,7 @@ class SetupCompletionReceiptTest {
         override fun notImplemented() = fail("Expected the completion wait handler")
     }
     private fun receipt(eligible: Boolean, savingRevision: Long?): Pair<MainActivity, Map<String, Any>> {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val terminal = mapOf("version" to 1, "id" to id, "generation" to 7L, "revision" to 8L, "phase" to "completed")
         for ((name, value) in mapOf("setupReceipt" to terminal, "setupReceiptSavingRevision" to savingRevision,
             "setupReceiptCanAwaitCompletion" to eligible)) {

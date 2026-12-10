@@ -1,10 +1,16 @@
 package com.keplr.vizor.vault
 
+import java.util.Locale
+
 internal object CameraFramePolicy {
     const val MAX_FRAGMENT_BYTES = 4096
     private val handlePattern = Regex("^[0-9a-f]{64}$")
 
     fun isValidHandle(handle: String): Boolean = handlePattern.matches(handle)
+
+    /** A UR may be drawn in uppercase, for a smaller code. It is read in lowercase. */
+    fun lowercaseUr(text: String): String =
+        if (text.startsWith("UR:")) text.lowercase(Locale.ROOT) else text
 
     fun fragmentError(fragment: String): String? {
         if (fragment.isEmpty() || !fragment.isAscii()) {

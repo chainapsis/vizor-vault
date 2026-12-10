@@ -51,6 +51,7 @@ void main() {
             ),
           ),
         );
+        rig.walletSelections.fault();
         native.covers.add(const PrivacyCover(6, 2, PrivacyState.unavailable));
         for (var i = 0; i < 6; i++) {
           await tester.pump();

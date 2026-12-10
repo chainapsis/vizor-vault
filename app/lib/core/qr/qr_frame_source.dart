@@ -7,7 +7,11 @@ import 'qr_frame.dart';
 abstract class QrFrameSource {
   int get frameCount;
 
+  /// Whether each frame has a repair frame, which a scanner can use in place of
+  /// one that it missed.
+  bool get hasRepairFrames;
+
   bool get isClosed;
 
-  Future<QrFrame> load(int index);
+  Future<QrFrame> load(int index, {bool repair = false});
 }

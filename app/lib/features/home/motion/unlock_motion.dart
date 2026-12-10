@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/animation.dart';
 
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+import 'key_disintegration_motion.dart';
 
 /// Where each moving part of the padlock sits for a given point in the
 /// unlock interaction. Distances are in model units (metres, as exported
@@ -129,29 +130,61 @@ abstract final class UnlockMotion {
     );
   }
 
-  /// Close the shackle/turn first, then withdraw and hide the key. A new
-  /// interaction can retarget any controller without a stale withdrawal.
+  /// Dissolve the seated key while closing the lock. Home returns on its
+  /// existing timeline; only the hidden key resets its insertion position.
   static Future<void> relock({
     required AnimationController unlock,
     required AnimationController insert,
     required AnimationController present,
+    required AnimationController keyExit,
     required Duration duration,
     required bool Function() isCurrent,
   }) async {
     try {
-      await unlock.animateBack(0, duration: duration).orCancel;
-      if (!isCurrent()) return;
       await Future.wait([
-        insert
-            .animateTo(0, duration: duration, curve: VaultMotion.easeOut)
-            .orCancel,
-        present
-            .animateBack(0, duration: duration, curve: VaultMotion.easeOut)
-            .orCancel,
+        keyExit
+            .animateTo(1, duration: KeyDisintegrationMotion.duration)
+            .orCancel
+            .then((_) {
+              if (isCurrent()) insert.value = 0;
+            }),
+        (() async {
+          await unlock.animateBack(0, duration: duration).orCancel;
+          if (!isCurrent()) return;
+          await present
+              .animateBack(0, duration: duration, curve: VaultMotion.easeOut)
+              .orCancel;
+        })(),
       ]);
     } on TickerCanceled {
       // Visibility retirement and a new gesture own the replacement pose.
     }
+  }
+
+  static void restoreKey({
+    required AnimationController insert,
+    required AnimationController keyExit,
+  }) {
+    keyExit.stop();
+    if (keyExit.isCompleted) insert.value = 0;
+    keyExit.value = 0;
+  }
+
+  /// Immediate retirement for reduced motion and lost visibility.
+  static void retire({
+    required AnimationController unlock,
+    required AnimationController insert,
+    required AnimationController present,
+    required AnimationController keyExit,
+  }) {
+    unlock.stop();
+    insert.stop();
+    present.stop();
+    keyExit.stop();
+    keyExit.value = 1;
+    unlock.value = 0;
+    insert.value = 0;
+    present.value = 0;
   }
 
   /// Whether letting go should seat the key (true) or drop it back (false).

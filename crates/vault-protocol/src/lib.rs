@@ -149,10 +149,6 @@ digest_type!(RequestDigest);
 digest_type!(ReviewHash);
 digest_type!(SeedFingerprint);
 
-/// Mainnet Sapling activation, the minimum accepted wallet-start metadata.
-/// Source: ZIP 205, https://zips.z.cash/zip-0205#sapling-deployment.
-pub const MIN_WALLET_START_HEIGHT: u32 = 419_200;
-
 #[derive(Clone)]
 pub struct AccountExport {
     pub network: NetworkId,
@@ -161,11 +157,6 @@ pub struct AccountExport {
     pub canonical_ufvk: String,
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
-    /// Optional scan-start hint, outside the UFVK and every binding preimage.
-    /// Meaning only from ZIP 316 0xC0 (zcash/zips PR #1402); this field uses
-    /// a canonical CBOR uint, not the UFVK metadata's little-endian encoding.
-    /// Source: <https://github.com/zcash/zips/pull/1402>, `zip-0316.rst`.
-    pub wallet_start_height: Option<u32>,
 }
 
 /// Zeroizes a rejected or replaced wallet display name before it is dropped.
@@ -193,8 +184,8 @@ impl Drop for AccountExport {
     }
 }
 
-// Private wallet data (the UFVK, name, commitment, fingerprint and start
-// height) stays out of diagnostic output.
+// Private wallet data (the UFVK, name, commitment and fingerprint) stays out of
+// diagnostic output.
 impl std::fmt::Debug for AccountExport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AccountExport")
@@ -205,9 +196,9 @@ impl std::fmt::Debug for AccountExport {
 }
 
 /// Equality is semantic account identity: network, account index, seed
-/// fingerprint, UFVK and account commitment. The display name and the
-/// wallet-start hint are non-authority information and are deliberately
-/// ignored. Compare encoded bytes when wire equality matters.
+/// fingerprint, UFVK and account commitment. The display name is non-authority
+/// information and is deliberately ignored. Compare encoded bytes when wire
+/// equality matters.
 impl PartialEq for AccountExport {
     fn eq(&self, other: &Self) -> bool {
         self.network == other.network
@@ -250,7 +241,6 @@ impl AccountExport {
             account_commitment,
 
             display_name: None,
-            wallet_start_height: None,
         })
     }
     pub fn with_display_name(mut self, mut name: Option<String>) -> Result<Self, Error> {
@@ -262,25 +252,6 @@ impl AccountExport {
         self.display_name = name;
         Ok(self)
     }
-
-    /// Sets a non-authority Mainnet hint; invalid values return [`Error::CborShape`].
-    pub fn with_wallet_start_height(mut self, height: Option<u32>) -> Result<Self, Error> {
-        if let Err(error) = validate_wallet_start_height(self.network, height) {
-            self.canonical_ufvk.zeroize();
-            return Err(error);
-        }
-        self.wallet_start_height = height;
-        Ok(self)
-    }
-}
-
-fn validate_wallet_start_height(network: NetworkId, height: Option<u32>) -> Result<(), Error> {
-    if height
-        .is_some_and(|height| network != NetworkId::Mainnet || height < MIN_WALLET_START_HEIGHT)
-    {
-        return Err(Error::CborShape);
-    }
-    Ok(())
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -586,7 +557,6 @@ impl Message {
                 if a.display_name.as_ref().is_some_and(|name| name.len() > 64) {
                     return Err(Error::ResourceLimit);
                 }
-                validate_wallet_start_height(a.network, a.wallet_start_height)?;
                 validate_ufvk(&a.canonical_ufvk)?;
                 if compute_account_commitment(a.network, a.account_index, &a.canonical_ufvk)?
                     != a.account_commitment
@@ -717,7 +687,7 @@ fn read_fixed<const N: usize>(decoder: &mut minicbor::Decoder<'_>) -> Result<[u8
 pub struct UrFragmentEncoder {
     inner: Option<ur::Encoder>,
     single: Option<String>,
-    sensitive_primary: Option<SensitivePrimaryEncoder>,
+    sensitive: Option<SensitiveEncoder>,
     fragment_count: usize,
     emitted: usize,
 }
@@ -829,7 +799,7 @@ impl UrFragmentEncoder {
                 body,
                 UrMessageType::Account.as_str(),
             )?),
-            sensitive_primary: None,
+            sensitive: None,
             fragment_count: 1,
             emitted: 0,
         })
@@ -865,7 +835,7 @@ impl UrFragmentEncoder {
             return Ok(Self {
                 inner: None,
                 single: Some(ur::encode(&bytes, ur_type)),
-                sensitive_primary: None,
+                sensitive: None,
                 fragment_count: 1,
                 emitted: 0,
             });
@@ -882,14 +852,15 @@ impl UrFragmentEncoder {
         Ok(Self {
             inner: Some(inner),
             single: None,
-            sensitive_primary: None,
+            sensitive: None,
             fragment_count,
             emitted: 0,
         })
     }
 
-    /// Encodes a typed signing-round response as a zeroizing primary UR cycle.
-    /// Emits exactly `fragment_count()` frames before `EncoderExhausted`.
+    /// Encodes a typed signing-round response as a zeroizing UR cycle: `fragment_count()`
+    /// primary frames, then as many repair frames unless there is only one, and then
+    /// `EncoderExhausted`. A repair frame can stand in for a primary frame that was missed.
     /// Rust-owned payload and scratch buffers are erased on exit; returned
     /// frames have their own caller-controlled lifetimes.
     pub fn for_signing_round_response(
@@ -914,13 +885,12 @@ impl UrFragmentEncoder {
             return Err(Error::EnvelopeTooLarge(envelope.len()));
         }
         let payload = encode_ur_bytes_payload_sensitive(&envelope)?;
-        let sensitive_primary =
-            SensitivePrimaryEncoder::new(payload, fragment_data_bytes, ur_type)?;
-        let fragment_count = sensitive_primary.fragment_count;
+        let sensitive = SensitiveEncoder::new(payload, fragment_data_bytes, ur_type)?;
+        let fragment_count = sensitive.fragment_count;
         Ok(Self {
             inner: None,
             single: None,
-            sensitive_primary: Some(sensitive_primary),
+            sensitive: Some(sensitive),
             fragment_count,
             emitted: 0,
         })
@@ -934,7 +904,7 @@ impl UrFragmentEncoder {
         if self.emitted >= MAX_SEQUENCE_NUMBER as usize {
             return Err(Error::EncoderExhausted);
         }
-        if let Some(encoder) = &mut self.sensitive_primary {
+        if let Some(encoder) = &mut self.sensitive {
             let fragment = encoder.next_fragment()?;
             self.emitted += 1;
             return Ok(fragment);
@@ -964,7 +934,7 @@ fn validate_fragment_data_bytes(fragment_data_bytes: usize) -> Result<(), Error>
     Ok(())
 }
 
-struct SensitivePrimaryEncoder {
+struct SensitiveEncoder {
     ur_type: &'static str,
     payload: Zeroizing<Vec<u8>>,
     fragment_count: usize,
@@ -974,7 +944,7 @@ struct SensitivePrimaryEncoder {
     emitted: usize,
 }
 
-impl SensitivePrimaryEncoder {
+impl SensitiveEncoder {
     fn new(
         payload: Zeroizing<Vec<u8>>,
         fragment_data_bytes: usize,
@@ -1002,34 +972,40 @@ impl SensitivePrimaryEncoder {
     }
 
     fn next_fragment(&mut self) -> Result<String, Error> {
-        if self.emitted >= self.fragment_count {
+        let total = match self.fragment_count {
+            1 => 1,
+            count => 2 * count,
+        };
+        if self.emitted >= total {
             return Err(Error::EncoderExhausted);
         }
         let sequence = self.emitted + 1;
         let fragment = if self.fragment_count == 1 {
             encode_single_primary_fragment(&self.payload, self.ur_type)?
         } else {
-            self.encode_multipart_primary_fragment(sequence)?
+            self.encode_multipart_fragment(sequence)?
         };
         self.emitted += 1;
-        if self.emitted == self.fragment_count {
+        if self.emitted == total {
             self.payload.zeroize();
         }
         Ok(fragment)
     }
 
-    fn encode_multipart_primary_fragment(&self, sequence: usize) -> Result<String, Error> {
-        let start = (sequence - 1)
-            .checked_mul(self.fragment_length)
-            .ok_or(Error::UrEncode)?;
-        let end = start
-            .checked_add(self.fragment_length)
-            .map(|end| end.min(self.payload.len()))
-            .ok_or(Error::UrEncode)?;
-        let mut part = Zeroizing::new(vec![0; self.fragment_length]);
-        part[..end - start].copy_from_slice(&self.payload[start..end]);
+    fn encode_multipart_fragment(&self, sequence: usize) -> Result<String, Error> {
         let sequence = u32::try_from(sequence).map_err(|_| Error::UrEncode)?;
         let sequence_count = u32::try_from(self.fragment_count).map_err(|_| Error::UrEncode)?;
+        let mut part = Zeroizing::new(vec![0; self.fragment_length]);
+        for piece in self.pieces(sequence, sequence_count)? {
+            let piece = self
+                .payload
+                .chunks(self.fragment_length)
+                .nth(piece)
+                .ok_or(Error::UrEncode)?;
+            for (mixed, byte) in part.iter_mut().zip(piece) {
+                *mixed ^= byte;
+            }
+        }
         let cbor = encode_fountain_part_sensitive(
             sequence,
             sequence_count,
@@ -1057,6 +1033,20 @@ impl SensitivePrimaryEncoder {
         .map_err(|_| Error::UrEncode)?;
         append_minimal_bytewords(&mut result, &cbor)?;
         result.finish().map_err(|_| Error::UrEncode)
+    }
+
+    /// The pieces that a frame mixes: one for a primary frame, some for a repair frame.
+    /// The choice is upstream's, made from the frame's header without its data.
+    fn pieces(&self, sequence: u32, sequence_count: u32) -> Result<Vec<usize>, Error> {
+        let header = encode_fountain_part_sensitive(
+            sequence,
+            sequence_count,
+            self.message_length,
+            self.checksum,
+            &[0],
+        )?;
+        let part: ur::fountain::Part = minicbor::decode(&header).map_err(|_| Error::UrEncode)?;
+        Ok(part.indexes())
     }
 }
 
