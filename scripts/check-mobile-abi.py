@@ -482,7 +482,8 @@ def main():
         generation = int.from_bytes(packet[4:12], "big")
         assert generation > 0
         options = tuple(int.from_bytes(packet[12 + slot * 2:14 + slot * 2], "big") for slot in range(5))
-        if expected_outcome < 3:
+        # Resumed (5) is a live challenge; only terminal outcomes carry no options.
+        if expected_outcome in (0, 1, 2, 5):
             assert all(0 <= word < 2048 for word in options)
             assert len({dictionary.splitlines()[word][0] for word in options}) == 5
         else:
