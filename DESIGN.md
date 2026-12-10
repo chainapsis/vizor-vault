@@ -349,8 +349,11 @@ radius and a 3-point stroke.
   place a longer factual heading in the scroll body below its neutral information mark.
   If full-scaled actions consume
   the available height, scroll the body and actions together below the header.
-  Elsewhere, show Back only for a real previous step. Quiet result actions use
-  16/22 semibold text and at least 44-point targets, growing when words wrap.
+  Elsewhere, show Back only for a real previous step. VaultTextAction supplies
+  quiet secondary text actions, including result actions, with 16/22 semibold
+  text and at least 44-point targets, growing when
+  words wrap. Keep callback, accessibility identifier and busy-state ownership
+  in the caller; capsule buttons retain only primary and surfaced secondary roles.
   VaultSupportDetails supplies the one support entry: a centered text link with
   the Details for support label and chevron, without a surface.
   VaultSupportActions keeps this link VaultSpacing.md (16 points) above the

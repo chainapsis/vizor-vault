@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_text_action.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_inset_motion.dart';
 
 void main() {
@@ -110,7 +111,7 @@ void main() {
                       onPressed: () {},
                     ),
                     if (secondary)
-                      VaultButton.plain(
+                      VaultTextAction(
                         key: last,
                         label: 'Use a 6-digit PIN',
                         onPressed: () {},

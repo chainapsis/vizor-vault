@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/vault_text_action.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
@@ -98,7 +99,7 @@ void main() {
           findsNothing,
         );
         expect(find.text(ScreenCopy.lockVault), findsNothing);
-        expect(find.byType(ResultAction), findsNothing);
+        expect(find.byType(VaultTextAction), findsNothing);
         await tester.tap(vaultControl('test.home'));
         expect(exits, 1);
         expect(find.byType(CloseButtonRound), findsNothing);
@@ -142,7 +143,7 @@ void main() {
       expect(filled, findsOneWidget);
       final correction = code == ControllerMessageCode.unsupportedRequestVersion
           ? find.text(ScreenCopy.howToUpdate)
-          : find.byType(ResultAction);
+          : find.byType(VaultTextAction);
       expect(correction, findsOneWidget);
       await tester.tap(correction);
       await tester.pumpAndSettle();
