@@ -182,10 +182,18 @@ void main() {
           expect(screen.hitTestable(), findsOneWidget);
           controller.onLifecycle(AppLifecycleState.paused);
           await tester.pumpAndSettle();
-          expect(screen, findsNothing);
-          expect(controller.stage, AppStage.loading);
+          // Approved grace behaviour keeps this public guide and Settings route open.
+          expect(screen, findsOneWidget);
+          expect(controller.stage, AppStage.offlineUpdate);
           controller.closeOfflineUpdate();
-          expect(controller.stage, AppStage.loading);
+          expect(controller.stage, AppStage.offlineUpdate);
+          controller.onLifecycle(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+          expect(screen, findsOneWidget);
+          controller.closeOfflineUpdate();
+          await tester.pumpAndSettle();
+          expect(controller.stage, AppStage.shell);
+          expect(controller.section, AppSection.settings);
         },
       );
     }

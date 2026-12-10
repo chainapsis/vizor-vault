@@ -59,13 +59,12 @@ void main() {
     final signer = VaultController(CustodyObservationNative());
     final app = AppController(
       signer,
-      vaultService:
-          vault ??
-          MemoryVaultService(
-            state: VaultState.locked,
-            profile: 'android-strongbox',
-          ),
-      passphraseService: PassphraseFake()
+      vaultService: vault ??= MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      // Hidden selection uses the same native owner as the vault fixture.
+      passphraseService: PassphraseFake(sessions: vault.sessions)
         ..selected = hidden
             ? WalletContextKind.passphrase
             : WalletContextKind.base,

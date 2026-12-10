@@ -182,7 +182,7 @@ class _QrCameraState extends State<QrCamera>
   _QrCameraClient? _client;
   QrCameraTorchController? _torch;
   Object? _torchOwner;
-  // Last native torch fact for the current view, kept while hidden.
+  // Native torch fact received since the view last became inactive.
   ({bool available, bool enabled})? _nativeTorch;
   late final AnimationController _previewCover;
   int _viewEpoch = 0;
@@ -221,23 +221,20 @@ class _QrCameraState extends State<QrCamera>
     }
     final owner = _torchOwner;
     if (owner != null) _torch?._observe(owner, false, false);
+    // Both platforms turn the torch off on inactivity. Forget the old fact so
+    // resume shows only state native reports after this point.
+    _nativeTorch = null;
     // Native unified capture pauses across a transient inactive interval. Keep
     // its rendering fact, but never reveal while inactive or after background.
     if (state != AppLifecycleState.inactive) _presentationClosed = true;
     _previewCover.value = 1;
   }
 
-  /// Android keeps capture running across a focus-only inactive interval, such
-  /// as the notification shade, and reports torch changes only. iOS stops the
-  /// torch on resign and republishes it on resume.
+  /// Native republishes the torch after transient inactivity, possibly before
+  /// Flutter resumes. Show that fact, never one from before the interval.
   void _restoreTorch() {
     final owner = _torchOwner, torch = _nativeTorch;
-    if (defaultTargetPlatform != TargetPlatform.android ||
-        owner == null ||
-        torch == null ||
-        _presentationClosed) {
-      return;
-    }
+    if (owner == null || torch == null || _presentationClosed) return;
     _torch?._observe(owner, torch.available, torch.enabled);
   }
 

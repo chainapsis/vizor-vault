@@ -126,7 +126,8 @@ void main() {
           if (resumeFirst) {
             app.onLifecycle(AppLifecycleState.resumed);
             await tester.pump();
-            expect(app.accountNameAvailable, isFalse);
+            // Transient OS sheets retain the same verified name; no inventory replay.
+            expect(app.accountNameAvailable, isTrue);
             released.complete();
           } else {
             released.complete();

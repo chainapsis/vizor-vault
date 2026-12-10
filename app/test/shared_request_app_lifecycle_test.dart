@@ -8,6 +8,7 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
+import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -243,11 +244,16 @@ void main() {
         expect(rig.app.section, AppSection.home);
         expect(rig.vault.walletLocks, 0);
         expect(rig.vault.authenticatedInspections, 2);
-        expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
+        // Automatic retirement preserves the response notice; explicit Lock clears it.
+        expect(
+          rig.app.requests.hasUnconfirmedResponse,
+          phase == RequestPhase.responded,
+        );
         expect(
           rig.app.requests.message,
-          isNull,
-          reason: 'The newly opened wallet cannot inherit old round notices',
+          phase == RequestPhase.responded
+              ? SharedRequestController.unconfirmedResponseMessage
+              : isNull,
         );
       },
     );
@@ -261,6 +267,9 @@ void main() {
         final id = rig.app.requests.operationId!;
         final inspections = rig.vault.authenticatedInspections;
         final hiddenFrame = Completer<void>();
+        addTearDown(() {
+          if (!hiddenFrame.isCompleted) hiddenFrame.complete();
+        });
         rig.onHiddenFrame = () => hiddenFrame.future;
 
         // Actual background retires the request, but Rust keeps the base wallet

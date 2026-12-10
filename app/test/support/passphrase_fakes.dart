@@ -59,6 +59,9 @@ class PassphraseFake implements PassphraseClient {
           'vault_cancelled',
           'vault_denied',
           'vault_expired',
+          // Native non-storage refusal does not latch the session cleanup fault.
+          'vault_unavailable',
+          'passphrase_not_supported',
         ].contains(error.code)) {
       if (sessions.current?.revision == transitionRevision) _restore(previous);
     } else {

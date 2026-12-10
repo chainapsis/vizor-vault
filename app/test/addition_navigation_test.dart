@@ -143,8 +143,11 @@ void main() {
       await rig.app.refreshInventory();
       await rig.app.addWallet();
       rig.app.continueAdditionIntroduction();
-      rig.recovery.onLaunch = () =>
-          Future.error(const NativeFailure('vault_storage'));
+      rig.recovery.onLaunch = () {
+        // Native recovery storage failure publishes its sticky session fault before reply.
+        rig.vault.sessions.fault();
+        return Future.error(const NativeFailure('vault_storage'));
+      };
       await restoreThroughPreparation(rig.app);
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.hasViewingContext, isFalse);
