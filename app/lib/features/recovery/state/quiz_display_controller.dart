@@ -71,7 +71,8 @@ final class QuizDisplayController extends ChangeNotifier
       await close();
       return;
     }
-    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+    if (WidgetsBinding.instance.lifecycleState != null &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       if (WidgetsBinding.instance.lifecycleState ==
           AppLifecycleState.inactive) {
         _suspend();

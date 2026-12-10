@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/quiz_display_contract.dart';
@@ -15,6 +17,7 @@ import 'package:vizor_vault/features/setup/state/setup_flow_controller.dart';
 
 import 'setup_backup_flow_test.dart' show flush;
 import 'support/custody_fakes.dart';
+import 'support/credential_operation_actor.dart';
 import 'support/quiz_display_actor.dart';
 import 'support/word_display_actor.dart';
 
@@ -25,6 +28,7 @@ class _Setup extends RecordingRecoveryService {
   int cancellations = 0;
   bool refuseBeginQuiz = false;
   int inactiveResumes = 0;
+  Completer<SetupFlowSnapshot>? heldResume;
   SetupFlowSnapshot frame(SetupFlowSnapshot old, SetupFlowPhase phase) =>
       SetupFlowSnapshot(
         id: old.id,
@@ -70,7 +74,7 @@ class _Setup extends RecordingRecoveryService {
       inactiveResumes--;
       throw const NativeFailure('vault_inactive');
     }
-    return frame(old, old.phase);
+    return heldResume?.future ?? frame(old, old.phase);
   }
 
   @override
@@ -81,6 +85,8 @@ class _Setup extends RecordingRecoveryService {
 }
 
 class _Words implements WordDisplayClient {
+  bool Function()? covered;
+  int blockedReads = 0;
   @override
   PrivacyCover? wordPrivacy;
   final covers = StreamController<PrivacyCover>.broadcast(sync: true);
@@ -90,12 +96,24 @@ class _Words implements WordDisplayClient {
   @override
   Stream<PrivacyCover> get privacyCovers => covers.stream;
   @override
-  Future<WordDisplayReply> awaitWordTerminal(WordDisplayRequest request) =>
-      terminals
-          .putIfAbsent(request.revision!, Completer<WordDisplayReply>.new)
-          .future;
+  Future<WordDisplayReply> awaitWordTerminal(WordDisplayRequest request) {
+    if (covered?.call() == true) {
+      blockedReads++;
+      return Future.value(
+        const WordDisplayFailure(WordDisplayFailureCode.inactive),
+      );
+    }
+    return terminals
+        .putIfAbsent(request.revision!, Completer<WordDisplayReply>.new)
+        .future;
+  }
+
   @override
   Future<WordDisplayReply> consumeWords(WordDisplayRequest request) async {
+    if (covered?.call() == true) {
+      blockedReads++;
+      return const WordDisplayFailure(WordDisplayFailureCode.inactive);
+    }
     reads.add(request);
     final words = publicWordDisplay(request);
     payloads.add(words);
@@ -112,7 +130,188 @@ class _Words implements WordDisplayClient {
   }
 }
 
+class _CoveredQuiz extends QuizDisplayActor {
+  _CoveredQuiz(this.privacy);
+  final PrivacyCoverController privacy;
+  int blockedReads = 0;
+  @override
+  Future<QuizDisplayReply> advanceQuiz(QuizDisplayRequest request) {
+    if (privacy.covered) {
+      blockedReads++;
+      return Future.value(
+        const QuizDisplayRejected(WordDisplayFailureCode.inactive),
+      );
+    }
+    return super.advanceQuiz(request);
+  }
+}
+
 void main() {
+  for (final quiz in [false, true]) {
+    for (final (initialCover, unknownLifecycle) in [
+      (false, false),
+      (true, false),
+      (true, true),
+    ]) {
+      testWidgets(
+        'setup read waits for actual privacy release; quiz=$quiz initialCover=$initialCover unknownLifecycle=$unknownLifecycle',
+        (tester) async {
+          if (unknownLifecycle) {
+            expect(tester.binding.lifecycleState, isNull);
+          } else {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          }
+          final credentials = CredentialOperationActor();
+          final privacy = PrivacyCoverController(
+            credentials,
+            clearInput: () {},
+          );
+          const cover = PrivacyCover(1, 1, PrivacyState.empty);
+          credentials.covers.add(cover);
+          if (!initialCover) await privacy.acknowledgeFrame(cover);
+          final native = _Setup();
+          final flow = SetupFlowController(native);
+          final words = _Words()..covered = () => privacy.covered;
+          final choices = _CoveredQuiz(privacy);
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            flow.dispose();
+            privacy.dispose();
+            await words.dispose();
+            await choices.dispose();
+            await credentials.dispose();
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          });
+          flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain).ignore();
+          await flush();
+          await flow.continueFlow();
+          await flow.continueBackup(SetupBackupAction.revealWords);
+          if (quiz) await flow.startQuiz(flow.publicFrame!, () async {});
+          final original = flow.publicFrame!;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: AppPrivacyScope(
+                privacy: privacy,
+                child: ListenableBuilder(
+                  listenable: flow,
+                  builder: (_, _) {
+                    final frame = flow.publicFrame;
+                    if (frame == null) return const SizedBox.shrink();
+                    return quiz
+                        ? SetupQuizDisplayScreen(
+                            key: ValueKey(frame.revision),
+                            client: choices,
+                            flow: flow,
+                            frame: frame,
+                            onBack: null,
+                          )
+                        : SetupWordDisplayScreen(
+                            key: ValueKey(frame.revision),
+                            client: words,
+                            flow: flow,
+                            frame: frame,
+                            onBack: null,
+                          );
+                  },
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          if (!initialCover) {
+            await tester.pumpAndSettle();
+            privacy.setForeground(false);
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            if (!quiz) {
+              words.terminals[original.revision]!.complete(
+                const WordDisplayTerminal(WordDisplayEnd.suspended),
+              );
+            }
+            await tester.pump();
+            privacy.setForeground(true);
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+            for (var i = 0; i < 4; i++) {
+              await tester.pump();
+              await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+            }
+          }
+          expect(privacy.covered, isTrue);
+          expect(
+            words.blockedReads + choices.blockedReads,
+            0,
+            reason: 'Native rejects awaitTerminal, consume and quiz advance while its cover is held',
+          );
+          expect(native.cancellations, 0);
+          expect(
+            quiz ? choices.advances : words.reads.length,
+            initialCover ? 0 : 1,
+          );
+          await privacy.acknowledgeFrame(cover);
+          await tester.pumpAndSettle();
+          expect(privacy.covered, isFalse);
+          expect(native.cancellations, 0);
+          expect(
+            quiz ? choices.advances : words.reads.length,
+            initialCover ? 1 : 2,
+          );
+          expect(flow.publicFrame!.id, original.id);
+          expect(flow.publicFrame!.generation, original.generation);
+          expect(
+            flow.publicFrame!.revision,
+            original.revision! + (initialCover ? 0 : 1),
+          );
+          expect(
+            quiz
+                ? choices.lastChoices!.choices.disposed
+                : words.payloads.last.disposed,
+            isFalse,
+          );
+          await flow.cancel();
+        },
+      );
+    }
+  }
+  test('concurrent resume waits for the active transition before reporting success', () async {
+    final native = _Setup();
+    final flow = SetupFlowController(native);
+    addTearDown(flow.dispose);
+    flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain).ignore();
+    await flush();
+    await flow.continueFlow();
+    await flow.continueBackup(SetupBackupAction.revealWords);
+    final original = flow.publicFrame!;
+    final held = native.heldResume = Completer<SetupFlowSnapshot>();
+    final first = flow.resumeDisplay(original);
+    var secondSettled = false;
+    final second = flow.resumeDisplay(original).then((value) {
+      secondSettled = true;
+      return value;
+    });
+    await flush();
+    final settledBeforeReply = secondSettled;
+    native.heldResume = null;
+    held.completeError(const NativeFailure('vault_inactive'));
+    expect(await first, isFalse);
+    expect(await second, isTrue);
+    expect(
+      settledBeforeReply,
+      isFalse,
+      reason: 'A skipped native call cannot acknowledge a resumed display',
+    );
+    expect(native.resumes, hasLength(2));
+    expect(flow.publicFrame!.revision, original.revision! + 1);
+    expect(native.cancellations, 0);
+    await flow.cancel();
+  });
   for (final choose in [false, true]) {
     for (final dartCoverFirst in [false, true]) {
       testWidgets(

@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -10,6 +13,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/reveal_consent.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/recovery/screens/phrase_screen.dart';
@@ -19,6 +23,7 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/credential_operation_actor.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
@@ -31,6 +36,188 @@ void main() {
     await loadCaptureFonts();
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
+
+  for (final (leave, lock, cancelFails) in [
+    (false, false, false),
+    (true, false, false),
+    (false, true, false),
+    (true, false, true),
+  ]) {
+    testWidgets(
+      'phrase authorization waits for cover release before borrowing; leave=$leave lock=$lock cancelFails=$cancelFails',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final rig = RetirementRig();
+        final credentials = CredentialOperationActor();
+        final privacy = PrivacyCoverController(credentials, clearInput: () {});
+        final words = WordDisplayActor();
+        const first = PrivacyCover(1, 1, PrivacyState.open);
+        const next = PrivacyCover(2, 1, PrivacyState.open);
+        credentials.covers.add(first);
+        await privacy.acknowledgeFrame(first);
+        final authorization = Completer<PhraseOutcome>();
+        rig.phrase.onLaunch = () => authorization.future;
+        if (cancelFails) {
+          rig.phrase.onCancel = () async =>
+              throw const NativeFailure('vault_storage');
+        }
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        rig.app.openPhraseView();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          privacy.dispose();
+          await credentials.dispose();
+          await words.dispose();
+          await rig.dispose();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: AppPrivacyScope(
+              privacy: privacy,
+              child: ListenableBuilder(
+                listenable: rig.app,
+                builder: (_, _) => PhraseScreen(
+                  controller: rig.app,
+                  accountName: rig.app.accountDisplayName,
+                  preparing: const SizedBox.shrink(),
+                  wordClient: words,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(rig.phrase.launches, hasLength(1));
+        credentials.covers.add(next);
+        authorization.complete(PhraseOutcome.readAuthorized);
+        await tester.pump();
+        expect(privacy.covered, isTrue);
+        final readsWhileCovered = words.requests.length;
+        if (leave || lock) {
+          if (leave) {
+            await tester.pumpWidget(const SizedBox.shrink());
+          } else {
+            credentials.covers.add(
+              const PrivacyCover(3, 1, PrivacyState.unavailable),
+            );
+          }
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          }
+          expect(rig.phrase.cancellations, isNotEmpty);
+          expect(rig.phrase.cancellations.toSet(), rig.phrase.launches.toSet());
+          if (cancelFails) {
+            expect(
+              rig.app.storageProblem.kind,
+              VaultProblemKind.cleanupUncertain,
+            );
+          }
+        }
+        if (!lock) await privacy.acknowledgeFrame(next);
+        await tester.pumpAndSettle();
+        expect(readsWhileCovered, 0);
+        expect(words.reads, hasLength(leave || lock ? 0 : 1));
+        if (!leave && !lock) {
+          words.end(WordDisplayEnd.closed);
+          await tester.pumpAndSettle();
+        }
+      },
+    );
+  }
+
+  for (final (inactive, unknownLifecycle) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
+    testWidgets(
+      'phrase initial authentication waits for uncovered foreground; inactive=$inactive unknownLifecycle=$unknownLifecycle',
+      (tester) async {
+        if (unknownLifecycle) {
+          expect(tester.binding.lifecycleState, isNull);
+        } else {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        }
+        final rig = RetirementRig();
+        final credentials = CredentialOperationActor();
+        final privacy = PrivacyCoverController(credentials, clearInput: () {});
+        final words = WordDisplayActor();
+        const cover = PrivacyCover(1, 1, PrivacyState.open);
+        credentials.covers.add(cover);
+        rig.phrase.onLaunch = () async {
+          if (privacy.covered) throw const NativeFailure('vault_inactive');
+          return PhraseOutcome.readAuthorized;
+        };
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        rig.app.openPhraseView();
+        if (inactive) {
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+        }
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          privacy.dispose();
+          await credentials.dispose();
+          await words.dispose();
+          await rig.dispose();
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.android,
+            ),
+            home: AppPrivacyScope(
+              privacy: privacy,
+              child: ListenableBuilder(
+                listenable: rig.app,
+                builder: (_, _) => PhraseScreen(
+                  controller: rig.app,
+                  accountName: rig.app.accountDisplayName,
+                  preparing: const SizedBox.shrink(),
+                  wordClient: words,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final launchesWhileCovered = rig.phrase.launches.length;
+        if (inactive) {
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pump();
+        }
+        await privacy.acknowledgeFrame(cover);
+        for (var i = 0; i < 4; i++) {
+          await tester.pump();
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        }
+        await tester.pumpAndSettle();
+        expect(launchesWhileCovered, 0);
+        expect(rig.phrase.launches, hasLength(1));
+        expect(words.reads, hasLength(1));
+        expect(words.delivered!.disposed, isFalse);
+        words.end(WordDisplayEnd.closed);
+        await tester.pumpAndSettle();
+      },
+    );
+  }
 
   testWidgets(
     'transient phrase interruption stays on the route and showing again starts fresh authentication',

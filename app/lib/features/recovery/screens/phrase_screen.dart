@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_privacy_host.dart';
+import '../../../app/privacy_cover_controller.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/word_display_contract.dart';
 import '../native/phrase_view_client.dart';
 import '../state/word_display_controller.dart';
@@ -40,25 +43,83 @@ class PhraseScreen extends StatefulWidget {
   State<PhraseScreen> createState() => _PhraseScreenState();
 }
 
-class _PhraseScreenState extends State<PhraseScreen> {
+class _PhraseScreenState extends State<PhraseScreen>
+    with WidgetsBindingObserver {
   WordDisplayController? _words;
   VoidCallback? _unregisterWords;
+  PrivacyCoverController? _privacy;
+  Completer<bool>? _readReady;
+  bool Function()? _readIsCurrent;
+  bool _initialApprovalPending = true;
+  bool _approvalQueued = false;
   AppController get controller => widget.controller;
+  bool get _admitted =>
+      mounted &&
+      _privacy?.covered != true &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final privacy = AppPrivacyScope.maybeOf(context);
+    if (!identical(privacy, _privacy)) {
+      _privacy?.removeListener(_privacyChanged);
+      _privacy = privacy;
+      privacy?.addListener(_privacyChanged);
+    }
+    _privacyChanged();
+  }
+
+  void _privacyChanged() {
+    if (_readReady != null &&
+        (_readIsCurrent?.call() != true ||
+            const {
+              PrivacyState.lockUnconfirmed,
+              PrivacyState.unavailable,
+            }.contains(_privacy?.current?.state))) {
+      _completeRead(false);
+    }
+    if (!_admitted) return;
+    _completeRead(true);
+    if (!_initialApprovalPending || _approvalQueued) return;
+    _approvalQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
+      _approvalQueued = false;
+      if (_admitted &&
           controller.phraseMessage == null &&
           controller.storageProblem.primaryPhraseCode == null) {
+        _initialApprovalPending = false;
         unawaited(_approve());
       }
     });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _privacyChanged();
+    } else if (state != AppLifecycleState.inactive) {
+      _completeRead(false);
+    }
+  }
+
+  void _completeRead(bool admitted) {
+    final ready = _readReady;
+    if (ready != null && !ready.isCompleted) ready.complete(admitted);
   }
 
   Future<void> _approve() async {
-    if (controller.busy || !controller.canViewRecoveryWords) return;
+    if (!_admitted || controller.busy || !controller.canViewRecoveryWords) {
+      return;
+    }
     controller.acknowledgePhrase(true);
     await controller.launchPhraseView(viewAuthorized: _viewAuthorized);
   }
@@ -71,6 +132,23 @@ class _PhraseScreenState extends State<PhraseScreen> {
     final client = widget.wordClient;
     if (!mounted || client == null || !isCurrent()) {
       throw const NativeFailure('phrase_unavailable');
+    }
+    if (!_admitted) {
+      final ready = _readReady = Completer<bool>();
+      _readIsCurrent = isCurrent;
+      final admitted = await ready.future;
+      if (identical(_readReady, ready)) {
+        _readReady = null;
+        _readIsCurrent = null;
+      }
+      if (!admitted || !mounted || !isCurrent()) {
+        try {
+          await cancel();
+        } catch (_) {
+          throw const WordDisplayTerminationFailure('vault_storage', true);
+        }
+        throw const NativeFailure('vault_phrase_interrupted');
+      }
     }
     final words = WordDisplayController(
       client,
@@ -96,6 +174,9 @@ class _PhraseScreenState extends State<PhraseScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _privacy?.removeListener(_privacyChanged);
+    _completeRead(false);
     _unregisterWords?.call();
     _words?.dispose();
     _words = null;

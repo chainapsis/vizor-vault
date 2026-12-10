@@ -50,6 +50,7 @@ final class SetupFlowController extends ChangeNotifier {
   Future<RecoveryOutcome>? get result => _terminal?.future;
   bool _nativeCovered = false;
   bool _advancing = false;
+  Completer<void>? _advanceSettled;
   SetupFlowPhase _wordPreparationPhase = SetupFlowPhase.backupIntroduction;
   SetupFlowPhase get wordPreparationPhase => _wordPreparationPhase;
   bool get nativeCovered => active && _nativeCovered;
@@ -271,6 +272,9 @@ final class SetupFlowController extends ChangeNotifier {
     SetupFlowSnapshot initial, {
     SetupFlowSnapshot? current,
   }) async {
+    while (_advancing) {
+      await _advanceSettled!.future;
+    }
     if (!(ownsWordDisplay(initial) || ownsQuiz(initial))) return true;
     final latest = current ?? initial;
     if (latest.id != initial.id ||
@@ -325,6 +329,7 @@ final class SetupFlowController extends ChangeNotifier {
 
   Future<void> _continue(Future<SetupFlowSnapshot> Function() invoke) async {
     if (_advancing) return;
+    final settled = _advanceSettled = Completer<void>();
     final terminal = _terminal;
     resultPresented();
     _resultPresentation = Completer<void>();
@@ -359,6 +364,8 @@ final class SetupFlowController extends ChangeNotifier {
           }.contains(_publicFrame!.phase)) {
         resultPresented();
       }
+      if (identical(_advanceSettled, settled)) _advanceSettled = null;
+      settled.complete();
     }
   }
 
