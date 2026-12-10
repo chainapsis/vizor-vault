@@ -31,7 +31,8 @@ class NetworkFeeWarning extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _InlineReviewWarning(
     text: ScreenCopy.feeAboveStandardWarning,
-    style: Theme.of(context).textTheme.bodyLarge,
+    style: Theme.of(context).textTheme.bodyLarge
+        ?.copyWith(color: context.secondaryText),
   );
 }
 

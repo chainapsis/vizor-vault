@@ -47,6 +47,15 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
+            final warningContext = tester.element(find.text(copy));
+            expect(
+              tester.widget<Text>(find.text(copy)).style?.color,
+              warningContext.secondaryText,
+            );
+            expect(
+              tester.widget<VaultIcon>(find.byType(VaultIcon)).color,
+              warningContext.warningMark,
+            );
             final paragraph = tester.renderObject<RenderParagraph>(
               find.descendant(
                 of: find.text(copy),

@@ -456,7 +456,7 @@ abstract final class ScreenCopy {
   static const networkFee = 'Network fee';
   static const feeAboveStandardWarning = 'Higher than the usual network fee';
   static const changeIndexUnusualWarning =
-      'This change address is far beyond your usual addresses. A restore may not find it.';
+      'Change returns to an address a wallet restore may not find.';
   static const backToYou = 'Back to you';
   static String backToYouOf(int index, int count) =>
       'Back to you $index of $count';

@@ -370,8 +370,9 @@ radius and a 3-point stroke.
   input row in Details, using ReviewInputAddressBadge. Do not invent an input
   address when the parsed review does not provide one. Every review and Details
   screen omits Type rows; titles, pool flow and input badges retain those facts.
-  Inline fee and change-address warnings align their small mark with the first
-  text line, including wrapped and scaled text. These two warnings appear only
+  Inline fee and change-address warnings use secondary text ink and align their
+  warning-colored small mark with the first text line, including wrapped and
+  scaled text. These two warnings appear only
   on the decision review, never in Details. A fact and its warning share one
   card child through ReviewFactWithWarning, so no divider separates them.
   Pool signs use the approved shield-Z
