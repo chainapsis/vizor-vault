@@ -18,6 +18,42 @@ final class ScreenshotShieldTests: XCTestCase {
     return (host, window)
   }
 
+  func testWaitsForWindowSizeAndKeepsSecureContainerFullSized() throws {
+    let notifications = NotificationCenter()
+    let (host, window) = hostedWindow(width: 0, height: 0)
+    let canvas = CALayer()
+    var field: UITextField?
+    let shield = IOSScreenshotShield(
+      windowProvider: { window },
+      canvasProvider: { secure in
+        field = secure
+        secure.layer.addSublayer(canvas)
+        return canvas
+      },
+      notificationCenter: notifications)
+    shield.setEnabled(true)
+    XCTAssertEqual(shield.state, .pending("no_window_size"))
+    XCTAssertTrue(window.layer.superlayer === host)
+    XCTAssertNil(field, "A sizeless window must not enter the secure canvas")
+
+    let full = CGRect(x: 0, y: 0, width: 375, height: 812)
+    window.frame = full
+    let secure = try XCTUnwrap(field)
+    secure.layoutIfNeeded()
+    window.layoutIfNeeded()
+    XCTAssertTrue(shield.isConfirmedAttached(to: window))
+    XCTAssertEqual(window.bounds.size, full.size)
+    XCTAssertEqual(secure.bounds.size, full.size)
+    XCTAssertEqual(canvas.frame, full)
+
+    let landscape = CGRect(x: 0, y: 0, width: 812, height: 375)
+    window.frame = landscape
+    secure.layoutIfNeeded()
+    XCTAssertEqual(window.bounds.size, landscape.size)
+    XCTAssertEqual(secure.bounds.size, landscape.size)
+    XCTAssertEqual(canvas.frame, landscape)
+  }
+
   func testRetriesPendingAttachOnActivationAndDisables() {
     let notifications = NotificationCenter()
     var activeWindow: UIWindow?
