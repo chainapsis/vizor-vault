@@ -92,7 +92,7 @@ pub(super) struct SessionControl {
 }
 
 impl SessionControl {
-    #[cfg(feature = "native-test-isolation")]
+    #[cfg(any(test, feature = "native-test-isolation"))]
     pub(super) fn reset_drained_native_test(&mut self) -> bool {
         if self.executor.is_some() || self.close.is_some() || !self.admissions.is_empty() {
             return false;
